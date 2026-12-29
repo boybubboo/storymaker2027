@@ -2706,10 +2706,7 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
         if (!movedFar) return;
         const isSideScroller = getEnvironmentType(propsRef.current.level) === 'sideScroller';
         if (activeEntityId === HERO_START_ENTITY_ID) {
-          const hit =
-          curBrush === 'eraseTrees' && propsRef.current.worldEditorScope !== 'worldMap'
-            ? (raycastPaintSurface(e.clientX, e.clientY)?.point ?? raycastGround(e.clientX, e.clientY))
-            : raycastGround(e.clientX, e.clientY);
+          const hit = raycastGround(e.clientX, e.clientY);
           if (hit) {
             const snap = propsRef.current.gridSnap ?? 0;
             const hx = snap > 0 ? Math.round(hit.x / snap) * snap : hit.x;
@@ -2739,10 +2736,7 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
             propsRef.current.onMoveEntity(activeEntityId, bp, keepElev);
           }
         } else {
-          const hit =
-          curBrush === 'eraseTrees' && propsRef.current.worldEditorScope !== 'worldMap'
-            ? (raycastPaintSurface(e.clientX, e.clientY)?.point ?? raycastGround(e.clientX, e.clientY))
-            : raycastGround(e.clientX, e.clientY);
+          const hit = raycastGround(e.clientX, e.clientY);
           if (hit) {
             const curLvl = propsRef.current.level;
             const bp = levelWorldToBoard(curLvl, hit.x, hit.z);

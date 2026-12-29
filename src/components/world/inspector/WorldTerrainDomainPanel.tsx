@@ -1146,6 +1146,7 @@ export const WorldTerrainDomainPanel: React.FC<WorldTerrainDomainPanelProps> = (
           setBrushRadius={setBrushRadius}
           floraCfg={floraCfg}
           patchFloraSettings={patchFloraSettings}
+          rockCount={terrain.scatter.filter((s) => s.kind === 'rock').length}
           mossLichenStrokeCount={terrain.mossLichenStrokes?.length ?? 0}
           onUndoMossLichenStroke={() => store.undoLastMossLichenStroke()}
           onClearMossLichenStrokes={() => store.clearMossLichenStrokes()}

@@ -131,14 +131,11 @@ export function getSharedScatterBatchBaseMaterial(
       );
 
       const arcHoriz = ry.mul(coscA);
-      const outY = select(
-        positionGeometry.y.greaterThan(swayBaseY),
-        swayBaseY.add(ry.mul(sincA)),
-        positionLocal.y
-      );
+      const dipY = ry.mul(float(1.0).sub(sincA));
+      // Add delta directly to positionLocal (which already includes BatchedMesh instance translation/scale!)
       return vec3(
         positionLocal.x.add(bendDir.x.mul(arcHoriz)),
-        outY,
+        positionLocal.y.sub(dipY),
         positionLocal.z.add(bendDir.y.mul(arcHoriz))
       );
     })();

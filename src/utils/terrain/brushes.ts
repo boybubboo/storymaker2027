@@ -1945,7 +1945,7 @@ export function applyTerrainBrush(
     const fixedShapes: Exclude<RockShapeKind, 'mixed'>[] = ['crag', 'cobble', 'slab', 'blocky'];
 
     for (let i = 0; i < maxPerStroke; i++) {
-      if (nextScatter.length >= 3600) break;
+      if (!isSingle && nextScatter.length >= 3600) break;
       const tier = activeTiers[Math.floor(Math.random() * activeTiers.length)];
       const angle = Math.random() * Math.PI * 2;
       const dist = isSingle ? 0 : Math.random() * radius;
@@ -2055,7 +2055,7 @@ export function applyTerrainBrush(
       : 2.2 - ((tDensity - 0.5) / 0.5) * 1.25;
 
   for (let i = 0; i < maxPerStroke; i++) {
-    if (nextScatter.length >= 3600) break;
+    if (!isSingle && nextScatter.length >= 3600) break;
     const itemKind: ScatterItem['kind'] = isTreeBrush
       ? activeTreeSpecies[Math.floor(Math.random() * activeTreeSpecies.length)]
       : fixedKind;

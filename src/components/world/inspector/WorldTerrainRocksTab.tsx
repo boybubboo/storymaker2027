@@ -24,6 +24,7 @@ interface WorldTerrainRocksTabProps {
   setBrushRadius: (r: number) => void;
   floraCfg: FloraScatterSettings;
   patchFloraSettings: (updater: (cur: FloraScatterSettings) => FloraScatterSettings) => void;
+  rockCount: number;
   mossLichenStrokeCount: number;
   onUndoMossLichenStroke: () => void;
   onClearMossLichenStrokes: () => void;
@@ -38,6 +39,7 @@ export const WorldTerrainRocksTab: React.FC<WorldTerrainRocksTabProps> = ({
   setBrushRadius,
   floraCfg,
   patchFloraSettings,
+  rockCount,
   mossLichenStrokeCount,
   onUndoMossLichenStroke,
   onClearMossLichenStrokes,
@@ -50,8 +52,8 @@ export const WorldTerrainRocksTab: React.FC<WorldTerrainRocksTabProps> = ({
       <div className="p-3 rounded-2xl bg-[#D1E2CE] dark:bg-[#0F1C14] border-2 border-[#365B43] space-y-2.5">
         <div className="flex items-center justify-between gap-2">
           <FieldLabel text="3D Rock Brush" />
-          <span className="text-[10px] font-black uppercase text-[#D99B26] dark:text-[#F3C454]">
-            Terrain Objects
+          <span className="text-[10px] font-bold tabular-nums text-[#3C5C47] dark:text-[#9CB0A3]">
+            {rockCount} placed
           </span>
         </div>
         <button
@@ -71,9 +73,11 @@ export const WorldTerrainRocksTab: React.FC<WorldTerrainRocksTabProps> = ({
         <div className="grid grid-cols-2 gap-1 p-0.5 rounded-xl bg-[#E6F0E4] dark:bg-[#1B2F23] border border-[#365B43]">
           <button
             type="button"
-            onClick={() =>
-              patchFloraSettings((cur) => ({ ...cur, rockPlacementMode: 'brush' }))
-            }
+            onClick={() => {
+              setTool('terrain');
+              setBrush('scatterRock');
+              patchFloraSettings((cur) => ({ ...cur, rockPlacementMode: 'brush' }));
+            }}
             className={`py-1.5 rounded-lg text-[11px] font-extrabold transition-colors ${
               (floraCfg.rockPlacementMode ?? 'brush') === 'brush'
                 ? 'bg-[#2BB673] text-[#0D1A12]'
@@ -84,9 +88,11 @@ export const WorldTerrainRocksTab: React.FC<WorldTerrainRocksTabProps> = ({
           </button>
           <button
             type="button"
-            onClick={() =>
-              patchFloraSettings((cur) => ({ ...cur, rockPlacementMode: 'dot' }))
-            }
+            onClick={() => {
+              setTool('terrain');
+              setBrush('scatterRock');
+              patchFloraSettings((cur) => ({ ...cur, rockPlacementMode: 'dot' }));
+            }}
             className={`py-1.5 rounded-lg text-[11px] font-extrabold transition-colors ${
               floraCfg.rockPlacementMode === 'dot'
                 ? 'bg-[#F3C454] text-[#171C18]'
