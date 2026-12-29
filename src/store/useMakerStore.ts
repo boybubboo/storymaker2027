@@ -4728,7 +4728,10 @@ export function useMakerStore() {
         canopyTree: {
           ...config,
           enabled: true,
-          seed: Math.floor(Math.random() * 90000) + 1000,
+          seed:
+            config.treeGeneratorMode === 'silvanOak' && config.silvanOak?.customSkeleton
+              ? config.seed
+              : Math.floor(Math.random() * 90000) + 1000,
         },
       });
       updateLevel(`place ${label}`, (lvl) => ({

@@ -3,6 +3,7 @@ import {
   CANOPY_STYLE_PRESETS,
   EZ_TREE_PRESETS,
   LEAF_SEASON_PRESETS,
+  SILVAN_OAK_PRESETS,
   createDefaultSpeciesConfig,
   resolveSpeciesConfig,
 } from '../../data/canopyEnginePresets';
@@ -30,7 +31,7 @@ export interface DefaultTreeStylesPrefs {
 export interface TreeStyleChoiceItem {
   id: string;
   label: string;
-  group: 'stylized' | 'ezTree' | 'customAsset';
+  group: 'stylized' | 'ezTree' | 'silvanOak' | 'customAsset';
   blurb: string;
   swatchHex: string;
   accentHex: string;
@@ -133,7 +134,11 @@ export function saveDefaultTreeStyle(
       : 'Oak';
   const resolvedLabel =
     label?.trim() ||
-    (clean.treeGeneratorMode === 'ezTree'
+    (clean.treeGeneratorMode === 'silvanOak'
+      ? `Silvan ${
+          SILVAN_OAK_PRESETS.find((p) => p.id === clean.silvanOak?.presetId)?.name || 'Ancient Oak'
+        }`
+      : clean.treeGeneratorMode === 'ezTree'
       ? `EZ-Tree ${clean.ezTree?.presetId?.replace(/^ez/, '') || speciesTitle}`
       : `Custom ${speciesTitle}`);
 
@@ -597,7 +602,31 @@ export function getTreeStyleChoiceCatalog(
     });
   }
 
-  // 2. Matching EZ-Tree Branching presets first, then other EZ-Tree & Stylized presets
+  // 2. Silvan Old-World Oak Sculptor presets (prioritized for oak)
+  const silvanList = slot === 'oak' ? SILVAN_OAK_PRESETS : [];
+  for (const sil of silvanList) {
+    pushChoice({
+      id: `silvan:${sil.id}`,
+      label: `Silvan · ${sil.name}`,
+      group: 'silvanOak',
+      blurb: sil.tagline,
+      swatchHex: sil.swatchHex,
+      accentHex: sil.accentHex,
+      buildConfig: () =>
+        stripCanopyProfiles(
+          createDefaultSpeciesConfig(sil.species, {
+            enabled: true,
+            targetTrees: 'matching',
+            seed: sil.seed,
+            treeGeneratorMode: 'silvanOak',
+            foliageBaseColor: sil.swatchHex,
+            silvanOak: { ...sil.silvanOak },
+          })
+        ),
+    });
+  }
+
+  // 2b. Matching EZ-Tree Branching presets first, then other EZ-Tree & Stylized presets
   const matchingEz = EZ_TREE_PRESETS.filter((p) => p.species === slot);
   const otherEz = EZ_TREE_PRESETS.filter((p) => p.species !== slot);
   for (const ez of [...matchingEz, ...otherEz]) {

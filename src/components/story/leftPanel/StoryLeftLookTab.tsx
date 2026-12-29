@@ -1,12 +1,14 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowLeftRight, Camera, CloudSun, Crop, Image as ImageIcon, Sparkles, Sun } from 'lucide-react';
+import { ArrowLeftRight, Camera, CloudSun, Crop, Image as ImageIcon, Mountain, Sparkles, Sun } from 'lucide-react';
 import {
   createDefaultStoryCinemaRender,
+  createDefaultStoryPanoramaVista,
   type StoryLightItem,
   type StoryLookSettings,
   type StoryRenderStyle,
   type StorySceneState,
 } from '../../../types/maker';
+import { STORY_PANORAMA_PRESETS } from '../../../three/story/storyPanoramaVista';
 import {
   EMBOSSED_TAB_BASE,
   EMBOSSED_TAB_DARK,
@@ -29,6 +31,8 @@ export interface StoryLeftLookTabProps {
   activeViewportFov: number;
   isSkyAtmosphereOpen?: boolean;
   onOpenSkyAtmosphere?: () => void;
+  isPanoramaVistaOpen?: boolean;
+  onOpenPanoramaVista?: () => void;
   onApplyLookPreset: (presetId: string) => void;
   onUpdateLook: (patch: Partial<StoryLookSettings>) => void;
   onUpdateLight?: (id: string, patch: Partial<StoryLightItem>) => void;
@@ -43,6 +47,8 @@ export const StoryLeftLookTab: React.FC<StoryLeftLookTabProps> = ({
   activeViewportFov,
   isSkyAtmosphereOpen = false,
   onOpenSkyAtmosphere,
+  isPanoramaVistaOpen = false,
+  onOpenPanoramaVista,
   onApplyLookPreset,
   onUpdateLook,
   onUpdateLight,
@@ -196,6 +202,83 @@ export const StoryLeftLookTab: React.FC<StoryLeftLookTabProps> = ({
             </span>
             <span>→</span>
           </button>
+        </section>
+      );
+    })()}
+
+    {/* Distant Panorama Vista Entry Card -> Opens Right Modify Inspector */}
+    {(() => {
+      const pano = createDefaultStoryPanoramaVista(sceneState.look.panorama);
+      const presetMeta =
+        STORY_PANORAMA_PRESETS.find((p) => p.id === pano.presetId) ??
+        STORY_PANORAMA_PRESETS[0];
+      const summaryParts: string[] = [];
+      if (pano.enabled) {
+        summaryParts.push(presetMeta.label);
+        if (pano.snowCapped) summaryParts.push('Snow');
+        if (pano.treeDensity > 0.05) summaryParts.push('Trees');
+        if (pano.horizonFog > 0.1) summaryParts.push('Fog');
+      } else {
+        summaryParts.push('Off');
+      }
+
+      return (
+        <section
+          className={`p-3 rounded-2xl border space-y-2.5 transition-colors ${
+            isPanoramaVistaOpen
+              ? 'bg-[#DEC37E]/15 border-[#DEC37E]'
+              : 'bg-[#E7ECE5]/80 dark:bg-[#161A17] border-[#BAC4BB] dark:border-[#2C352F]'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-display font-extrabold uppercase tracking-wider text-[#856A28] dark:text-[#DEC37E]">
+              <Mountain size={14} />
+              <span>Panorama Vista</span>
+            </div>
+            <span className="text-[11px] font-bold text-slate-600 dark:text-[#9AA39C] truncate">
+              {summaryParts.join(' · ')}
+            </span>
+          </div>
+
+          <div
+            className="h-4 w-full rounded-lg border border-[#BAC4BB] dark:border-[#2C352F]"
+            style={{
+              background: pano.enabled
+                ? `linear-gradient(180deg, ${pano.snowCapped ? pano.snowColor : presetMeta.swatchTop} 0%, ${pano.mountainColor} 55%, ${pano.treeColor} 100%)`
+                : 'linear-gradient(120deg, #2C352F, #161A17)',
+              opacity: pano.enabled ? 1 : 0.55,
+            }}
+          />
+
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => onOpenPanoramaVista?.()}
+              className={`flex-1 py-1.5 px-2.5 rounded-lg text-[11px] font-extrabold flex items-center justify-between ${EMBOSSED_TAB_BASE} ${
+                isPanoramaVistaOpen ? EMBOSSED_TAB_YELLOW : EMBOSSED_TAB_GREEN
+              }`}
+            >
+              <span>
+                {isPanoramaVistaOpen
+                  ? 'Editing Panorama Vista'
+                  : 'Edit Mountains, Trees & Fade'}
+              </span>
+              <span>→</span>
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                onUpdateLook({
+                  panorama: { ...pano, enabled: !pano.enabled },
+                })
+              }
+              className={`px-2.5 py-1.5 rounded-lg text-[10px] font-extrabold uppercase ${EMBOSSED_TAB_BASE} ${
+                pano.enabled ? EMBOSSED_TAB_YELLOW : EMBOSSED_TAB_DARK
+              }`}
+            >
+              {pano.enabled ? 'On' : 'Add'}
+            </button>
+          </div>
         </section>
       );
     })()}

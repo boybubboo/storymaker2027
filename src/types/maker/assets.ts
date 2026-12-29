@@ -1504,11 +1504,97 @@ export type LeafSeasonPresetId =
   | 'blossom'
   | 'mystic';
 
-export type TreeGeneratorMode = 'stylized' | 'ezTree';
+export type TreeGeneratorMode = 'stylized' | 'ezTree' | 'silvanOak';
 export type EzTreeLeafStyle = 'oak' | 'ash' | 'aspen' | 'pine';
 export type EzTreeBillboardMode = 'single' | 'double';
 export type EzTreeFoliageMode = 'leafCards' | 'canopyPuffs' | 'both';
 export type EzTreeGrowthType = 'deciduous' | 'evergreen';
+
+export type SilvanOakPresetId = 'fangorn' | 'shire' | 'weathertop' | 'lothlorien' | 'mirkwood';
+export type SilvanOakSeasonId = 'fangorn' | 'summer' | 'autumn' | 'weathered' | 'twilight';
+
+export interface SilvanVec3 {
+  x: number;
+  y: number;
+  z: number;
+}
+
+export interface SilvanBurlSpec {
+  id: string;
+  attachType: 'trunk';
+  attachT: number;
+  angle: number;
+  pos: SilvanVec3;
+  radius: number;
+  strength: number;
+}
+
+export interface SilvanRootSpec {
+  id: string;
+  attachT: number;
+  angle: number;
+  baseRadius: number;
+  seed: number;
+  points: SilvanVec3[];
+}
+
+export interface SilvanBoughSpec {
+  id: string;
+  attachT: number;
+  azimuth: number;
+  isCrownLeader: boolean;
+  baseRadius: number;
+  seed: number;
+  points: SilvanVec3[];
+}
+
+export interface SilvanOakSkeletonData {
+  seed: number;
+  trunk: {
+    points: SilvanVec3[];
+    baseRadius: number;
+    topRadius: number;
+    fluteCount: number;
+    flutePhase: number;
+  };
+  roots: SilvanRootSpec[];
+  boughs: SilvanBoughSpec[];
+  burls: SilvanBurlSpec[];
+  nextRootId: number;
+  nextBoughId: number;
+  nextBurlId: number;
+}
+
+export interface SilvanOakParams {
+  presetId?: SilvanOakPresetId;
+  season: SilvanOakSeasonId;
+  /** Ancient tree age multiplier (0.55..1.5, where 1.0 ≈ 500 yr) */
+  age: number;
+  /** Crooked sympodial gnarl & bark rib intensity (0.1..1.65) */
+  gnarl: number;
+  /** Helical wood grain & flute spiral twist (0..2.4) */
+  twist: number;
+  /** Deep buttress root flare & surface root reach (0.3..1.75) */
+  rootFlare: number;
+  /** Horizontal bough & crown reach (0.6..1.65) */
+  spread: number;
+  /** Mid-span gravity sag before tips curl skyward (0..0.95) */
+  droop: number;
+  /** Number of primary hero boughs (3..10) */
+  boughCount: number;
+  /** Silver-weathered bare deadwood snags & splinters (0..1.0) */
+  deadwood: number;
+  /** 3D 7-leaf compound oak sprig density (0..1.6) */
+  leafDensity: number;
+  /** 3D oak leaf sprig scale (0.55..1.55) */
+  leafSize: number;
+  /** Velvety upward-facing & damp root-collar shader moss (0..1.0) */
+  moss: number;
+  /** Breeze sway & leaf tip flutter multiplier (0..1.6) */
+  wind: number;
+  /** Optional hand-sculpted / layered hero skeleton persisted directly in the tree recipe */
+  customSkeleton?: SilvanOakSkeletonData;
+}
 
 export interface EzTreeParams {
   growthType: EzTreeGrowthType;
@@ -1588,10 +1674,12 @@ export interface StylizedCanopyConfig {
   targetTrees: CanopyTargetTrees;
   /** Active tree species profile edited in Tree Studio */
   treeType?: TreeSpeciesType;
-  /** Procedural geometry architecture: classic Stylized Canopy or EZ-Tree recursive branching */
+  /** Procedural geometry architecture: classic Stylized Canopy, EZ-Tree recursive branching, or Silvan Old-World Oak Sculptor */
   treeGeneratorMode?: TreeGeneratorMode;
   /** Full recursive EZ-Tree branch & leaf-cluster parameters when treeGeneratorMode === 'ezTree' */
   ezTree?: EzTreeParams;
+  /** Full Silvan Old-World Ancient Oak parameters & optional custom sculpted spline skeleton when treeGeneratorMode === 'silvanOak' */
+  silvanOak?: SilvanOakParams;
   /** User-renameable label when treeType === 'custom' */
   customTypeName?: string;
   /** Optional per-species saved profiles so Oak, Conifer, Birch, Fantasy & Custom persist independently */

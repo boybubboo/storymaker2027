@@ -43,8 +43,11 @@ import {
   EZ_TREE_FOLIAGE_MODE_OPTIONS,
   EZ_TREE_LEAF_STYLE_OPTIONS,
   EZ_TREE_PRESETS,
+  SILVAN_OAK_PRESETS,
+  SILVAN_OAK_SEASONS,
   createDefaultCanopyConfig,
   createDefaultEzTreeParams,
+  createDefaultSilvanOakParams,
   createDefaultSpeciesConfig,
   FEATURE_FREQUENCY_OPTIONS,
   featureFrequencyToChance,
@@ -52,6 +55,7 @@ import {
   FRUIT_DISTRIBUTION_OPTIONS,
   LEAF_SEASON_PRESETS,
   resolveEzTreeParams,
+  resolveSilvanOakParams,
   resolveSpeciesConfig,
   TREE_BARK_STYLE_OPTIONS,
   TREE_MOSS_COLOR_SWATCHES,
@@ -60,6 +64,7 @@ import {
   type CanopyStylePreset,
   type EzTreePresetMeta,
   type LeafSeasonPresetMeta,
+  type SilvanOakPresetMeta,
 } from '../../data/canopyEnginePresets';
 import type { MakerStore } from '../../store/useMakerStore';
 import {
@@ -72,6 +77,20 @@ import {
   buildSingleCanopyTreeGroup,
   computeWeatherWindFactor,
 } from '../../three/foliage/canopyClusterBuilder';
+import {
+  cloneSilvanSkeleton,
+  createSilvanOakSkeleton,
+  deserializeSilvanSkeleton,
+  layerSilvanBough,
+  layerSilvanBurl,
+  layerSilvanRoot,
+  moveSilvanSkeletonHandle,
+  serializeSilvanSkeleton,
+  type SilvanGuideCurve,
+  type SilvanRuntimeSkeleton,
+  type SilvanSculptHandle,
+} from '../../three/foliage/silvanOakBuilder';
+import { SilvanSculptSession } from '../../three/foliage/silvanSculptController';
 import {
   collectReferencedTextureIds,
   loadCustomTextureToCache,
@@ -118,6 +137,9 @@ import type {
   FeatureFrequency,
   FoliageTextureStyle,
   FruitDistributionMode,
+  SilvanOakParams,
+  SilvanOakSeasonId,
+  SilvanOakSkeletonData,
   StylizedCanopyConfig,
   TreeBarkStyle,
   TreeGeneratorMode,
@@ -325,6 +347,7 @@ function cloneExportSafeTreeGroup(src: THREE.Object3D): THREE.Group {
     grp.rotation.copy(node.rotation);
     grp.scale.copy(node.scale);
     for (const child of node.children) {
+      if (child.name === 'SilvanSculptOverlay') continue;
       grp.add(cloneNode(child));
     }
     return grp;
@@ -422,6 +445,15 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
   const [savingTreeAsset, setSavingTreeAsset] = useState(false);
   const [savedTreeAssetNote, setSavedTreeAssetNote] = useState<string | null>(null);
   const [cacheTick, setCacheTick] = useState(0);
+  const [silvanSculptMode, setSilvanSculptMode] = useState(false);
+  const [silvanUndoStack, setSilvanUndoStack] = useState<SilvanOakSkeletonData[]>([]);
+  const [silvanStats, setSilvanStats] = useState<{
+    boughs: number;
+    roots: number;
+    burls: number;
+    woodTris: number;
+    leafCount: number;
+  } | null>(null);
 
   const [paintTool, setPaintTool] = useState<'paint' | 'orbit'>('paint');
   const [spaceOrbiting, setSpaceOrbiting] = useState(false);
@@ -453,6 +485,10 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
   spaceOrbitingRef.current = spaceOrbiting;
   const paintBrushRef = useRef(paintBrush);
   paintBrushRef.current = paintBrush;
+  const silvanSculptModeRef = useRef(silvanSculptMode);
+  silvanSculptModeRef.current = silvanSculptMode;
+  const liveSilvanDragSkelRef = useRef<SilvanRuntimeSkeleton | null>(null);
+  const silvanDragRafRef = useRef<number | null>(null);
 
   const livePreviewWindFactor =
     previewWindMode === 'calm'
@@ -474,6 +510,7 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
     timeUniform: { value: number };
     windUniform: { value: number };
     paintSession: MakerVertexPaintSession;
+    silvanSculpt: SilvanSculptSession;
     paintableMeshes: THREE.Mesh[];
     centerTree: THREE.Group | null;
   } | null>(null);
@@ -500,7 +537,19 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
   cfgRef.current = cfg;
   const style: VisualStyleId = currentLevel?.visualStyle ?? 'painterlyPBR';
   const isEzTree = cfg.treeGeneratorMode === 'ezTree';
+  const isSilvanOak = cfg.treeGeneratorMode === 'silvanOak';
   const ezCfg = resolveEzTreeParams(cfg);
+  const silCfg = resolveSilvanOakParams(cfg);
+  const styleRef = useRef(style);
+  styleRef.current = style;
+  const baseOnlyPreviewRef = useRef(baseOnlyPreview);
+  baseOnlyPreviewRef.current = baseOnlyPreview;
+
+  useEffect(() => {
+    if (!isSilvanOak && silvanSculptMode) {
+      setSilvanSculptMode(false);
+    }
+  }, [isSilvanOak, silvanSculptMode]);
 
   const updateConfig = (
     patch: Partial<StylizedCanopyConfig>,
@@ -672,6 +721,7 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
   };
 
   const applyEzPreset = (preset: EzTreePresetMeta) => {
+    setSilvanSculptMode(false);
     store.updateLevel(
       `apply ez-tree preset: ${preset.name}`,
       (lvl) => {
@@ -705,6 +755,116 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
       },
       true
     );
+  };
+
+  const updateSilvanOak = (
+    patch: Partial<SilvanOakParams>,
+    label = 'update silvan ancient oak',
+    recordUndo = false,
+    opts?: { regenerateSkeleton?: boolean }
+  ) => {
+    const baseSil = resolveSilvanOakParams(cfgRef.current);
+    const nextSil: SilvanOakParams = {
+      ...baseSil,
+      ...patch,
+      ...(opts?.regenerateSkeleton ? { customSkeleton: undefined } : {}),
+    };
+    if (opts?.regenerateSkeleton) {
+      setSilvanUndoStack([]);
+    }
+    updateConfig(
+      {
+        treeGeneratorMode: 'silvanOak',
+        silvanOak: nextSil,
+      },
+      label,
+      recordUndo
+    );
+  };
+
+  const applySilvanPreset = (preset: SilvanOakPresetMeta) => {
+    setSilvanUndoStack([]);
+    setTreeAssetName(preset.name);
+    store.updateLevel(
+      `apply silvan oak preset: ${preset.name}`,
+      (lvl) => {
+        const prev = lvl.canopyEngine
+          ? { ...createDefaultSpeciesConfig(lvl.canopyEngine.treeType ?? 'oak'), ...lvl.canopyEngine }
+          : createDefaultCanopyConfig();
+        const prevSp: TreeSpeciesType = prev.treeType ?? 'oak';
+        const savedProfiles = {
+          ...(prev.speciesProfiles ?? {}),
+          [prevSp]: stripProfiles(prev),
+        };
+        const built = createDefaultSpeciesConfig(preset.species, {
+          enabled: true,
+          targetTrees: prev.targetTrees ?? 'matching',
+          seed: preset.seed,
+          treeGeneratorMode: 'silvanOak',
+          foliageBaseColor: preset.swatchHex,
+          silvanOak: { ...preset.silvanOak, customSkeleton: undefined },
+        });
+        return {
+          ...lvl,
+          canopyEngine: {
+            ...built,
+            speciesProfiles: {
+              ...savedProfiles,
+              [preset.species]: stripProfiles(built),
+            },
+          },
+        };
+      },
+      true
+    );
+  };
+
+  const getCurrentSilvanRuntimeSkeleton = (): SilvanRuntimeSkeleton => {
+    const cur = cfgRef.current;
+    const curSil = resolveSilvanOakParams(cur);
+    if (curSil.customSkeleton) {
+      return deserializeSilvanSkeleton(curSil.customSkeleton);
+    }
+    const centerSkel = previewRefs.current?.centerTree?.userData?.silvanSkeleton as
+      | SilvanRuntimeSkeleton
+      | undefined;
+    if (centerSkel) {
+      return cloneSilvanSkeleton(centerSkel);
+    }
+    return createSilvanOakSkeleton(cur.seed, curSil);
+  };
+
+  const handleSilvanGraftLayer = (kind: 'bough' | 'root' | 'burl') => {
+    const curSil = resolveSilvanOakParams(cfgRef.current);
+    const skel = getCurrentSilvanRuntimeSkeleton();
+    const beforeSnap = serializeSilvanSkeleton(skel);
+    setSilvanUndoStack((prev) => [...prev.slice(-23), beforeSnap]);
+    if (kind === 'bough') {
+      layerSilvanBough(skel, curSil);
+    } else if (kind === 'root') {
+      layerSilvanRoot(skel, curSil);
+    } else {
+      layerSilvanBurl(skel, curSil);
+    }
+    updateSilvanOak(
+      { customSkeleton: serializeSilvanSkeleton(skel) },
+      `layer new silvan ${kind}`,
+      true
+    );
+  };
+
+  const handleSilvanUndoSculpt = () => {
+    setSilvanUndoStack((prev) => {
+      if (prev.length === 0) return prev;
+      const restored = prev[prev.length - 1];
+      updateSilvanOak({ customSkeleton: restored }, 'undo silvan spline edit', true);
+      return prev.slice(0, -1);
+    });
+  };
+
+  const handleSilvanResetSculpt = () => {
+    setSilvanUndoStack([]);
+    updateSilvanOak({ customSkeleton: undefined }, 'reset silvan spline edits', true);
   };
 
   // Preload referenced GLB assets into cache so preview & island update right away
@@ -811,6 +971,88 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
     const timeUniform = uniform(0);
     const windUniform = uniform(previewWindFactorRef.current);
     const paintSession = new MakerVertexPaintSession(scene);
+    const silvanSculpt = new SilvanSculptSession({
+      camera,
+      domElement: renderer.domElement,
+      controls,
+      onDragStart: () => {
+        const skel = getCurrentSilvanRuntimeSkeleton();
+        liveSilvanDragSkelRef.current = skel;
+        const snap = serializeSilvanSkeleton(skel);
+        setSilvanUndoStack((prev) => [...prev.slice(-23), snap]);
+      },
+      onDragMove: (handle, localTargetPos) => {
+        const skel = liveSilvanDragSkelRef.current;
+        if (!skel) return;
+        moveSilvanSkeletonHandle(skel, handle, localTargetPos);
+        if (silvanDragRafRef.current !== null) return;
+        silvanDragRafRef.current = window.requestAnimationFrame(() => {
+          silvanDragRafRef.current = null;
+          const liveRefs = previewRefs.current;
+          const curDragSkel = liveSilvanDragSkelRef.current;
+          if (!liveRefs || !curDragSkel) return;
+          const curCfg = cfgRef.current;
+          const curSil = resolveSilvanOakParams(curCfg);
+          const previewCfg: StylizedCanopyConfig = {
+            ...curCfg,
+            vertexPaintStrokes: undefined,
+            silvanOak: {
+              ...curSil,
+              customSkeleton: serializeSilvanSkeleton(curDragSkel),
+            },
+          };
+          if (liveRefs.centerTree) {
+            liveRefs.silvanSculpt.bindToHost(null, [], []);
+            liveRefs.treesContainer.remove(liveRefs.centerTree);
+            disposeObject3D(liveRefs.centerTree);
+          }
+          const rebuilt = buildSingleCanopyTreeGroup(
+            previewCfg,
+            'preview_tree_beta_1',
+            styleRef.current,
+            liveRefs.timeUniform,
+            undefined,
+            {
+              baseOnly: baseOnlyPreviewRef.current,
+              previewIndex: 1,
+              sceneryTextures: store.currentLevel?.sceneryTextures,
+              weatherWindUniform: liveRefs.windUniform,
+              enableVertexPaint: true,
+            }
+          );
+          rebuilt.position.set(0, 0, 0);
+          rebuilt.rotation.y = 0;
+          liveRefs.treesContainer.add(rebuilt);
+          liveRefs.centerTree = rebuilt;
+          liveRefs.paintableMeshes = prepareObjectForVertexPainting(rebuilt);
+          if ((curCfg.vertexPaintStrokes?.length ?? 0) > 0) {
+            applyVertexPaintStrokesToObject(rebuilt, curCfg.vertexPaintStrokes);
+          }
+          const host = (rebuilt.userData.silvanSculptHost as THREE.Object3D | undefined) ?? rebuilt;
+          const handles = (rebuilt.userData.silvanHandles as SilvanSculptHandle[] | undefined) ?? [];
+          const guides = (rebuilt.userData.silvanGuideCurves as SilvanGuideCurve[] | undefined) ?? [];
+          liveRefs.silvanSculpt.bindToHost(host, handles, guides);
+          if (rebuilt.userData.silvanStats) {
+            setSilvanStats(rebuilt.userData.silvanStats);
+          }
+        });
+      },
+      onDragEnd: () => {
+        if (silvanDragRafRef.current !== null) {
+          window.cancelAnimationFrame(silvanDragRafRef.current);
+          silvanDragRafRef.current = null;
+        }
+        const finishedSkel = liveSilvanDragSkelRef.current;
+        liveSilvanDragSkelRef.current = null;
+        if (finishedSkel) {
+          updateSilvanOak(
+            { customSkeleton: serializeSilvanSkeleton(finishedSkel) },
+            'sculpt silvan spline node',
+            true
+          );
+        }
+      },
+    });
     const refsObj = {
       scene,
       camera,
@@ -820,6 +1062,7 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
       timeUniform,
       windUniform,
       paintSession,
+      silvanSculpt,
       paintableMeshes: [] as THREE.Mesh[],
       centerTree: null as THREE.Group | null,
     };
@@ -945,8 +1188,9 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
         const dt = Math.min(0.08, timer.getDelta());
         timeUniform.value = timer.getElapsed();
         const isPaintingTab = activeTabRef.current === 'paint';
-        windUniform.value = isPaintingTab ? 0 : previewWindFactorRef.current;
-        if (autoSpinRef.current && !isPaintingTab) {
+        const isSculptingSilvan = silvanSculptModeRef.current;
+        windUniform.value = isPaintingTab || isSculptingSilvan ? 0 : previewWindFactorRef.current;
+        if (autoSpinRef.current && !isPaintingTab && !isSculptingSilvan) {
           treesContainer.rotation.y += dt * 0.22;
         }
         controls.update();
@@ -980,6 +1224,7 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
       container.appendChild(renderer.domElement);
       controls = createControls(renderer.domElement);
       attachCanvasPointerListeners(renderer.domElement);
+      refsObj.silvanSculpt.attachDomElement(renderer.domElement, controls);
       if (previewRefs.current) {
         previewRefs.current.renderer = renderer;
         previewRefs.current.controls = controls;
@@ -1051,6 +1296,11 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
       window.removeEventListener('pointercancel', onPointerUp);
+      if (silvanDragRafRef.current !== null) {
+        window.cancelAnimationFrame(silvanDragRafRef.current);
+        silvanDragRafRef.current = null;
+      }
+      refsObj.silvanSculpt.dispose();
       refsObj.paintSession.dispose(scene);
       controls.dispose();
       timer.dispose();
@@ -1094,6 +1344,7 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
       const liveRefs = previewRefs.current;
       if (!liveRefs) return;
 
+      liveRefs.silvanSculpt.bindToHost(null, [], []);
       disposeObject3D(liveRefs.treesContainer);
       liveRefs.treesContainer.clear();
       liveRefs.paintableMeshes = [];
@@ -1105,6 +1356,11 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
         vertexPaintStrokes: undefined,
       };
       const strokes = curCfg.vertexPaintStrokes ?? [];
+      const sculptFocusOnly =
+        curCfg.treeGeneratorMode === 'silvanOak' && silvanSculptModeRef.current;
+      if (sculptFocusOnly) {
+        liveRefs.treesContainer.rotation.y = 0;
+      }
 
       const positions: [number, number, number, string][] = [
         [-4.2, 0, -0.5, 'preview_tree_alpha'],
@@ -1113,6 +1369,7 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
       ];
 
       positions.forEach(([px, py, pz, key], idx) => {
+        if (sculptFocusOnly && idx !== 1) return;
         const tree = buildSingleCanopyTreeGroup(
           baseCfg,
           `${key}_${idx}`,
@@ -1127,8 +1384,8 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
             enableVertexPaint: true,
           }
         );
-        tree.position.set(px, py, pz);
-        tree.rotation.y = idx * 1.95;
+        tree.position.set(sculptFocusOnly ? 0 : px, py, sculptFocusOnly ? 0 : pz);
+        tree.rotation.y = sculptFocusOnly ? 0 : idx * 1.95;
         liveRefs.treesContainer.add(tree);
 
         const meshes = prepareObjectForVertexPainting(tree);
@@ -1138,6 +1395,17 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
         if (idx === 1) {
           liveRefs.centerTree = tree;
           liveRefs.paintableMeshes = meshes;
+          if (curCfg.treeGeneratorMode === 'silvanOak') {
+            const host = (tree.userData.silvanSculptHost as THREE.Object3D | undefined) ?? tree;
+            const handles = (tree.userData.silvanHandles as SilvanSculptHandle[] | undefined) ?? [];
+            const guides = (tree.userData.silvanGuideCurves as SilvanGuideCurve[] | undefined) ?? [];
+            liveRefs.silvanSculpt.bindToHost(host, handles, guides);
+            liveRefs.silvanSculpt.setEnabled(silvanSculptModeRef.current);
+            setSilvanStats(tree.userData.silvanStats ?? null);
+          } else {
+            liveRefs.silvanSculpt.setEnabled(false);
+            setSilvanStats(null);
+          }
         }
       });
     };
@@ -1150,7 +1418,7 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
 
     const timerId = window.setTimeout(rebuildTrees, 55);
     return () => window.clearTimeout(timerId);
-  }, [structuralTreeSig, style, cacheTick, baseOnlyPreview, currentLevel?.sceneryTextures]);
+  }, [structuralTreeSig, style, cacheTick, baseOnlyPreview, silvanSculptMode, currentLevel?.sceneryTextures]);
 
   // Replay non-destructive vertex paint strokes across all 3 showcase trees when strokes change
   useEffect(() => {
@@ -1394,9 +1662,10 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
 
   const supportsBroadleafCanopy =
     activeSpecies === 'oak' || activeSpecies === 'fantasy' || activeSpecies === 'custom';
-  const supportsBotwLeafShell = !isEzTree && activeSpecies !== 'conifer';
+  const supportsBotwLeafShell = !isEzTree && !isSilvanOak && activeSpecies !== 'conifer';
   const isBotwShellActive = supportsBotwLeafShell && Boolean(cfg.botwLeafShellEnabled);
-  const showOvalSculptControls = supportsBroadleafCanopy || (activeSpecies === 'birch' && isBotwShellActive);
+  const showOvalSculptControls =
+    !isSilvanOak && (supportsBroadleafCanopy || (activeSpecies === 'birch' && isBotwShellActive));
 
   return (
     <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-2.5 sm:p-4">
@@ -1493,7 +1762,12 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
                 type="button"
                 onClick={() => {
                   const styleSummary =
-                    cfg.treeGeneratorMode === 'ezTree'
+                    cfg.treeGeneratorMode === 'silvanOak'
+                      ? `Silvan ${
+                          SILVAN_OAK_PRESETS.find((p) => p.id === cfg.silvanOak?.presetId)?.name ??
+                          'Ancient Oak'
+                        }`
+                      : cfg.treeGeneratorMode === 'ezTree'
                       ? `EZ-Tree ${
                           EZ_TREE_PRESETS.find((p) => p.id === cfg.ezTree?.presetId)?.name ??
                           activeSpeciesLabel
@@ -1558,36 +1832,48 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
               )}
             </div>
 
-            {/* Generator Engine Switcher: Stylized Canopy vs EZ-Tree Branching */}
+            {/* Generator Engine Switcher: Stylized Canopy vs EZ-Tree Branching vs Silvan Old-World Oak */}
             <div className="inline-flex items-center p-0.5 rounded-lg bg-[#F3F5F2] dark:bg-[#1E2420] border border-[#BAC4BB] dark:border-[#2C352F]">
               {([
                 { id: 'stylized', label: 'Stylized Canopy' },
                 { id: 'ezTree', label: 'EZ-Tree Branching' },
-              ] as { id: TreeGeneratorMode; label: string }[]).map((mode) => (
-                <button
-                  key={mode.id}
-                  type="button"
-                  onClick={() =>
-                    updateConfig(
-                      mode.id === 'ezTree'
-                        ? {
-                            treeGeneratorMode: 'ezTree',
-                            ezTree: cfg.ezTree ?? createDefaultEzTreeParams(activeSpecies),
-                          }
-                        : { treeGeneratorMode: 'stylized' },
-                      `switch tree engine to ${mode.label}`,
-                      true
-                    )
-                  }
-                  className={`px-2.5 py-1 rounded-md text-[11px] font-extrabold transition-colors whitespace-nowrap ${
-                    (cfg.treeGeneratorMode ?? 'stylized') === mode.id
-                      ? 'bg-[#5A8770] text-[#F4F7F4] shadow-sm'
-                      : 'text-[#555F56] dark:text-[#9CA69D] hover:text-[#1A201B] dark:hover:text-[#EEF0EC]'
-                  }`}
-                >
-                  {mode.label}
-                </button>
-              ))}
+                { id: 'silvanOak', label: 'Silvan Old-World Oak' },
+              ] as { id: TreeGeneratorMode; label: string }[]).map((mode) => {
+                const activeMode = (cfg.treeGeneratorMode ?? 'stylized') === mode.id;
+                return (
+                  <button
+                    key={mode.id}
+                    type="button"
+                    onClick={() =>
+                      updateConfig(
+                        mode.id === 'silvanOak'
+                          ? {
+                              treeGeneratorMode: 'silvanOak',
+                              seed: cfg.silvanOak ? cfg.seed : 48271,
+                              silvanOak: cfg.silvanOak ?? createDefaultSilvanOakParams('fangorn'),
+                            }
+                          : mode.id === 'ezTree'
+                          ? {
+                              treeGeneratorMode: 'ezTree',
+                              ezTree: cfg.ezTree ?? createDefaultEzTreeParams(activeSpecies),
+                            }
+                          : { treeGeneratorMode: 'stylized' },
+                        `switch tree engine to ${mode.label}`,
+                        true
+                      )
+                    }
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-extrabold transition-colors whitespace-nowrap ${
+                      activeMode
+                        ? mode.id === 'silvanOak'
+                          ? 'bg-[#DEC37E] text-[#1B1D19] shadow-sm'
+                          : 'bg-[#5A8770] text-[#F4F7F4] shadow-sm'
+                        : 'text-[#555F56] dark:text-[#9CA69D] hover:text-[#1A201B] dark:hover:text-[#EEF0EC]'
+                    }`}
+                  >
+                    {mode.label}
+                  </button>
+                );
+              })}
             </div>
 
             {activeSpecies === 'custom' && (
@@ -1616,11 +1902,42 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
           <div className="relative lg:w-[54%] h-72 lg:h-auto shrink-0 bg-[#0E110F] border-b lg:border-b-0 lg:border-r border-[#BAC4BB] dark:border-[#2C352F]">
             <div ref={previewMountRef} className="w-full h-full" />
 
-            {/* Top-left hint */}
-            <div className="absolute top-3 left-3 pointer-events-none">
+            {/* Top-left hint & Silvan Sculpt Banner */}
+            <div className="absolute top-3 left-3 right-3 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
               <div className="px-3 py-1.5 rounded-xl bg-[#111412]/90 border border-[#2C352F] text-[11px] font-semibold text-[#CBD4CC]">
-                3 Unique {activeSpeciesLabel} Variations · Drag to orbit · Scroll to zoom
+                {isSilvanOak && silvanSculptMode ? (
+                  <span className="text-[#DEC37E] font-bold">
+                    Sculpt Mode · Drag golden trunk, amber bough &amp; green root spline nodes
+                  </span>
+                ) : isSilvanOak && silvanStats ? (
+                  <span>
+                    Silvan Old-World Oak · {silvanStats.boughs} boughs · {silvanStats.roots} roots ·{' '}
+                    {(silvanStats.leafCount / 1000).toFixed(1)}k 3D oak leaves
+                  </span>
+                ) : (
+                  <span>3 Unique {activeSpeciesLabel} Variations · Drag to orbit · Scroll to zoom</span>
+                )}
               </div>
+
+              {isSilvanOak && (
+                <div className="flex items-center gap-1.5 pointer-events-auto">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (activeTab === 'paint') setActiveTab('base');
+                      setSilvanSculptMode((v) => !v);
+                    }}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-extrabold whitespace-nowrap transition-colors ${
+                      silvanSculptMode
+                        ? 'bg-[#DEC37E] border-[#8F7434] text-[#1B1D19]'
+                        : 'bg-[#111412]/90 hover:bg-[#1E2420] border-[#DEC37E]/55 text-[#DEC37E]'
+                    }`}
+                  >
+                    <GitBranch size={13} />
+                    <span>{silvanSculptMode ? 'Done Sculpting' : 'Sculpt Splines'}</span>
+                  </button>
+                </div>
+              )}
             </div>
 
             {/* Bottom floating viewport toolbar */}
@@ -1643,7 +1960,12 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
                   type="button"
                   onClick={() =>
                     updateConfig(
-                      { seed: Math.floor(Math.random() * 90000) + 1000 },
+                      {
+                        seed: Math.floor(Math.random() * 90000) + 1000,
+                        ...(isSilvanOak
+                          ? { silvanOak: { ...silCfg, customSkeleton: undefined } }
+                          : {}),
+                      },
                       're-roll tree seed',
                       true
                     )
@@ -1763,6 +2085,249 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
               {/* TAB 1: BASE & BARK */}
               {activeTab === 'base' && (
                 <>
+                  {isSilvanOak && (
+                    <>
+                      {/* Silvan Old-World Ancient Oak Presets */}
+                      <div className="p-3 rounded-xl bg-[#F3F5F2] dark:bg-[#161A17] border border-[#DEC37E]/50 space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-extrabold text-[#856A28] dark:text-[#DEC37E]">
+                            Silvan · Old-World Ancient Oak Presets
+                          </span>
+                          <span className="text-[10px] font-semibold text-[#555F56] dark:text-[#9CA69D]">
+                            Parallel-Transport Splines + 3D Sprigs
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                          {SILVAN_OAK_PRESETS.map((preset) => {
+                            const selected = silCfg.presetId === preset.id;
+                            return (
+                              <button
+                                key={preset.id}
+                                type="button"
+                                onClick={() => applySilvanPreset(preset)}
+                                className={`flex items-start gap-2 px-2.5 py-2 rounded-xl border text-left transition-colors ${
+                                  selected
+                                    ? 'bg-[#DEC37E]/18 border-[#DEC37E] text-[#856A28] dark:text-[#DEC37E]'
+                                    : 'bg-[#ECEFE9] dark:bg-[#1E2420] border-[#BAC4BB] dark:border-[#2C352F] text-[#1A201B] dark:text-[#CBD4CC] hover:border-[#DEC37E]/60'
+                                }`}
+                              >
+                                <span
+                                  className="w-3.5 h-3.5 rounded-full shrink-0 mt-0.5"
+                                  style={{
+                                    background: `linear-gradient(135deg, ${preset.swatchHex}, ${preset.accentHex})`,
+                                  }}
+                                />
+                                <div className="min-w-0">
+                                  <span className="text-[11px] font-extrabold block truncate">
+                                    {preset.name}
+                                  </span>
+                                  <span className="text-[10px] text-[#555F56] dark:text-[#9CA69D] block truncate">
+                                    {preset.tagline}
+                                  </span>
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* Interactive 3D Spline Sculptor & Organic Limb Layering */}
+                      <div className="p-3 rounded-xl bg-[#F3F5F2] dark:bg-[#161A17] border border-[#BAC4BB] dark:border-[#2C352F] space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <div>
+                            <span className="text-xs font-extrabold block">
+                              3D Spline Sculptor &amp; Limb Grafting
+                            </span>
+                            <span className="text-[10px] text-[#555F56] dark:text-[#9CA69D] block">
+                              Drag trunk, bough &amp; root control points directly in 3D or layer new limbs.
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setSilvanSculptMode((v) => !v)}
+                            className={`shrink-0 px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold border transition-colors ${
+                              silvanSculptMode
+                                ? 'bg-[#DEC37E] border-[#8F7434] text-[#1B1D19]'
+                                : 'bg-[#ECEFE9] dark:bg-[#1E2420] border-[#DEC37E]/55 text-[#856A28] dark:text-[#DEC37E] hover:bg-[#DEC37E]/15'
+                            }`}
+                          >
+                            {silvanSculptMode ? 'Done Sculpting' : 'Sculpt Nodes'}
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-3 gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleSilvanGraftLayer('bough')}
+                            className="py-1.5 px-2 rounded-lg bg-[#5A8770]/15 hover:bg-[#5A8770]/25 border border-[#5A8770]/40 text-[#3E6450] dark:text-[#7FA992] text-[11px] font-extrabold"
+                          >
+                            + Hero Bough
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleSilvanGraftLayer('root')}
+                            className="py-1.5 px-2 rounded-lg bg-[#5A8770]/15 hover:bg-[#5A8770]/25 border border-[#5A8770]/40 text-[#3E6450] dark:text-[#7FA992] text-[11px] font-extrabold"
+                          >
+                            + Surface Root
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleSilvanGraftLayer('burl')}
+                            className="py-1.5 px-2 rounded-lg bg-[#DEC37E]/15 hover:bg-[#DEC37E]/25 border border-[#DEC37E]/45 text-[#856A28] dark:text-[#DEC37E] text-[11px] font-extrabold"
+                          >
+                            + Trunk Burl
+                          </button>
+                        </div>
+
+                        {(silvanUndoStack.length > 0 || Boolean(silCfg.customSkeleton)) && (
+                          <div className="flex items-center justify-between gap-2 pt-1">
+                            <span className="text-[10px] font-semibold text-[#856A28] dark:text-[#DEC37E]">
+                              Custom sculpted spline skeleton active
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                disabled={silvanUndoStack.length === 0}
+                                onClick={handleSilvanUndoSculpt}
+                                className="px-2 py-1 rounded-md bg-[#ECEFE9] dark:bg-[#1E2420] border border-[#BAC4BB] dark:border-[#2C352F] text-[10px] font-bold disabled:opacity-40"
+                              >
+                                Undo Edit
+                              </button>
+                              <button
+                                type="button"
+                                onClick={handleSilvanResetSculpt}
+                                className="px-2 py-1 rounded-md bg-[#ECEFE9] dark:bg-[#1E2420] border border-[#BAC4BB] dark:border-[#2C352F] hover:text-[#C95E5E] text-[10px] font-bold"
+                              >
+                                Reset Splines
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Silvan Ancient Growth, Boughs, Twist & Snags */}
+                      <div className="p-3 rounded-xl bg-[#F3F5F2] dark:bg-[#161A17] border border-[#BAC4BB] dark:border-[#2C352F] space-y-3">
+                        <span className="text-xs font-extrabold block">
+                          Ancient Trunk, Hero Boughs &amp; Deadwood Snags
+                        </span>
+                        <SliderRow
+                          label="Monument / Overall Tree Scale"
+                          value={cfg.treeScale ?? 1.0}
+                          min={0.5}
+                          max={5.5}
+                          step={0.05}
+                          accent="#DEC37E"
+                          display={`${(cfg.treeScale ?? 1.0).toFixed(2)}×`}
+                          onChange={(v) => updateConfig({ treeScale: v })}
+                        />
+                        <div className="grid grid-cols-2 gap-3">
+                          <SliderRow
+                            label="Ancient Tree Age"
+                            value={silCfg.age}
+                            min={0.55}
+                            max={1.5}
+                            step={0.02}
+                            display={`${Math.round(silCfg.age * 500)} yr`}
+                            onChange={(v) =>
+                              updateSilvanOak({ age: v }, 'silvan age', false, {
+                                regenerateSkeleton: true,
+                              })
+                            }
+                          />
+                          <SliderRow
+                            label="Hero Bough Count"
+                            value={silCfg.boughCount}
+                            min={3}
+                            max={10}
+                            step={1}
+                            display={`${Math.round(silCfg.boughCount)} Boughs`}
+                            onChange={(v) =>
+                              updateSilvanOak({ boughCount: v }, 'silvan boughs', false, {
+                                regenerateSkeleton: true,
+                              })
+                            }
+                          />
+                          <SliderRow
+                            label="Crown Spread"
+                            value={silCfg.spread}
+                            min={0.6}
+                            max={1.65}
+                            step={0.02}
+                            display={`${Math.round(silCfg.spread * 100)}%`}
+                            onChange={(v) =>
+                              updateSilvanOak({ spread: v }, 'silvan spread', false, {
+                                regenerateSkeleton: true,
+                              })
+                            }
+                          />
+                          <SliderRow
+                            label="Limb Gravity Droop"
+                            value={silCfg.droop}
+                            min={0}
+                            max={0.95}
+                            step={0.02}
+                            display={`${Math.round(silCfg.droop * 100)}%`}
+                            onChange={(v) =>
+                              updateSilvanOak({ droop: v }, 'silvan droop', false, {
+                                regenerateSkeleton: true,
+                              })
+                            }
+                          />
+                          <SliderRow
+                            label="Crooked Gnarl &amp; Ribs"
+                            value={silCfg.gnarl}
+                            min={0.1}
+                            max={1.65}
+                            step={0.02}
+                            accent="#DEC37E"
+                            display={`${Math.round(silCfg.gnarl * 100)}%`}
+                            onChange={(v) => updateSilvanOak({ gnarl: v })}
+                          />
+                          <SliderRow
+                            label="Helical Grain Twist"
+                            value={silCfg.twist}
+                            min={0}
+                            max={2.4}
+                            step={0.04}
+                            accent="#DEC37E"
+                            display={`${Math.round(silCfg.twist * 180)}°`}
+                            onChange={(v) => updateSilvanOak({ twist: v })}
+                          />
+                          <SliderRow
+                            label="Silver Deadwood Snags"
+                            value={silCfg.deadwood}
+                            min={0}
+                            max={1}
+                            step={0.02}
+                            display={`${Math.round(silCfg.deadwood * 100)}%`}
+                            onChange={(v) => updateSilvanOak({ deadwood: v })}
+                          />
+                          <SliderRow
+                            label="Bark Fissure Relief"
+                            value={cfg.barkBumpStrength ?? 0.45}
+                            min={0}
+                            max={1}
+                            step={0.02}
+                            display={`${Math.round((cfg.barkBumpStrength ?? 0.45) * 100)}%`}
+                            onChange={(v) => updateConfig({ barkBumpStrength: v })}
+                          />
+                        </div>
+                      </div>
+
+                      <SurfaceTextureControls
+                        store={store}
+                        slot="treeBark"
+                        title="Custom Seamless Bark Texture (Optional Override)"
+                        value={cfg.barkTexture}
+                        compact
+                        accent="#5A8770"
+                        onChange={(next, rec) =>
+                          updateConfig({ barkTexture: next }, 'update bark texture', rec)
+                        }
+                      />
+                    </>
+                  )}
+
                   {isEzTree && (
                     <>
                       {/* EZ-Tree One-Click Species Presets */}
@@ -1986,6 +2551,8 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
                     </>
                   )}
 
+                  {!isSilvanOak && (
+                    <>
                   {/* Bark Style */}
                   <div className="space-y-2">
                     <div className="flex items-center justify-between">
@@ -2286,12 +2853,81 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
                       updateConfig({ barkTexture: next }, 'update bark texture', rec)
                     }
                   />
+                    </>
+                  )}
                 </>
               )}
 
               {/* TAB 2: ROOTS, GNARL & OWL HOLLOWS */}
               {activeTab === 'roots' && (
                 <>
+                  {isSilvanOak && (
+                    <div className="p-3 rounded-xl bg-[#F3F5F2] dark:bg-[#161A17] border border-[#DEC37E]/50 space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <span className="text-xs font-extrabold text-[#856A28] dark:text-[#DEC37E] block">
+                            Silvan Fluted Buttress Roots, Burls &amp; Bark Moss
+                          </span>
+                          <span className="text-[10px] text-[#555F56] dark:text-[#9CA69D] block">
+                            Roots align organically with deep trunk flutes and snake over the soil.
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleSilvanGraftLayer('root')}
+                            className="px-2 py-1 rounded-lg bg-[#5A8770]/15 hover:bg-[#5A8770]/25 text-[#3E6450] dark:text-[#7FA992] text-[10px] font-extrabold"
+                          >
+                            + Root
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleSilvanGraftLayer('burl')}
+                            className="px-2 py-1 rounded-lg bg-[#DEC37E]/20 hover:bg-[#DEC37E]/30 text-[#856A28] dark:text-[#DEC37E] text-[10px] font-extrabold"
+                          >
+                            + Burl
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-3">
+                        <SliderRow
+                          label="Buttress Root Flare"
+                          value={silCfg.rootFlare}
+                          min={0.3}
+                          max={1.75}
+                          step={0.02}
+                          display={`${Math.round(silCfg.rootFlare * 100)}%`}
+                          onChange={(v) =>
+                            updateSilvanOak({ rootFlare: v }, 'silvan root flare', false, {
+                              regenerateSkeleton: true,
+                            })
+                          }
+                        />
+                        <SliderRow
+                          label="Gnarl &amp; Knot Swell"
+                          value={silCfg.gnarl}
+                          min={0.1}
+                          max={1.65}
+                          step={0.02}
+                          accent="#DEC37E"
+                          display={`${Math.round(silCfg.gnarl * 100)}%`}
+                          onChange={(v) => updateSilvanOak({ gnarl: v })}
+                        />
+                      </div>
+
+                      <SliderRow
+                        label="Velvety Bark &amp; Root-Collar Moss (Shader)"
+                        value={silCfg.moss}
+                        min={0}
+                        max={1}
+                        step={0.02}
+                        display={`${Math.round(silCfg.moss * 100)}%`}
+                        hint="Zero-polygon TSL shader moss carpeting upward-facing boughs and damp root hollows."
+                        onChange={(v) => updateSilvanOak({ moss: v })}
+                      />
+                    </div>
+                  )}
                   {isEzTree && (
                     <div className="p-3 rounded-xl bg-[#DEC37E]/15 border border-[#DEC37E]/40 flex items-center justify-between gap-2.5">
                       <p className="text-[11px] text-[#856A28] dark:text-[#DEC37E] leading-snug">
@@ -2732,6 +3368,71 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
               {/* TAB 3: SPECIES-ADAPTIVE CANOPY */}
               {activeTab === 'canopy' && (
                 <>
+                  {isSilvanOak && (
+                    <div className="p-3 rounded-xl bg-[#F3F5F2] dark:bg-[#161A17] border border-[#DEC37E]/50 space-y-3">
+                      <div>
+                        <span className="text-xs font-extrabold text-[#856A28] dark:text-[#DEC37E] block">
+                          Silvan Billowing Crown &amp; Season Architecture
+                        </span>
+                        <span className="text-[11px] text-[#555F56] dark:text-[#9CA69D] leading-snug block">
+                          Silvan oaks form volumetric billowing crown domes directly around crooked outer twigs using 7-leaf 3D compound oak sprigs with sunlit subsurface glow.
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-3">
+                        <SliderRow
+                          label="Crown Spread"
+                          value={silCfg.spread}
+                          min={0.6}
+                          max={1.65}
+                          step={0.02}
+                          display={`${Math.round(silCfg.spread * 100)}%`}
+                          onChange={(v) =>
+                            updateSilvanOak({ spread: v }, 'silvan crown spread', false, {
+                              regenerateSkeleton: true,
+                            })
+                          }
+                        />
+                        <SliderRow
+                          label="Hero Boughs"
+                          value={silCfg.boughCount}
+                          min={3}
+                          max={10}
+                          step={1}
+                          display={`${Math.round(silCfg.boughCount)}`}
+                          onChange={(v) =>
+                            updateSilvanOak({ boughCount: v }, 'silvan boughs', false, {
+                              regenerateSkeleton: true,
+                            })
+                          }
+                        />
+                        <SliderRow
+                          label="3D Leaf Density"
+                          value={silCfg.leafDensity}
+                          min={0}
+                          max={1.6}
+                          step={0.04}
+                          display={`${Math.round(silCfg.leafDensity * 100)}%`}
+                          onChange={(v) => updateSilvanOak({ leafDensity: v })}
+                        />
+                        <SliderRow
+                          label="3D Sprig Scale"
+                          value={silCfg.leafSize}
+                          min={0.55}
+                          max={1.55}
+                          step={0.02}
+                          display={`${Math.round(silCfg.leafSize * 100)}%`}
+                          onChange={(v) => updateSilvanOak({ leafSize: v })}
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('leaves')}
+                        className="px-3 py-1.5 rounded-lg bg-[#5A8770] text-[#F4F7F4] text-xs font-extrabold hover:bg-[#4F7963]"
+                      >
+                        Open Silvan Seasons &amp; 3D Leaf Controls →
+                      </button>
+                    </div>
+                  )}
                   {isEzTree && ezCfg.foliageMode === 'leafCards' && (
                     <div className="p-3 rounded-xl bg-[#5A8770]/10 border border-[#5A8770]/35 flex items-center justify-between gap-2.5">
                       <p className="text-[11px] text-[#1A201B] dark:text-[#EEF0EC] leading-snug">
@@ -2753,7 +3454,7 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
                     </div>
                   )}
                   {/* CONIFER / PINE TIERED WIND-SWAYING BOUGHS */}
-                  {activeSpecies === 'conifer' && (
+                  {!isSilvanOak && activeSpecies === 'conifer' && (
                     <>
                       <div className="p-3 rounded-xl bg-[#F3F5F2] dark:bg-[#161A17] border border-[#BAC4BB] dark:border-[#2C352F] space-y-2.5">
                         <span className="text-xs font-extrabold block">Evergreen Style</span>
@@ -3101,7 +3802,7 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
                   )}
 
                   {/* BIRCH FINE TAPERED TWIGS + CLUSTERED LEAVES */}
-                  {activeSpecies === 'birch' && !isBotwShellActive && (
+                  {!isSilvanOak && activeSpecies === 'birch' && !isBotwShellActive && (
                     <>
                       <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#1B202C] border border-slate-200/70 dark:border-white/[0.07] space-y-3">
                         <span className="text-xs font-extrabold block">
@@ -3751,10 +4452,109 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
                 </>
               )}
 
-              {/* TAB 4: LEAVES (EZ-Tree Alpha Leaf Clusters OR Stylized 3D Contour Leaves) */}
+              {/* TAB 4: LEAVES (Silvan 3D Compound Sprigs, EZ-Tree Alpha Leaf Clusters, OR Stylized 3D Contour Leaves) */}
               {activeTab === 'leaves' && (
                 <>
-                  {isEzTree ? (
+                  {isSilvanOak ? (
+                    <>
+                      {/* Silvan Seasonal Foliage Palettes */}
+                      <div className="p-3 rounded-xl bg-[#F3F5F2] dark:bg-[#161A17] border border-[#DEC37E]/50 space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-extrabold text-[#856A28] dark:text-[#DEC37E]">
+                            Silvan Old-World Seasonal Foliage
+                          </span>
+                          <span className="text-[10px] font-semibold text-[#555F56] dark:text-[#9CA69D]">
+                            5-Tone Palette + Backlit SSS
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                          {SILVAN_OAK_SEASONS.map((s) => {
+                            const selected = silCfg.season === s.id;
+                            return (
+                              <button
+                                key={s.id}
+                                type="button"
+                                onClick={() =>
+                                  updateSilvanOak(
+                                    { season: s.id as SilvanOakSeasonId },
+                                    `silvan season ${s.label}`,
+                                    true
+                                  )
+                                }
+                                className={`flex items-center gap-2 px-2.5 py-2 rounded-xl border text-left transition-colors ${
+                                  selected
+                                    ? 'bg-[#5A8770]/18 border-[#5A8770] text-[#3E6450] dark:text-[#7FA992]'
+                                    : 'bg-[#ECEFE9] dark:bg-[#1E2420] border-[#BAC4BB] dark:border-[#2C352F] text-[#1A201B] dark:text-[#CBD4CC] hover:border-[#5A8770]/60'
+                                }`}
+                              >
+                                <span className="flex items-center -space-x-1 shrink-0">
+                                  <span
+                                    className="w-3.5 h-3.5 rounded-full border border-black/25"
+                                    style={{ backgroundColor: s.swatch }}
+                                  />
+                                  <span
+                                    className="w-3.5 h-3.5 rounded-full border border-black/25"
+                                    style={{ backgroundColor: s.backlitColor }}
+                                  />
+                                </span>
+                                <span className="text-[11px] font-extrabold truncate">{s.label}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* Silvan 3D Compound Oak Sprig Controls */}
+                      <div className="p-3 rounded-xl bg-[#F3F5F2] dark:bg-[#161A17] border border-[#BAC4BB] dark:border-[#2C352F] space-y-3">
+                        <div>
+                          <span className="text-xs font-extrabold block">
+                            Sculpted 3D Compound Oak Sprigs (Quercus robur)
+                          </span>
+                          <span className="text-[10px] text-[#555F56] dark:text-[#9CA69D] block leading-snug">
+                            Each sprig arranges 7 curved, V-folded 3D oak leaves in golden-angle spiral phyllotaxis with canopy-dome normal shading — zero flat paper edges.
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-3">
+                          <SliderRow
+                            label="3D Leaf Density"
+                            value={silCfg.leafDensity}
+                            min={0}
+                            max={1.6}
+                            step={0.04}
+                            display={
+                              silCfg.leafDensity <= 0.01
+                                ? 'Bare Winter Snag'
+                                : `${Math.round(silCfg.leafDensity * 100)}%`
+                            }
+                            hint="Slide to 0% for a dramatic leafless winter old-world oak silhouette."
+                            onChange={(v) => updateSilvanOak({ leafDensity: v })}
+                          />
+                          <SliderRow
+                            label="3D Sprig Scale"
+                            value={silCfg.leafSize}
+                            min={0.55}
+                            max={1.55}
+                            step={0.02}
+                            display={`${Math.round(silCfg.leafSize * 100)}%`}
+                            onChange={(v) => updateSilvanOak({ leafSize: v })}
+                          />
+                        </div>
+
+                        <SliderRow
+                          label="Breeze Gust &amp; Leaf Tip Flutter"
+                          value={silCfg.wind}
+                          min={0}
+                          max={1.6}
+                          step={0.04}
+                          accent="#6398B5"
+                          display={`${Math.round(silCfg.wind * 100)}%`}
+                          hint="Multi-frequency TSL breeze gusting outer leaf blades in sync with world weather."
+                          onChange={(v) => updateSilvanOak({ wind: v })}
+                        />
+                      </div>
+                    </>
+                  ) : isEzTree ? (
                     <>
                       {/* EZ-Tree Foliage Mode Switcher */}
                       <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#1B202C] border border-slate-200/70 dark:border-white/[0.07] space-y-2.5">

@@ -4670,6 +4670,7 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
               isPickingMixSlotB={isPickingMixSlotB}
               onPickAnimForMixSlotB={handlePickAnimForMixSlotB}
               onOpenSkyAtmosphere={() => setModifyContext({ kind: 'skyAtmosphere' })}
+              onOpenPanoramaVista={() => setModifyContext({ kind: 'panoramaVista' })}
               stageSenseTargets={stageSenseTargets}
             />
             </MaybeMobileDrawer>

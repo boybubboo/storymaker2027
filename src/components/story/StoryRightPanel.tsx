@@ -98,6 +98,7 @@ import type { JawCalibrationPreviewState } from './rightPanel/StoryJawCalibratio
 import { StoryRightPuppetPartSection } from './rightPanel/StoryRightPuppetPartSection';
 import { StoryRightRenderSection } from './rightPanel/StoryRightRenderSection';
 import { StoryRightSkyAtmosphereSection } from './rightPanel/StoryRightSkyAtmosphereSection';
+import { StoryRightPanoramaVistaSection } from './rightPanel/StoryRightPanoramaVistaSection';
 import { StoryRightStageSenseSection } from './rightPanel/StoryRightStageSenseSection';
 import type { StageSenseScannedTarget } from './storyStageSense';
 import type { StageSenseDirectActionId } from './storyStageSenseBridge';
@@ -830,6 +831,7 @@ export const StoryRightPanel: React.FC<StoryRightPanelProps> = ({
     resolvedContext?.kind !== 'viseme' &&
     resolvedContext?.kind !== 'voiceStudio' &&
     resolvedContext?.kind !== 'skyAtmosphere' &&
+    resolvedContext?.kind !== 'panoramaVista' &&
     resolvedContext?.kind !== 'renderSettings' &&
     resolvedContext?.kind !== 'stageSenseTarget';
 
@@ -1039,6 +1041,8 @@ export const StoryRightPanel: React.FC<StoryRightPanelProps> = ({
       }
       case 'skyAtmosphere':
         return { name: 'Sky & Atmosphere', type: 'Environment' };
+      case 'panoramaVista':
+        return { name: 'Panorama Vista', type: 'Horizon' };
       case 'renderSettings':
         return { name: 'Render Studio', type: 'Cinema Render' };
       case 'stageSenseTarget': {
@@ -1922,6 +1926,14 @@ export const StoryRightPanel: React.FC<StoryRightPanelProps> = ({
               onUpdateLightShaft={onUpdateLightShaft}
               onDeleteLightShaft={onDeleteLightShaft}
               onSelectLightShaft={onSelectLightShaft}
+            />
+          )}
+        {!faceStudioActive &&
+          resolvedContext?.kind === 'panoramaVista' &&
+          onUpdateLook && (
+            <StoryRightPanoramaVistaSection
+              sceneState={sceneState}
+              onUpdateLook={onUpdateLook}
             />
           )}
         {!faceStudioActive &&

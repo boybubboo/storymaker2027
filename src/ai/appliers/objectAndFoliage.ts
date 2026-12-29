@@ -1,5 +1,6 @@
 import {
   createDefaultCanopyConfig,
+  createDefaultSilvanOakParams,
   createDefaultSpeciesConfig,
 } from '../../data/canopyEnginePresets';
 import * as THREE from 'three';
@@ -45,6 +46,8 @@ import type {
   PlantClusterRecipe,
   PlantLeafPatternId,
   PlantShapeId,
+  SilvanOakPresetId,
+  SilvanOakSeasonId,
   StylizedCanopyConfig,
   TreeBarkStyle,
   TreeGeneratorMode,
@@ -785,9 +788,42 @@ export function sanitizeTreeCanopyResult(
         : fallback.customTypeName,
     treeGeneratorMode: oneOf<TreeGeneratorMode>(
       raw.treeGeneratorMode,
-      ['stylized', 'ezTree'],
+      ['stylized', 'ezTree', 'silvanOak'],
       fallback.treeGeneratorMode ?? 'stylized'
     ),
+    ...(raw.silvanOak && typeof raw.silvanOak === 'object'
+      ? (() => {
+          const rs = raw.silvanOak as Record<string, unknown>;
+          const presetId = oneOf<SilvanOakPresetId>(
+            rs.presetId,
+            ['fangorn', 'shire', 'weathertop', 'lothlorien', 'mirkwood'],
+            fallback.silvanOak?.presetId ?? 'fangorn'
+          );
+          const defSil = { ...createDefaultSilvanOakParams(presetId), ...(fallback.silvanOak ?? {}) };
+          return {
+            silvanOak: {
+              presetId,
+              season: oneOf<SilvanOakSeasonId>(
+                rs.season,
+                ['fangorn', 'summer', 'autumn', 'weathered', 'twilight'],
+                defSil.season
+              ),
+              age: num(rs.age, defSil.age, 0.55, 1.5),
+              gnarl: num(rs.gnarl, defSil.gnarl, 0.1, 1.65),
+              twist: num(rs.twist, defSil.twist, 0, 2.4),
+              rootFlare: num(rs.rootFlare, defSil.rootFlare, 0.3, 1.75),
+              spread: num(rs.spread, defSil.spread, 0.6, 1.65),
+              droop: num(rs.droop, defSil.droop, 0, 0.95),
+              boughCount: Math.round(num(rs.boughCount, defSil.boughCount, 3, 10)),
+              deadwood: num(rs.deadwood, defSil.deadwood, 0, 1.0),
+              leafDensity: num(rs.leafDensity, defSil.leafDensity, 0, 1.6),
+              leafSize: num(rs.leafSize, defSil.leafSize, 0.55, 1.55),
+              moss: num(rs.moss, defSil.moss, 0, 1.0),
+              wind: num(rs.wind, defSil.wind, 0, 1.6),
+            },
+          };
+        })()
+      : {}),
     barkStyle: oneOf<TreeBarkStyle>(
       raw.barkStyle,
       [

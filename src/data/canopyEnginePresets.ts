@@ -13,6 +13,9 @@ import type {
   FoliageTextureStyle,
   FruitDistributionMode,
   LeafSeasonPresetId,
+  SilvanOakParams,
+  SilvanOakPresetId,
+  SilvanOakSeasonId,
   StylizedCanopyConfig,
   TreeBarkStyle,
   TreeMossConfig,
@@ -728,6 +731,7 @@ export function resolveSpeciesConfig(
   if (saved) {
     const keepSpecialType =
       saved.treeGeneratorMode === 'ezTree' ||
+      saved.treeGeneratorMode === 'silvanOak' ||
       saved.treeType === 'fantasy' ||
       saved.treeType === 'custom';
     const resolvedType = keepSpecialType && saved.treeType ? saved.treeType : species;
@@ -902,6 +906,213 @@ export interface EzTreePresetMeta {
   ezTree: EzTreeParams;
 }
 
+export interface SilvanOakSeasonMeta {
+  id: SilvanOakSeasonId;
+  label: string;
+  swatch: string;
+  baseColors: [string, string, string, string, string];
+  backlitColor: string;
+  groundLeafTint: string;
+}
+
+export const SILVAN_OAK_SEASONS: SilvanOakSeasonMeta[] = [
+  {
+    id: 'fangorn',
+    label: 'Fangorn',
+    swatch: '#3a5a2c',
+    baseColors: ['#243b1e', '#325126', '#46692f', '#5a7a34', '#2e4a27'],
+    backlitColor: '#98ba47',
+    groundLeafTint: '#4d3a24',
+  },
+  {
+    id: 'summer',
+    label: 'Shire Green',
+    swatch: '#557d32',
+    baseColors: ['#315423', '#426b2a', '#598233', '#6f963d', '#3a6128'],
+    backlitColor: '#b7d450',
+    groundLeafTint: '#594a29',
+  },
+  {
+    id: 'autumn',
+    label: 'Lothlórien',
+    swatch: '#c8832b',
+    baseColors: ['#8c3c18', '#b8621f', '#d98f2b', '#e6b23e', '#6f3217'],
+    backlitColor: '#ffd45e',
+    groundLeafTint: '#8b4d1e',
+  },
+  {
+    id: 'weathered',
+    label: 'Highland',
+    swatch: '#6b7042',
+    baseColors: ['#3d4728', '#525b31', '#6d703b', '#86783c', '#333b23'],
+    backlitColor: '#b2ad56',
+    groundLeafTint: '#594c34',
+  },
+  {
+    id: 'twilight',
+    label: 'Mirkwood',
+    swatch: '#27433c',
+    baseColors: ['#192b28', '#223a33', '#2e4c3f', '#3c5a46', '#1c312b'],
+    backlitColor: '#6aa17b',
+    groundLeafTint: '#2b3228',
+  },
+];
+
+export interface SilvanOakPresetMeta {
+  id: SilvanOakPresetId;
+  name: string;
+  tagline: string;
+  species: TreeSpeciesType;
+  swatchHex: string;
+  accentHex: string;
+  seed: number;
+  silvanOak: SilvanOakParams;
+}
+
+export const SILVAN_OAK_PRESETS: SilvanOakPresetMeta[] = [
+  {
+    id: 'fangorn',
+    name: 'Fangorn Ancient',
+    tagline: '600-year mossy deep-wood patriarch',
+    species: 'oak',
+    swatchHex: '#3a5a2c',
+    accentHex: '#98ba47',
+    seed: 48271,
+    silvanOak: {
+      presetId: 'fangorn',
+      season: 'fangorn',
+      age: 1.15,
+      gnarl: 0.96,
+      twist: 1.25,
+      rootFlare: 1.24,
+      spread: 1.18,
+      droop: 0.28,
+      boughCount: 6,
+      deadwood: 0.42,
+      leafDensity: 1.05,
+      leafSize: 1.02,
+      moss: 0.72,
+      wind: 0.55,
+    },
+  },
+  {
+    id: 'shire',
+    name: 'Shire Party Oak',
+    tagline: 'Broad sheltering hill-crest canopy',
+    species: 'oak',
+    swatchHex: '#557d32',
+    accentHex: '#b7d450',
+    seed: 19374,
+    silvanOak: {
+      presetId: 'shire',
+      season: 'summer',
+      age: 1.08,
+      gnarl: 0.68,
+      twist: 0.78,
+      rootFlare: 1.02,
+      spread: 1.34,
+      droop: 0.16,
+      boughCount: 7,
+      deadwood: 0.18,
+      leafDensity: 1.22,
+      leafSize: 0.98,
+      moss: 0.34,
+      wind: 0.48,
+    },
+  },
+  {
+    id: 'weathertop',
+    name: 'Weathertop Sentinel',
+    tagline: 'Wind-wracked crag oak with snags',
+    species: 'oak',
+    swatchHex: '#6b7042',
+    accentHex: '#b2ad56',
+    seed: 73109,
+    silvanOak: {
+      presetId: 'weathertop',
+      season: 'weathered',
+      age: 1.05,
+      gnarl: 1.36,
+      twist: 1.85,
+      rootFlare: 1.38,
+      spread: 1.1,
+      droop: 0.42,
+      boughCount: 5,
+      deadwood: 0.86,
+      leafDensity: 0.58,
+      leafSize: 0.92,
+      moss: 0.45,
+      wind: 1.05,
+    },
+  },
+  {
+    id: 'lothlorien',
+    name: 'Lothlórien Gold',
+    tagline: 'Luminous autumn boughs & amber crown',
+    species: 'oak',
+    swatchHex: '#c8832b',
+    accentHex: '#ffd45e',
+    seed: 60422,
+    silvanOak: {
+      presetId: 'lothlorien',
+      season: 'autumn',
+      age: 1.12,
+      gnarl: 0.74,
+      twist: 0.95,
+      rootFlare: 0.94,
+      spread: 1.22,
+      droop: 0.08,
+      boughCount: 6,
+      deadwood: 0.15,
+      leafDensity: 1.14,
+      leafSize: 1.08,
+      moss: 0.25,
+      wind: 0.62,
+    },
+  },
+  {
+    id: 'mirkwood',
+    name: 'Mirkwood Coiled',
+    tagline: 'Twisted twilight limbs & clawing roots',
+    species: 'fantasy',
+    swatchHex: '#27433c',
+    accentHex: '#6aa17b',
+    seed: 91855,
+    silvanOak: {
+      presetId: 'mirkwood',
+      season: 'twilight',
+      age: 1.24,
+      gnarl: 1.42,
+      twist: 1.95,
+      rootFlare: 1.48,
+      spread: 1.26,
+      droop: 0.68,
+      boughCount: 6,
+      deadwood: 0.65,
+      leafDensity: 0.82,
+      leafSize: 1.04,
+      moss: 0.86,
+      wind: 0.35,
+    },
+  },
+];
+
+export function createDefaultSilvanOakParams(
+  presetId: SilvanOakPresetId = 'fangorn'
+): SilvanOakParams {
+  const found = SILVAN_OAK_PRESETS.find((p) => p.id === presetId) ?? SILVAN_OAK_PRESETS[0];
+  return { ...found.silvanOak };
+}
+
+export function resolveSilvanOakParams(config: Partial<StylizedCanopyConfig>): SilvanOakParams {
+  const base = createDefaultSilvanOakParams(config.silvanOak?.presetId ?? 'fangorn');
+  if (!config.silvanOak) return base;
+  return {
+    ...base,
+    ...config.silvanOak,
+  };
+}
+
 export const EZ_TREE_PRESETS: EzTreePresetMeta[] = [
   {
     id: 'ezOakMedium',
@@ -1068,6 +1279,91 @@ export const EZ_TREE_PRESETS: EzTreePresetMeta[] = [
 ];
 
 export const CANOPY_STYLE_PRESETS: CanopyStylePreset[] = [
+  {
+    id: 'silvanFangornAncient',
+    name: 'Silvan · Fangorn Ancient',
+    species: 'oak',
+    blurb: '600-year mossy old-world oak patriarch with fluted buttress roots, crooked boughs, silver snags & 3D compound oak sprigs',
+    swatchHex: '#3a5a2c',
+    accentHex: '#98ba47',
+    patch: {
+      treeGeneratorMode: 'silvanOak',
+      treeType: 'oak',
+      seed: 48271,
+      treeScale: 1.0,
+      barkColor: '#4d3a2a',
+      foliageBaseColor: '#3a5a2c',
+      silvanOak: { ...SILVAN_OAK_PRESETS[0].silvanOak },
+    },
+  },
+  {
+    id: 'silvanShirePartyOak',
+    name: 'Silvan · Shire Party Oak',
+    species: 'oak',
+    blurb: 'Broad sheltering hill-crest old-world oak with 7 sweeping hero boughs & sunlit emerald 3D oak rosettes',
+    swatchHex: '#557d32',
+    accentHex: '#b7d450',
+    patch: {
+      treeGeneratorMode: 'silvanOak',
+      treeType: 'oak',
+      seed: 19374,
+      treeScale: 1.05,
+      barkColor: '#56412f',
+      foliageBaseColor: '#557d32',
+      silvanOak: { ...SILVAN_OAK_PRESETS[1].silvanOak },
+    },
+  },
+  {
+    id: 'silvanLothlorienGold',
+    name: 'Silvan · Lothlórien Gold',
+    species: 'oak',
+    blurb: 'Luminous autumn old-world boughs crowned with glowing amber & russet 3D oak sprigs',
+    swatchHex: '#c8832b',
+    accentHex: '#ffd45e',
+    patch: {
+      treeGeneratorMode: 'silvanOak',
+      treeType: 'oak',
+      seed: 60422,
+      treeScale: 1.04,
+      barkColor: '#543f31',
+      foliageBaseColor: '#c8832b',
+      silvanOak: { ...SILVAN_OAK_PRESETS[3].silvanOak },
+    },
+  },
+  {
+    id: 'silvanWeathertopSentinel',
+    name: 'Silvan · Weathertop Sentinel',
+    species: 'oak',
+    blurb: 'Wind-wracked crag oak with dramatic helical twist, flared claw roots & weathered silver deadwood snags',
+    swatchHex: '#6b7042',
+    accentHex: '#b2ad56',
+    patch: {
+      treeGeneratorMode: 'silvanOak',
+      treeType: 'oak',
+      seed: 73109,
+      treeScale: 1.0,
+      barkColor: '#4c3c31',
+      foliageBaseColor: '#6b7042',
+      silvanOak: { ...SILVAN_OAK_PRESETS[2].silvanOak },
+    },
+  },
+  {
+    id: 'silvanMirkwoodCoiled',
+    name: 'Silvan · Mirkwood Coiled',
+    species: 'fantasy',
+    blurb: 'Twisted twilight limbs, heavy burls, deep velvety moss & clawing buttress roots',
+    swatchHex: '#27433c',
+    accentHex: '#6aa17b',
+    patch: {
+      treeGeneratorMode: 'silvanOak',
+      treeType: 'fantasy',
+      seed: 91855,
+      treeScale: 1.08,
+      barkColor: '#3a3029',
+      foliageBaseColor: '#27433c',
+      silvanOak: { ...SILVAN_OAK_PRESETS[4].silvanOak },
+    },
+  },
   {
     id: 'giantOakTreeHome',
     name: 'Giant Oak Tree Home',

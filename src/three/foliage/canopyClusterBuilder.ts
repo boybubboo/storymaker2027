@@ -64,7 +64,12 @@ import {
   type BuiltTreeBase,
 } from './treeBaseBuilder';
 import { createSculptedCanopyLobeGeometry, stitchGridSeamNormals } from './treeGeometry';
-import { resolveTreeMossSettings, shouldTreeHaveMoss } from '../../data/canopyEnginePresets';
+import {
+  SILVAN_OAK_SEASONS,
+  resolveSilvanOakParams,
+  resolveTreeMossSettings,
+  shouldTreeHaveMoss,
+} from '../../data/canopyEnginePresets';
 import {
   applyVertexPaintStrokesToObject,
   prepareObjectForVertexPainting,
@@ -78,6 +83,7 @@ import {
   upgradeToNodeMaterial,
 } from '../rendering/nodeMaterialUtils';
 import { buildEzTreeGroup } from './ezTreeBuilder';
+import { buildSilvanOakGroup } from './silvanOakBuilder';
 import type { BatchEntryRef } from './batchedScatterBuilder';
 
 export interface CanopyPuffTransform {
@@ -3982,6 +3988,100 @@ export function buildSingleCanopyTreeGroup(
   const vpActive = Boolean(opts?.enableVertexPaint || hasStrokes);
   const weatherWindUniform = opts?.weatherWindUniform ?? DEFAULT_WEATHER_WIND_UNIFORM;
 
+  // 0a. Silvan Old-World Ancient Oak Sculptor Mode (fluted buttress roots, gnarled boughs, silver snags & 3D compound oak sprigs)
+  if (config.treeGeneratorMode === 'silvanOak') {
+    const treeScale = THREE.MathUtils.clamp(config.treeScale ?? 1.0, 0.4, 6.0);
+    const contentRoot = Math.abs(treeScale - 1.0) > 0.001 ? new THREE.Group() : root;
+    if (contentRoot !== root) {
+      contentRoot.scale.setScalar(treeScale);
+      root.add(contentRoot);
+    }
+
+    const silRes = buildSilvanOakGroup(config, treeKey, style, timeUniform, {
+      baseOnly: opts?.baseOnly,
+      sceneryTextures,
+      weatherWindUniform,
+      detail,
+      previewIndex: opts?.previewIndex,
+    });
+    contentRoot.add(silRes.group);
+
+    root.userData.hasRoots = true;
+    root.userData.rootSinkLocal = silRes.rootSinkLocal * treeScale;
+    root.userData.treeScale = treeScale;
+    root.userData.silvanSculptHost = contentRoot;
+    root.userData.silvanHandles = silRes.handles;
+    root.userData.silvanGuideCurves = silRes.guideCurves;
+    root.userData.silvanSkeleton = silRes.skeleton;
+    root.userData.silvanStats = silRes.stats;
+
+    if (!opts?.baseOnly) {
+      const localAnchors: CanopyPuffTransform[] = silRes.foliageClusters
+        .slice(0, 20)
+        .map((cl) => ({
+          x: cl.center.x,
+          y: cl.center.y,
+          z: cl.center.z,
+          scaleX: cl.radius * 0.52,
+          scaleY: cl.radius * 0.42,
+          scaleZ: cl.radius * 0.52,
+          rotX: 0,
+          rotY: 0,
+          rotZ: 0,
+          hsvShift: [0, 0, 0],
+        }));
+
+      if (localAnchors.length > 0) {
+        let cMinY = Infinity;
+        let cMaxY = -Infinity;
+        for (const a of localAnchors) {
+          if (a.y - a.scaleY < cMinY) cMinY = a.y - a.scaleY;
+          if (a.y + a.scaleY > cMaxY) cMaxY = a.y + a.scaleY;
+        }
+        root.userData.canopyPuffs =
+          Math.abs(treeScale - 1.0) > 0.001
+            ? localAnchors.map((p) => ({
+                ...p,
+                x: p.x * treeScale,
+                y: p.y * treeScale,
+                z: p.z * treeScale,
+                scaleX: p.scaleX * treeScale,
+                scaleY: p.scaleY * treeScale,
+                scaleZ: p.scaleZ * treeScale,
+              }))
+            : localAnchors;
+        if (Number.isFinite(cMinY) && Number.isFinite(cMaxY)) {
+          root.userData.canopyBounds = {
+            minY: cMinY * treeScale,
+            maxY: cMaxY * treeScale,
+          };
+        }
+
+        if (config.fruitEnabled) {
+          const fruitGrp = buildTreeFruitGroup(
+            config,
+            localAnchors,
+            treeKey,
+            style,
+            sceneryTextures,
+            detail
+          );
+          if (fruitGrp) {
+            contentRoot.add(fruitGrp);
+          }
+        }
+      }
+    }
+
+    if (vpActive) {
+      prepareObjectForVertexPainting(root);
+      if (hasStrokes) {
+        applyVertexPaintStrokesToObject(root, config.vertexPaintStrokes);
+      }
+    }
+    return root;
+  }
+
   // 0. EZ-Tree Recursive Multi-Level Branching Mode
   if (config.treeGeneratorMode === 'ezTree') {
     const ezRes = buildEzTreeGroup(config, treeKey, style, timeUniform, {
@@ -4385,6 +4485,10 @@ function getRepresentativeTreeColorHex(
   config: StylizedCanopyConfig,
   fallbackBaseColor?: string
 ): string {
+  if (config.treeGeneratorMode === 'silvanOak') {
+    const silSeason = resolveSilvanOakParams(config).season;
+    return SILVAN_OAK_SEASONS.find((s) => s.id === silSeason)?.swatch ?? fallbackBaseColor ?? '#3a5a2c';
+  }
   return config.treeGeneratorMode === 'ezTree'
     ? config.ezTree?.leafTint ?? fallbackBaseColor ?? '#55AB42'
     : config.treeType === 'conifer'
@@ -4706,6 +4810,29 @@ export function buildProceduralCanopyForest(
             0.42,
             1.25
           ),
+        };
+      }
+
+      if (variantConfig.treeGeneratorMode === 'silvanOak' && !repConfig.silvanOak?.customSkeleton) {
+        const baseSil = resolveSilvanOakParams(repConfig);
+        const silProfiles = [
+          { ageMul: 1.0, spreadMul: 1.08, gnarlMul: 1.0, droopDelta: 0.0 },
+          { ageMul: 1.16, spreadMul: 0.94, gnarlMul: 1.14, droopDelta: 0.06 },
+          { ageMul: 0.82, spreadMul: 0.9, gnarlMul: 0.86, droopDelta: -0.05 },
+          { ageMul: 1.1, spreadMul: 1.2, gnarlMul: 1.08, droopDelta: 0.09 },
+          { ageMul: 0.94, spreadMul: 1.04, gnarlMul: 1.22, droopDelta: 0.04 },
+          { ageMul: 1.05, spreadMul: 0.98, gnarlMul: 0.92, droopDelta: -0.03 },
+        ];
+        const sp = silProfiles[v % silProfiles.length];
+        variantConfig = {
+          ...variantConfig,
+          silvanOak: {
+            ...baseSil,
+            age: THREE.MathUtils.clamp(baseSil.age * blendMul(sp.ageMul), 0.55, 1.5),
+            spread: THREE.MathUtils.clamp(baseSil.spread * blendMul(sp.spreadMul), 0.6, 1.65),
+            gnarl: THREE.MathUtils.clamp(baseSil.gnarl * blendMul(sp.gnarlMul), 0.15, 1.65),
+            droop: THREE.MathUtils.clamp(baseSil.droop + blendDelta(sp.droopDelta), 0, 0.95),
+          },
         };
       }
 

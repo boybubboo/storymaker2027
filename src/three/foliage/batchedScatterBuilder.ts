@@ -7,15 +7,21 @@ import {
 import {
   Fn,
   attribute,
+  clamp,
   cos,
+  dot,
   float,
+  length,
   materialColor,
   materialDiffuseRoughness,
   max,
   modelWorldMatrix,
+  normalize,
   positionGeometry,
   positionLocal,
+  select,
   sin,
+  vec2,
   vec3,
   vec4,
   vertexColor,
@@ -81,21 +87,60 @@ export function getSharedScatterBatchBaseMaterial(
       const swayAmp = batchMetaAttr.x;
       const swayBaseY = batchMetaAttr.y;
       const worldPos = modelWorldMatrix.mul(vec4(positionLocal, 1.0)).xyz;
-      const hFactor = max(0.0, positionGeometry.y.sub(swayBaseY));
-      const curvedH = hFactor.mul(float(0.35).add(hFactor.mul(0.65)));
+      const ry = max(0.0, positionGeometry.y.sub(swayBaseY));
+      const hT = clamp(ry.div(1.2), 0.0, 1.0);
+
+      const windDir = normalize(vec2(0.84, 0.54));
+      const windPerp = vec2(windDir.y.negate(), windDir.x);
+
       // Coherent rolling wind wave train matching grass & procedural canopy wind waves
-      const waveFront = sin(worldPos.x.mul(0.092).add(worldPos.z.mul(0.059)).sub(uTime.mul(2.35))).mul(0.5).add(0.5);
-      const waveSurge = waveFront.mul(0.75).add(0.65);
-      const gust = sin(uTime.mul(2.05).add(worldPos.x.mul(0.45)).add(worldPos.z.mul(0.35)))
-        .add(waveFront.sub(0.35).mul(0.88))
-        .mul(swayAmp.mul(1.12))
-        .mul(waveSurge);
-      const swayZ = cos(uTime.mul(1.65).add(worldPos.z.mul(0.4)))
-        .add(waveFront.sub(0.35).mul(0.56))
-        .mul(swayAmp.mul(0.72))
-        .mul(waveSurge)
-        .mul(curvedH);
-      return positionLocal.add(vec3(gust.mul(curvedH), 0.0, swayZ));
+      const waveFront = sin(
+        dot(vec2(worldPos.x, worldPos.z), windDir).mul(0.095).sub(uTime.mul(2.05))
+      )
+        .mul(0.5)
+        .add(0.5);
+      const localPhase = worldPos.x.mul(0.42).add(worldPos.z.mul(0.36));
+      const alongAngle = swayAmp
+        .mul(1.85)
+        .mul(
+          sin(uTime.mul(1.85).add(localPhase))
+            .mul(0.55)
+            .add(waveFront.sub(0.3).mul(0.85))
+        );
+      const crossAngle = swayAmp
+        .mul(0.75)
+        .mul(cos(uTime.mul(1.52).add(localPhase.mul(0.82))));
+
+      const bendVec = windDir.mul(alongAngle).add(windPerp.mul(crossAngle));
+      const rawTheta = length(bendVec);
+      const theta = clamp(rawTheta, 0.0, 0.5);
+      const bendDir = select(
+        rawTheta.greaterThan(0.0001),
+        bendVec.div(max(rawTheta, 0.0001)),
+        windDir
+      );
+
+      // Ground-locked circular-arc cantilever bend around (0, swayBaseY, 0):
+      // alpha = 0 at root base so plants stay firmly planted and dip naturally under gusts.
+      const alpha = theta.mul(hT);
+      const a2 = alpha.mul(alpha);
+      const a4 = a2.mul(a2);
+      const sincA = float(1.0).sub(a2.mul(1.0 / 6.0)).add(a4.mul(1.0 / 120.0));
+      const coscA = alpha.mul(
+        float(0.5).sub(a2.mul(1.0 / 24.0)).add(a4.mul(1.0 / 720.0))
+      );
+
+      const arcHoriz = ry.mul(coscA);
+      const outY = select(
+        positionGeometry.y.greaterThan(swayBaseY),
+        swayBaseY.add(ry.mul(sincA)),
+        positionLocal.y
+      );
+      return vec3(
+        positionLocal.x.add(bendDir.x.mul(arcHoriz)),
+        outY,
+        positionLocal.z.add(bendDir.y.mul(arcHoriz))
+      );
     })();
 
   const phys = new MeshPhysicalNodeMaterial({

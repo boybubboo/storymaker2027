@@ -4,9 +4,16 @@ import {
   Fn,
   clamp,
   cos,
+  dot,
+  float,
+  length,
+  max,
+  normalize,
   positionLocal,
   positionWorld,
+  select,
   sin,
+  vec2,
   vec3,
 } from 'three/tsl';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -1451,16 +1458,54 @@ export function buildGrassEcosystemPropsGroup(
       metalness: 0.0,
       side: THREE.DoubleSide,
     });
-    const amp = swayAmp * windStr;
+    const maxTiltRad = THREE.MathUtils.clamp(swayAmp * 2.2 * windStr, 0.04, 0.56);
     mat.positionNode = Fn(() => {
       const pos = positionLocal;
       const wp = positionWorld;
-      const bend = clamp(pos.y, 0.0, 1.4);
-      const bendSq = bend.mul(bend);
-      const phase = wp.x.mul(0.42).add(wp.z.mul(0.38)).add(uTime.mul(swayFreq));
-      const sx = sin(phase).mul(amp).mul(bendSq);
-      const sz = cos(phase.mul(0.86)).mul(amp * 0.72).mul(bendSq);
-      return vec3(pos.x.add(sx), pos.y, pos.z.add(sz));
+      const ry = max(float(0.0), pos.y);
+      const hT = clamp(ry.div(0.85), 0.0, 1.0);
+
+      const windDir = normalize(vec2(0.84, 0.54));
+      const windPerp = vec2(windDir.y.negate(), windDir.x);
+
+      // Coherent rolling breeze wave synchronized with StylizedGrassSystem
+      const waveAlong = dot(vec2(wp.x, wp.z), windDir)
+        .mul(0.095)
+        .sub(uTime.mul(1.45));
+      const rollingWave = sin(waveAlong).mul(0.5).add(0.5);
+      const localPhase = wp.x.mul(0.38).add(wp.z.mul(0.34)).add(uTime.mul(swayFreq));
+      const alongAngle = float(maxTiltRad).mul(
+        float(0.16).add(rollingWave.mul(0.52)).add(sin(localPhase).mul(0.45))
+      );
+      const crossAngle = sin(localPhase.mul(0.79)).mul(maxTiltRad * 0.32);
+
+      const bendVec = windDir.mul(alongAngle).add(windPerp.mul(crossAngle));
+      const rawTheta = length(bendVec);
+      const theta = clamp(rawTheta, 0.0, 0.6);
+      const bendDir = select(
+        rawTheta.greaterThan(0.0001),
+        bendVec.div(max(rawTheta, 0.0001)),
+        windDir
+      );
+
+      // Ground-locked circular-arc cantilever bend (matches StylizedGrassSystem):
+      // alpha = 0 at root base (pos.y = 0) so plants NEVER lift off the ground;
+      // sinc(alpha) <= 1 so leaning stems dip gently downward instead of sliding flat.
+      const alpha = theta.mul(hT);
+      const a2 = alpha.mul(alpha);
+      const a4 = a2.mul(a2);
+      const sincA = float(1.0).sub(a2.mul(1.0 / 6.0)).add(a4.mul(1.0 / 120.0));
+      const coscA = alpha.mul(
+        float(0.5).sub(a2.mul(1.0 / 24.0)).add(a4.mul(1.0 / 720.0))
+      );
+
+      const arcHoriz = ry.mul(coscA);
+      const outY = select(pos.y.greaterThan(0.0), ry.mul(sincA), pos.y);
+      return vec3(
+        pos.x.add(bendDir.x.mul(arcHoriz)),
+        outY,
+        pos.z.add(bendDir.y.mul(arcHoriz))
+      );
     })();
     return mat;
   };

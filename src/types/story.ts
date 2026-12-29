@@ -703,6 +703,82 @@ export type StorySkyMoodId =
 
 export type StoryWeatherKind = 'none' | 'rain' | 'storm' | 'snow' | 'fireflies';
 
+export type StoryPanoramaPresetId =
+  | 'off'
+  | 'alpineSnow'
+  | 'rollingHills'
+  | 'mistyForest'
+  | 'highlandRidges'
+  | 'mesaCanyon'
+  | 'islandRing';
+
+export interface StoryPanoramaVistaSettings {
+  enabled: boolean;
+  presetId: StoryPanoramaPresetId;
+  /** Deterministic seed for peaks and distant forest placement */
+  seed: number;
+  /** Horizontal rotation around the stage in degrees (0..360) */
+  rotationDeg: number;
+  /** Radius/distance from center stage in meters (42..300) */
+  distance: number;
+  /** Vertical elevation offset in meters (-24..24) */
+  elevationY: number;
+  /** Mountain peak height scale (0.25..2.5) */
+  mountainScale: number;
+  /** Mountain fullness / coverage around the horizon (0..1) */
+  mountainDensity: number;
+  /** Base mountain rock color hex */
+  mountainColor: string;
+  /** Toggle snowcapped alpine peaks */
+  snowCapped: boolean;
+  /** How far down the peaks snow extends (0..1) */
+  snowAmount: number;
+  /** Snow tint color hex */
+  snowColor: string;
+  /** Distant 3D tree ring density (0..1) */
+  treeDensity: number;
+  /** Distant tree height scale (0.4..2.2) */
+  treeScale: number;
+  /** Distant forest color hex */
+  treeColor: string;
+  /** Atmospheric perspective distance fade strength (0..1) */
+  distanceFade: number;
+  /** Curve of distance fade onset (0.2..2.0; lower = starts fading closer) */
+  fadeFalloff: number;
+  /** Low-lying layered valley mist hugging the mountain bases (0..1) */
+  horizonFog: number;
+  /** Optional explicit haze/fade color hex; empty string auto-matches sky/fog color */
+  fadeColor: string;
+}
+
+export const DEFAULT_STORY_PANORAMA_VISTA: StoryPanoramaVistaSettings = {
+  enabled: false,
+  presetId: 'alpineSnow',
+  seed: 1042,
+  rotationDeg: 0,
+  distance: 115,
+  elevationY: -3.5,
+  mountainScale: 1.15,
+  mountainDensity: 0.78,
+  mountainColor: '#5B6C7D',
+  snowCapped: true,
+  snowAmount: 0.58,
+  snowColor: '#EDF3F8',
+  treeDensity: 0.68,
+  treeScale: 1.0,
+  treeColor: '#3B6341',
+  distanceFade: 0.62,
+  fadeFalloff: 1.0,
+  horizonFog: 0.52,
+  fadeColor: '',
+};
+
+export function createDefaultStoryPanoramaVista(
+  overrides: Partial<StoryPanoramaVistaSettings> = {}
+): StoryPanoramaVistaSettings {
+  return { ...DEFAULT_STORY_PANORAMA_VISTA, ...overrides };
+}
+
 export interface StoryLookSettings {
   presetId: string;
   backdropId: string;
@@ -756,6 +832,8 @@ export interface StoryLookSettings {
   framingMatteOpacity?: number;
   /** When set, solos only this light source ('ambient' | 'ibl' | 'rim' | StoryLightItem.id) and mutes all others */
   soloLightId?: string | null;
+  /** Distant 360° panorama vista (mountains, snowcaps, trees, valley fog & distance fade) */
+  panorama?: StoryPanoramaVistaSettings;
   cinema?: StoryCinemaRenderSettings;
 }
 

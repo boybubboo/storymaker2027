@@ -154,6 +154,7 @@ export type StoryModifyContext =
       targetId: string;
     }
   | { kind: 'skyAtmosphere' }
+  | { kind: 'panoramaVista' }
   | { kind: 'renderSettings' }
   | null;
 

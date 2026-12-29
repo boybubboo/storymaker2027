@@ -2,12 +2,25 @@ import React from 'react';
 import { Dices, Paintbrush, Sliders, Trees } from 'lucide-react';
 import {
   CANOPY_LEAF_SHAPE_OPTIONS,
+  SILVAN_OAK_PRESETS,
+  SILVAN_OAK_SEASONS,
+  createDefaultEzTreeParams,
+  createDefaultSilvanOakParams,
   createDefaultSpeciesConfig,
+  resolveSilvanOakParams,
   TREE_MOSS_PLACEMENT_OPTIONS,
   TREE_SPECIES_OPTIONS,
 } from '../../data/canopyEnginePresets';
-import type { MakerStore } from '../../store/useMakerStore';
-import type { LevelEntity, StylizedCanopyConfig, TreeSpeciesType } from '../../types/maker';
+import type {
+  MakerStore,
+} from '../../store/useMakerStore';
+import type {
+  LevelEntity,
+  SilvanOakParams,
+  StylizedCanopyConfig,
+  TreeGeneratorMode,
+  TreeSpeciesType,
+} from '../../types/maker';
 
 interface CanopyTreeInspectorProps {
   entity: LevelEntity;
@@ -51,16 +64,42 @@ export const CanopyTreeInspector: React.FC<CanopyTreeInspectorProps> = ({
   };
 
   const supportsFruit = species === 'oak' || species === 'fantasy' || species === 'custom';
+  const genMode: TreeGeneratorMode = cfg.treeGeneratorMode ?? 'stylized';
+  const isSilvanOak = genMode === 'silvanOak';
+  const silCfg = resolveSilvanOakParams(cfg);
+
+  const patchSilvan = (patch: Partial<SilvanOakParams>, recordUndo = false) => {
+    patchTree(
+      {
+        treeGeneratorMode: 'silvanOak',
+        silvanOak: {
+          ...silCfg,
+          ...patch,
+        },
+      },
+      recordUndo
+    );
+  };
 
   return (
     <div className="space-y-3 pt-2 border-t border-[#BAC4BB]/70 dark:border-white/[0.08]">
       <div className="flex items-center justify-between gap-2">
         <span className="text-xs font-extrabold text-[#3E6450] dark:text-[#7FA992] truncate">
-          {speciesLabel} Tree
+          {isSilvanOak ? `Silvan · ${speciesLabel}` : `${speciesLabel} Tree`}
         </span>
         <button
           type="button"
-          onClick={() => patchTree({ seed: Math.floor(Math.random() * 90000) + 1000 }, true)}
+          onClick={() =>
+            patchTree(
+              {
+                seed: Math.floor(Math.random() * 90000) + 1000,
+                ...(isSilvanOak
+                  ? { silvanOak: { ...silCfg, customSkeleton: undefined } }
+                  : {}),
+              },
+              true
+            )
+          }
           className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#5A8770]/15 hover:bg-[#5A8770]/25 text-[#3E6450] dark:text-[#7FA992] text-[11px] font-bold shrink-0"
         >
           <Dices size={11} />
@@ -68,6 +107,216 @@ export const CanopyTreeInspector: React.FC<CanopyTreeInspectorProps> = ({
         </button>
       </div>
 
+      {/* Tree Engine Mode Switcher */}
+      <div className="grid grid-cols-3 gap-1 p-0.5 rounded-lg bg-[#E7ECE5] dark:bg-[#161A17] border border-[#BAC4BB] dark:border-[#2C352F]">
+        {(
+          [
+            { id: 'stylized', label: 'Stylized' },
+            { id: 'ezTree', label: 'EZ-Tree' },
+            { id: 'silvanOak', label: 'Silvan Oak' },
+          ] as { id: TreeGeneratorMode; label: string }[]
+        ).map((m) => (
+          <button
+            key={m.id}
+            type="button"
+            onClick={() =>
+              patchTree(
+                m.id === 'silvanOak'
+                  ? {
+                      treeGeneratorMode: 'silvanOak',
+                      silvanOak: cfg.silvanOak ?? createDefaultSilvanOakParams('fangorn'),
+                    }
+                  : m.id === 'ezTree'
+                  ? {
+                      treeGeneratorMode: 'ezTree',
+                      ezTree: cfg.ezTree ?? createDefaultEzTreeParams(species),
+                    }
+                  : { treeGeneratorMode: 'stylized' },
+                true
+              )
+            }
+            className={`py-1 px-1.5 rounded-md text-[10px] font-extrabold truncate transition-colors ${
+              genMode === m.id
+                ? m.id === 'silvanOak'
+                  ? 'bg-[#DEC37E] text-[#1B1D19]'
+                  : 'bg-[#5A8770] text-[#F4F7F4]'
+                : 'text-[#555F56] dark:text-[#9CA69D] hover:text-[#1A201B] dark:hover:text-[#EEF0EC]'
+            }`}
+          >
+            {m.label}
+          </button>
+        ))}
+      </div>
+
+      {isSilvanOak ? (
+        <>
+          {/* Silvan Old-World Oak Quick Presets */}
+          <div className="flex flex-wrap gap-1">
+            {SILVAN_OAK_PRESETS.map((pr) => {
+              const active = silCfg.presetId === pr.id;
+              return (
+                <button
+                  key={pr.id}
+                  type="button"
+                  onClick={() =>
+                    patchTree(
+                      {
+                        treeGeneratorMode: 'silvanOak',
+                        seed: pr.seed,
+                        silvanOak: { ...pr.silvanOak, customSkeleton: undefined },
+                      },
+                      true
+                    )
+                  }
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[10px] font-bold transition-colors ${
+                    active
+                      ? 'bg-[#DEC37E]/25 border-[#DEC37E] text-[#856A28] dark:text-[#DEC37E]'
+                      : 'bg-[#F3F5F2] dark:bg-[#1E2420] border-[#BAC4BB] dark:border-[#2C352F] text-[#555F56] dark:text-[#CBD4CC]'
+                  }`}
+                >
+                  <span
+                    className="w-2.5 h-2.5 rounded-full shrink-0"
+                    style={{ backgroundColor: pr.swatchHex }}
+                  />
+                  <span>{pr.name.split(' ')[0]}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Silvan Season Chips */}
+          <div className="flex flex-wrap gap-1">
+            {SILVAN_OAK_SEASONS.map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => patchSilvan({ season: s.id }, true)}
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-bold ${
+                  silCfg.season === s.id
+                    ? 'bg-[#5A8770]/20 border-[#5A8770] text-[#3E6450] dark:text-[#7FA992]'
+                    : 'bg-[#F3F5F2] dark:bg-[#161A17] border-[#BAC4BB] dark:border-[#2C352F] text-[#555F56] dark:text-[#9CA69D]'
+                }`}
+              >
+                <span
+                  className="w-2 h-2 rounded-full shrink-0"
+                  style={{ backgroundColor: s.swatch }}
+                />
+                <span>{s.label}</span>
+              </button>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <div className="space-y-1">
+              <div className="flex justify-between text-[11px] font-semibold">
+                <span>Age</span>
+                <span className="tabular-nums text-[#555F56] dark:text-[#9CA69D]">
+                  {Math.round(silCfg.age * 500)} yr
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0.55}
+                max={1.45}
+                step={0.03}
+                value={silCfg.age}
+                onChange={(e) =>
+                  patchSilvan({ age: Number(e.target.value), customSkeleton: undefined })
+                }
+                className="w-full accent-[#5A8770]"
+              />
+            </div>
+            <div className="space-y-1">
+              <div className="flex justify-between text-[11px] font-semibold">
+                <span>Monument Scale</span>
+                <span className="tabular-nums text-[#555F56] dark:text-[#9CA69D]">
+                  {(cfg.treeScale ?? 1.0).toFixed(2)}×
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0.5}
+                max={5.5}
+                step={0.05}
+                value={cfg.treeScale ?? 1.0}
+                onChange={(e) => patchTree({ treeScale: Number(e.target.value) })}
+                className="w-full accent-[#DEC37E]"
+              />
+            </div>
+            <div className="space-y-1">
+              <div className="flex justify-between text-[11px] font-semibold">
+                <span>Gnarl</span>
+                <span className="tabular-nums text-[#555F56] dark:text-[#9CA69D]">
+                  {Math.round(silCfg.gnarl * 100)}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0.15}
+                max={1.6}
+                step={0.04}
+                value={silCfg.gnarl}
+                onChange={(e) => patchSilvan({ gnarl: Number(e.target.value) })}
+                className="w-full accent-[#DEC37E]"
+              />
+            </div>
+            <div className="space-y-1">
+              <div className="flex justify-between text-[11px] font-semibold">
+                <span>Root Flare</span>
+                <span className="tabular-nums text-[#555F56] dark:text-[#9CA69D]">
+                  {Math.round(silCfg.rootFlare * 100)}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0.35}
+                max={1.7}
+                step={0.04}
+                value={silCfg.rootFlare}
+                onChange={(e) =>
+                  patchSilvan({ rootFlare: Number(e.target.value), customSkeleton: undefined })
+                }
+                className="w-full accent-[#5A8770]"
+              />
+            </div>
+            <div className="space-y-1">
+              <div className="flex justify-between text-[11px] font-semibold">
+                <span>3D Leaves</span>
+                <span className="tabular-nums text-[#555F56] dark:text-[#9CA69D]">
+                  {Math.round(silCfg.leafDensity * 100)}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={1.55}
+                step={0.05}
+                value={silCfg.leafDensity}
+                onChange={(e) => patchSilvan({ leafDensity: Number(e.target.value) })}
+                className="w-full accent-[#5A8770]"
+              />
+            </div>
+            <div className="space-y-1">
+              <div className="flex justify-between text-[11px] font-semibold">
+                <span>Bark Moss</span>
+                <span className="tabular-nums text-[#555F56] dark:text-[#9CA69D]">
+                  {Math.round(silCfg.moss * 100)}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.04}
+                value={silCfg.moss}
+                onChange={(e) => patchSilvan({ moss: Number(e.target.value) })}
+                className="w-full accent-[#5A8770]"
+              />
+            </div>
+          </div>
+        </>
+      ) : (
+        <>
       {/* Trunk Height & Roots Quick Controls */}
       <div className="grid grid-cols-2 gap-2">
         <div className="space-y-1">
@@ -360,6 +609,8 @@ export const CanopyTreeInspector: React.FC<CanopyTreeInspectorProps> = ({
               </label>
             </div>
           )}
+        </>
+      )}
         </>
       )}
 

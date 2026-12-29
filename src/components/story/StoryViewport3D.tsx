@@ -58,6 +58,7 @@ import {
 import { GpuComputeWeatherSystem } from '../../three/rendering/webgpuComputeSystems';
 import { StoryCinemaEnvironmentRig } from '../../three/story/storyCinemaEnvironment';
 import { StoryCanopyGoboRig } from '../../three/story/storyCanopyGobo';
+import { StoryPanoramaVistaRig } from '../../three/story/storyPanoramaVista';
 import { VolumetricAtmosphereSystem } from '../../three/world/volumetricAtmosphereSystem';
 import { FxEmitterRuntime } from '../../three/rendering/fxEmitterRuntime';
 import {
@@ -92,6 +93,10 @@ import {
   resolveJawCalibration,
 } from '../../three/animation/jawCalibration';
 import { buildEntityMesh } from '../../three/proceduralModels';
+import {
+  buildSingleCanopyTreeGroup,
+  computeWeatherWindFactor,
+} from '../../three/foliage/canopyClusterBuilder';
 import { getEntitySpawnGroundY, levelBoardToWorld } from '../../utils/terrain';
 import { buildSitBlendPuppetPose } from './storyStoryboardCompiler';
 import { resolveSharedPropAnchor } from './storyPropAnchor';
@@ -2518,6 +2523,7 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
     stageVolAtmo: VolumetricAtmosphereSystem | null;
     stageWeather: GpuComputeWeatherSystem | null;
     volumetricLightRig: StoryVolumetricLightRig | null;
+    panoramaVistaRig: StoryPanoramaVistaRig | null;
     customShaftRig: StoryCustomShaftRig | null;
     isSoftwareGl: boolean;
     rendererReady: boolean;
@@ -3936,6 +3942,9 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
     const volumetricLightRig = new StoryVolumetricLightRig();
     scene.add(volumetricLightRig.group);
 
+    const panoramaVistaRig = new StoryPanoramaVistaRig();
+    scene.add(panoramaVistaRig.group);
+
     const customShaftRig = new StoryCustomShaftRig();
     scene.add(customShaftRig.group);
 
@@ -4043,6 +4052,7 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
       stageVolAtmo: stageVolAtmo as VolumetricAtmosphereSystem | null,
       stageWeather: stageWeather as GpuComputeWeatherSystem | null,
       volumetricLightRig: volumetricLightRig as StoryVolumetricLightRig | null,
+      panoramaVistaRig: panoramaVistaRig as StoryPanoramaVistaRig | null,
       customShaftRig: customShaftRig as StoryCustomShaftRig | null,
       cinemaEnvRig: cinemaEnvRig as StoryCinemaEnvironmentRig | null,
       canopyGoboRig: canopyGoboRig as StoryCanopyGoboRig | null,
@@ -14782,6 +14792,19 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
           if (wh.timeUniform) {
             wh.timeUniform.value = effElapsedSec;
           }
+          if (wh.windUniform) {
+            const storyWeather = cur.sceneState.look?.weatherKind;
+            const storyWind = cur.sceneState.look?.weatherWind;
+            const effWeather =
+              storyWeather && storyWeather !== 'none'
+                ? storyWeather
+                : cur.currentLevel?.weather;
+            const effWind =
+              typeof storyWind === 'number'
+                ? storyWind
+                : (cur.currentLevel?.wind ?? 0.5);
+            wh.windUniform.value = computeWeatherWindFactor(effWeather, effWind);
+          }
           wh.chunkedTerrain?.updateLOD(camera.position, 'balanced');
           if (wh.grassSystem) {
             let grassSun = dirSunLight;
@@ -14805,6 +14828,19 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
         }
 
         // Phase 2: Update 3D Volumetric Canopy Light Shafts & Sunlit Woodland Dust Motes
+        if (refs.panoramaVistaRig) {
+          const panoCfg = cur.sceneState.look?.panorama;
+          const panoEnabled = Boolean(panoCfg?.enabled && panoCfg.presetId !== 'off');
+          if (panoEnabled && camera.far < 1200) {
+            camera.far = 1600;
+            camera.updateProjectionMatrix();
+          }
+          const fallbackHaze =
+            cur.sceneState.look?.fogColor ||
+            cur.sceneState.look?.skyColor ||
+            '#A8C4D8';
+          refs.panoramaVistaRig.update(panoCfg, fallbackHaze, camera.position);
+        }
         if (refs.volumetricLightRig && !refs.isSoftwareGl) {
           refs.volumetricLightRig.update(
             cinema,
@@ -15331,6 +15367,8 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
       refs.stageWeather = null;
       refs.volumetricLightRig?.dispose();
       refs.volumetricLightRig = null;
+      refs.panoramaVistaRig?.dispose();
+      refs.panoramaVistaRig = null;
       refs.customShaftRig?.dispose();
       refs.customShaftRig = null;
       refs.cinemaEnvRig?.dispose();
@@ -16037,11 +16075,40 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
     refs.worldHandles = handles;
     refs.worldContainer.add(handles.group);
 
+    const worldVisualStyle = currentLevel.visualStyle ?? 'painterlyPBR';
     for (const ent of currentLevel.entities) {
       const [wx, wz] = levelBoardToWorld(currentLevel, ent.position);
       const wy = getEntitySpawnGroundY(currentLevel, ent, wx, wz);
-      const mesh = buildEntityMesh(ent);
-      mesh.position.set(wx, wy + (ent.elevationY ?? 0), wz);
+      let mesh: THREE.Group;
+      let sinkY = 0;
+      if (ent.canopyTree) {
+        const resolvedStrokes =
+          ent.vertexPaintStrokes && ent.vertexPaintStrokes.length > 0
+            ? ent.vertexPaintStrokes
+            : ent.canopyTree.vertexPaintStrokes;
+        mesh = buildSingleCanopyTreeGroup(
+          resolvedStrokes
+            ? { ...ent.canopyTree, vertexPaintStrokes: resolvedStrokes }
+            : ent.canopyTree,
+          ent.id,
+          worldVisualStyle,
+          handles.timeUniform,
+          undefined,
+          {
+            sceneryTextures: currentLevel.sceneryTextures,
+            weatherWindUniform: handles.windUniform,
+          }
+        );
+        mesh.userData.entityId = ent.id;
+        sinkY = ((mesh.userData.rootSinkLocal as number | undefined) ?? 0) * (ent.scale ?? 1);
+      } else {
+        mesh = buildEntityMesh(ent);
+      }
+      mesh.position.set(wx, wy + (ent.elevationY ?? 0) - sinkY, wz);
+      mesh.rotation.y = ((ent.rotation ?? 0) * Math.PI) / 180;
+      if (typeof ent.scale === 'number' && ent.scale !== 1) {
+        mesh.scale.setScalar(ent.scale);
+      }
       refs.worldEntitiesContainer.add(mesh);
     }
 
