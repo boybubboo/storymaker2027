@@ -37,6 +37,10 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { attachCursorMagnify } from '../../three/cursorMagnify';
 import {
+  buildMossLichenFilmGroup,
+  disposeMossLichenFilmGroup,
+} from '../../three/world/mossLichenPainter';
+import {
   applyAtmosphere,
   buildIslandMesh,
   createMakerRenderer,
@@ -16110,6 +16114,28 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
         mesh.scale.setScalar(ent.scale);
       }
       refs.worldEntitiesContainer.add(mesh);
+    }
+
+    const mossStrokes = currentLevel.terrain?.mossLichenStrokes;
+    if (mossStrokes && mossStrokes.length > 0) {
+      const rebuildStoryMoss = () => {
+        if (abortController.signal.aborted || refs.worldHandles !== handles) return;
+        const old = refs.worldEntitiesContainer.getObjectByName('MossLichenFilmGroup');
+        if (old && old instanceof THREE.Group) {
+          disposeMossLichenFilmGroup(old);
+          refs.worldEntitiesContainer.remove(old);
+        }
+        const film = buildMossLichenFilmGroup(
+          [refs.worldContainer, refs.worldEntitiesContainer],
+          mossStrokes
+        );
+        refs.worldEntitiesContainer.add(film);
+      };
+      if (handles.pendingFoliagePromise) {
+        void handles.pendingFoliagePromise.then(rebuildStoryMoss);
+      } else {
+        rebuildStoryMoss();
+      }
     }
 
     // Keep the viewport orbit camera cleanly above the newly imported terraformed terrain

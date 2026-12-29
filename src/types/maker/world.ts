@@ -487,7 +487,10 @@ export type TerrainBrush =
   | 'scatterCustom'
   | 'paintVines'
   | 'paintRoots'
-  | 'eraseVines';
+  | 'eraseVines'
+  | 'paintMossLichen'
+  | 'eraseMossLichen'
+  | 'eraseTrees';
 
 export type TerrainBrushFalloff = 'smooth' | 'dome' | 'peak' | 'plateau';
 
@@ -645,6 +648,62 @@ export interface SurfaceVineBrushConfig {
   hangLength: number;
 }
 
+export type MossLichenType =
+  | 'velvetCushion'
+  | 'creepingCarpet'
+  | 'woodlandSheet'
+  | 'crustoseLichen'
+  | 'folioseLichen'
+  | 'paleSageLichen';
+
+export interface MossLichenBrushConfig {
+  mossType: MossLichenType;
+  /** Brush world-space radius in meters (0.2..4.0) */
+  radius: number;
+  /** Paint opacity / coverage density (0.1..1.0) */
+  strength: number;
+  /** Radial feather softness (0.15..1.0) */
+  softness: number;
+  /** Detail texture tiling scale (0.35..3.0) */
+  textureScale: number;
+  /** Normal-map relief intensity (0.0..1.8) */
+  bumpStrength: number;
+  /** Base / shaded crevice hue */
+  primaryColor: string;
+  /** Mid-tone foliage or thallus hue */
+  secondaryColor: string;
+  /** Sunlit tip / rim accent hue */
+  accentColor: string;
+  /** Multi-hue organic mottling & jitter (0..1) */
+  hueVariation: number;
+  /** Preference for upward-facing & damp ledges (0..1; 0 paints any angle evenly) */
+  topBias: number;
+  /** Lichen-like edge breakup & crusty weathering (0..1) */
+  weatheringBreakup: number;
+  /** Optional subtle lichen speckle glaze overlaid onto moss types (0..1) */
+  lichenDust: number;
+}
+
+export interface MossLichenStroke {
+  id: string;
+  mossType: MossLichenType;
+  /** World-space 3D surface sample points [x, y, z] */
+  points: Array<[number, number, number]>;
+  /** World-space surface normals [nx, ny, nz] at each sample point */
+  normals: Array<[number, number, number]>;
+  radius: number;
+  strength: number;
+  softness: number;
+  textureScale: number;
+  bumpStrength: number;
+  colors: [string, string, string];
+  hueVariation: number;
+  topBias: number;
+  weatheringBreakup: number;
+  lichenDust: number;
+  seed: number;
+}
+
 export interface FloraScatterSettings {
   rocks: RockScatterStyleConfig;
   trees: TreeScatterBrushConfig;
@@ -657,6 +716,7 @@ export interface FloraScatterSettings {
   plantPaintAll: boolean;
   activePlantSlot: number;
   surfaceVineBrush?: SurfaceVineBrushConfig;
+  mossLichenBrush?: MossLichenBrushConfig;
 }
 
 export interface TerrainBrushOptions {
@@ -1182,6 +1242,8 @@ export interface TerrainData {
   texturePaletteSettings?: TerrainTexturePaletteSettings;
   /** Hand-painted 3D vines & gnarled roots clinging to terrain, cave rocks, walls, and buildings */
   surfaceVines?: SurfaceVineStroke[];
+  /** Hand-painted realistic conformal moss & lichen weathering strokes on trees, rocks, and cave walls */
+  mossLichenStrokes?: MossLichenStroke[];
   /** True when created from scratch or synced from WorldMapData (removes circular shore cutoff) */
   freeformWorld?: boolean;
   /** Half-extent in meters for Lands larger than the default 156m island window */

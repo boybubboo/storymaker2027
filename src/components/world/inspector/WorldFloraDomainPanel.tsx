@@ -7,6 +7,7 @@ import {
   PLANT_STARTER_PRESETS,
 } from '../../../three/foliage/plantMakerBuilder';
 import { resolveSurfaceVineBrushConfig } from '../../../three/foliage/surfaceVinesBuilder';
+import { WorldMossLichenSection } from './WorldMossLichenSection';
 import {
   TREE_SCATTER_SPECIES_META,
   createDefaultTreeScatterConfig,
@@ -44,12 +45,15 @@ export const WorldFloraDomainPanel: React.FC<WorldInspectorPanelContext> = ({
 
   const floraBrushes: { id: TerrainBrush; label: string }[] = [
     { id: 'scatterTree', label: 'Trees' },
+    { id: 'eraseTrees', label: 'Erase Trees' },
     { id: 'scatterFlower', label: 'Flowers' },
     { id: 'scatterPlant', label: 'Plants' },
     { id: 'scatterCustom', label: 'Custom GLB' },
     { id: 'paintVines', label: 'Paint Vines' },
     { id: 'paintRoots', label: 'Paint Roots' },
     { id: 'eraseVines', label: 'Erase Vines' },
+    { id: 'paintMossLichen', label: 'Moss & Lichen' },
+    { id: 'eraseMossLichen', label: 'Erase Moss' },
   ];
   const savedFlowers = store.customAssets.filter(
     (a) => a.category === 'plant' && a.plantSubKind === 'flower'
@@ -115,7 +119,11 @@ export const WorldFloraDomainPanel: React.FC<WorldInspectorPanelContext> = ({
 
         <label className="block space-y-0.5">
           <div className="flex justify-between text-[11px] font-semibold">
-            <span>{brush === 'eraseVines' ? 'Erase Radius' : 'Scatter Radius'}</span>
+            <span>
+              {brush === 'eraseVines' || brush === 'eraseTrees' || brush === 'eraseMossLichen'
+                ? 'Erase Radius'
+                : 'Scatter Radius'}
+            </span>
             <span className="tabular-nums">{brushRadius.toFixed(0)}m</span>
           </div>
           <input
@@ -129,6 +137,20 @@ export const WorldFloraDomainPanel: React.FC<WorldInspectorPanelContext> = ({
           />
         </label>
       </div>
+
+      {(brush === 'paintMossLichen' || brush === 'eraseMossLichen') && (
+        <WorldMossLichenSection
+          activeTool={activeTool}
+          brush={brush}
+          setTool={setTool}
+          setBrush={setBrush}
+          floraCfg={floraCfg}
+          patchFloraSettings={patchFloraSettings}
+          strokeCount={terrain.mossLichenStrokes?.length ?? 0}
+          onUndoLastStroke={() => store.undoLastMossLichenStroke()}
+          onClearAllStrokes={() => store.clearMossLichenStrokes()}
+        />
+      )}
 
       {(brush === 'paintVines' || brush === 'paintRoots' || brush === 'eraseVines') && (() => {
         const vineCfg = resolveSurfaceVineBrushConfig(floraCfg.surfaceVineBrush);

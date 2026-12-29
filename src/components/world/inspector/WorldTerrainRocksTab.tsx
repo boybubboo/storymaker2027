@@ -13,6 +13,7 @@ import type {
 } from '../../../types/maker';
 import { FieldLabel } from '../../ui/MakerUI';
 import { EMBOSSED_TAB_YELLOW } from '../DrawnWorldIcons';
+import { WorldMossLichenSection } from './WorldMossLichenSection';
 
 interface WorldTerrainRocksTabProps {
   activeTool: ViewportTool;
@@ -23,6 +24,9 @@ interface WorldTerrainRocksTabProps {
   setBrushRadius: (r: number) => void;
   floraCfg: FloraScatterSettings;
   patchFloraSettings: (updater: (cur: FloraScatterSettings) => FloraScatterSettings) => void;
+  mossLichenStrokeCount: number;
+  onUndoMossLichenStroke: () => void;
+  onClearMossLichenStrokes: () => void;
 }
 
 export const WorldTerrainRocksTab: React.FC<WorldTerrainRocksTabProps> = ({
@@ -34,6 +38,9 @@ export const WorldTerrainRocksTab: React.FC<WorldTerrainRocksTabProps> = ({
   setBrushRadius,
   floraCfg,
   patchFloraSettings,
+  mossLichenStrokeCount,
+  onUndoMossLichenStroke,
+  onClearMossLichenStrokes,
 }) => {
   const rockCfg = floraCfg.rocks;
   const rockBrushActive = activeTool === 'terrain' && brush === 'scatterRock';
@@ -375,6 +382,18 @@ export const WorldTerrainRocksTab: React.FC<WorldTerrainRocksTabProps> = ({
           </label>
         </div>
       </div>
+
+      <WorldMossLichenSection
+        activeTool={activeTool}
+        brush={brush}
+        setTool={setTool}
+        setBrush={setBrush}
+        floraCfg={floraCfg}
+        patchFloraSettings={patchFloraSettings}
+        strokeCount={mossLichenStrokeCount}
+        onUndoLastStroke={onUndoMossLichenStroke}
+        onClearAllStrokes={onClearMossLichenStrokes}
+      />
     </div>
   );
 };

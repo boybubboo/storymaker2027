@@ -993,6 +993,21 @@ export function applyTerrainBrush(
     };
   }
 
+  if (brush === 'eraseTrees') {
+    const TREE_KINDS = new Set(['tree', 'pine', 'oak', 'birch', 'deadTree']);
+    const nextScatter = terrain.scatter.filter(
+      (s) => !TREE_KINDS.has(s.kind) || Math.hypot(s.x - x, s.z - z) > radius
+    );
+    if (nextScatter.length === terrain.scatter.length) {
+      return terrain;
+    }
+    return {
+      ...terrain,
+      scatter: nextScatter,
+      revision: terrain.revision + 1,
+    };
+  }
+
   if (brush === 'eraseTexture') {
     const cellCount = width * width;
     const updatedLayers = [...terrain.layers];

@@ -149,6 +149,7 @@ import type {
   StylizedCanopyConfig,
   SurfaceTextureSettings,
   SurfaceVineStroke,
+  MossLichenStroke,
   TerrainBrush,
   TerrainBrushFalloff,
   TerrainBrushOptions,
@@ -299,6 +300,7 @@ import {
   getEnvironmentType,
   getTerrainRadius,
   IslandTerrain,
+  levelBoardToWorld,
   levelWorldToBoard,
   normalizeCaveGrotto,
   type CaveSplineStrokeInput,
@@ -3367,6 +3369,26 @@ export function useMakerStore() {
               customStyleZones: existingZones,
             };
           }
+          const nextTerrain = applyTerrainBrush(synchronizedBase, brush, x, z, radius, customAssetId, {
+            ...options,
+            worldRadius: effectiveRadius,
+            grassPresetId: options?.grassPresetId ?? lvl.grass?.presetId ?? 'lawn',
+            grassZoneCode,
+            grassUnderlayerCoverage:
+              options?.grassUnderlayerCoverage ?? lvl.grass?.underlayerCoverage ?? 1.0,
+          });
+          // Also erase placed canopy/Silvan tree entities inside the brush radius when using Erase Trees
+          let nextEntities = lvl.entities;
+          if (brush === 'eraseTrees' && lvl.entities.length > 0) {
+            const kept = lvl.entities.filter((ent) => {
+              if (!ent.canopyTree) return true;
+              const [ex, ez] = levelBoardToWorld(lvl, ent.position);
+              return Math.hypot(ex - x, ez - z) > radius;
+            });
+            if (kept.length !== lvl.entities.length) {
+              nextEntities = kept;
+            }
+          }
           return {
             ...lvl,
             worldRadius: effectiveRadius,
@@ -3374,14 +3396,8 @@ export function useMakerStore() {
             ...(shouldAttachDefaults
               ? { canopyEngine: buildCanopyConfigFromUserDefaults(undefined) }
               : {}),
-            terrain: applyTerrainBrush(synchronizedBase, brush, x, z, radius, customAssetId, {
-              ...options,
-              worldRadius: effectiveRadius,
-              grassPresetId: options?.grassPresetId ?? lvl.grass?.presetId ?? 'lawn',
-              grassZoneCode,
-              grassUnderlayerCoverage:
-                options?.grassUnderlayerCoverage ?? lvl.grass?.underlayerCoverage ?? 1.0,
-            }),
+            ...(nextEntities !== lvl.entities ? { entities: nextEntities } : {}),
+            terrain: nextTerrain,
           };
         },
         recordUndo
@@ -3546,6 +3562,102 @@ export function useMakerStore() {
           terrain: {
             ...base,
             surfaceVines: [],
+          },
+        };
+      },
+      true
+    );
+  }, [updateLevel]);
+
+  const addMossLichenStroke = useCallback(
+    (stroke: MossLichenStroke) => {
+      if (!stroke.points || stroke.points.length === 0) return;
+      updateLevel(
+        stroke.mossType.includes('Lichen') ? 'paint lichen' : 'paint moss',
+        (lvl) => {
+          const base = lvl.terrain ?? createInitialTerrain();
+          const prev = base.mossLichenStrokes ?? [];
+          return {
+            ...lvl,
+            terrain: {
+              ...base,
+              mossLichenStrokes: [...prev.slice(-399), stroke],
+            },
+          };
+        },
+        true
+      );
+    },
+    [updateLevel]
+  );
+
+  const eraseMossLichenAt = useCallback(
+    (point: [number, number, number], radius: number, recordUndo = false) => {
+      const rSq = Math.max(0.25, radius) * Math.max(0.25, radius);
+      updateLevel(
+        'erase moss & lichen',
+        (lvl) => {
+          const base = lvl.terrain ?? createInitialTerrain();
+          const prev = base.mossLichenStrokes ?? [];
+          if (prev.length === 0) return lvl;
+          const next = prev.filter((stroke) => {
+            const sr = stroke.radius * 0.5;
+            const threshSq = (radius + sr) * (radius + sr);
+            for (const [px, py, pz] of stroke.points) {
+              const dx = px - point[0];
+              const dy = py - point[1];
+              const dz = pz - point[2];
+              if (dx * dx + dy * dy + dz * dz <= Math.max(rSq, threshSq * 0.45)) {
+                return false;
+              }
+            }
+            return true;
+          });
+          if (next.length === prev.length) return lvl;
+          return {
+            ...lvl,
+            terrain: {
+              ...base,
+              mossLichenStrokes: next,
+            },
+          };
+        },
+        recordUndo
+      );
+    },
+    [updateLevel]
+  );
+
+  const undoLastMossLichenStroke = useCallback(() => {
+    updateLevel(
+      'undo moss/lichen stroke',
+      (lvl) => {
+        const base = lvl.terrain ?? createInitialTerrain();
+        const prev = base.mossLichenStrokes ?? [];
+        if (prev.length === 0) return lvl;
+        return {
+          ...lvl,
+          terrain: {
+            ...base,
+            mossLichenStrokes: prev.slice(0, -1),
+          },
+        };
+      },
+      true
+    );
+  }, [updateLevel]);
+
+  const clearMossLichenStrokes = useCallback(() => {
+    updateLevel(
+      'clear painted moss & lichen',
+      (lvl) => {
+        const base = lvl.terrain ?? createInitialTerrain();
+        if (!base.mossLichenStrokes || base.mossLichenStrokes.length === 0) return lvl;
+        return {
+          ...lvl,
+          terrain: {
+            ...base,
+            mossLichenStrokes: [],
           },
         };
       },
@@ -7497,6 +7609,10 @@ export function useMakerStore() {
     eraseSurfaceVinesAt,
     undoLastSurfaceVineStroke,
     clearSurfaceVines,
+    addMossLichenStroke,
+    eraseMossLichenAt,
+    undoLastMossLichenStroke,
+    clearMossLichenStrokes,
     erodeAllMountains,
     resetTerrain,
     addEntity,

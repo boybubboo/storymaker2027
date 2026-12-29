@@ -3773,6 +3773,8 @@ export const WorldStage: React.FC<{ store: MakerStore }> = ({ store }) => {
               }}
               onCommitSurfaceVineStroke={(stroke) => store.addSurfaceVineStroke(stroke)}
               onEraseSurfaceVinesAt={(pt, rad, rec) => store.eraseSurfaceVinesAt(pt, rad, rec)}
+              onCommitMossLichenStroke={(stroke) => store.addMossLichenStroke(stroke)}
+              onEraseMossLichenAt={(pt, rad, rec) => store.eraseMossLichenAt(pt, rad, rec)}
               fxBurstSignal={fxBurstSignal}
               fxPaused={store.isPlaying}
               draggingFxTemplate={

@@ -17,6 +17,7 @@ import type {
   GameLevel,
   GameProject,
   PlatformerModuleId,
+  MossLichenStroke,
   StoryCameraShot,
   SurfaceVineStroke,
   TerrainBrush,
@@ -30,6 +31,11 @@ import type {
   WorldMapData,
 } from '../../types/maker';
 import { resolveSurfaceVineBrushConfig } from '../../three/foliage/surfaceVinesBuilder';
+import {
+  buildMossLichenFilmGroup,
+  disposeMossLichenFilmGroup,
+  resolveMossLichenBrushConfig,
+} from '../../three/world/mossLichenPainter';
 import { buildVillageStreetBuntingGroup } from '../../three/architecture/storybookBuildingDetails';
 import { buildCottagePieceMesh } from '../../three/architecture/cottageBuilderMeshes';
 import { buildCurveInstance, sampleCurveTransforms } from '../../three/rendering/curveGuide';
@@ -297,7 +303,11 @@ function getBrushAccentHex(brush: TerrainBrush): string {
     case 'paintRoots':
       return '#A16207';
     case 'eraseVines':
+    case 'eraseMossLichen':
+    case 'eraseTrees':
       return '#EF4444';
+    case 'paintMossLichen':
+      return '#4B8B3B';
     default:
       return '#F59E0B';
   }
@@ -391,6 +401,8 @@ interface WorldViewport3DProps {
   onPickBridgePoint?: (pt: [number, number, number]) => void;
   onCommitSurfaceVineStroke?: (stroke: SurfaceVineStroke) => void;
   onEraseSurfaceVinesAt?: (point: [number, number, number], radius: number, recordUndo: boolean) => void;
+  onCommitMossLichenStroke?: (stroke: MossLichenStroke) => void;
+  onEraseMossLichenAt?: (point: [number, number, number], radius: number, recordUndo: boolean) => void;
   onWorldMapBrushStroke?: (x: number, z: number, meta?: { isStart: boolean }) => void;
   onSelectWorldLandFrom3D?: (regionCode: number | null) => void;
   onAddAtPoint: (pos: { x: number; y: number }, elevationY?: number) => void;
@@ -466,6 +478,8 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
   onPickBridgePoint,
   onCommitSurfaceVineStroke,
   onEraseSurfaceVinesAt,
+  onCommitMossLichenStroke,
+  onEraseMossLichenAt,
   onWorldMapBrushStroke,
   onSelectWorldLandFrom3D,
   onAddAtPoint,
@@ -557,6 +571,7 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
   const lastIslandStructKeyRef = useRef<string>('');
   const lastCavesSigRef = useRef<string>('');
   const lastSurfaceVinesSigRef = useRef<string>('');
+  const lastMossLichenSigRef = useRef<string>('');
   const lastTerrainRevRef = useRef<number>(-1);
   const lastWorldMapRevRef = useRef<number>(-1);
   const lastEntityStructKeyRef = useRef<string>('');
@@ -632,6 +647,8 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
   onPickBridgePoint,
     onCommitSurfaceVineStroke,
     onEraseSurfaceVinesAt,
+    onCommitMossLichenStroke,
+    onEraseMossLichenAt,
     onWorldMapBrushStroke,
     onSelectWorldLandFrom3D,
     onAddAtPoint,
@@ -693,6 +710,8 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
   onPickBridgePoint,
     onCommitSurfaceVineStroke,
     onEraseSurfaceVinesAt,
+    onCommitMossLichenStroke,
+    onEraseMossLichenAt,
     onWorldMapBrushStroke,
     onSelectWorldLandFrom3D,
     onAddAtPoint,
@@ -744,6 +763,7 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
       runtime?: StudioActorRuntime;
     }>;
     fxContainer: THREE.Group;
+    mossLichenContainer: THREE.Group;
     fxEmitters: Map<string, FxEmitterRuntime>;
     islandHandles: IslandSceneHandles | null;
     wildlifeSystem: WildlifeFlockingSystem | null;
@@ -925,7 +945,11 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
     const storyCastContainer = new THREE.Group();
     storyCastContainer.name = 'WorldStoryCastStandIns';
     const fxContainer = new THREE.Group();
-    scene.add(islandContainer, entitiesContainer, storyCastContainer, fxContainer);
+    const mossLichenContainer = new THREE.Group();
+    mossLichenContainer.name = 'WorldMossLichenFilm';
+    mossLichenContainer.userData.isMossLichenFilm = true;
+    mossLichenContainer.userData.noVertexPaint = true;
+    scene.add(islandContainer, entitiesContainer, storyCastContainer, fxContainer, mossLichenContainer);
 
     const selectionRing = new THREE.Mesh(
       new THREE.RingGeometry(0.95, 1.18, 28),
@@ -1161,6 +1185,7 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
       storyCastContainer,
       storyCastEntries: [],
       fxContainer,
+      mossLichenContainer,
       fxEmitters: new Map(),
       islandHandles: null,
       wildlifeSystem: null,
@@ -1266,7 +1291,9 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
       | 'brush'
       | 'caveDraw'
       | 'vineDraw'
-      | 'vineErase' = 'none';
+      | 'vineErase'
+      | 'mossDraw'
+      | 'mossErase' = 'none';
     let activeEntityId: string | null = null;
     let dragStartX = 0;
     let startVal = 0;
@@ -1289,6 +1316,24 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
     let caveDrawLastTip: { x: number; z: number } | null = null;
     let liveVineStroke: SurfaceVineStroke | null = null;
     let lastVinePreviewTimeMs = 0;
+    let liveMossStroke: MossLichenStroke | null = null;
+    let lastMossPreviewTimeMs = 0;
+
+    const rebuildMossLichenOverlay = (strokes: MossLichenStroke[] | undefined) => {
+      const refs = sceneRefs.current;
+      if (!refs) return;
+      const oldChildren = [...refs.mossLichenContainer.children];
+      for (const c of oldChildren) {
+        if (c instanceof THREE.Group) disposeMossLichenFilmGroup(c);
+        refs.mossLichenContainer.remove(c);
+      }
+      if (!strokes || strokes.length === 0) return;
+      const built = buildMossLichenFilmGroup(
+        [refs.islandContainer, refs.entitiesContainer],
+        strokes
+      );
+      refs.mossLichenContainer.add(built);
+    };
 
     const clearLiveCavePreview = () => {
       caveDrawPreviewGroup.visible = false;
@@ -1892,6 +1937,8 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
 
     const isSurfaceVineBrush = (b: TerrainBrush): boolean =>
       b === 'paintVines' || b === 'paintRoots' || b === 'eraseVines';
+    const isMossLichenBrush = (b: TerrainBrush): boolean =>
+      b === 'paintMossLichen' || b === 'eraseMossLichen';
 
     const raycastPaintSurface = (
       clientX: number,
@@ -1915,6 +1962,7 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
         while (cur) {
           if (
             !cur.visible ||
+            cur.userData?.isMossLichenFilm ||
             cur.userData?.isSurfaceVine ||
             cur.userData?.waterBodyId ||
             cur.userData?.isOceanWater ||
@@ -2121,6 +2169,48 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
               nodeRadius,
               nodeHeight
             );
+          }
+          return;
+        }
+
+        // 3D Surface Painting for Realistic Moss & Lichen on rocks, trees, and cave walls
+        if (propsRef.current.worldEditorScope !== 'worldMap' && isMossLichenBrush(curBrush)) {
+          const surfHit = raycastPaintSurface(e.clientX, e.clientY);
+          if (surfHit) {
+            const mossCfg = resolveMossLichenBrushConfig(
+              curLevel.terrain?.floraScatterSettings?.mossLichenBrush
+            );
+            if (curBrush === 'eraseMossLichen') {
+              activeMode = 'mossErase';
+              lastStrokeTimeMs = performance.now();
+              propsRef.current.onEraseMossLichenAt?.(
+                [surfHit.point.x, surfHit.point.y, surfHit.point.z],
+                mossCfg.radius,
+                true
+              );
+            } else {
+              activeMode = 'mossDraw';
+              liveMossStroke = {
+                id: `ml-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+                mossType: mossCfg.mossType,
+                points: [[surfHit.point.x, surfHit.point.y, surfHit.point.z]],
+                normals: [[surfHit.normal.x, surfHit.normal.y, surfHit.normal.z]],
+                radius: mossCfg.radius,
+                strength: mossCfg.strength,
+                softness: mossCfg.softness,
+                textureScale: mossCfg.textureScale,
+                bumpStrength: mossCfg.bumpStrength,
+                colors: [mossCfg.primaryColor, mossCfg.secondaryColor, mossCfg.accentColor],
+                hueVariation: mossCfg.hueVariation,
+                topBias: mossCfg.topBias,
+                weatheringBreakup: mossCfg.weatheringBreakup,
+                lichenDust: mossCfg.lichenDust,
+                seed: Math.floor(Math.random() * 1000000),
+              };
+              lastMossPreviewTimeMs = performance.now();
+              const existing = curLevel.terrain?.mossLichenStrokes ?? [];
+              rebuildMossLichenOverlay([...existing, liveMossStroke]);
+            }
           }
           return;
         }
@@ -2379,6 +2469,60 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
         const isWorldMapEdit =
           propsRef.current.worldEditorScope === 'worldMap' &&
           getEnvironmentType(propsRef.current.level) === 'openWorld';
+
+        // 3D Surface Moss & Lichen hover reticle + live drag painting/erasing
+        if (!isWorldMapEdit && isMossLichenBrush(curBrush)) {
+          const surfHit = raycastPaintSurface(e.clientX, e.clientY);
+          if (surfHit) {
+            const mossCfg = resolveMossLichenBrushConfig(
+              propsRef.current.level.terrain?.floraScatterSettings?.mossLichenBrush
+            );
+            const accent =
+              curBrush === 'eraseMossLichen' ? '#EF4444' : mossCfg.secondaryColor || '#4B8B3B';
+            refs.brushOuterMat.color.set(accent);
+            refs.brushInnerMat.color.set(accent);
+            refs.brushInnerRing.scale.setScalar(Math.max(0.25, 1 - mossCfg.softness * 0.65));
+            refs.brushGroup.visible = true;
+            refs.brushGroup.position
+              .copy(surfHit.point)
+              .addScaledVector(surfHit.normal, 0.045);
+            refs.brushGroup.quaternion.setFromUnitVectors(_upAxis, surfHit.normal);
+            refs.brushGroup.scale.setScalar(mossCfg.radius);
+
+            if (activeMode === 'mossDraw' && liveMossStroke) {
+              const lastPt = liveMossStroke.points[liveMossStroke.points.length - 1];
+              const d = Math.hypot(
+                surfHit.point.x - lastPt[0],
+                surfHit.point.y - lastPt[1],
+                surfHit.point.z - lastPt[2]
+              );
+              const minStep = Math.max(0.16, mossCfg.radius * 0.28);
+              if (d >= minStep && liveMossStroke.points.length < 48) {
+                liveMossStroke.points.push([surfHit.point.x, surfHit.point.y, surfHit.point.z]);
+                liveMossStroke.normals.push([surfHit.normal.x, surfHit.normal.y, surfHit.normal.z]);
+                const now = performance.now();
+                if (now - lastMossPreviewTimeMs >= 95) {
+                  lastMossPreviewTimeMs = now;
+                  const existing = propsRef.current.level.terrain?.mossLichenStrokes ?? [];
+                  rebuildMossLichenOverlay([...existing, liveMossStroke]);
+                }
+              }
+            } else if (activeMode === 'mossErase') {
+              const now = performance.now();
+              if (now - lastStrokeTimeMs >= 55) {
+                lastStrokeTimeMs = now;
+                propsRef.current.onEraseMossLichenAt?.(
+                  [surfHit.point.x, surfHit.point.y, surfHit.point.z],
+                  mossCfg.radius,
+                  false
+                );
+              }
+            }
+          } else {
+            refs.brushGroup.visible = false;
+          }
+          return;
+        }
 
         // 3D Surface Vines & Roots hover reticle + live drag painting/erasing
         if (!isWorldMapEdit && isSurfaceVineBrush(curBrush)) {
@@ -2711,6 +2855,19 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
         return;
       }
 
+      if (wasMode === 'mossDraw') {
+        const stroke = liveMossStroke;
+        liveMossStroke = null;
+        if (stroke && stroke.points.length >= 1) {
+          propsRef.current.onCommitMossLichenStroke?.(stroke);
+        }
+        return;
+      }
+
+      if (wasMode === 'mossErase') {
+        return;
+      }
+
       if (wasMode === 'brush') {
         isSculptDraggingRef.current = false;
         lockedCaveFloorY = null;
@@ -2821,12 +2978,16 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) {
         return;
       }
-      if (e.key === 'Escape' && (activeMode === 'caveDraw' || activeMode === 'vineDraw')) {
+      if (e.key === 'Escape' && (activeMode === 'caveDraw' || activeMode === 'vineDraw' || activeMode === 'mossDraw')) {
         const wasVine = activeMode === 'vineDraw';
+        const wasMoss = activeMode === 'mossDraw';
         activeMode = 'none';
         lockedCaveFloorY = null;
         liveVineStroke = null;
-        if (wasVine) {
+        liveMossStroke = null;
+        if (wasMoss) {
+          rebuildMossLichenOverlay(propsRef.current.level.terrain?.mossLichenStrokes);
+        } else if (wasVine) {
           sceneRefs.current?.islandHandles?.updateSurfaceVinesInPlace?.(
             propsRef.current.level.terrain?.surfaceVines
           );
@@ -2915,12 +3076,16 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
     };
 
     const onWindowBlur = () => {
-      if (activeMode === 'caveDraw' || activeMode === 'vineDraw') {
+      if (activeMode === 'caveDraw' || activeMode === 'vineDraw' || activeMode === 'mossDraw') {
         const wasVine = activeMode === 'vineDraw';
+        const wasMoss = activeMode === 'mossDraw';
         activeMode = 'none';
         lockedCaveFloorY = null;
         liveVineStroke = null;
-        if (wasVine) {
+        liveMossStroke = null;
+        if (wasMoss) {
+          rebuildMossLichenOverlay(propsRef.current.level.terrain?.mossLichenStrokes);
+        } else if (wasVine) {
           sceneRefs.current?.islandHandles?.updateSurfaceVinesInPlace?.(
             propsRef.current.level.terrain?.surfaceVines
           );
@@ -4427,6 +4592,9 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
     const surfaceVinesSig = (level.terrain?.surfaceVines ?? [])
       .map((s) => `${s.id}:${s.kind}:${s.points.length}:${s.radius.toFixed(2)}:${s.hangLength.toFixed(2)}`)
       .join('|');
+    const mossLichenSig = (level.terrain?.mossLichenStrokes ?? [])
+      .map((s) => `${s.id}:${s.mossType}:${s.points.length}:${s.radius.toFixed(2)}`)
+      .join('|');
 
     const structKey = JSON.stringify([
       level.id,
@@ -4518,6 +4686,22 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
         didInPlaceUpdate = true;
       }
 
+      if (lastMossLichenSigRef.current !== mossLichenSig) {
+        const oldChildren = [...refs.mossLichenContainer.children];
+        for (const c of oldChildren) {
+          if (c instanceof THREE.Group) disposeMossLichenFilmGroup(c);
+          refs.mossLichenContainer.remove(c);
+        }
+        const strokes = level.terrain?.mossLichenStrokes;
+        if (strokes && strokes.length > 0) {
+          refs.mossLichenContainer.add(
+            buildMossLichenFilmGroup([refs.islandContainer, refs.entitiesContainer], strokes)
+          );
+        }
+        lastMossLichenSigRef.current = mossLichenSig;
+        didInPlaceUpdate = true;
+      }
+
       if (lastSculptAreaRef.current !== null) {
         const updated = updateIslandTerrainGeometryInPlace(
           refs.islandHandles,
@@ -4589,6 +4773,7 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
     lastIslandStructKeyRef.current = structKey;
     lastCavesSigRef.current = cavesSig;
     lastSurfaceVinesSigRef.current = surfaceVinesSig;
+    lastMossLichenSigRef.current = mossLichenSig;
     lastTerrainRevRef.current = curTerrainRev;
     lastWorldMapRevRef.current = curWorldMapRev;
 
@@ -4638,6 +4823,17 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
           : undefined);
       }
       handles.grassSystem?.applyConfigUniforms(latestLevel.grass);
+      const oldMoss = [...refs.mossLichenContainer.children];
+      for (const c of oldMoss) {
+        if (c instanceof THREE.Group) disposeMossLichenFilmGroup(c);
+        refs.mossLichenContainer.remove(c);
+      }
+      const mossStrokes = latestLevel.terrain?.mossLichenStrokes;
+      if (mossStrokes && mossStrokes.length > 0) {
+        refs.mossLichenContainer.add(
+          buildMossLichenFilmGroup([refs.islandContainer, refs.entitiesContainer], mossStrokes)
+        );
+      }
     });
     if (handles.volumetricAtmosphere) {
       refs.scene.userData.volumetricAtmosphere = handles.volumetricAtmosphere;
@@ -4698,6 +4894,7 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
     level.terrain?.waterBodies,
     level.terrain?.waterMakerConfig,
     level.terrain?.paintedWaterStrokes,
+    level.terrain?.mossLichenStrokes,
     level.terrain?.freeformWorld,
     level.customWallBoxes,
     level.sideScrollerConfig,
