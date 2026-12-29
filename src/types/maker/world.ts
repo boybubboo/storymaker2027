@@ -717,6 +717,9 @@ export interface FloraScatterSettings {
   activePlantSlot: number;
   surfaceVineBrush?: SurfaceVineBrushConfig;
   mossLichenBrush?: MossLichenBrushConfig;
+  treePlacementMode?: 'brush' | 'dot';
+  plantPlacementMode?: 'brush' | 'dot';
+  rockPlacementMode?: 'brush' | 'dot';
 }
 
 export interface TerrainBrushOptions {
@@ -725,6 +728,8 @@ export interface TerrainBrushOptions {
   flattenHeight?: number | null;
   rockConfig?: RockScatterStyleConfig;
   treeConfig?: TreeScatterBrushConfig;
+  /** Place a single item directly at (x, z) with no random offset or scatter cluster */
+  singleItem?: boolean;
   botanicalVariantKey?: string;
   botanicalVariantKeys?: string[];
   worldRadius?: number;

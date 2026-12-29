@@ -68,6 +68,34 @@ export const WorldTerrainRocksTab: React.FC<WorldTerrainRocksTabProps> = ({
         >
           {rockBrushActive ? 'Painting 3D Rocks (Active)' : 'Activate 3D Rock Brush'}
         </button>
+        <div className="grid grid-cols-2 gap-1 p-0.5 rounded-xl bg-[#E6F0E4] dark:bg-[#1B2F23] border border-[#365B43]">
+          <button
+            type="button"
+            onClick={() =>
+              patchFloraSettings((cur) => ({ ...cur, rockPlacementMode: 'brush' }))
+            }
+            className={`py-1.5 rounded-lg text-[11px] font-extrabold transition-colors ${
+              (floraCfg.rockPlacementMode ?? 'brush') === 'brush'
+                ? 'bg-[#2BB673] text-[#0D1A12]'
+                : 'text-[#3C5C47] dark:text-[#9CB0A3] hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            Brush Spray
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              patchFloraSettings((cur) => ({ ...cur, rockPlacementMode: 'dot' }))
+            }
+            className={`py-1.5 rounded-lg text-[11px] font-extrabold transition-colors ${
+              floraCfg.rockPlacementMode === 'dot'
+                ? 'bg-[#F3C454] text-[#171C18]'
+                : 'text-[#3C5C47] dark:text-[#9CB0A3] hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            Dot 1×1
+          </button>
+        </div>
         <label className="block space-y-0.5 pt-1">
           <div className="flex justify-between text-[11px] font-semibold">
             <span>Scatter Radius</span>

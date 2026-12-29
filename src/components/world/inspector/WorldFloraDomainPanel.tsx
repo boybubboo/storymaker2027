@@ -117,6 +117,58 @@ export const WorldFloraDomainPanel: React.FC<WorldInspectorPanelContext> = ({
           </select>
         )}
 
+        {(brush === 'scatterTree' ||
+          brush === 'scatterPlant' ||
+          brush === 'scatterFlower' ||
+          brush === 'scatterCustom') && (() => {
+          const isTree = brush === 'scatterTree';
+          const mode = isTree
+            ? floraCfg.treePlacementMode ?? 'brush'
+            : floraCfg.plantPlacementMode ?? 'brush';
+          return (
+            <div className="space-y-1.5 pt-1">
+              <div className="flex items-center justify-between text-[10.5px] font-bold text-[#3C5C47] dark:text-[#9CB0A3]">
+                <span>Placement Mode</span>
+                <span>{mode === 'dot' ? 'Click 1 at a time' : 'Drag to paint'}</span>
+              </div>
+              <div className="grid grid-cols-2 gap-1 p-0.5 rounded-xl bg-[#E6F0E4] dark:bg-[#1B2F23] border border-[#365B43]">
+                <button
+                  type="button"
+                  onClick={() =>
+                    patchFloraSettings((cur) => ({
+                      ...cur,
+                      ...(isTree ? { treePlacementMode: 'brush' } : { plantPlacementMode: 'brush' }),
+                    }))
+                  }
+                  className={`py-1.5 rounded-lg text-[11px] font-extrabold transition-colors ${
+                    mode === 'brush'
+                      ? 'bg-[#2BB673] text-[#0D1A12]'
+                      : 'text-[#3C5C47] dark:text-[#9CB0A3] hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  Brush Spray
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    patchFloraSettings((cur) => ({
+                      ...cur,
+                      ...(isTree ? { treePlacementMode: 'dot' } : { plantPlacementMode: 'dot' }),
+                    }))
+                  }
+                  className={`py-1.5 rounded-lg text-[11px] font-extrabold transition-colors ${
+                    mode === 'dot'
+                      ? 'bg-[#F3C454] text-[#171C18]'
+                      : 'text-[#3C5C47] dark:text-[#9CB0A3] hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  Dot 1×1
+                </button>
+              </div>
+            </div>
+          );
+        })()}
+
         <label className="block space-y-0.5">
           <div className="flex justify-between text-[11px] font-semibold">
             <span>

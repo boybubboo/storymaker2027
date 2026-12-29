@@ -3377,16 +3377,49 @@ export function useMakerStore() {
             grassUnderlayerCoverage:
               options?.grassUnderlayerCoverage ?? lvl.grass?.underlayerCoverage ?? 1.0,
           });
-          // Also erase placed canopy/Silvan tree entities inside the brush radius when using Erase Trees
+          // Erase all tree types inside the brush radius when using Erase Trees
+          // (procedural scatter trees, custom GLB scatter trees, placed canopy/Silvan oaks, and custom GLB tree entities)
           let nextEntities = lvl.entities;
-          if (brush === 'eraseTrees' && lvl.entities.length > 0) {
-            const kept = lvl.entities.filter((ent) => {
-              if (!ent.canopyTree) return true;
-              const [ex, ez] = levelBoardToWorld(lvl, ent.position);
-              return Math.hypot(ex - x, ez - z) > radius;
-            });
-            if (kept.length !== lvl.entities.length) {
-              nextEntities = kept;
+          let finalTerrain = nextTerrain;
+          if (brush === 'eraseTrees') {
+            const treeAssetIds = new Set(
+              customAssetsRef.current
+                .filter((a) => a.category === 'tree')
+                .map((a) => a.id)
+            );
+            const effRadius = Math.max(radius, 3.0);
+
+            if (treeAssetIds.size > 0 && finalTerrain.scatter.length > 0) {
+              const keptScatter = finalTerrain.scatter.filter((s) => {
+                if (s.kind !== 'custom' || !s.customAssetId || !treeAssetIds.has(s.customAssetId)) {
+                  return true;
+                }
+                return Math.hypot(s.x - x, s.z - z) > effRadius;
+              });
+              if (keptScatter.length !== finalTerrain.scatter.length) {
+                finalTerrain = {
+                  ...finalTerrain,
+                  scatter: keptScatter,
+                  revision: finalTerrain.revision + 1,
+                };
+              }
+            }
+
+            if (lvl.entities.length > 0) {
+              const kept = lvl.entities.filter((ent) => {
+                const isTreeEntity =
+                  Boolean(ent.canopyTree) ||
+                  Boolean(ent.customAssetId && treeAssetIds.has(ent.customAssetId));
+                if (!isTreeEntity) return true;
+                const [ex, ez] = levelBoardToWorld(lvl, ent.position);
+                const treeReach = ent.canopyTree
+                  ? Math.max(effRadius, (ent.scale ?? 1) * 4.5)
+                  : effRadius;
+                return Math.hypot(ex - x, ez - z) > treeReach;
+              });
+              if (kept.length !== lvl.entities.length) {
+                nextEntities = kept;
+              }
             }
           }
           return {
@@ -3397,7 +3430,7 @@ export function useMakerStore() {
               ? { canopyEngine: buildCanopyConfigFromUserDefaults(undefined) }
               : {}),
             ...(nextEntities !== lvl.entities ? { entities: nextEntities } : {}),
-            terrain: nextTerrain,
+            terrain: finalTerrain,
           };
         },
         recordUndo

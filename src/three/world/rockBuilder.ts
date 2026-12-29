@@ -309,6 +309,11 @@ export function resolveFloraScatterSettings(
     plantEnabledSlots,
     plantPaintAll: plantEnabledSlots.every(Boolean),
     activePlantSlot,
+    ...(raw.surfaceVineBrush ? { surfaceVineBrush: raw.surfaceVineBrush } : {}),
+    ...(raw.mossLichenBrush ? { mossLichenBrush: raw.mossLichenBrush } : {}),
+    ...(raw.treePlacementMode ? { treePlacementMode: raw.treePlacementMode } : {}),
+    ...(raw.plantPlacementMode ? { plantPlacementMode: raw.plantPlacementMode } : {}),
+    ...(raw.rockPlacementMode ? { rockPlacementMode: raw.rockPlacementMode } : {}),
   };
 }
 

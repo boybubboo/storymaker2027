@@ -2250,7 +2250,10 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
           return;
         }
 
-        const hit = raycastGround(e.clientX, e.clientY);
+        const hit =
+          curBrush === 'eraseTrees' && propsRef.current.worldEditorScope !== 'worldMap'
+            ? (raycastPaintSurface(e.clientX, e.clientY)?.point ?? raycastGround(e.clientX, e.clientY))
+            : raycastGround(e.clientX, e.clientY);
         if (hit) {
           activeMode = 'brush';
           isSculptDraggingRef.current = true;
@@ -2588,7 +2591,9 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
             : null;
         const hit = existingCaveHover
           ? _planeHit.set(existingCaveHover.x, existingCaveHover.floorY, existingCaveHover.z)
-          : raycastGround(e.clientX, e.clientY);
+          : !isWorldMapEdit && curBrush === 'eraseTrees'
+            ? (raycastPaintSurface(e.clientX, e.clientY)?.point ?? raycastGround(e.clientX, e.clientY))
+            : raycastGround(e.clientX, e.clientY);
         if (hit) {
           let accent = getBrushAccentHex(curBrush);
           if (isWorldMapEdit) {
@@ -2605,12 +2610,26 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
           }
           refs.brushOuterMat.color.set(accent);
           refs.brushInnerMat.color.set(accent);
-          refs.brushInnerRing.scale.setScalar(isWorldMapEdit ? 0.88 : getFalloffInnerRatio(falloff));
+          const fsCfg = propsRef.current.level.terrain?.floraScatterSettings;
+          const isDotScatter =
+            !isWorldMapEdit &&
+            ((curBrush === 'scatterTree' && fsCfg?.treePlacementMode === 'dot') ||
+              (curBrush === 'scatterRock' && fsCfg?.rockPlacementMode === 'dot') ||
+              ((curBrush === 'scatterPlant' ||
+                curBrush === 'scatterFlower' ||
+                curBrush === 'scatterCustom') &&
+                fsCfg?.plantPlacementMode === 'dot'));
+          refs.brushInnerRing.scale.setScalar(
+            isWorldMapEdit ? 0.88 : isDotScatter ? 0.25 : getFalloffInnerRatio(falloff)
+          );
           refs.brushGroup.visible = true;
           refs.brushGroup.quaternion.identity();
           refs.brushGroup.position.set(hit.x, hit.y + 0.16, hit.z);
-          const displayRadius =
-            !isWorldMapEdit && curBrush === 'paintRoad'
+          const displayRadius = isDotScatter
+            ? curBrush === 'scatterTree'
+              ? 0.9
+              : 0.55
+            : !isWorldMapEdit && curBrush === 'paintRoad'
               ? Math.max(1.2, propsRef.current.level.terrain?.dirtAndRoadConfig?.defaultRoadWidth ?? 3.0)
               : !isWorldMapEdit && (curBrush === 'carveRiver' || curBrush === 'paintWaterLake')
                 ? Math.max(
@@ -2619,9 +2638,13 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
                   )
                 : r;
           refs.brushGroup.scale.setScalar(displayRadius);
-          if (activeMode === 'brush') {
+          if (activeMode === 'brush' && !isDotScatter) {
             const now = performance.now();
-            if (now - lastStrokeTimeMs >= 22) {
+            const minInterval = curBrush === 'eraseTrees' ? 160 : 22;
+            if (now - lastStrokeTimeMs >= minInterval) {
+              if (curBrush === 'eraseTrees') {
+                lastStrokeTimeMs = now;
+              }
               const effR = displayRadius;
               if (strokeAabbRef.current) {
                 strokeAabbRef.current.minX = Math.min(strokeAabbRef.current.minX, hit.x - effR);
@@ -2683,7 +2706,10 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
         if (!movedFar) return;
         const isSideScroller = getEnvironmentType(propsRef.current.level) === 'sideScroller';
         if (activeEntityId === HERO_START_ENTITY_ID) {
-          const hit = raycastGround(e.clientX, e.clientY);
+          const hit =
+          curBrush === 'eraseTrees' && propsRef.current.worldEditorScope !== 'worldMap'
+            ? (raycastPaintSurface(e.clientX, e.clientY)?.point ?? raycastGround(e.clientX, e.clientY))
+            : raycastGround(e.clientX, e.clientY);
           if (hit) {
             const snap = propsRef.current.gridSnap ?? 0;
             const hx = snap > 0 ? Math.round(hit.x / snap) * snap : hit.x;
@@ -2713,7 +2739,10 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
             propsRef.current.onMoveEntity(activeEntityId, bp, keepElev);
           }
         } else {
-          const hit = raycastGround(e.clientX, e.clientY);
+          const hit =
+          curBrush === 'eraseTrees' && propsRef.current.worldEditorScope !== 'worldMap'
+            ? (raycastPaintSurface(e.clientX, e.clientY)?.point ?? raycastGround(e.clientX, e.clientY))
+            : raycastGround(e.clientX, e.clientY);
           if (hit) {
             const curLvl = propsRef.current.level;
             const bp = levelWorldToBoard(curLvl, hit.x, hit.z);

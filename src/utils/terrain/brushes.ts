@@ -995,8 +995,9 @@ export function applyTerrainBrush(
 
   if (brush === 'eraseTrees') {
     const TREE_KINDS = new Set(['tree', 'pine', 'oak', 'birch', 'deadTree']);
+    const effR = Math.max(radius, 3.0);
     const nextScatter = terrain.scatter.filter(
-      (s) => !TREE_KINDS.has(s.kind) || Math.hypot(s.x - x, s.z - z) > radius
+      (s) => !TREE_KINDS.has(s.kind) || Math.hypot(s.x - x, s.z - z) > effR
     );
     if (nextScatter.length === terrain.scatter.length) {
       return terrain;
@@ -1937,16 +1938,17 @@ export function applyTerrainBrush(
     }
 
     const nextScatter = [...terrain.scatter];
+    const isSingle = Boolean(options?.singleItem);
     const hasPebblesOnly = activeTiers.length === 1 && activeTiers[0] === 'pebble';
     const hasLargeOnly = activeTiers.length === 1 && activeTiers[0] === 'largeBoulder';
-    const maxPerStroke = hasPebblesOnly ? 8 : hasLargeOnly ? 2 : 5;
+    const maxPerStroke = isSingle ? 1 : hasPebblesOnly ? 8 : hasLargeOnly ? 2 : 5;
     const fixedShapes: Exclude<RockShapeKind, 'mixed'>[] = ['crag', 'cobble', 'slab', 'blocky'];
 
     for (let i = 0; i < maxPerStroke; i++) {
       if (nextScatter.length >= 3600) break;
       const tier = activeTiers[Math.floor(Math.random() * activeTiers.length)];
       const angle = Math.random() * Math.PI * 2;
-      const dist = Math.random() * radius;
+      const dist = isSingle ? 0 : Math.random() * radius;
       const sx = x + Math.cos(angle) * dist;
       const sz = z + Math.sin(angle) * dist;
       if (
@@ -1958,10 +1960,12 @@ export function applyTerrainBrush(
       }
       const spacing =
         tier === 'pebble' ? 0.35 : tier === 'rock' ? 0.72 : tier === 'boulder' ? 1.25 : 2.15;
-      const tooClose = nextScatter.some(
-        (item) => Math.hypot(item.x - sx, item.z - sz) < spacing
-      );
-      if (tooClose) continue;
+      if (!isSingle) {
+        const tooClose = nextScatter.some(
+          (item) => Math.hypot(item.x - sx, item.z - sz) < spacing
+        );
+        if (tooClose) continue;
+      }
       const range = rockCfg.tierScales[tier];
       const minS = Math.min(range.minSize, range.maxSize);
       const maxS = Math.max(range.minSize, range.maxSize);
@@ -2036,8 +2040,11 @@ export function applyTerrainBrush(
   const tGnarl = Math.max(0, Math.min(1, treeCfg.gnarl ?? 0.25));
 
   const nextScatter = [...terrain.scatter];
+  const isSingle = Boolean(options?.singleItem);
   const areaFactor = Math.max(0.65, Math.min(2.2, radius / 6.0));
-  const maxPerStroke = isTreeBrush
+  const maxPerStroke = isSingle
+    ? 1
+    : isTreeBrush
     ? Math.max(1, Math.min(12, Math.round((1 + tDensity * 8.5) * areaFactor)))
     : fixedKind === 'custom'
     ? 1
@@ -2053,8 +2060,11 @@ export function applyTerrainBrush(
       ? activeTreeSpecies[Math.floor(Math.random() * activeTreeSpecies.length)]
       : fixedKind;
     const angle = Math.random() * Math.PI * 2;
-    const dist =
-      itemKind === 'custom' ? Math.random() * Math.min(1.5, radius * 0.35) : Math.random() * radius;
+    const dist = isSingle
+      ? 0
+      : itemKind === 'custom'
+      ? Math.random() * Math.min(1.5, radius * 0.35)
+      : Math.random() * radius;
     const sx = x + Math.cos(angle) * dist;
     const sz = z + Math.sin(angle) * dist;
     if (
@@ -2073,8 +2083,10 @@ export function applyTerrainBrush(
       : itemKind === 'custom'
       ? 2.0
       : 1.7;
-    const tooClose = nextScatter.some((item) => Math.hypot(item.x - sx, item.z - sz) < spacing);
-    if (tooClose) continue;
+    if (!isSingle) {
+      const tooClose = nextScatter.some((item) => Math.hypot(item.x - sx, item.z - sz) < spacing);
+      if (tooClose) continue;
+    }
     const sizeSpread = 0.04 + tRand * 1.04;
     const itemSize =
       itemKind === 'pine' || itemKind === 'oak' || itemKind === 'birch'

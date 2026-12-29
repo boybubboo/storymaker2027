@@ -3744,6 +3744,14 @@ export const WorldStage: React.FC<{ store: MakerStore }> = ({ store }) => {
                     ...(meta?.waterStrokeId ? { waterStrokeId: meta.waterStrokeId } : {}),
                     ...(brush === 'scatterRock' ? { rockConfig: floraCfg.rocks } : {}),
                     ...(brush === 'scatterTree' ? { treeConfig: floraCfg.trees } : {}),
+                    ...((brush === 'scatterTree' && floraCfg.treePlacementMode === 'dot') ||
+                    (brush === 'scatterRock' && floraCfg.rockPlacementMode === 'dot') ||
+                    ((brush === 'scatterPlant' ||
+                      brush === 'scatterFlower' ||
+                      brush === 'scatterCustom') &&
+                      floraCfg.plantPlacementMode === 'dot')
+                      ? { singleItem: true }
+                      : {}),
                     ...(brush === 'scatterFlower'
                       ? {
                           botanicalVariantKey: activeFlowerKeys[0],
