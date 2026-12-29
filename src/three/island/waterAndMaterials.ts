@@ -1368,10 +1368,21 @@ export function createTerrainMaterial(
         .rgb;
       const cSoilTex = mix(cSoilA, cSoilB, antiTileBlend.mul(0.46));
       const soilTexLum = dot(cSoilTex, vec3(0.35, 0.45, 0.2));
-      const soilGrainContrast = clamp(float(0.62).add(soilTexLum.mul(7.6)), 0.64, 1.42);
+      const soilBumpH = texture(atlas.dirtBump, uvDirt.mul(1.25))
+        .grad(dUvDirtX.mul(1.25), dUvDirtY.mul(1.25))
+        .r.mul(0.62)
+        .add(
+          texture(atlas.dirtBump, uvDirtAlt.mul(0.82))
+            .grad(dUvDirtAltX.mul(0.82), dUvDirtAltY.mul(0.82))
+            .r.mul(0.38)
+        );
+      // Cavity darkening in muddy hollows & micro-highlights on raised clods/pebbles (preserves earthy base color)
+      const soilCavity = mix(float(0.74), float(1.16), smoothstep(0.18, 0.86, soilBumpH));
+      const soilGrainContrast = clamp(float(0.62).add(soilTexLum.mul(7.6)), 0.64, 1.44);
       const soilClodMod = float(0.86)
-        .add(tNoise2DTsl(wpXZ.mul(2.45).add(vec2(4.2, 9.1))).mul(0.28))
-        .add(dGritHigh.sub(0.5).mul(0.16));
+        .add(tNoise2DTsl(wpXZ.mul(2.45).add(vec2(4.2, 9.1))).mul(0.26))
+        .add(dGritHigh.sub(0.5).mul(0.18))
+        .mul(soilCavity);
       const bareEarthPalette = mix(
         vec3(0.118, 0.062, 0.029),
         vec3(0.070, 0.035, 0.016),
@@ -1380,7 +1391,7 @@ export function createTerrainMaterial(
       const cBareEarth = mix(
         cSoilTex.mul(1.48),
         bareEarthPalette.mul(soilGrainContrast),
-        0.56
+        0.52
       ).mul(soilClodMod);
       cBareEarthSoil.assign(cBareEarth);
 
@@ -1417,9 +1428,10 @@ export function createTerrainMaterial(
       const dirtTinted = mix(
         cDirtBase.mul(dirtPalette.mul(1.48)),
         dirtPalette.mul(float(0.68).add(dirtTexLum.mul(2.05))),
-        0.78
+        0.74
       )
         .mul(noiseMod)
+        .mul(mix(float(0.82), float(1.14), smoothstep(0.18, 0.85, soilBumpH)))
         .toVar();
 
       // Surface Texture Modes: 0=Smooth, 1=Grooved (wheel ruts + lighter crown), 2=Bumpy, 3=Puddles, 4=Rocky
@@ -1939,11 +1951,18 @@ export function createTerrainMaterial(
     const uvGrassBumpAlt = xformTerrainUvTsl(wpXZ.mul(0.16 * 0.63).add(vec2(17.3, 9.1)), grassUv, grassRot + 0.73);
     const dUvGrassBumpAltX = dFdx(uvGrassBumpAlt);
     const dUvGrassBumpAltY = dFdy(uvGrassBumpAlt);
+    const uvDirtBump = xformTerrainUvTsl(wpXZ.mul(0.20), pathUv, pathRot);
+    const dUvDirtBumpX = dFdx(uvDirtBump);
+    const dUvDirtBumpY = dFdy(uvDirtBump);
+    const uvDirtBumpAlt = xformTerrainUvTsl(wpXZ.mul(0.125).add(vec2(11.7, 23.4)), pathUv, pathRot + 0.68);
+    const dUvDirtBumpAltX = dFdx(uvDirtBumpAlt);
+    const dUvDirtBumpAltY = dFdy(uvDirtBumpAlt);
     const grassWeight = clamp(vW0.x.add(vW1.x.mul(0.75)).add(vW2.z), 0.0, 1.0)
       .mul(float(1.0).sub(smoothstep(0.28, 0.62, slopeSin)));
 
     const camDist = length(cameraPosition.sub(wp));
     const closeFade = float(1.0).sub(smoothstep(10.0, 42.0, camDist)).mul(uTerrainDetailLevel).mul(uProcMicroNormal);
+    const dirtCloseFade = float(1.0).sub(smoothstep(16.0, 68.0, camDist)).mul(uTerrainDetailLevel).mul(clamp(uProcMicroNormal.mul(0.85).add(0.25), 0.25, 1.4));
     const mtnPresence = clamp(
       max(
         vW0.z.add(vW0.w.mul(0.85)),
@@ -1971,7 +1990,13 @@ export function createTerrainMaterial(
     );
 
     const perturbedWorld = wn.toVar();
-    If(closeFade.greaterThan(0.01).or(mtnRangeFade.greaterThan(0.01)).or(layerReliefBoost.greaterThan(0.02)), () => {
+    If(
+      closeFade
+        .greaterThan(0.01)
+        .or(dirtCloseFade.greaterThan(0.01))
+        .or(mtnRangeFade.greaterThan(0.01))
+        .or(layerReliefBoost.greaterThan(0.02)),
+      () => {
       // 1. Multi-scale craggy rock facet & geological strata 3D normal perturbation (visible across entire mountain)
       const cragFreq = float(0.42);
       const cragP = wpXZ.mul(cragFreq).add(vec2(wp.y.mul(0.28), wp.y.mul(-0.22)));
@@ -2013,13 +2038,26 @@ export function createTerrainMaterial(
         totalDz.addAssign(gHz.mul(grassBumpStr));
       });
 
-      // Road & Dirt tactile surface normal relief (Smooth / Grooved / Bumpy / Puddles / Rocky)
+      // Road & Dirt tactile surface normal relief (Smooth / Grooved / Bumpy / Puddles / Rocky + real 512px clod/pebble bump map)
       const roadDirtW = clamp(vW2.y.add(vW1.z.mul(float(1.0).sub(uIsFreeformBareEarth))), 0.0, 1.0);
-      If(roadDirtW.greaterThan(0.04).and(closeFade.greaterThan(0.01)), () => {
+      If(roadDirtW.greaterThan(0.03).and(dirtCloseFade.greaterThan(0.01)), () => {
         const isSmoothN = float(1.0).sub(smoothstep(0.2, 0.8, abs(uDirtSurfaceStyle.sub(0.0))));
         const isGroovedN = float(1.0).sub(smoothstep(0.2, 0.8, abs(uDirtSurfaceStyle.sub(1.0))));
         const isBumpyN = float(1.0).sub(smoothstep(0.2, 0.8, abs(uDirtSurfaceStyle.sub(2.0))));
         const isRockyN = float(1.0).sub(smoothstep(0.2, 0.8, abs(uDirtSurfaceStyle.sub(4.0))));
+
+        const dEps = float(0.0042);
+        const dH0 = texture(atlas.dirtBump, uvDirtBump).grad(dUvDirtBumpX, dUvDirtBumpY).r
+          .mul(0.62)
+          .add(texture(atlas.dirtBump, uvDirtBumpAlt).grad(dUvDirtBumpAltX, dUvDirtBumpAltY).r.mul(0.38));
+        const dHx = texture(atlas.dirtBump, uvDirtBump.add(vec2(dEps, 0.0))).grad(dUvDirtBumpX, dUvDirtBumpY).r
+          .mul(0.62)
+          .add(texture(atlas.dirtBump, uvDirtBumpAlt.add(vec2(dEps, 0.0))).grad(dUvDirtBumpAltX, dUvDirtBumpAltY).r.mul(0.38))
+          .sub(dH0);
+        const dHz = texture(atlas.dirtBump, uvDirtBump.add(vec2(0.0, dEps))).grad(dUvDirtBumpX, dUvDirtBumpY).r
+          .mul(0.62)
+          .add(texture(atlas.dirtBump, uvDirtBumpAlt.add(vec2(0.0, dEps))).grad(dUvDirtBumpAltX, dUvDirtBumpAltY).r.mul(0.38))
+          .sub(dH0);
 
         const bumpFreq = mix(
           float(2.4),
@@ -2032,29 +2070,44 @@ export function createTerrainMaterial(
         const rDz = tNoise2DTsl(rP.add(vec2(0.0, 0.12))).sub(r0);
         const rutRidgeDx = cos(wp.x.mul(3.4).add(wp.z.mul(3.4)).add(r0.mul(2.6))).mul(0.32).mul(isGroovedN).mul(float(0.45).add(uDirtRutStrength.mul(0.55)));
         const styleReliefGain = mix(
-          float(0.22),
-          float(0.95).add(isBumpyN.mul(0.65)).add(isRockyN.mul(0.85)),
+          float(0.38),
+          float(1.15).add(isBumpyN.mul(0.65)).add(isRockyN.mul(0.85)),
           float(1.0).sub(isSmoothN)
         );
-        const roadBumpStr = roadDirtW.mul(closeFade).mul(uDirtBumpStrength).mul(styleReliefGain);
-        totalDx.addAssign(rDx.mul(roadBumpStr.mul(1.8)).add(rutRidgeDx.mul(roadDirtW).mul(closeFade)));
-        totalDz.addAssign(rDz.mul(roadBumpStr.mul(1.8)).add(rutRidgeDx.mul(roadDirtW).mul(closeFade)));
+        const roadBumpStr = roadDirtW.mul(dirtCloseFade).mul(float(0.65).add(uDirtBumpStrength.mul(0.65))).mul(styleReliefGain);
+        const texReliefGain = roadDirtW.mul(dirtCloseFade).mul(float(1.75).add(uDirtStyle.z.mul(1.45)));
+        totalDx.addAssign(dHx.mul(texReliefGain).add(rDx.mul(roadBumpStr.mul(1.4))).add(rutRidgeDx.mul(roadDirtW).mul(closeFade)));
+        totalDz.addAssign(dHz.mul(texReliefGain).add(rDz.mul(roadBumpStr.mul(1.4))).add(rutRidgeDx.mul(roadDirtW).mul(closeFade)));
       });
 
-      // Unpainted Open World bare soil clod & crumb micro-relief
+      // Unpainted Open World bare earthy mud clod, pebble & fissure normal relief (512px dirtBump + macro undulation)
       const bareSoilW = clamp(vW1.z.mul(uIsFreeformBareEarth), 0.0, 1.0);
-      If(bareSoilW.greaterThan(0.02).and(closeFade.greaterThan(0.01)), () => {
-        const soilClodP = wpXZ.mul(2.65);
+      If(bareSoilW.greaterThan(0.02).and(dirtCloseFade.greaterThan(0.01)), () => {
+        const sEps = float(0.004);
+        const sH0 = texture(atlas.dirtBump, uvDirtBump.mul(1.15)).grad(dUvDirtBumpX.mul(1.15), dUvDirtBumpY.mul(1.15)).r
+          .mul(0.64)
+          .add(texture(atlas.dirtBump, uvDirtBumpAlt.mul(0.9)).grad(dUvDirtBumpAltX.mul(0.9), dUvDirtBumpAltY.mul(0.9)).r.mul(0.36));
+        const sHx = texture(atlas.dirtBump, uvDirtBump.mul(1.15).add(vec2(sEps, 0.0))).grad(dUvDirtBumpX.mul(1.15), dUvDirtBumpY.mul(1.15)).r
+          .mul(0.64)
+          .add(texture(atlas.dirtBump, uvDirtBumpAlt.mul(0.9).add(vec2(sEps, 0.0))).grad(dUvDirtBumpAltX.mul(0.9), dUvDirtBumpAltY.mul(0.9)).r.mul(0.36))
+          .sub(sH0);
+        const sHz = texture(atlas.dirtBump, uvDirtBump.mul(1.15).add(vec2(0.0, sEps))).grad(dUvDirtBumpX.mul(1.15), dUvDirtBumpY.mul(1.15)).r
+          .mul(0.64)
+          .add(texture(atlas.dirtBump, uvDirtBumpAlt.mul(0.9).add(vec2(0.0, sEps))).grad(dUvDirtBumpAltX.mul(0.9), dUvDirtBumpAltY.mul(0.9)).r.mul(0.36))
+          .sub(sH0);
+
+        const soilClodP = wpXZ.mul(2.45);
         const soilC0 = tNoise2DTsl(soilClodP);
         const soilCx = tNoise2DTsl(soilClodP.add(vec2(0.14, 0.0))).sub(soilC0);
         const soilCz = tNoise2DTsl(soilClodP.add(vec2(0.0, 0.14))).sub(soilC0);
-        const soilGritP = wpXZ.mul(7.4).add(vec2(4.1, 9.3));
+        const soilGritP = wpXZ.mul(8.6).add(vec2(4.1, 9.3));
         const soilG0 = tNoise2DTsl(soilGritP);
         const soilGx = tNoise2DTsl(soilGritP.add(vec2(0.11, 0.0))).sub(soilG0);
         const soilGz = tNoise2DTsl(soilGritP.add(vec2(0.0, 0.11))).sub(soilG0);
-        const soilBumpStr = bareSoilW.mul(closeFade).mul(float(0.65).add(uSoilStyle.z.mul(0.75)));
-        totalDx.addAssign(soilCx.mul(1.15).add(soilGx.mul(0.85)).mul(soilBumpStr));
-        totalDz.addAssign(soilCz.mul(1.15).add(soilGz.mul(0.85)).mul(soilBumpStr));
+
+        const soilBumpStr = bareSoilW.mul(dirtCloseFade).mul(float(0.85).add(uSoilStyle.z.mul(0.95)));
+        totalDx.addAssign(sHx.mul(2.85).add(soilCx.mul(1.05)).add(soilGx.mul(0.85)).mul(soilBumpStr));
+        totalDz.addAssign(sHz.mul(2.85).add(soilCz.mul(1.05)).add(soilGz.mul(0.85)).mul(soilBumpStr));
       });
 
       perturbedWorld.assign(normalize(wn.add(vec3(totalDx.negate(), strataDy.negate(), totalDz.negate()))));
@@ -2130,6 +2183,19 @@ export function createTerrainMaterial(
     finalRough.assign(mix(finalRough, rockSpecRough, clamp(vW0.z, 0.0, 1.0)));
     finalRough.assign(mix(finalRough, sandSpecRough, clamp(vW0.y, 0.0, 1.0)));
     finalRough.assign(mix(finalRough, pebbleSpecRough, clamp(vW1.y, 0.0, 1.0)));
+
+    // Muddy dirt damp-vs-dry roughness contrast: dusty matte clod crests (0.95) vs subtly damp muddy hollows (0.48..0.66)
+    const anyDirtRoughW = clamp(vW1.z.add(vW2.y), 0.0, 1.0);
+    const uvDirtRough = xformTerrainUvTsl(vec2(wp.x, wp.z).mul(0.20), pathUv, pathRot);
+    const dUvDirtRoughX = dFdx(uvDirtRough);
+    const dUvDirtRoughY = dFdy(uvDirtRough);
+    If(anyDirtRoughW.greaterThan(0.02), () => {
+      const dirtH = texture(atlas.dirtBump, uvDirtRough).grad(dUvDirtRoughX, dUvDirtRoughY).r;
+      const dampPatch = smoothstep(0.32, 0.76, tNoise2DTsl(vec2(wp.x, wp.z).mul(0.14).add(vec2(5.3, 8.7))));
+      const mudHollowMask = float(1.0).sub(smoothstep(0.18, 0.54, dirtH)).mul(float(0.45).add(dampPatch.mul(0.55)));
+      const dirtRoughVal = mix(float(0.95), float(0.48), clamp(mudHollowMask, 0.0, 0.88));
+      finalRough.assign(mix(finalRough, dirtRoughVal, anyDirtRoughW));
+    });
 
     const slopeAmt = clamp(float(1.0).sub(abs(wn.y)), 0.0, 1.0);
     const slopeSinR = sqrt(clamp(float(1.0).sub(wn.y.mul(wn.y)), 0.0, 1.0));
