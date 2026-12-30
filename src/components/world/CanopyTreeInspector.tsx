@@ -1,5 +1,5 @@
 import React from 'react';
-import { Dices, Paintbrush, Sliders, Trees } from 'lucide-react';
+import { Dices, Paintbrush, Scissors, Sliders, Trees } from 'lucide-react';
 import {
   CANOPY_LEAF_SHAPE_OPTIONS,
   SILVAN_OAK_PRESETS,
@@ -730,6 +730,35 @@ export const CanopyTreeInspector: React.FC<CanopyTreeInspectorProps> = ({
           <Trees size={13} />
           <span>Apply to Island Forest</span>
         </button>
+
+        {isSilvanOak && (
+          <button
+            type="button"
+            onClick={() => {
+              store.updateLevel(
+                'load silvan oak into log slicer',
+                (lvl) => ({
+                  ...lvl,
+                  canopyEngine: {
+                    ...cfg,
+                    treeType: 'oak',
+                    treeGeneratorMode: 'silvanOak',
+                    silvanOak: { ...silCfg, logSlice: undefined },
+                  },
+                }),
+                false
+              );
+              store.openTreeMaker(undefined, 'oak', {
+                startLogSlice: true,
+                preserveTab: true,
+              });
+            }}
+            className="w-full py-2 rounded-xl bg-[#DEC37E]/20 hover:bg-[#DEC37E]/30 border border-[#DEC37E]/55 text-[#856A28] dark:text-[#DEC37E] text-xs font-extrabold inline-flex items-center justify-center gap-1.5"
+          >
+            <Scissors size={13} />
+            <span>Make Log from This Oak</span>
+          </button>
+        )}
 
         <button
           type="button"

@@ -1024,6 +1024,41 @@ export function applyTerrainBrush(
     };
   }
 
+  if (brush === 'eraseFlora') {
+    const effR = Math.max(radius, 1.4);
+    const nextScatter = terrain.scatter.filter((s) => Math.hypot(s.x - x, s.z - z) > effR);
+    if (nextScatter.length === terrain.scatter.length) {
+      return terrain;
+    }
+    return {
+      ...terrain,
+      scatter: nextScatter,
+      revision: terrain.revision + 1,
+    };
+  }
+
+  if (brush === 'eraseCave') {
+    const caves = terrain.caves ?? [];
+    if (caves.length === 0) return terrain;
+    const effR = Math.max(radius, 2.2);
+    const nextCaves = caves.filter((cave) => {
+      const entranceReach = Math.max(2.6, (cave.entranceWidth ?? 1.2) * (cave.scale ?? 1) * 2.8);
+      if (Math.hypot(cave.x - x, cave.z - z) <= effR + entranceReach) return false;
+      if (cave.tunnelNodes && cave.tunnelNodes.length > 0) {
+        for (const n of cave.tunnelNodes) {
+          if (Math.hypot(n.x - x, n.z - z) <= effR + (n.radius ?? 3.0)) return false;
+        }
+      }
+      return true;
+    });
+    if (nextCaves.length === caves.length) return terrain;
+    return {
+      ...terrain,
+      caves: nextCaves,
+      revision: terrain.revision + 1,
+    };
+  }
+
   if (brush === 'eraseTexture') {
     const cellCount = width * width;
     const updatedLayers = [...terrain.layers];

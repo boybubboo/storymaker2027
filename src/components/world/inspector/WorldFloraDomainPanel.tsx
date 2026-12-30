@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Flower2, Pencil, Sprout, Trees } from 'lucide-react';
+import { Flower2, Pencil, Scissors, Sprout, Trees } from 'lucide-react';
 import type {
   MushroomScatterBrushConfig,
   MushroomVarietyId,
@@ -403,19 +403,28 @@ export const WorldFloraDomainPanel: React.FC<WorldInspectorPanelContext> = ({
         );
       })()}
 
-      <div className="grid grid-cols-3 gap-1.5">
+      <div className="grid grid-cols-4 gap-1.5">
         <button
           type="button"
-          onClick={() => store.openTreeMaker()}
-          className="py-2 px-1.5 rounded-xl bg-[#20B46A]/15 hover:bg-[#20B46A]/25 border border-[#20B46A]/35 text-[#1D8A52] dark:text-[#6EE7B7] text-[10.5px] font-extrabold inline-flex flex-col items-center justify-center gap-0.5 leading-tight text-center"
+          onClick={() => store.openTreeMaker(undefined, undefined, { preserveTab: true })}
+          className="py-2 px-1 rounded-xl bg-[#20B46A]/15 hover:bg-[#20B46A]/25 border border-[#20B46A]/35 text-[#1D8A52] dark:text-[#6EE7B7] text-[10px] font-extrabold inline-flex flex-col items-center justify-center gap-0.5 leading-tight text-center"
         >
           <Trees size={13} />
           <span>Tree Maker</span>
         </button>
         <button
           type="button"
+          onClick={() => store.openTreeMaker(undefined, 'oak', { startLogSlice: true, preserveTab: true })}
+          title="Open Silvan Oak Studio straight in trunk-slicing mode to carve a fallen or hollow log"
+          className="py-2 px-1 rounded-xl bg-[#DEC37E]/18 hover:bg-[#DEC37E]/30 border border-[#DEC37E]/55 text-[#856A28] dark:text-[#DEC37E] text-[10px] font-extrabold inline-flex flex-col items-center justify-center gap-0.5 leading-tight text-center"
+        >
+          <Scissors size={13} />
+          <span>Make Log</span>
+        </button>
+        <button
+          type="button"
           onClick={() => store.openPlantMaker(undefined, 'flower')}
-          className="py-2 px-1.5 rounded-xl bg-[#EC4899]/15 hover:bg-[#EC4899]/25 border border-[#EC4899]/35 text-[#DB2777] dark:text-[#F472B6] text-[10.5px] font-extrabold inline-flex flex-col items-center justify-center gap-0.5 leading-tight text-center"
+          className="py-2 px-1 rounded-xl bg-[#EC4899]/15 hover:bg-[#EC4899]/25 border border-[#EC4899]/35 text-[#DB2777] dark:text-[#F472B6] text-[10px] font-extrabold inline-flex flex-col items-center justify-center gap-0.5 leading-tight text-center"
         >
           <Flower2 size={13} />
           <span>Flower Maker</span>
@@ -423,7 +432,7 @@ export const WorldFloraDomainPanel: React.FC<WorldInspectorPanelContext> = ({
         <button
           type="button"
           onClick={() => store.openPlantMaker(undefined, 'plant')}
-          className="py-2 px-1.5 rounded-xl bg-[#16A34A]/15 hover:bg-[#16A34A]/25 border border-[#16A34A]/35 text-[#15803D] dark:text-[#4ADE80] text-[10.5px] font-extrabold inline-flex flex-col items-center justify-center gap-0.5 leading-tight text-center"
+          className="py-2 px-1 rounded-xl bg-[#16A34A]/15 hover:bg-[#16A34A]/25 border border-[#16A34A]/35 text-[#15803D] dark:text-[#4ADE80] text-[10px] font-extrabold inline-flex flex-col items-center justify-center gap-0.5 leading-tight text-center"
         >
           <Sprout size={13} />
           <span>Plant Maker</span>
@@ -1418,6 +1427,7 @@ export const WorldFloraDomainPanel: React.FC<WorldInspectorPanelContext> = ({
             const catalog = getTreeStyleChoiceCatalog(slot, store.customAssets);
             const stylizedItems = catalog.filter((c) => c.group === 'stylized');
             const ezItems = catalog.filter((c) => c.group === 'ezTree');
+            const silvanItems = catalog.filter((c) => c.group === 'silvanOak');
             const assetItems = catalog.filter((c) => c.group === 'customAsset');
             const currentSelectValue = savedEntry
               ? savedEntry.presetId && catalog.some((c) => c.id === savedEntry.presetId)
@@ -1431,15 +1441,35 @@ export const WorldFloraDomainPanel: React.FC<WorldInspectorPanelContext> = ({
                   <span className="text-xs font-bold text-slate-900 dark:text-[#EFE9DB]">
                     {title}
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => store.openTreeMaker(undefined, slot)}
-                    className="inline-flex items-center gap-1 text-[11px] font-bold text-[#1D8A52] dark:text-[#F3C454] hover:underline"
-                    title={`Customize ${title} in Tree Maker`}
-                  >
-                    <Pencil size={10} />
-                    <span>Edit in Studio</span>
-                  </button>
+                  <div className="flex items-center gap-2.5">
+                    {slot === 'oak' && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          store.openTreeMaker(undefined, 'oak', {
+                            startLogSlice: true,
+                            preserveTab: true,
+                          })
+                        }
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#DEC37E]/20 hover:bg-[#DEC37E]/32 border border-[#DEC37E]/55 text-[10.5px] font-extrabold text-[#856A28] dark:text-[#DEC37E]"
+                        title="Open Silvan Oak Studio ready to slice two cuts into a hollow mossy log"
+                      >
+                        <Scissors size={10} />
+                        <span>Make Log</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        store.openTreeMaker(undefined, slot, { preserveTab: true })
+                      }
+                      className="inline-flex items-center gap-1 text-[11px] font-bold text-[#1D8A52] dark:text-[#F3C454] hover:underline"
+                      title={`Customize ${title} in Tree Maker`}
+                    >
+                      <Pencil size={10} />
+                      <span>Edit in Studio</span>
+                    </button>
+                  </div>
                 </div>
                 <select
                   value={currentSelectValue}
@@ -1464,6 +1494,15 @@ export const WorldFloraDomainPanel: React.FC<WorldInspectorPanelContext> = ({
                   {stylizedItems.length > 0 && (
                     <optgroup label="Stylized Canopy Styles">
                       {stylizedItems.map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {item.label}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {silvanItems.length > 0 && (
+                    <optgroup label="Silvan Old-World Oaks">
+                      {silvanItems.map((item) => (
                         <option key={item.id} value={item.id}>
                           {item.label}
                         </option>

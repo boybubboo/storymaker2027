@@ -27,7 +27,7 @@ export const WaterCrossSectionPreview: React.FC<WaterCrossSectionPreviewProps> =
   const depth = Math.max(0.1, Math.min(4.8, config.depth ?? 2.1));
   const bankSlope = Math.max(0.1, Math.min(1.0, config.bankSlope ?? 0.48));
   const bankBench = Math.max(0, Math.min(1.0, config.bankBench ?? 0.34));
-  const rawWaterY = IslandTerrain.waterLevel + Math.max(-0.6, config.waterLevelOffset ?? 0.04);
+  const rawWaterY = IslandTerrain.waterLevel + Math.max(-2.0, config.waterLevelOffset ?? 0.04);
   // Show true relative bank-to-water height in the cross-section while keeping deep water readable
   const waterY = Math.min(rimGroundY - 0.04, rawWaterY);
   const bankDropMeters = Math.max(0, rimGroundY - rawWaterY);
@@ -148,10 +148,10 @@ export const WaterCrossSectionPreview: React.FC<WaterCrossSectionPreviewProps> =
       onChange({ depth: Math.round(nextDepth * 20) / 20 });
     } else if (dragging === 'altitude') {
       const targetElev = Math.max(
-        IslandTerrain.waterLevel - 0.5,
+        IslandTerrain.waterLevel - 2.0,
         Math.min(rimGroundY - 0.04, yToElev(sy))
       );
-      const nextOffset = Math.max(-0.5, Math.min(8.0, targetElev - IslandTerrain.waterLevel));
+      const nextOffset = Math.max(-2.0, Math.min(8.0, targetElev - IslandTerrain.waterLevel));
       onChange({ waterLevelOffset: Math.round(nextOffset * 20) / 20 });
     } else if (dragging === 'slope') {
       // Dragging outward toward rim makes steeper cutbank (low bankSlope); dragging inward makes gentle shore
@@ -424,12 +424,6 @@ export const WaterCrossSectionPreview: React.FC<WaterCrossSectionPreviewProps> =
             <circle cx={uToX(-0.96)} cy={elevToY(rimGroundY) - 10} r={2.2} fill="#F472B6" />
             <line x1={uToX(0.95)} y1={elevToY(rimGroundY)} x2={uToX(0.95)} y2={elevToY(rimGroundY) - 9} stroke="#22C55E" strokeWidth={1.2} />
             <circle cx={uToX(0.95)} cy={elevToY(rimGroundY) - 10} r={2.2} fill="#FBBF24" />
-          </g>
-        )}
-
-        {isPropOn('mossyLogs') && (
-          <g>
-            <rect x={bankLeftX - 1} y={bankLeftY - 3} width={11} height={3.5} rx={1.6} fill="#5C4033" stroke="#65A30D" strokeWidth={0.7} />
           </g>
         )}
 

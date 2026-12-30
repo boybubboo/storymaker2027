@@ -86,6 +86,7 @@ import {
 import { StoryRightActionDesignerSection } from './rightPanel/StoryRightActionDesignerSection';
 import { StoryRightGestureDesignerSection } from './rightPanel/StoryRightGestureDesignerSection';
 import { StoryRightHeadPuppeteerSection } from './rightPanel/StoryRightHeadPuppeteerSection';
+import { StoryRightLivingSection } from './rightPanel/StoryRightLivingSection';
 import {
   StoryRightLiveDirectorSection,
   type LiveDirectorHudSnapshot,
@@ -107,6 +108,19 @@ import { StoryRightPuppetPartSection } from './rightPanel/StoryRightPuppetPartSe
 import { StoryRightRenderSection } from './rightPanel/StoryRightRenderSection';
 import { StoryRightSkyAtmosphereSection } from './rightPanel/StoryRightSkyAtmosphereSection';
 import { StoryRightPanoramaVistaSection } from './rightPanel/StoryRightPanoramaVistaSection';
+import {
+  StoryRightCameraFramingSection,
+  StoryRightSunShadowsSection,
+} from './rightPanel/StoryRightLookSections';
+import { StoryRightWorldScenerySection } from './rightPanel/StoryRightWorldScenerySection';
+import type { ActiveBlockToolAdjustments } from '../world/WorldDomainInspector';
+import type {
+  BuildingMaterialId,
+  BuildingShapeId,
+  TerrainBrush,
+  ViewportTool,
+} from '../../types/maker';
+import type { StoryCameraFramingPreset } from './storyHelpers';
 import { PostProcessingPanel } from '../world/PostProcessingPanel';
 import { StoryRightStageSenseSection } from './rightPanel/StoryRightStageSenseSection';
 import type { StageSenseScannedTarget } from './storyStageSense';
@@ -540,6 +554,30 @@ interface StoryRightPanelProps {
   onSetDesignerStageActive?: (active: boolean) => void;
   onFocusDesignerAngle?: (charId: string, angle: StoryDesignerCameraAngle) => void;
   onChangeDesignerPreview?: (next: StoryDesignerPreviewConfig | null) => void;
+  onApplySunPreset?: (azimuthDeg: number, elevationDeg: number) => void;
+  onSelectLight?: (id: string) => void;
+  onOpenFxAssets?: () => void;
+  activeViewportFov?: number;
+  onApplyCameraFraming?: (preset: StoryCameraFramingPreset) => void;
+  onChangeActiveFov?: (fov: number) => void;
+  sceneryTool?: ViewportTool;
+  onChangeSceneryTool?: (t: ViewportTool) => void;
+  sceneryBrush?: TerrainBrush;
+  onChangeSceneryBrush?: (b: TerrainBrush) => void;
+  sceneryBrushRadius?: number;
+  onChangeSceneryBrushRadius?: (r: number) => void;
+  sceneryBuildShape?: BuildingShapeId;
+  onChangeSceneryBuildShape?: (s: BuildingShapeId) => void;
+  sceneryBuildMaterial?: BuildingMaterialId;
+  onChangeSceneryBuildMaterial?: (m: BuildingMaterialId) => void;
+  sceneryBlockAdj?: ActiveBlockToolAdjustments;
+  onChangeSceneryBlockAdj?: React.Dispatch<React.SetStateAction<ActiveBlockToolAdjustments>>;
+  sceneryScatterAssetId?: string | null;
+  onChangeSceneryScatterAssetId?: (id: string | null) => void;
+  sceneryEraseActive?: boolean;
+  sceneryEraseLock?: boolean;
+  onToggleSceneryEraseLock?: () => void;
+  onDisarmSceneryBrush?: () => void;
 }
 
 export const StoryRightPanel: React.FC<StoryRightPanelProps> = ({
@@ -768,6 +806,30 @@ export const StoryRightPanel: React.FC<StoryRightPanelProps> = ({
   onSetDesignerStageActive,
   onFocusDesignerAngle,
   onChangeDesignerPreview,
+  onApplySunPreset,
+  onSelectLight,
+  onOpenFxAssets,
+  activeViewportFov = 45,
+  onApplyCameraFraming,
+  onChangeActiveFov,
+  sceneryTool = 'move',
+  onChangeSceneryTool,
+  sceneryBrush = 'raiseGround',
+  onChangeSceneryBrush,
+  sceneryBrushRadius = 8,
+  onChangeSceneryBrushRadius,
+  sceneryBuildShape = 'wallCube',
+  onChangeSceneryBuildShape,
+  sceneryBuildMaterial = 'hewnStone',
+  onChangeSceneryBuildMaterial,
+  sceneryBlockAdj,
+  onChangeSceneryBlockAdj,
+  sceneryScatterAssetId = null,
+  onChangeSceneryScatterAssetId,
+  sceneryEraseActive = false,
+  sceneryEraseLock = false,
+  onToggleSceneryEraseLock,
+  onDisarmSceneryBrush,
 }) => {
   const { clips: audioClips } = useAudioLibrary();
   const [smoothStrength, setSmoothStrength] = useState(
@@ -869,6 +931,10 @@ export const StoryRightPanel: React.FC<StoryRightPanelProps> = ({
     resolvedContext?.kind !== 'skyAtmosphere' &&
     resolvedContext?.kind !== 'panoramaVista' &&
     resolvedContext?.kind !== 'postFx' &&
+    resolvedContext?.kind !== 'sunShadows' &&
+    resolvedContext?.kind !== 'cameraFraming' &&
+    resolvedContext?.kind !== 'worldScenery' &&
+    resolvedContext?.kind !== 'livingElement' &&
     resolvedContext?.kind !== 'renderSettings' &&
     resolvedContext?.kind !== 'stageSenseTarget';
 
@@ -1079,9 +1145,42 @@ export const StoryRightPanel: React.FC<StoryRightPanelProps> = ({
         return { name: chain?.name ?? 'Spring Chain', type: 'Spring Bone' };
       }
       case 'skyAtmosphere':
-        return { name: 'Sky & Atmosphere', type: 'Environment' };
+        return { name: 'Sky & Atmosphere', type: 'Light & Sky' };
+      case 'sunShadows':
+        return { name: 'Direct Sun & Shadows', type: 'Light & Sky' };
+      case 'cameraFraming':
+        return { name: 'Camera & Framing', type: 'Light & Sky' };
       case 'panoramaVista':
-        return { name: 'Panorama Vista', type: 'Horizon' };
+        return { name: 'Panorama Vista', type: 'Scenery' };
+      case 'worldScenery': {
+        const domainNames: Record<string, string> = {
+          mountains: 'Terrain, Rocks & Caves',
+          water: 'Water',
+          grass: 'Grass & Meadows',
+          dirtRoads: 'Paths & Roads',
+          flora: 'Flora & Trees',
+          buildings: 'Buildings',
+        };
+        return { name: domainNames[resolvedContext.domain] ?? 'Scenery', type: 'Scenery' };
+      }
+      case 'livingElement': {
+        const nameMap = {
+          fish: 'Brook Fish',
+          dragonflies: 'Water Dragonflies',
+          birds: 'Sky Bird Flock',
+          wind: 'Scene Wind',
+          heroSetPiece: resolvedContext.label ?? 'Hero Set Piece',
+        };
+        return {
+          name: nameMap[resolvedContext.element],
+          type:
+            resolvedContext.element === 'heroSetPiece'
+              ? 'Set Piece'
+              : resolvedContext.element === 'wind'
+              ? 'Atmosphere'
+              : 'Living Wildlife',
+        };
+      }
       case 'postFx':
         return { name: 'Post-Production FX', type: 'Visual Look & FX' };
       case 'renderSettings':
@@ -1998,6 +2097,66 @@ export const StoryRightPanel: React.FC<StoryRightPanelProps> = ({
               onSelectLightShaft={onSelectLightShaft}
             />
           )}
+        {!faceStudioActive &&
+          resolvedContext?.kind === 'sunShadows' &&
+          onUpdateLook && (
+            <StoryRightSunShadowsSection
+              sceneState={sceneState}
+              onUpdateLook={onUpdateLook}
+              onUpdateLight={onUpdateLight}
+              onApplySunPreset={onApplySunPreset}
+              onSelectLight={(id) => onSelectLight?.(id)}
+            />
+          )}
+        {!faceStudioActive &&
+          resolvedContext?.kind === 'cameraFraming' &&
+          onUpdateLook && (
+            <StoryRightCameraFramingSection
+              sceneState={sceneState}
+              activeViewportFov={activeViewportFov}
+              onUpdateLook={onUpdateLook}
+              onApplyCameraFraming={(preset) => onApplyCameraFraming?.(preset)}
+              onChangeActiveFov={(fov) => onChangeActiveFov?.(fov)}
+            />
+          )}
+        {!faceStudioActive &&
+          resolvedContext?.kind === 'worldScenery' &&
+          sceneryBlockAdj &&
+          onChangeSceneryBlockAdj && (
+            <StoryRightWorldScenerySection
+              store={store}
+              domain={resolvedContext.domain}
+              activeTool={sceneryTool}
+              setTool={(t) => onChangeSceneryTool?.(t)}
+              brush={sceneryBrush}
+              setBrush={(b) => onChangeSceneryBrush?.(b)}
+              brushRadius={sceneryBrushRadius}
+              setBrushRadius={(r) => onChangeSceneryBrushRadius?.(r)}
+              activeBuildShape={sceneryBuildShape}
+              setActiveBuildShape={(s) => onChangeSceneryBuildShape?.(s)}
+              activeBuildMaterial={sceneryBuildMaterial}
+              setActiveBuildMaterial={(m) => onChangeSceneryBuildMaterial?.(m)}
+              activeBlockAdjustments={sceneryBlockAdj}
+              setActiveBlockAdjustments={onChangeSceneryBlockAdj}
+              activeScatterAssetId={sceneryScatterAssetId}
+              setActiveScatterAssetId={(id) => onChangeSceneryScatterAssetId?.(id)}
+              eraseActive={sceneryEraseActive}
+              eraseLock={sceneryEraseLock}
+              onToggleEraseLock={onToggleSceneryEraseLock}
+              onDisarmBrush={() => onDisarmSceneryBrush?.()}
+            />
+          )}
+        {!faceStudioActive && resolvedContext?.kind === 'livingElement' && (
+          <StoryRightLivingSection
+            element={resolvedContext.element}
+            itemId={resolvedContext.id}
+            label={resolvedContext.label}
+            sub={resolvedContext.sub}
+            x={resolvedContext.x}
+            z={resolvedContext.z}
+            onOpenFxAssets={onOpenFxAssets}
+          />
+        )}
         {!faceStudioActive &&
           resolvedContext?.kind === 'panoramaVista' &&
           onUpdateLook && (

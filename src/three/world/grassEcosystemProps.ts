@@ -9,16 +9,18 @@ import {
   float,
   length,
   max,
+  modelWorldMatrix,
   normalView,
   normalize,
+  positionGeometry,
   positionLocal,
   positionViewDirection,
-  positionWorld,
   pow,
   select,
   sin,
   vec2,
   vec3,
+  vec4,
 } from 'three/tsl';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type {
@@ -40,6 +42,7 @@ import {
   terrainHasMainMountainCave,
 } from '../../utils/terrain';
 import { asIslandFloatUniformNode } from '../island/waterAndMaterials';
+import { createSculptedWildflowerVariantGeometry } from '../island/streamPropDetails';
 import { buildMushroomVarietyGeometry } from '../foliage/mushroomBuilder';
 
 function prepGeoForColorMerge(
@@ -73,7 +76,54 @@ function mergeColoredParts(parts: THREE.BufferGeometry[]): THREE.BufferGeometry 
   return merged;
 }
 
-/** Smooth ribbon blade with base-to-tip vertex color gradient, optional organic twist & kink */
+/** Smooth Hermite smoothstep helper in [0, 1] */
+function smoothstep01(edge0: number, edge1: number, x: number): number {
+  const t = THREE.MathUtils.clamp((x - edge0) / Math.max(1e-5, edge1 - edge0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+/** Deterministic 3D hash in [0, 1) for seam-free isotropic noise */
+function hash3D(ix: number, iy: number, iz: number): number {
+  const n = Math.sin(ix * 127.1 + iy * 311.7 + iz * 74.7) * 43758.5453123;
+  return n - Math.floor(n);
+}
+
+/** Smooth trilinear 3D value noise in [0, 1] (100% periodic on cylinder (cos θ, v, sin θ)!) */
+function valueNoise3D(x: number, y: number, z: number): number {
+  const ix = Math.floor(x);
+  const iy = Math.floor(y);
+  const iz = Math.floor(z);
+  const fx = x - ix;
+  const fy = y - iy;
+  const fz = z - iz;
+  const ux = fx * fx * (3 - 2 * fx);
+  const uy = fy * fy * (3 - 2 * fy);
+  const uz = fz * fz * (3 - 2 * fz);
+
+  const n000 = hash3D(ix, iy, iz);
+  const n100 = hash3D(ix + 1, iy, iz);
+  const n010 = hash3D(ix, iy + 1, iz);
+  const n110 = hash3D(ix + 1, iy + 1, iz);
+  const n001 = hash3D(ix, iy, iz + 1);
+  const n101 = hash3D(ix + 1, iy, iz + 1);
+  const n011 = hash3D(ix, iy + 1, iz + 1);
+  const n111 = hash3D(ix + 1, iy + 1, iz + 1);
+
+  const nx00 = n000 + (n100 - n000) * ux;
+  const nx10 = n010 + (n110 - n010) * ux;
+  const nx01 = n001 + (n101 - n001) * ux;
+  const nx11 = n011 + (n111 - n011) * ux;
+
+  const nxy0 = nx00 + (nx10 - nx00) * uy;
+  const nxy1 = nx01 + (nx11 - nx01) * uy;
+
+  return nxy0 + (nxy1 - nxy0) * uz;
+}
+
+/**
+ * Smooth C²-continuous botanical ribbon blade with base-to-tip vertex color gradient,
+ * natural sheath-to-point taper, gentle organic lateral S-wave, and graceful droop (zero angular kinks!).
+ */
 function createCurvedBladePart(
   height: number,
   width: number,
@@ -83,54 +133,81 @@ function createCurvedBladePart(
   oz: number,
   baseHex: string,
   tipHex: string,
-  segs = 3,
+  segs = 7,
   twistRad = 0,
-  kinkAt = 0,
-  kinkDrop = 0
+  droopStart = 0,
+  droopAmt = 0,
+  lateralWave = 0
 ): THREE.BufferGeometry {
+  const actualSegs = Math.max(5, segs);
   const baseCol = new THREE.Color(baseHex);
   const tipCol = new THREE.Color(tipHex);
   const tmpCol = new THREE.Color();
 
   const positions: number[] = [];
-  const normals: number[] = [];
   const colors: number[] = [];
   const indices: number[] = [];
 
-  for (let s = 0; s <= segs; s++) {
-    const t = s / segs;
-    const halfW = width * (1.0 - Math.pow(t, 1.35) * 0.9);
-    const curYaw = yaw + twistRad * t;
+  const evalSpine = (t: number): { cx: number; cy: number; cz: number; sideX: number; sideZ: number; halfW: number } => {
+    // Organic botanical width profile: slightly snug root sheath -> full lower/mid ribbon -> smooth slender point
+    const sheath = THREE.MathUtils.lerp(0.62, 1.0, smoothstep01(0.0, 0.2, t));
+    const tipTaper = Math.pow(Math.max(0, 1.0 - t), 0.72);
+    const halfW = t >= 0.999 ? 0.0 : width * sheath * (0.12 + 0.88 * tipTaper);
+
+    const curYaw = yaw + twistRad * (t * t * (1.35 - 0.35 * t));
     const cosA = Math.cos(curYaw);
     const sinA = Math.sin(curYaw);
     const sideX = -sinA;
     const sideZ = cosA;
 
-    let y = t * height;
-    let out = Math.pow(t, 1.65) * arch;
-    if (kinkAt > 0 && t > kinkAt) {
-      const kt = (t - kinkAt) / Math.max(0.05, 1 - kinkAt);
-      y -= kt * kt * kinkDrop * height;
-      out += kt * kinkDrop * height * 0.68;
-    }
-    const cx = ox + cosA * out;
-    const cz = oz + sinA * out;
-    tmpCol.copy(baseCol).lerp(tipCol, t);
+    // Smooth cantilever arch: emerges nearly vertical at ground (t=0) and arches gracefully outward
+    const archCurve = t * t * (1.55 - 0.55 * t);
+    let cy = t * height;
+    let out = archCurve * arch;
 
-    positions.push(cx - sideX * halfW, y, cz - sideZ * halfW);
-    positions.push(cx + sideX * halfW, y, cz + sideZ * halfW);
-    normals.push(cosA * 0.45, 0.85, sinA * 0.45, cosA * 0.45, 0.85, sinA * 0.45);
+    // Replace hard angular kinks with a C²-continuous organic natural droop
+    if (droopStart > 0 && droopAmt > 0) {
+      const dt = smoothstep01(Math.max(0.18, droopStart - 0.14), 1.0, t);
+      cy -= dt * dt * droopAmt * height * 0.78;
+      out += dt * droopAmt * height * 0.52;
+      if (t > 0.05) cy = Math.max(0.018, cy);
+    }
+
+    // Subtle organic lateral S-wave so blades never feel ruler-straight
+    const swayLat = lateralWave !== 0 ? Math.sin(t * Math.PI * 1.18) * lateralWave * t : 0;
+
+    const cx = ox + cosA * out + sideX * swayLat;
+    const cz = oz + sinA * out + sideZ * swayLat;
+    return { cx, cy, cz, sideX, sideZ, halfW };
+  };
+
+  // Build rows 0 .. actualSegs - 1 as quads, and final tip (t = 1) as clean pointed vertex
+  for (let s = 0; s < actualSegs; s++) {
+    const t = s / actualSegs;
+    const p = evalSpine(t);
+    // Subtle organic transverse camber (edges lifted a hair so light wraps smoothly)
+    const camberLift = p.halfW * 0.08 * Math.sin(t * Math.PI);
+    tmpCol.copy(baseCol).lerp(tipCol, Math.pow(t, 0.88));
+
+    positions.push(p.cx - p.sideX * p.halfW, p.cy + camberLift, p.cz - p.sideZ * p.halfW);
+    positions.push(p.cx + p.sideX * p.halfW, p.cy + camberLift, p.cz + p.sideZ * p.halfW);
     colors.push(tmpCol.r, tmpCol.g, tmpCol.b, tmpCol.r, tmpCol.g, tmpCol.b);
   }
-  for (let s = 0; s < segs; s++) {
+  const tipP = evalSpine(1.0);
+  const tipIdx = actualSegs * 2;
+  positions.push(tipP.cx, tipP.cy, tipP.cz);
+  colors.push(tipCol.r, tipCol.g, tipCol.b);
+
+  for (let s = 0; s < actualSegs - 1; s++) {
     const r0 = s * 2;
     const r1 = r0 + 2;
     indices.push(r0, r0 + 1, r1, r0 + 1, r1 + 1, r1);
   }
+  const lastRow = (actualSegs - 1) * 2;
+  indices.push(lastRow, lastRow + 1, tipIdx);
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
   geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   geo.setIndex(indices);
   geo.computeVertexNormals();
@@ -139,37 +216,40 @@ function createCurvedBladePart(
   return nonIndexed;
 }
 
-/** 1. Weedy Wheat Grass: organic imperfect uneven golden-green stalks, fine random shafts, segmented seed heads & wispy awns */
-function createWeedyWheatClumpGeometry(): THREE.BufferGeometry {
+/** 1. Weedy Meadow Grass: natural, softly arching uneven blades, smooth nodding seed stalks & organic panicles (3 variants!) */
+function createWeedyWheatClumpGeometry(variant = 0): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
-  // 13 varied organic blades (mix of fine wispy shafts, uneven thick/thin blades, subtle kinks & dried ochre tips)
-  const blades: Array<[number, number, number, number, number, number, number, number, boolean]> = [
-    // [height, width, arch, yaw, ox, oz, twist, kinkDrop, driedTip]
-    [0.56, 0.026, 0.27, 0.14, 0.0, 0.0, 0.35, 0.0, false],
-    [0.24, 0.011, 0.14, 0.88, 0.06, 0.04, -0.25, 0.0, false],
-    [0.67, 0.020, 0.34, 1.72, -0.07, 0.03, 0.42, 0.18, true],
-    [0.21, 0.030, 0.13, 2.38, -0.03, -0.07, -0.3, 0.0, false],
-    [0.50, 0.012, 0.26, 3.09, 0.08, -0.04, 0.28, 0.0, false],
-    [0.72, 0.016, 0.38, 3.91, -0.08, -0.05, -0.45, 0.22, true],
-    [0.30, 0.025, 0.17, 4.64, 0.04, 0.08, 0.2, 0.0, false],
-    [0.44, 0.010, 0.25, 5.46, -0.04, 0.07, -0.32, 0.0, false],
-    [0.37, 0.021, 0.20, 0.58, 0.10, 0.01, 0.18, 0.14, true],
-    [0.60, 0.013, 0.31, 2.71, 0.02, -0.09, -0.38, 0.0, false],
-    // Extra fine random hair-thin organic side shoots
-    [0.46, 0.008, 0.29, 1.24, 0.05, -0.06, 0.5, 0.0, true],
-    [0.39, 0.009, 0.23, 4.18, -0.06, 0.05, -0.42, 0.0, false],
-    [0.52, 0.008, 0.32, 5.95, 0.01, 0.06, 0.36, 0.16, true],
-  ];
-  for (let i = 0; i < blades.length; i++) {
-    const [h, w, arch, yaw, ox, oz, twist, kinkDrop, driedTip] = blades[i];
-    const baseHex = i % 3 === 0 ? '#5D8626' : i % 2 === 0 ? '#6F982C' : '#7E9E34';
+  const seed = 1.37 + variant * 5.19;
+  const bladeCount = variant === 0 ? 13 : variant === 1 ? 11 : 14;
+  const basePalette = ['#4E7A26', '#5F8C2C', '#6F9532', '#477024'];
+  const greenTips = ['#B6D24A', '#C9DD52', '#9FC244', '#D4DF5C'];
+  const warmTips = ['#CCB252', '#BDA048', '#D7C062'];
+
+  for (let i = 0; i < bladeCount; i++) {
+    const r1 = hash3D(i * 3.1, variant * 7.3, 1.1);
+    const r2 = hash3D(i * 5.7, variant * 2.9, 4.7);
+    const r3 = hash3D(i * 9.3, variant * 4.1, 8.3);
+    const r4 = hash3D(i * 2.3, variant * 11.7, 3.5);
+
+    const yaw = (i / bladeCount) * Math.PI * 2 + (r1 - 0.5) * 0.52 + variant * 0.7;
+    const isOuter = i >= Math.floor(bladeCount * 0.62);
+    const h = isOuter ? 0.24 + r2 * 0.28 : 0.40 + r2 * 0.34;
+    const w = isOuter ? 0.009 + r3 * 0.011 : 0.012 + r3 * 0.014;
+    const arch = h * (0.42 + r4 * 0.36);
+    const radOff = 0.015 + r1 * 0.075;
+    const ox = Math.cos(yaw + 0.4) * radOff;
+    const oz = Math.sin(yaw + 0.4) * radOff;
+    const twist = (r3 - 0.5) * 0.52;
+    const hasDroop = r4 > 0.52;
+    const droopAmt = hasDroop ? 0.14 + r2 * 0.20 : 0.0;
+    const latWave = (r1 - 0.5) * 0.045;
+    const driedTip = r3 > 0.68;
+
+    const baseHex = basePalette[(i + variant) % basePalette.length];
     const tipHex = driedTip
-      ? i % 2 === 0
-        ? '#D6B954'
-        : '#C2A046'
-      : i % 3 === 0
-      ? '#DFEC58'
-      : '#C2DA42';
+      ? warmTips[(i + variant) % warmTips.length]
+      : greenTips[(i + variant) % greenTips.length];
+
     parts.push(
       createCurvedBladePart(
         h,
@@ -180,87 +260,108 @@ function createWeedyWheatClumpGeometry(): THREE.BufferGeometry {
         oz,
         baseHex,
         tipHex,
-        4,
+        7,
         twist,
-        kinkDrop > 0 ? 0.56 : 0,
-        kinkDrop
+        hasDroop ? 0.54 : 0,
+        droopAmt,
+        latWave
       )
     );
   }
 
-  // 5 slender organic arching wheat shafts with bumpy multi-grain ears & hair-thin awns
-  const wheatStalks: Array<[number, number, number, number, number, number]> = [
-    // [ox, oz, height, curveX, curveZ, earScale]
-    [0.03, 0.02, 0.74, 0.11, 0.05, 1.05],
-    [-0.06, -0.03, 0.62, -0.10, -0.06, 0.92],
-    [0.07, -0.06, 0.54, 0.09, -0.08, 0.84],
-    [-0.04, 0.07, 0.68, -0.07, 0.11, 0.96],
-    [0.01, -0.01, 0.45, 0.06, 0.04, 0.76],
-  ];
-  for (let e = 0; e < wheatStalks.length; e++) {
-    const [ox, oz, h, cx, cz, sc] = wheatStalks[e];
+  // Smooth gracefully nodding meadow grass culms with soft overlapping ovoid spikelets & fine curved awns
+  const stalkCount = variant === 1 ? 3 : variant === 2 ? 5 : 4;
+  const tmpUp = new THREE.Vector3(0, 1, 0);
+  const earColors = ['#9EB248', '#B8BE4E', '#CFC258', '#C3AA4C'];
+
+  for (let e = 0; e < stalkCount; e++) {
+    const r1 = hash3D(e * 4.3, seed, 2.7);
+    const r2 = hash3D(e * 7.9, seed, 6.1);
+    const r3 = hash3D(e * 2.1, seed, 9.4);
+    const yaw = (e / stalkCount) * Math.PI * 2 + r1 * 0.9 + variant * 1.1;
+    const h = 0.48 + r2 * 0.28;
+    const lean = 0.11 + r3 * 0.11;
+    const ox = Math.cos(yaw) * (0.02 + r1 * 0.05);
+    const oz = Math.sin(yaw) * (0.02 + r1 * 0.05);
+    const cx = Math.cos(yaw) * lean;
+    const cz = Math.sin(yaw) * lean;
+    const sc = 0.8 + r2 * 0.28;
+
+    // Gentle parabolic nodding stalk (10 smooth segments — zero jagged bends!)
     const stalkCurve = new THREE.CatmullRomCurve3([
       new THREE.Vector3(ox, 0, oz),
-      new THREE.Vector3(ox + cx * 0.25, h * 0.36, oz + cz * 0.25),
-      new THREE.Vector3(ox + cx * 0.68, h * 0.72, oz + cz * 0.68),
-      new THREE.Vector3(ox + cx * 1.15, h * 0.96, oz + cz * 1.15),
+      new THREE.Vector3(ox + cx * 0.18, h * 0.34, oz + cz * 0.18),
+      new THREE.Vector3(ox + cx * 0.56, h * 0.72, oz + cz * 0.56),
+      new THREE.Vector3(ox + cx * 1.05, h * 0.96, oz + cz * 1.05),
+      new THREE.Vector3(ox + cx * 1.32, h * 0.93, oz + cz * 1.32),
     ]);
-    const stalkGeo = new THREE.TubeGeometry(stalkCurve, 5, 0.0046 * sc, 4, false);
-    parts.push(prepGeoForColorMerge(stalkGeo, e % 2 === 0 ? '#97AE44' : '#A8B64C'));
+    const stalkGeo = new THREE.TubeGeometry(stalkCurve, 10, 0.0042 * sc, 5, false);
+    parts.push(prepGeoForColorMerge(stalkGeo, e % 2 === 0 ? '#7D9E3B' : '#90AA44'));
     stalkGeo.dispose();
 
-    // Segmented, slightly nodding wheat ear (4 staggered organic grain spikelets + fine awns)
-    const tipPt = stalkCurve.getPoint(0.95);
-    const tipTan = stalkCurve.getTangent(0.95).normalize();
-    const earQuat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), tipTan);
-    const earColors = ['#B5AE48', '#D1C458', '#DFCE68', '#C6A94A'];
-    for (let g = 0; g < 4; g++) {
-      const gt = g / 3;
+    // Soft layered botanical grain spikelets along upper nodding tip
+    const grainCount = 5;
+    for (let g = 0; g < grainCount; g++) {
+      const frac = 0.74 + (g / (grainCount - 1)) * 0.24;
+      const pt = stalkCurve.getPoint(frac);
+      const tan = stalkCurve.getTangent(frac).normalize();
+      const q = new THREE.Quaternion().setFromUnitVectors(tmpUp, tan);
       const side = g % 2 === 0 ? 1 : -1;
-      const grain = new THREE.DodecahedronGeometry(0.0155 * sc * (1.0 - gt * 0.22), 0);
-      grain.scale(0.75, 1.55, 0.65);
-      grain.translate(side * 0.006 * sc, gt * 0.072 * sc, (g % 3 - 1) * 0.004 * sc);
-      grain.applyQuaternion(earQuat);
-      grain.translate(tipPt.x, tipPt.y, tipPt.z);
-      parts.push(prepGeoForColorMerge(grain, earColors[(e + g) % earColors.length]));
+      const taper = 1.0 - (g / grainCount) * 0.28;
+      const grain = new THREE.SphereGeometry(0.0115 * sc * taper, 6, 5);
+      grain.scale(0.68, 1.65, 0.58);
+      grain.rotateZ(side * 0.22);
+      grain.translate(side * 0.0055 * sc, 0, ((g % 3) - 1) * 0.003 * sc);
+      grain.applyQuaternion(q);
+      grain.translate(pt.x, pt.y, pt.z);
+      parts.push(prepGeoForColorMerge(grain, earColors[(e + g + variant) % earColors.length]));
       grain.dispose();
     }
-    // 4 ultra-fine wispy wheat bristles (awns) splaying naturally past the ear
-    for (let a = 0; a < 4; a++) {
-      const yaw = e * 1.7 + a * 1.55;
-      const awnLen = (0.065 + (a % 2) * 0.028) * sc;
-      const awn = new THREE.ConeGeometry(0.0018, awnLen, 3);
-      awn.translate(0, awnLen * 0.5 + 0.045 * sc, 0);
-      awn.rotateZ(0.14 + (a % 2) * 0.1);
-      awn.rotateY(yaw);
+
+    // Delicate slender awns trailing off the nodding ear
+    const tipPt = stalkCurve.getPoint(0.97);
+    const tipTan = stalkCurve.getTangent(0.97).normalize();
+    const earQuat = new THREE.Quaternion().setFromUnitVectors(tmpUp, tipTan);
+    for (let a = 0; a < 3; a++) {
+      const ayaw = e * 1.7 + a * 2.05;
+      const awnLen = (0.055 + (a % 2) * 0.022) * sc;
+      const awn = new THREE.ConeGeometry(0.0014, awnLen, 4);
+      awn.translate(0, awnLen * 0.5 + 0.015 * sc, 0);
+      awn.rotateZ(0.16 + (a % 2) * 0.1);
+      awn.rotateY(ayaw);
       awn.applyQuaternion(earQuat);
       awn.translate(tipPt.x, tipPt.y, tipPt.z);
-      parts.push(prepGeoForColorMerge(awn, '#E4D884'));
+      parts.push(prepGeoForColorMerge(awn, '#DDD17E'));
       awn.dispose();
     }
   }
   return mergeColoredParts(parts);
 }
 
-/** 1b. Dead Weed: wiry dried brown & ochre-yellow weed blades & bent stalks for realistic lawn/meadow imperfection */
-function createDeadWeedGeometry(): THREE.BufferGeometry {
+/** 1b. Dried Wild Weed: softly curling weathered ochre-brown blades & graceful dry seed stems (2 variants!) */
+function createDeadWeedGeometry(variant = 0): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
-  // 11 crooked, uneven dried blades (mostly warm weathered browns with muted dry yellow-ochre highlights)
-  const dryBlades: Array<[number, number, number, number, number, number, number, number, string, string]> = [
-    // [h, w, arch, yaw, ox, oz, twist, kinkDrop, baseHex, tipHex]
-    [0.44, 0.017, 0.24, 0.18, 0.0, 0.0, 0.55, 0.24, '#4E3720', '#9E7B3D'],
-    [0.32, 0.013, 0.19, 1.05, 0.05, 0.03, -0.42, 0.0, '#5B4024', '#B59449'],
-    [0.54, 0.015, 0.30, 1.88, -0.05, 0.04, 0.62, 0.32, '#4A341E', '#8F6D36'],
-    [0.26, 0.019, 0.16, 2.62, -0.03, -0.06, -0.35, 0.18, '#634729', '#A88642'],
-    [0.48, 0.011, 0.28, 3.38, 0.07, -0.03, 0.48, 0.26, '#533B22', '#C2A252'],
-    [0.38, 0.014, 0.22, 4.22, -0.07, -0.04, -0.58, 0.22, '#49331D', '#896834'],
-    [0.22, 0.016, 0.13, 5.04, 0.03, 0.07, 0.30, 0.0, '#6B4D2B', '#B8974B'],
-    [0.42, 0.010, 0.25, 5.82, -0.02, 0.06, -0.45, 0.28, '#553D23', '#9A783C'],
-    [0.58, 0.012, 0.34, 0.68, 0.04, -0.07, 0.52, 0.30, '#4F3821', '#B28F46'],
-    [0.29, 0.011, 0.18, 2.15, -0.08, 0.01, -0.38, 0.0, '#604426', '#947339'],
-    [0.35, 0.009, 0.23, 3.92, 0.08, 0.05, 0.44, 0.20, '#583E23', '#C6A856'],
-  ];
-  for (const [h, w, arch, yaw, ox, oz, twist, kinkDrop, baseHex, tipHex] of dryBlades) {
+  const bladeCount = variant === 0 ? 11 : 10;
+  const basePalette = ['#4E3720', '#5C4125', '#48331E', '#64482A'];
+  const tipPalette = ['#9E7B3D', '#B6954B', '#8E6D36', '#C3A354'];
+
+  for (let i = 0; i < bladeCount; i++) {
+    const r1 = hash3D(i * 3.7, variant * 6.1, 2.3);
+    const r2 = hash3D(i * 6.3, variant * 4.9, 5.7);
+    const r3 = hash3D(i * 8.1, variant * 3.3, 9.1);
+    const r4 = hash3D(i * 1.9, variant * 9.7, 7.2);
+
+    const yaw = (i / bladeCount) * Math.PI * 2 + (r1 - 0.5) * 0.58 + variant * 0.9;
+    const h = 0.24 + r2 * 0.34;
+    const w = 0.009 + r3 * 0.009;
+    const arch = h * (0.48 + r4 * 0.38);
+    const radOff = 0.015 + r1 * 0.065;
+    const ox = Math.cos(yaw - 0.3) * radOff;
+    const oz = Math.sin(yaw - 0.3) * radOff;
+    const twist = (r3 - 0.5) * 0.78;
+    const droopAmt = 0.16 + r4 * 0.26;
+    const latWave = (r2 - 0.5) * 0.055;
+
     parts.push(
       createCurvedBladePart(
         h,
@@ -269,54 +370,67 @@ function createDeadWeedGeometry(): THREE.BufferGeometry {
         yaw,
         ox,
         oz,
-        baseHex,
-        tipHex,
-        4,
+        basePalette[(i + variant) % basePalette.length],
+        tipPalette[(i + variant) % tipPalette.length],
+        7,
         twist,
-        kinkDrop > 0 ? 0.52 : 0,
-        kinkDrop
+        0.46,
+        droopAmt,
+        latWave
       )
     );
   }
 
-  // 2 thin brittle dried weed seed-stems with tiny dry brown seed forks
-  const twigs: Array<[number, number, number, number, number]> = [
-    [0.02, -0.02, 0.52, 0.09, 0.06],
-    [-0.05, 0.04, 0.41, -0.08, -0.05],
-  ];
-  for (let t = 0; t < twigs.length; t++) {
-    const [ox, oz, h, cx, cz] = twigs[t];
+  // Smooth slender dried seed stems with soft ovoid dried seed capsules (no sharp octahedra!)
+  const stemCount = variant === 0 ? 2 : 3;
+  const tmpUp = new THREE.Vector3(0, 1, 0);
+  for (let t = 0; t < stemCount; t++) {
+    const r1 = hash3D(t * 5.1, variant * 8.3, 1.9);
+    const r2 = hash3D(t * 3.3, variant * 2.7, 6.4);
+    const yaw = (t / stemCount) * Math.PI * 2 + 0.6 + variant * 1.2;
+    const h = 0.38 + r1 * 0.18;
+    const lean = 0.09 + r2 * 0.08;
+    const ox = Math.cos(yaw) * 0.035;
+    const oz = Math.sin(yaw) * 0.035;
+    const cx = Math.cos(yaw) * lean;
+    const cz = Math.sin(yaw) * lean;
+
     const curve = new THREE.CatmullRomCurve3([
       new THREE.Vector3(ox, 0, oz),
-      new THREE.Vector3(ox + cx * 0.35, h * 0.42, oz + cz * 0.35),
-      new THREE.Vector3(ox + cx * 0.85, h * 0.82, oz + cz * 0.85),
-      new THREE.Vector3(ox + cx * 1.15, h, oz + cz * 1.15),
+      new THREE.Vector3(ox + cx * 0.28, h * 0.38, oz + cz * 0.28),
+      new THREE.Vector3(ox + cx * 0.78, h * 0.78, oz + cz * 0.78),
+      new THREE.Vector3(ox + cx * 1.22, h * 0.96, oz + cz * 1.22),
     ]);
-    const stemGeo = new THREE.TubeGeometry(curve, 4, 0.0042, 4, false);
-    parts.push(prepGeoForColorMerge(stemGeo, t === 0 ? '#684A29' : '#7A5830'));
+    const stemGeo = new THREE.TubeGeometry(curve, 9, 0.0038, 5, false);
+    parts.push(prepGeoForColorMerge(stemGeo, t % 2 === 0 ? '#684A29' : '#7A5830'));
     stemGeo.dispose();
 
-    const tip = curve.getPoint(0.92);
     for (let f = 0; f < 3; f++) {
-      const pod = new THREE.OctahedronGeometry(0.011, 0);
-      pod.scale(0.65, 1.35, 0.65);
+      const frac = 0.78 + f * 0.09;
+      const pt = curve.getPoint(frac);
+      const tan = curve.getTangent(frac).normalize();
+      const q = new THREE.Quaternion().setFromUnitVectors(tmpUp, tan);
+      const pod = new THREE.SphereGeometry(0.0095, 6, 5);
+      pod.scale(0.65, 1.45, 0.65);
+      pod.rotateZ((f % 2 === 0 ? 1 : -1) * 0.35);
+      pod.applyQuaternion(q);
       pod.translate(
-        tip.x + Math.cos(f * 2.1 + t) * 0.018,
-        tip.y + (f - 1) * 0.018,
-        tip.z + Math.sin(f * 2.1 + t) * 0.018
+        pt.x + Math.cos(f * 2.2 + t) * 0.012,
+        pt.y,
+        pt.z + Math.sin(f * 2.2 + t) * 0.012
       );
-      parts.push(prepGeoForColorMerge(pod, f === 1 ? '#B89748' : '#5E4123'));
+      parts.push(prepGeoForColorMerge(pod, f === 1 ? '#B89748' : '#634627'));
       pod.dispose();
     }
   }
   return mergeColoredParts(parts);
 }
 
-/** 2. Indian Plume Grass: tall organically curved stalks crowned with irregular feathery golden-bronze plumes */
+/** 2. Indian Plume Grass: tall organically curved stalks crowned with feathery golden-bronze plumes */
 function createIndianPlumeGeometry(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
 
-  // Basal slender arching leaves (including 2 finer golden-brown dry outer wisps)
+  // Basal slender arching leaves (smooth 7-segment curves, including 2 finer golden-brown dry outer wisps)
   for (let b = 0; b < 9; b++) {
     const yaw = (b / 9) * Math.PI * 2 + 0.22 + Math.sin(b * 2.3) * 0.14;
     const isDry = b === 2 || b === 7;
@@ -330,8 +444,11 @@ function createIndianPlumeGeometry(): THREE.BufferGeometry {
         Math.sin(yaw) * 0.045,
         isDry ? '#6B512B' : '#507D31',
         isDry ? '#C6A352' : '#B2CA50',
-        4,
-        (b % 2 === 0 ? 1 : -1) * 0.35
+        7,
+        (b % 2 === 0 ? 1 : -1) * 0.35,
+        0.6,
+        isDry ? 0.16 : 0.08,
+        (b % 2 === 0 ? 1 : -1) * 0.025
       )
     );
   }
@@ -352,7 +469,7 @@ function createIndianPlumeGeometry(): THREE.BufferGeometry {
       new THREE.Vector3(ox + cx * 0.68, h * 0.70, oz + cz * 0.68),
       new THREE.Vector3(ox + cx * 1.18, h * 0.98, oz + cz * 1.18),
     ]);
-    const stem = new THREE.TubeGeometry(curve, 5, 0.0062 * sc, 4, false);
+    const stem = new THREE.TubeGeometry(curve, 9, 0.0062 * sc, 5, false);
     parts.push(prepGeoForColorMerge(stem, s % 2 === 0 ? '#85A243' : '#9AA948'));
     stem.dispose();
 
@@ -367,9 +484,8 @@ function createIndianPlumeGeometry(): THREE.BufferGeometry {
       const pt = curve.getPoint(Math.min(0.99, frac));
       const tan = curve.getTangent(Math.min(0.99, frac)).normalize();
       const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), tan);
-      // Slight organic asymmetry & irregular cluster offset so plumes never look like stacked eggs
       const offA = s * 1.9 + k * 2.1;
-      const puff = new THREE.DodecahedronGeometry(1.0, 0);
+      const puff = new THREE.IcosahedronGeometry(1.0, 1);
       puff.scale(rx * sc * (0.9 + (k % 2) * 0.18), ry * sc, rx * sc * 0.82);
       puff.rotateY(offA);
       puff.applyQuaternion(q);
@@ -403,7 +519,11 @@ function createCarexSedgeGeometry(): THREE.BufferGeometry {
         Math.sin(yaw) * 0.03,
         '#2E6632',
         i % 2 === 0 ? '#7EB54C' : '#5D9844',
-        4
+        7,
+        (i % 2 === 0 ? 1 : -1) * 0.22,
+        0.58,
+        0.14,
+        (i % 2 === 0 ? 1 : -1) * 0.02
       )
     );
   }
@@ -985,47 +1105,6 @@ function createDandelionPuffHaloGeometry(): THREE.BufferGeometry {
   return mergeColoredParts(parts);
 }
 
-/** Extra: Daisies & Wildflowers (prominent 5-stem cheerful daisy clusters) */
-function createMeadowWildflowerGeometry(): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [];
-  const blooms: Array<[number, number, number, number, number]> = [
-    [0.0, 0.0, 0.36, 0.08, 0.05],
-    [0.13, 0.08, 0.30, -0.15, 0.09],
-    [-0.12, 0.07, 0.33, 0.13, -0.10],
-    [0.07, -0.12, 0.28, -0.09, -0.12],
-    [-0.08, -0.11, 0.31, 0.10, 0.11],
-  ];
-  for (const [ox, oz, h, tz, tx] of blooms) {
-    const stem = new THREE.CylinderGeometry(0.007, 0.01, h, 4);
-    stem.translate(0, h * 0.5, 0);
-    stem.rotateX(tx);
-    stem.rotateZ(tz);
-    stem.translate(ox, 0, oz);
-    parts.push(prepGeoForColorMerge(stem, '#3E8A36'));
-    stem.dispose();
-
-    const hx = ox - Math.sin(tz) * h;
-    const hz = oz + Math.sin(tx) * h;
-    for (let p = 0; p < 7; p++) {
-      const a = (p / 7) * Math.PI * 2;
-      const pet = new THREE.CircleGeometry(0.042, 6);
-      pet.scale(1.0, 1.45, 1.0);
-      pet.rotateX(-Math.PI * 0.46);
-      pet.translate(0, 0, 0.046);
-      pet.rotateY(a);
-      pet.translate(hx, h, hz);
-      parts.push(prepGeoForColorMerge(pet, '#FFFFFF'));
-      pet.dispose();
-    }
-    const center = new THREE.SphereGeometry(0.032, 7, 5);
-    center.scale(1, 0.62, 1);
-    center.translate(hx, h + 0.012, hz);
-    parts.push(prepGeoForColorMerge(center, '#FACC15'));
-    center.dispose();
-  }
-  return mergeColoredParts(parts);
-}
-
 /** Extra: Woodland Ferns (wide lush 10-frond arching forest fern rosette) */
 function createWoodlandFernGeometry(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
@@ -1044,7 +1123,7 @@ function createWoodlandFernGeometry(): THREE.BufferGeometry {
         Math.sin(yaw) * 0.03,
         '#1F5724',
         i % 2 === 0 ? '#5AA840' : '#408A34',
-        4
+        6
       )
     );
   }
@@ -1099,27 +1178,440 @@ function createMushroomClusterGeometry(): THREE.BufferGeometry {
 function createTallReedsGeometry(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
   for (let i = 0; i < 9; i++) {
-    const yaw = (i / 9) * Math.PI * 2 + 0.2;
+    const yaw = (i / 9) * Math.PI * 2 + 0.2 + Math.sin(i * 2.1) * 0.14;
     parts.push(
       createCurvedBladePart(
         0.92 + (i % 3) * 0.18,
-        0.026,
-        0.24,
+        0.025,
+        0.26 + (i % 3) * 0.05,
         yaw,
-        Math.cos(yaw) * 0.06,
-        Math.sin(yaw) * 0.06,
+        Math.cos(yaw) * 0.055,
+        Math.sin(yaw) * 0.055,
         '#366430',
-        '#86AE4A',
-        4
+        '#89B64E',
+        7,
+        (i % 2 === 0 ? 1 : -1) * 0.22,
+        0.66,
+        0.09,
+        (i % 2 === 0 ? 1 : -1) * 0.024
       )
     );
   }
   return mergeColoredParts(parts);
 }
 
+export interface CattailVelvetTexturePair {
+  map: THREE.CanvasTexture;
+  bumpMap: THREE.CanvasTexture;
+}
+
+let _cachedCattailVelvetTextures: CattailVelvetTexturePair | null = null;
+
 /**
- * Builds an organic, gritty, velvety-fuzzy cattail head with top/bottom depth vignette,
- * irregular biological silhouette, terminal male spike, and fine micro-fuzz wisps (great up close & in DOF!).
+ * Generates a 100% seam-free, twist-free procedural velvety cattail head texture + bump map.
+ * All noise is evaluated on the closed cylinder (cos(2πu), v, sin(2πu)), guaranteeing zero
+ * vertical seam at u = 0 / u = 1 and purely isotropic granular fuzz (no diagonal/spiral twist).
+ */
+export function getSharedCattailVelvetTextures(): CattailVelvetTexturePair | null {
+  if (_cachedCattailVelvetTextures) return _cachedCattailVelvetTextures;
+  if (typeof document === 'undefined') return null;
+
+  const size = 256;
+  const albedoCanvas = document.createElement('canvas');
+  albedoCanvas.width = size;
+  albedoCanvas.height = size;
+  const albedoCtx = albedoCanvas.getContext('2d');
+
+  const bumpCanvas = document.createElement('canvas');
+  bumpCanvas.width = size;
+  bumpCanvas.height = size;
+  const bumpCtx = bumpCanvas.getContext('2d');
+
+  if (!albedoCtx || !bumpCtx) return null;
+
+  const albedoImg = albedoCtx.createImageData(size, size);
+  const bumpImg = bumpCtx.createImageData(size, size);
+  const ad = albedoImg.data;
+  const bd = bumpImg.data;
+
+  // Color anchors matched directly to natural velvety Typha cattail reference:
+  // deep espresso-umber crevices, rich warm cocoa-russet midtones, sunlit cinnamon-brown fuzz tips
+  for (let py = 0; py < size; py++) {
+    const v = py / (size - 1); // 0 = top or bottom depending on UV flipY (flipY=true -> py=0 is top v=1)
+    const vNorm = 1.0 - v;     // 0 = bottom shoulder, 1 = top dome
+    // Subtle organic darkening right at the tucked top & bottom collars
+    const endShade = 0.72 + 0.28 * Math.pow(Math.sin(Math.PI * THREE.MathUtils.clamp(vNorm, 0.01, 0.99)), 0.34);
+
+    for (let px = 0; px < size; px++) {
+      // Strictly periodic u in [0, 1) around the cylinder so px = 0 and px = size wrap identically!
+      const theta = (px / size) * Math.PI * 2;
+      const cx = Math.cos(theta);
+      const sz = Math.sin(theta);
+
+      // Multi-octave isotropic 3D noise on the cylinder surface (ZERO spiral/diagonal twist!)
+      const macroMottle =
+        valueNoise3D(cx * 2.2 + 5.1, vNorm * 5.8 + 1.7, sz * 2.2 + 3.4) * 0.65 +
+        valueNoise3D(cx * 4.8 + 13.2, vNorm * 12.5 + 4.2, sz * 4.8 + 7.9) * 0.35;
+
+      const medVelvet =
+        valueNoise3D(cx * 11.5 + 21.7, vNorm * 28.0 + 9.3, sz * 11.5 + 15.1) * 0.55 +
+        valueNoise3D(cx * 23.0 + 3.8, vNorm * 56.0 + 17.4, sz * 23.0 + 29.6) * 0.45;
+
+      // Dense fine-grained velvety micro-stipple (packed seed-head fuzz, isotropic)
+      const fineGrain =
+        valueNoise3D(cx * 44.0 + 41.2, vNorm * 110.0 + 23.8, sz * 44.0 + 11.7) * 0.58 +
+        hash3D(px, py, 19.3) * 0.42;
+
+      // Subtle warm russet-to-deep-cocoa organic variation
+      const fuzzTone = THREE.MathUtils.clamp(
+        macroMottle * 0.34 + medVelvet * 0.34 + fineGrain * 0.32,
+        0,
+        1
+      );
+      // Tiny sunlit russet hair-tip highlights scattered across the dense velvet nap
+      const tipSpark = Math.max(0, fineGrain - 0.66) * 1.45;
+      // Micro dark pore crevices between packed seed florets
+      const poreShadow = fineGrain < 0.24 ? 0.72 + (fineGrain / 0.24) * 0.28 : 1.0;
+
+      // Base warm dark cocoa -> rich russet-sienna -> soft cinnamon fuzz tip
+      const rBase = 54 + fuzzTone * 64 + tipSpark * 28;
+      const gBase = 29 + fuzzTone * 38 + tipSpark * 16;
+      const bBase = 14 + fuzzTone * 19 + tipSpark * 8;
+
+      // Gentle organic warm/cool patchiness (never uniform flat color)
+      const warmMod = 0.90 + macroMottle * 0.20;
+      const shade = endShade * poreShadow * warmMod;
+
+      const idx = (py * size + px) * 4;
+      ad[idx] = Math.min(255, Math.max(0, Math.round(rBase * shade)));
+      ad[idx + 1] = Math.min(255, Math.max(0, Math.round(gBase * shade)));
+      ad[idx + 2] = Math.min(255, Math.max(0, Math.round(bBase * shade)));
+      ad[idx + 3] = 255;
+
+      // Matching dense granular velvet bump height
+      const bumpVal = THREE.MathUtils.clamp(
+        medVelvet * 0.42 + fineGrain * 0.58,
+        0,
+        1
+      );
+      const bByte = Math.round(bumpVal * 255);
+      bd[idx] = bByte;
+      bd[idx + 1] = bByte;
+      bd[idx + 2] = bByte;
+      bd[idx + 3] = 255;
+    }
+  }
+
+  albedoCtx.putImageData(albedoImg, 0, 0);
+  bumpCtx.putImageData(bumpImg, 0, 0);
+
+  const map = new THREE.CanvasTexture(albedoCanvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.ClampToEdgeWrapping;
+  map.anisotropy = 4;
+  map.needsUpdate = true;
+  map.userData.isSharedPooledTexture = true;
+
+  const bumpMap = new THREE.CanvasTexture(bumpCanvas);
+  bumpMap.colorSpace = THREE.NoColorSpace;
+  bumpMap.wrapS = THREE.RepeatWrapping;
+  bumpMap.wrapT = THREE.ClampToEdgeWrapping;
+  bumpMap.anisotropy = 4;
+  bumpMap.needsUpdate = true;
+  bumpMap.userData.isSharedPooledTexture = true;
+
+  _cachedCattailVelvetTextures = { map, bumpMap };
+  return _cachedCattailVelvetTextures;
+}
+
+/**
+ * Builds a 100% seam-free, twist-free parametric velvety cattail head geometry.
+ * Seam columns (ix = 0 and ix = radSegs) share identical 3D positions AND cyclically
+ * wrapped vertex normals so there is ZERO vertical seam line on the side.
+ * Subtle organic deviations use isotropic 3D noise on (cos θ, v, sin θ) — zero spiral twist!
+ */
+function buildSeamlessVelvetCattailHeadGeometry(params: {
+  baseRadius: number;
+  headLength: number;
+  seed: number;
+  includeVertexColors?: boolean;
+}): THREE.BufferGeometry {
+  const { baseRadius, headLength, seed, includeVertexColors = false } = params;
+  const radSegs = 18;
+  const hSegs = 20;
+  const ringStride = radSegs + 1;
+  const vertCount = (hSegs + 1) * ringStride;
+
+  const ringPts = new Float32Array((hSegs + 1) * radSegs * 3);
+  const sA = seed * 3.17;
+  const sB = seed * 5.41;
+  const sC = seed * 2.13;
+
+  // Natural per-head silhouette character (subtle variation so no two heads look vector cookie-cutter)
+  const topFullness = 0.05 + (hash3D(seed, 1.3, 4.1) - 0.5) * 0.04;
+  const bendMagX = (hash3D(seed, 7.2, 2.5) - 0.5) * baseRadius * 0.24;
+  const bendMagZ = (hash3D(seed, 3.8, 9.1) - 0.5) * baseRadius * 0.24;
+  const ovalX = 0.96 + hash3D(seed, 4.9, 6.2) * 0.08;
+  const ovalZ = 2.0 - ovalX;
+
+  for (let iy = 0; iy <= hSegs; iy++) {
+    const v = iy / hSegs; // 0 = bottom shoulder .. 1 = top dome
+    const y = (v - 0.5) * headLength;
+
+    // Botanical Typha silhouette: softly rounded dome top, plump upper-mid belly, gently narrower base
+    const bottomCap = smoothstep01(0.0, 0.13, v);
+    const topCap = smoothstep01(0.0, 0.15, 1.0 - v);
+    const capProfile = Math.pow(bottomCap, 0.44) * Math.pow(topCap, 0.46);
+    const bellyTaper = 0.92 + 0.12 * smoothstep01(0.08, 0.72, v) + topFullness * Math.sin(v * Math.PI);
+
+    // Gentle organic stem centerline curve inside the head
+    const arch = Math.sin(v * Math.PI);
+    const offX = arch * bendMagX;
+    const offZ = arch * bendMagZ;
+
+    for (let ix = 0; ix < radSegs; ix++) {
+      const theta = (ix / radSegs) * Math.PI * 2;
+      const ca = Math.cos(theta);
+      const sa = Math.sin(theta);
+
+      // Subtle, strictly isotropic 3D organic deviations (ZERO helical/spiral twist!)
+      const nLow = valueNoise3D(ca * 1.4 + sA, v * 3.4 + sB, sa * 1.4 + sC) - 0.5;
+      const nMed = valueNoise3D(ca * 3.2 + sB, v * 7.8 + sC, sa * 3.2 + sA) - 0.5;
+      const organicScale = 1.0 + nLow * 0.065 + nMed * 0.032;
+
+      const r =
+        iy === 0 || iy === hSegs
+          ? baseRadius * 0.04
+          : Math.max(baseRadius * 0.12, baseRadius * capProfile * bellyTaper * organicScale);
+
+      const pIdx = (iy * radSegs + ix) * 3;
+      ringPts[pIdx] = offX + ca * r * ovalX;
+      ringPts[pIdx + 1] = y;
+      ringPts[pIdx + 2] = offZ + sa * r * ovalZ;
+    }
+  }
+
+  // Compute cyclically wrapped smooth vertex normals across the seam (ix wraps modulo radSegs!)
+  const ringNorms = new Float32Array((hSegs + 1) * radSegs * 3);
+  const vL = new THREE.Vector3();
+  const vR = new THREE.Vector3();
+  const vD = new THREE.Vector3();
+  const vU = new THREE.Vector3();
+  const tU = new THREE.Vector3();
+  const tV = new THREE.Vector3();
+  const nVec = new THREE.Vector3();
+
+  const readRingPt = (iy: number, ix: number, out: THREE.Vector3) => {
+    const cy = Math.max(0, Math.min(hSegs, iy));
+    const cx = ((ix % radSegs) + radSegs) % radSegs;
+    const idx = (cy * radSegs + cx) * 3;
+    out.set(ringPts[idx], ringPts[idx + 1], ringPts[idx + 2]);
+  };
+
+  for (let iy = 0; iy <= hSegs; iy++) {
+    for (let ix = 0; ix < radSegs; ix++) {
+      const idx = (iy * radSegs + ix) * 3;
+      if (iy === 0) {
+        ringNorms[idx] = 0;
+        ringNorms[idx + 1] = -1;
+        ringNorms[idx + 2] = 0;
+      } else if (iy === hSegs) {
+        ringNorms[idx] = 0;
+        ringNorms[idx + 1] = 1;
+        ringNorms[idx + 2] = 0;
+      } else {
+        readRingPt(iy, ix - 1, vL);
+        readRingPt(iy, ix + 1, vR);
+        readRingPt(iy - 1, ix, vD);
+        readRingPt(iy + 1, ix, vU);
+        tU.subVectors(vR, vL);
+        tV.subVectors(vU, vD);
+        // Outward normal: tV x tU (since theta increases counter-clockwise in XZ -> +X to +Z)
+        nVec.crossVectors(tV, tU);
+        if (nVec.lengthSq() < 1e-10) {
+          const theta = (ix / radSegs) * Math.PI * 2;
+          nVec.set(Math.cos(theta), 0, Math.sin(theta));
+        } else {
+          nVec.normalize();
+        }
+        ringNorms[idx] = nVec.x;
+        ringNorms[idx + 1] = nVec.y;
+        ringNorms[idx + 2] = nVec.z;
+      }
+    }
+  }
+
+  const positions = new Float32Array(vertCount * 3);
+  const normals = new Float32Array(vertCount * 3);
+  const uvs = new Float32Array(vertCount * 2);
+  const colors = includeVertexColors ? new Float32Array(vertCount * 3) : null;
+
+  const colDark = new THREE.Color('#2B160B');
+  const colMid = new THREE.Color('#5A3418');
+  const colWarm = new THREE.Color('#7C4E29');
+  const tmpC = new THREE.Color();
+
+  for (let iy = 0; iy <= hSegs; iy++) {
+    const v = iy / hSegs;
+    for (let ix = 0; ix <= radSegs; ix++) {
+      // Column ix === radSegs copies the EXACT position & normal of ix === 0 -> ZERO SEAM!
+      const wrappedIx = ix % radSegs;
+      const srcIdx = (iy * radSegs + wrappedIx) * 3;
+      const dstV = iy * ringStride + ix;
+      positions[dstV * 3] = ringPts[srcIdx];
+      positions[dstV * 3 + 1] = ringPts[srcIdx + 1];
+      positions[dstV * 3 + 2] = ringPts[srcIdx + 2];
+
+      normals[dstV * 3] = ringNorms[srcIdx];
+      normals[dstV * 3 + 1] = ringNorms[srcIdx + 1];
+      normals[dstV * 3 + 2] = ringNorms[srcIdx + 2];
+
+      // Subtle random UV u-offset per head so each stalk samples a unique slice of the velvet texture
+      uvs[dstV * 2] = ix / radSegs + (seed * 0.173);
+      uvs[dstV * 2 + 1] = v;
+
+      if (colors) {
+        const theta = (wrappedIx / radSegs) * Math.PI * 2;
+        const ca = Math.cos(theta);
+        const sa = Math.sin(theta);
+        const endV = Math.pow(Math.sin(Math.PI * THREE.MathUtils.clamp(v, 0.01, 0.99)), 0.42);
+        const grit = valueNoise3D(ca * 7.5 + sA, v * 22.0 + sB, sa * 7.5 + sC);
+        tmpC.copy(colDark).lerp(colMid, 0.25 + endV * 0.75);
+        tmpC.lerp(colWarm, THREE.MathUtils.clamp((grit - 0.35) * 0.75, 0, 0.48) * endV);
+        colors[dstV * 3] = tmpC.r;
+        colors[dstV * 3 + 1] = tmpC.g;
+        colors[dstV * 3 + 2] = tmpC.b;
+      }
+    }
+  }
+
+  const indices: number[] = [];
+  for (let iy = 0; iy < hSegs; iy++) {
+    for (let ix = 0; ix < radSegs; ix++) {
+      const a = iy * ringStride + ix;
+      const b = a + 1;
+      const c = (iy + 1) * ringStride + ix;
+      const d = c + 1;
+      // Winding matches outward normals (tV x tU)
+      indices.push(a, c, b, b, c, d);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  if (colors) {
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  }
+  geo.setIndex(indices);
+  const nonIndexed = geo.toNonIndexed();
+  geo.dispose();
+  return nonIndexed;
+}
+
+/**
+ * Builds the characteristic exposed pale-green stem neck rising out of the top of the brown
+ * cattail head, crowned with a narrow, crumbly dried papery male flower chaff spike
+ * (matching the natural Typha reference photo).
+ */
+function buildCattailNeckAndMaleSpikeParts(params: {
+  baseRadius: number;
+  headLength: number;
+  seed: number;
+  spikeStyle: 'full' | 'weathered' | 'short';
+}): THREE.BufferGeometry[] {
+  const { baseRadius, headLength, seed, spikeStyle } = params;
+  const parts: THREE.BufferGeometry[] = [];
+
+  // 1. Short exposed fresh pale lime-green stem neck between brown head & top dried spike
+  const neckLen = headLength * (spikeStyle === 'short' ? 0.14 : 0.17);
+  const neckR = baseRadius * 0.19;
+  const neck = new THREE.CylinderGeometry(neckR * 0.88, neckR * 1.05, neckLen + 0.014, 6);
+  neck.translate(0, headLength * 0.5 + neckLen * 0.5 - 0.004, 0);
+  parts.push(prepGeoForColorMerge(neck, '#95B750'));
+  neck.dispose();
+
+  // 2. Slim dry central rachis continuing upward
+  const spikeLen =
+    spikeStyle === 'full'
+      ? headLength * 0.46
+      : spikeStyle === 'weathered'
+      ? headLength * 0.34
+      : headLength * 0.22;
+  const spikeBaseY = headLength * 0.5 + neckLen * 0.88;
+  const leanX = Math.sin(seed * 3.1) * 0.06;
+  const leanZ = Math.cos(seed * 2.7) * 0.06;
+
+  const rachis = new THREE.CylinderGeometry(neckR * 0.34, neckR * 0.68, spikeLen, 5);
+  rachis.translate(0, spikeLen * 0.5, 0);
+  rachis.rotateZ(leanX);
+  rachis.rotateX(leanZ);
+  rachis.translate(0, spikeBaseY, 0);
+  parts.push(prepGeoForColorMerge(rachis, '#523F2E'));
+  rachis.dispose();
+
+  // 3. Crumbly dried papery chaff florets clustered organically along the male spike
+  const chaffCount = spikeStyle === 'full' ? 24 : spikeStyle === 'weathered' ? 16 : 9;
+  const chaffPalette = ['#3D2D20', '#584534', '#745D47', '#9F896E', '#483728'];
+  const golden = Math.PI * (3 - Math.sqrt(5));
+  const chaffPos: number[] = [];
+  const chaffCol: number[] = [];
+  const tmpColor = new THREE.Color();
+
+  for (let i = 0; i < chaffCount; i++) {
+    const t = (i + 0.35) / chaffCount;
+    const ang = i * golden * 2.3 + seed * 4.1;
+    const ca = Math.cos(ang);
+    const sa = Math.sin(ang);
+    const sx = -sa;
+    const sz = ca;
+
+    const r1 = hash3D(i * 3.7, seed, 2.1);
+    const r2 = hash3D(i * 7.1, seed, 5.9);
+    // Slightly thicker crumbly base tapering softly toward the tip
+    const radiusEnv = 0.72 + 0.42 * (1.0 - t * 0.78);
+    const y0 = spikeBaseY + t * spikeLen * 0.94;
+    const coreR = neckR * (0.48 + r1 * 0.45);
+    const bx = ca * coreR - Math.sin(leanX) * (t * spikeLen);
+    const bz = sa * coreR + Math.sin(leanZ) * (t * spikeLen);
+
+    const flakeLen = baseRadius * (0.28 + r2 * 0.24) * radiusEnv;
+    const flakeW = baseRadius * (0.11 + r1 * 0.08) * radiusEnv;
+    const tiltUp = (0.35 + r2 * 0.65) * flakeLen;
+
+    const tx = bx + ca * flakeLen;
+    const ty = y0 + tiltUp;
+    const tz = bz + sa * flakeLen;
+
+    tmpColor.set(chaffPalette[Math.floor(r1 * chaffPalette.length) % chaffPalette.length]);
+    const cTip = tmpColor.clone().multiplyScalar(1.18);
+
+    // Small ragged dried chaff bract triangle
+    chaffPos.push(
+      bx - sx * flakeW, y0 - flakeW * 0.35, bz - sz * flakeW,
+      bx + sx * flakeW, y0 + flakeW * 0.35, bz + sz * flakeW,
+      tx, ty, tz
+    );
+    chaffCol.push(
+      tmpColor.r, tmpColor.g, tmpColor.b,
+      tmpColor.r, tmpColor.g, tmpColor.b,
+      cTip.r, cTip.g, cTip.b
+    );
+  }
+
+  const chaffGeo = new THREE.BufferGeometry();
+  chaffGeo.setAttribute('position', new THREE.Float32BufferAttribute(chaffPos, 3));
+  chaffGeo.setAttribute('color', new THREE.Float32BufferAttribute(chaffCol, 3));
+  chaffGeo.computeVertexNormals();
+  parts.push(chaffGeo);
+
+  return parts;
+}
+
+/**
+ * Legacy helper preserved for any direct callers: builds a seam-free, twist-free organic cattail head + top spike.
  */
 export function buildOrganicCattailHeadParts(params: {
   baseRadius: number;
@@ -1127,220 +1619,176 @@ export function buildOrganicCattailHeadParts(params: {
   seed: number;
   withCottonBurst?: boolean;
 }): THREE.BufferGeometry[] {
-  const { baseRadius, headLength, seed, withCottonBurst = false } = params;
-  const parts: THREE.BufferGeometry[] = [];
-
-  // 1. Irregular organic sculpted velvet head (10 radial x 12 vertical rings with subtle wobble + gritty vignette)
-  const radSegs = 10;
-  const hSegs = 12;
-  const cyl = new THREE.CylinderGeometry(baseRadius, baseRadius, headLength, radSegs, hSegs, false);
-  const pos = cyl.attributes.position as THREE.BufferAttribute;
-  const cols = new Float32Array(pos.count * 3);
-
-  const colVignetteDark = new THREE.Color('#231209'); // rich dark vignette at top & bottom shoulders
-  const colBellyRich = new THREE.Color('#5A331C');    // velvety warm sienna-mahogany belly
-  const colGrittyTaupe = new THREE.Color('#7C5B3E');  // dusty weathered grit & sun-warmed highlights
-  const tmpC = new THREE.Color();
-
-  for (let v = 0; v < pos.count; v++) {
-    let vx = pos.getX(v);
-    const vy = pos.getY(v);
-    let vz = pos.getZ(v);
-    const u = THREE.MathUtils.clamp(vy / Math.max(0.001, headLength) + 0.5, 0, 1); // 0 bottom .. 1 top
-    const ang = Math.atan2(vz, vx);
-
-    // Rounded organic cigar taper (full slightly above middle, soft tapered shoulders, imperfect biological wobble)
-    const capTaper = Math.pow(Math.sin(u * Math.PI), 0.36);
-    const asymSwell = 0.92 + 0.14 * Math.sin(u * Math.PI * 1.15 - 0.18);
-    const organicLump =
-      1.0 +
-      0.085 * Math.sin(u * 13.7 + seed * 2.1 + ang * 2.0) +
-      0.065 * Math.cos(u * 21.3 - ang * 3.0 + seed * 4.3) +
-      0.045 * Math.sin(ang * 5.0 + u * 9.0 + seed);
-    const rScale = Math.max(0.08, capTaper * asymSwell * organicLump);
-
-    // Subtle organic bend along head axis
-    const bendX = Math.sin(u * Math.PI) * baseRadius * 0.24 * Math.sin(seed * 1.7);
-    const bendZ = Math.sin(u * Math.PI) * baseRadius * 0.24 * Math.cos(seed * 2.3);
-    vx = vx * rScale + bendX;
-    vz = vz * rScale + bendZ;
-    pos.setXYZ(v, vx, vy, vz);
-
-    // Gritty color gradient + strong top/bottom depth vignette
-    const endVignette = Math.pow(Math.sin(u * Math.PI), 0.72); // 0 at ends, 1 across belly
-    const grit =
-      0.5 +
-      0.32 * Math.sin(u * 31.0 + ang * 4.0 + seed * 5.1) +
-      0.18 * Math.cos(u * 47.0 - ang * 7.0 + seed * 2.7);
-    tmpC.copy(colVignetteDark).lerp(colBellyRich, 0.22 + endVignette * 0.78);
-    tmpC.lerp(colGrittyTaupe, THREE.MathUtils.clamp((grit - 0.38) * 0.65, 0, 0.52) * endVignette);
-    // Slight directional ambient depth (one side subtly deeper umber for 3D volume!)
-    const sideShade = 0.84 + 0.22 * (0.5 + 0.5 * Math.cos(ang - 0.9 + seed));
-    tmpC.multiplyScalar(sideShade);
-    cols[v * 3] = tmpC.r;
-    cols[v * 3 + 1] = tmpC.g;
-    cols[v * 3 + 2] = tmpC.b;
-  }
-  cyl.setAttribute('color', new THREE.BufferAttribute(cols, 3));
-  cyl.computeVertexNormals();
-  const headNonIdx = cyl.toNonIndexed();
-  for (const attr of Object.keys(headNonIdx.attributes)) {
+  const { baseRadius, headLength, seed } = params;
+  const head = buildSeamlessVelvetCattailHeadGeometry({
+    baseRadius,
+    headLength,
+    seed,
+    includeVertexColors: true,
+  });
+  for (const attr of Object.keys(head.attributes)) {
     if (attr !== 'position' && attr !== 'normal' && attr !== 'color') {
-      headNonIdx.deleteAttribute(attr);
+      head.deleteAttribute(attr);
     }
   }
-  parts.push(headNonIdx);
-  cyl.dispose();
-
-  // 2. Ultra-fine organic velvet fuzz around the entire silhouette (soft micro-hairs, never jagged spikes!)
-  const fuzzPos: number[] = [];
-  const fuzzCol: number[] = [];
-  const fuzzCount = 46;
-  const golden = Math.PI * (3 - Math.sqrt(5));
-  const fDark = new THREE.Color('#3B2112');
-  const fMid = new THREE.Color('#6D492F');
-  const fTip = new THREE.Color('#9E8162');
-
-  for (let i = 0; i < fuzzCount; i++) {
-    const u = 0.08 + ((i + 0.5) / fuzzCount) * 0.84;
-    const ang = i * golden * 2.1 + seed * 3.7;
-    const ca = Math.cos(ang);
-    const sa = Math.sin(ang);
-    const capTaper = Math.pow(Math.sin(u * Math.PI), 0.36);
-    const r = baseRadius * capTaper * (0.94 + 0.08 * Math.sin(i * 4.7 + seed));
-    const y = (u - 0.5) * headLength;
-    const bx = ca * r;
-    const bz = sa * r;
-
-    // Tiny wispy velvety micro-hair tangent & slightly outward
-    const hairLen = baseRadius * (0.20 + 0.16 * (0.5 + 0.5 * Math.sin(i * 6.3 + seed)));
-    const hairW = baseRadius * 0.075;
-    const tiltY = (Math.sin(i * 3.9 + seed) * 0.45 + 0.25) * hairLen;
-    const tx = bx + ca * hairLen;
-    const ty = y + tiltY;
-    const tz = bz + sa * hairLen;
-
-    const px = -sa * hairW;
-    const pz = ca * hairW;
-    const rootC = i % 3 === 0 ? fDark : fMid;
-    const tipC = i % 4 === 0 ? fTip : fMid;
-
-    fuzzPos.push(
-      bx - px, y - hairW * 0.6, bz - pz,
-      bx + px, y + hairW * 0.6, bz + pz,
-      tx, ty, tz
-    );
-    fuzzCol.push(
-      rootC.r, rootC.g, rootC.b,
-      rootC.r, rootC.g, rootC.b,
-      tipC.r, tipC.g, tipC.b
-    );
-  }
-
-  // Optional tiny pale cotton-seed fluff burst peeking organically from 1 weathered head
-  if (withCottonBurst) {
-    const burstY = headLength * 0.12;
-    const burstAng = seed * 1.9 + 0.8;
-    const cFluff = new THREE.Color('#D9CEB8');
-    const cWarm = new THREE.Color('#B59D7C');
-    for (let f = 0; f < 10; f++) {
-      const a = burstAng + (f - 4.5) * 0.16;
-      const r0 = baseRadius * 0.92;
-      const len = baseRadius * (0.36 + (f % 3) * 0.14);
-      const w = baseRadius * 0.14;
-      const x0 = Math.cos(a) * r0;
-      const z0 = Math.sin(a) * r0;
-      const y0 = burstY + Math.sin(f * 2.1) * baseRadius * 0.35;
-      fuzzPos.push(
-        x0, y0 - w, z0,
-        x0, y0 + w, z0,
-        Math.cos(a) * (r0 + len), y0 + (f % 2 === 0 ? 0.01 : -0.008), Math.sin(a) * (r0 + len)
-      );
-      fuzzCol.push(
-        cWarm.r, cWarm.g, cWarm.b,
-        cWarm.r, cWarm.g, cWarm.b,
-        cFluff.r, cFluff.g, cFluff.b
-      );
-    }
-  }
-
-  const fuzzGeo = new THREE.BufferGeometry();
-  fuzzGeo.setAttribute('position', new THREE.Float32BufferAttribute(fuzzPos, 3));
-  fuzzGeo.setAttribute('color', new THREE.Float32BufferAttribute(fuzzCol, 3));
-  fuzzGeo.computeVertexNormals();
-  parts.push(fuzzGeo);
-
-  // 3. Slender dried terminal male flower spike rising delicately above the velvet head
-  const spikeLen = headLength * 0.42;
-  const spike = new THREE.ConeGeometry(baseRadius * 0.15, spikeLen, 4);
-  spike.translate(0, headLength * 0.5 + spikeLen * 0.46, 0);
-  spike.rotateZ(Math.sin(seed * 3.1) * 0.12);
-  parts.push(prepGeoForColorMerge(spike, '#7A633C'));
-  spike.dispose();
-
-  return parts;
+  const spikeParts = buildCattailNeckAndMaleSpikeParts({
+    baseRadius,
+    headLength,
+    seed,
+    spikeStyle: 'full',
+  });
+  return [head, ...spikeParts];
 }
 
-/** Extra: Organic, Imperfect Velvety-Fuzzy Cattails (shared by Grass Ecosystem & Water Banks!) */
-export function createOrganicCattailClumpGeometry(): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [];
+export interface OrganicCattailVariantParts {
+  /** UV-mapped seam-free velvety brown cattail heads (pair with getSharedCattailVelvetTextures()) */
+  headGeo: THREE.BufferGeometry;
+  /** Vertex-colored smooth green stems, pale-green top necks, crumbly dried male spikes & strap leaves */
+  stemLeafGeo: THREE.BufferGeometry;
+}
+
+interface CattailStalkSpec {
+  ox: number;
+  oz: number;
+  h: number;
+  cx: number;
+  cz: number;
+  headR: number;
+  headLen: number;
+  spikeStyle: 'full' | 'weathered' | 'short';
+}
+
+const CATTAIL_VARIANT_STALKS: CattailStalkSpec[][] = [
+  // Variant 0: Classic 3-stalk natural marsh cluster (varied heights, slight organic leans)
+  [
+    { ox: 0.0, oz: 0.0, h: 1.12, cx: 0.055, cz: 0.025, headR: 0.032, headLen: 0.195, spikeStyle: 'full' },
+    { ox: 0.11, oz: 0.07, h: 0.92, cx: -0.075, cz: 0.048, headR: 0.029, headLen: 0.172, spikeStyle: 'weathered' },
+    { ox: -0.10, oz: 0.05, h: 1.01, cx: 0.068, cz: -0.058, headR: 0.031, headLen: 0.184, spikeStyle: 'full' },
+  ],
+  // Variant 1: Slender 2-stalk graceful reed pair (asymmetric height & fuller mature velvet head)
+  [
+    { ox: -0.04, oz: -0.02, h: 1.18, cx: -0.062, cz: 0.038, headR: 0.034, headLen: 0.212, spikeStyle: 'full' },
+    { ox: 0.09, oz: 0.06, h: 0.86, cx: 0.082, cz: -0.044, headR: 0.028, headLen: 0.165, spikeStyle: 'short' },
+  ],
+  // Variant 2: Lush 4-stalk staggered clump (natural marsh diversity, varied head proportions)
+  [
+    { ox: 0.02, oz: -0.03, h: 1.06, cx: 0.048, cz: -0.042, headR: 0.031, headLen: 0.188, spikeStyle: 'full' },
+    { ox: -0.11, oz: 0.04, h: 1.16, cx: -0.068, cz: 0.022, headR: 0.033, headLen: 0.204, spikeStyle: 'weathered' },
+    { ox: 0.12, oz: 0.05, h: 0.88, cx: 0.074, cz: 0.054, headR: 0.027, headLen: 0.160, spikeStyle: 'full' },
+    { ox: -0.03, oz: -0.11, h: 0.96, cx: -0.042, cz: -0.064, headR: 0.030, headLen: 0.178, spikeStyle: 'short' },
+  ],
+];
+
+/**
+ * Builds one of 3 natural, non-cookie-cutter cattail clump variants split into:
+ * - `headGeo`: seam-free, twist-free UV-mapped velvety heads
+ * - `stemLeafGeo`: smooth green stems, pale-green exposed top necks, crumbly dried male spikes, and gracefully arching strap leaves
+ */
+export function createOrganicCattailVariantParts(variant = 0): OrganicCattailVariantParts {
+  const vIdx = ((variant % CATTAIL_VARIANT_STALKS.length) + CATTAIL_VARIANT_STALKS.length) % CATTAIL_VARIANT_STALKS.length;
+  const stalks = CATTAIL_VARIANT_STALKS[vIdx];
+  const headParts: THREE.BufferGeometry[] = [];
+  const stemLeafParts: THREE.BufferGeometry[] = [];
   const tmpUp = new THREE.Vector3(0, 1, 0);
-  const stalks: Array<[number, number, number, number, number, number, boolean]> = [
-    // [ox, oz, height, curveX, curveZ, headRadius, cottonBurst]
-    [0.0, 0.0, 1.08, 0.075, 0.032, 0.033, true],
-    [0.12, 0.08, 0.89, -0.095, 0.055, 0.029, false],
-    [-0.10, 0.06, 0.98, 0.085, -0.068, 0.031, false],
-  ];
+
   for (let sIdx = 0; sIdx < stalks.length; sIdx++) {
-    const [ox, oz, h, cx, cz, headR, burst] = stalks[sIdx];
+    const st = stalks[sIdx];
+    const seed = 1.9 + vIdx * 7.3 + sIdx * 3.1;
     const stalkCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(ox, 0, oz),
-      new THREE.Vector3(ox + cx * 0.28, h * 0.36, oz + cz * 0.28),
-      new THREE.Vector3(ox + cx * 0.72, h * 0.72, oz + cz * 0.72),
-      new THREE.Vector3(ox + cx * 1.04, h * 0.96, oz + cz * 1.04),
+      new THREE.Vector3(st.ox, 0, st.oz),
+      new THREE.Vector3(st.ox + st.cx * 0.24, st.h * 0.34, st.oz + st.cz * 0.24),
+      new THREE.Vector3(st.ox + st.cx * 0.68, st.h * 0.70, st.oz + st.cz * 0.68),
+      new THREE.Vector3(st.ox + st.cx * 1.0, st.h * 0.92, st.oz + st.cz * 1.0),
     ]);
-    const stem = new THREE.TubeGeometry(stalkCurve, 6, 0.0115, 5, false);
-    parts.push(prepGeoForColorMerge(stem, sIdx % 2 === 0 ? '#427535' : '#53823A'));
+    // Smooth pale yellow-green reed stem matching reference photo
+    const stem = new THREE.TubeGeometry(stalkCurve, 10, 0.0098, 6, false);
+    const stemCol = sIdx % 2 === 0 ? '#6E9A3F' : '#7CA648';
+    stemLeafParts.push(prepGeoForColorMerge(stem, stemCol));
     stem.dispose();
 
-    const headCenter = stalkCurve.getPoint(0.84);
-    const headTan = stalkCurve.getTangent(0.84).normalize();
+    const headCenter = stalkCurve.getPoint(0.88);
+    const headTan = stalkCurve.getTangent(0.88).normalize();
     const headQuat = new THREE.Quaternion().setFromUnitVectors(tmpUp, headTan);
-    const headParts = buildOrganicCattailHeadParts({
-      baseRadius: headR,
-      headLength: 0.175 + (sIdx % 2) * 0.025,
-      seed: 1.7 + sIdx * 3.1,
-      withCottonBurst: burst,
+
+    // 1. Seam-free UV-mapped velvety head
+    const headGeoPart = buildSeamlessVelvetCattailHeadGeometry({
+      baseRadius: st.headR,
+      headLength: st.headLen,
+      seed,
+      includeVertexColors: false,
     });
-    for (const hp of headParts) {
-      hp.applyQuaternion(headQuat);
-      hp.translate(headCenter.x, headCenter.y, headCenter.z);
-      parts.push(hp);
+    headGeoPart.applyQuaternion(headQuat);
+    headGeoPart.translate(headCenter.x, headCenter.y, headCenter.z);
+    headParts.push(headGeoPart);
+
+    // 2. Exposed pale-green top neck + crumbly dried male flower chaff spike
+    const topParts = buildCattailNeckAndMaleSpikeParts({
+      baseRadius: st.headR,
+      headLength: st.headLen,
+      seed,
+      spikeStyle: st.spikeStyle,
+    });
+    for (const tp of topParts) {
+      tp.applyQuaternion(headQuat);
+      tp.translate(headCenter.x, headCenter.y, headCenter.z);
+      stemLeafParts.push(tp);
     }
   }
 
-  // 7 organic arching sword-like marsh leaves (including 2 weathered yellowing-brown outer blades)
-  for (let i = 0; i < 7; i++) {
-    const yaw = (i / 7) * Math.PI * 2 + 0.35 + Math.sin(i * 1.9) * 0.16;
-    const isDry = i === 1 || i === 5;
-    parts.push(
+  // Smooth, tall, gracefully tapering fresh yellow-green strap leaves (matching reference photo!)
+  const leafCount = vIdx === 1 ? 7 : vIdx === 2 ? 10 : 8;
+  for (let i = 0; i < leafCount; i++) {
+    const r1 = hash3D(i * 4.1, vIdx * 5.3, 1.7);
+    const r2 = hash3D(i * 7.3, vIdx * 2.9, 6.2);
+    const r3 = hash3D(i * 2.7, vIdx * 8.1, 4.4);
+    const yaw = (i / leafCount) * Math.PI * 2 + 0.25 + (r1 - 0.5) * 0.42 + vIdx * 0.6;
+    const isDry = i === leafCount - 1 && r2 > 0.35;
+    const h = 0.82 + r2 * 0.42;
+    const w = 0.022 + r3 * 0.008;
+    const arch = 0.14 + r1 * 0.16;
+    const radOff = 0.028 + r3 * 0.045;
+    stemLeafParts.push(
       createCurvedBladePart(
-        0.74 + (i % 3) * 0.14,
-        0.022 + (i % 2) * 0.006,
-        0.22 + (i % 3) * 0.05,
+        h,
+        w,
+        arch,
         yaw,
-        Math.cos(yaw) * 0.04,
-        Math.sin(yaw) * 0.04,
-        isDry ? '#564726' : '#366430',
-        isDry ? '#B29248' : '#6A9A43',
-        4,
-        (i % 2 === 0 ? 1 : -1) * 0.32,
-        isDry ? 0.58 : 0,
-        isDry ? 0.24 : 0
+        Math.cos(yaw) * radOff,
+        Math.sin(yaw) * radOff,
+        isDry ? '#5E532C' : i % 2 === 0 ? '#4B7D31' : '#568A36',
+        isDry ? '#B69A4F' : i % 3 === 0 ? '#97C356' : '#85B34A',
+        7,
+        (r1 - 0.5) * 0.34,
+        isDry ? 0.62 : 0.76,
+        isDry ? 0.18 : 0.05,
+        (r3 - 0.5) * 0.032
       )
     );
   }
-  return mergeColoredParts(parts);
+
+  const headGeo = mergeGeometries(headParts, false) ?? headParts[0];
+  for (const p of headParts) {
+    if (p !== headGeo) p.dispose();
+  }
+  const stemLeafGeo = mergeColoredParts(stemLeafParts);
+  return { headGeo, stemLeafGeo };
+}
+
+/** Single-mesh fallback organic cattail clump (seam-free, twist-free) */
+export function createOrganicCattailClumpGeometry(variant = 0): THREE.BufferGeometry {
+  const { headGeo, stemLeafGeo } = createOrganicCattailVariantParts(variant);
+  // Convert headGeo to vertex-colored fallback and merge
+  const pos = headGeo.attributes.position as THREE.BufferAttribute;
+  const cols = new Float32Array(pos.count * 3);
+  const cMid = new THREE.Color('#5A3418');
+  for (let i = 0; i < pos.count; i++) {
+    cols[i * 3] = cMid.r;
+    cols[i * 3 + 1] = cMid.g;
+    cols[i * 3 + 2] = cMid.b;
+  }
+  headGeo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+  headGeo.deleteAttribute('uv');
+  return mergeColoredParts([stemLeafGeo, headGeo]);
 }
 
 /** Extra: Smooth Field Rocks & Pebbles */
@@ -1407,7 +1855,7 @@ function createBerryTuftGeometry(): THREE.BufferGeometry {
   for (let i = 0; i < 7; i++) {
     const yaw = (i / 7) * Math.PI * 2;
     parts.push(
-      createCurvedBladePart(0.28 + (i % 2) * 0.06, 0.055, 0.24, yaw, 0, 0, '#285C2A', '#448B3B', 3)
+      createCurvedBladePart(0.28 + (i % 2) * 0.06, 0.055, 0.24, yaw, 0, 0, '#285C2A', '#448B3B', 6)
     );
   }
   const berries: Array<[number, number, number]> = [
@@ -1934,8 +2382,8 @@ export function buildGrassEcosystemPropsGroup(
         103 + code * 3,
         0.12,
         0.38,
-        // Pure daisy whites + cheerful meadow pastels
-        ['#FFFFFF', '#FFFFFF', '#FEF08A', '#F9A8D4', '#C4B5FD', '#93C5FD'],
+        // Subtle warm/cool sunlit highlights so baked botanical stems stay lush green across all 3 flower species
+        ['#FFFFFF', '#FFFBF0', '#F5F9FF', '#FFF5F7', '#F8FAFC'],
         (r1, r2) => {
           const s = 0.92 + r1 * 0.52;
           return [s, s * (0.88 + r2 * 0.4), s];
@@ -2096,7 +2544,12 @@ export function buildGrassEcosystemPropsGroup(
   const dummy = new THREE.Object3D();
   const tmpCol = new THREE.Color();
 
-  const makeSwayMat = (swayAmp: number, swayFreq: number, roughness = 0.7) => {
+  const makeSwayMat = (
+    swayAmp: number,
+    swayFreq: number,
+    roughness = 0.7,
+    refHeight = 0.85
+  ) => {
     const mat = new MeshStandardNodeMaterial({
       color: '#FFFFFF',
       vertexColors: true,
@@ -2104,63 +2557,40 @@ export function buildGrassEcosystemPropsGroup(
       metalness: 0.0,
       side: THREE.DoubleSide,
     });
-    const maxTiltRad = THREE.MathUtils.clamp(swayAmp * 2.2 * windStr, 0.04, 0.56);
-    mat.positionNode = Fn(() => {
-      const pos = positionLocal;
-      const wp = positionWorld;
-      const ry = max(float(0.0), pos.y);
-      const hT = clamp(ry.div(0.85), 0.0, 1.0);
+    return attachGroundAnchoredSway(mat, uTime, {
+      swayAmp,
+      swayFreq,
+      windStr,
+      refHeight,
+    });
+  };
 
-      const windDir = normalize(vec2(0.84, 0.54));
-      const windPerp = vec2(windDir.y.negate(), windDir.x);
-
-      // Coherent rolling breeze wave synchronized with StylizedGrassSystem
-      const waveAlong = dot(vec2(wp.x, wp.z), windDir)
-        .mul(0.095)
-        .sub(uTime.mul(1.45));
-      const rollingWave = sin(waveAlong).mul(0.5).add(0.5);
-      const localPhase = wp.x.mul(0.38).add(wp.z.mul(0.34)).add(uTime.mul(swayFreq));
-      const alongAngle = float(maxTiltRad).mul(
-        float(0.16).add(rollingWave.mul(0.52)).add(sin(localPhase).mul(0.45))
-      );
-      const crossAngle = sin(localPhase.mul(0.79)).mul(maxTiltRad * 0.32);
-
-      const bendVec = windDir.mul(alongAngle).add(windPerp.mul(crossAngle));
-      const rawTheta = length(bendVec);
-      const theta = clamp(rawTheta, 0.0, 0.6);
-      const bendDir = select(
-        rawTheta.greaterThan(0.0001),
-        bendVec.div(max(rawTheta, 0.0001)),
-        windDir
-      );
-
-      // Ground-locked circular-arc cantilever bend (matches StylizedGrassSystem):
-      // alpha = 0 at root base (pos.y = 0) so plants NEVER lift off the ground;
-      // sinc(alpha) <= 1 so leaning stems dip gently downward instead of sliding flat.
-      const alpha = theta.mul(hT);
-      const a2 = alpha.mul(alpha);
-      const a4 = a2.mul(a2);
-      const sincA = float(1.0).sub(a2.mul(1.0 / 6.0)).add(a4.mul(1.0 / 120.0));
-      const coscA = alpha.mul(
-        float(0.5).sub(a2.mul(1.0 / 24.0)).add(a4.mul(1.0 / 720.0))
-      );
-
-      const arcHoriz = ry.mul(coscA);
-      const outY = select(pos.y.greaterThan(0.0), ry.mul(sincA), pos.y);
-      return vec3(
-        pos.x.add(bendDir.x.mul(arcHoriz)),
-        outY,
-        pos.z.add(bendDir.y.mul(arcHoriz))
-      );
-    })();
-    return mat;
+  const makeCattailHeadSwayMat = (swayAmp: number, swayFreq: number, refHeight = 1.15) => {
+    const textures = getSharedCattailVelvetTextures();
+    const mat = new MeshStandardNodeMaterial({
+      color: textures ? '#FFFFFF' : '#5A3418',
+      map: textures?.map ?? null,
+      bumpMap: textures?.bumpMap ?? null,
+      bumpScale: 0.024,
+      vertexColors: false,
+      roughness: 0.96,
+      metalness: 0.0,
+      side: THREE.FrontSide,
+    });
+    return attachGroundAnchoredSway(mat, uTime, {
+      swayAmp,
+      swayFreq,
+      windStr,
+      refHeight,
+    });
   };
 
   const addInstanced = (
     name: string,
     geo: THREE.BufferGeometry,
     mat: THREE.Material,
-    items: InstanceTransform[]
+    items: InstanceTransform[],
+    colorOverrideFn?: (it: InstanceTransform, idx: number) => string
   ) => {
     if (items.length === 0) {
       geo.dispose();
@@ -2178,7 +2608,7 @@ export function buildGrassEcosystemPropsGroup(
       dummy.scale.set(it.sx, it.sy, it.sz);
       dummy.updateMatrix();
       mesh.setMatrixAt(i, dummy.matrix);
-      mesh.setColorAt(i, tmpCol.set(it.col));
+      mesh.setColorAt(i, tmpCol.set(colorOverrideFn ? colorOverrideFn(it, i) : it.col));
     }
     mesh.instanceMatrix.needsUpdate = true;
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
@@ -2187,7 +2617,7 @@ export function buildGrassEcosystemPropsGroup(
   };
 
   const makeSoftPuffHaloMat = (swayAmp: number, freq: number): MeshStandardNodeMaterial => {
-    const mat = makeSwayMat(swayAmp, freq, 0.95);
+    const mat = makeSwayMat(swayAmp, freq, 0.95, 0.48);
     mat.transparent = true;
     mat.depthWrite = false;
     mat.roughness = 1.0;
@@ -2204,19 +2634,54 @@ export function buildGrassEcosystemPropsGroup(
   };
 
   if (buckets.weedy.length > 0) {
-    addInstanced('GrassVarietyWeedy', createWeedyWheatClumpGeometry(), makeSwayMat(0.11, 2.0), buckets.weedy);
+    const weedyBuckets: InstanceTransform[][] = [[], [], []];
+    buckets.weedy.forEach((it, idx) => weedyBuckets[idx % 3].push(it));
+    weedyBuckets.forEach((list, vIdx) => {
+      if (list.length === 0) return;
+      addInstanced(
+        `GrassVarietyWeedy_v${vIdx}`,
+        createWeedyWheatClumpGeometry(vIdx),
+        makeSwayMat(0.105, 2.0, 0.72, 0.62),
+        list
+      );
+    });
   }
   if (buckets.deadWeed.length > 0) {
-    addInstanced('GrassVarietyDeadWeed', createDeadWeedGeometry(), makeSwayMat(0.09, 2.15, 0.88), buckets.deadWeed);
+    const deadBuckets: InstanceTransform[][] = [[], []];
+    buckets.deadWeed.forEach((it, idx) => deadBuckets[idx % 2].push(it));
+    deadBuckets.forEach((list, vIdx) => {
+      if (list.length === 0) return;
+      addInstanced(
+        `GrassVarietyDeadWeed_v${vIdx}`,
+        createDeadWeedGeometry(vIdx),
+        makeSwayMat(0.085, 2.15, 0.88, 0.52),
+        list
+      );
+    });
   }
   if (buckets.indianGrass.length > 0) {
-    addInstanced('GrassVarietyIndianPlume', createIndianPlumeGeometry(), makeSwayMat(0.12, 1.65), buckets.indianGrass);
+    addInstanced(
+      'GrassVarietyIndianPlume',
+      createIndianPlumeGeometry(),
+      makeSwayMat(0.115, 1.65, 0.72, 1.05),
+      buckets.indianGrass
+    );
   }
   if (buckets.carex.length > 0) {
-    addInstanced('GrassVarietyCarex', createCarexSedgeGeometry(), makeSwayMat(0.095, 1.85), buckets.carex);
+    addInstanced(
+      'GrassVarietyCarex',
+      createCarexSedgeGeometry(),
+      makeSwayMat(0.09, 1.85, 0.7, 0.52),
+      buckets.carex
+    );
   }
   if (buckets.clover.length > 0) {
-    addInstanced('GrassVarietyClover', createCloverCarpetGeometry(), makeSwayMat(0.025, 2.1, 0.66), buckets.clover);
+    addInstanced(
+      'GrassVarietyClover',
+      createCloverCarpetGeometry(),
+      makeSwayMat(0.025, 2.1, 0.66, 0.35),
+      buckets.clover
+    );
   }
   if (buckets.moss.length > 0) {
     addInstanced(
@@ -2227,17 +2692,47 @@ export function buildGrassEcosystemPropsGroup(
     );
   }
   if (buckets.dandelions.length > 0) {
-    addInstanced('GrassVarietyDandelions', createDandelionYellowGeometry(), makeSwayMat(0.085, 2.05, 0.62), buckets.dandelions);
+    addInstanced(
+      'GrassVarietyDandelions',
+      createDandelionYellowGeometry(),
+      makeSwayMat(0.08, 2.05, 0.62, 0.42),
+      buckets.dandelions
+    );
   }
   if (buckets.dandelionPuffs.length > 0) {
-    addInstanced('GrassVarietyDandelionPuffs', createDandelionPuffGeometry(), makeSwayMat(0.095, 2.15, 0.84), buckets.dandelionPuffs);
-    addInstanced('GrassVarietyDandelionPuffHalos', createDandelionPuffHaloGeometry(), makeSoftPuffHaloMat(0.095, 2.15), buckets.dandelionPuffs);
+    addInstanced(
+      'GrassVarietyDandelionPuffs',
+      createDandelionPuffGeometry(),
+      makeSwayMat(0.09, 2.15, 0.84, 0.48),
+      buckets.dandelionPuffs
+    );
+    addInstanced(
+      'GrassVarietyDandelionPuffHalos',
+      createDandelionPuffHaloGeometry(),
+      makeSoftPuffHaloMat(0.09, 2.15),
+      buckets.dandelionPuffs
+    );
   }
   if (buckets.wildflowers.length > 0) {
-    addInstanced('GrassExtraWildflowers', createMeadowWildflowerGeometry(), makeSwayMat(0.085, 2.0, 0.62), buckets.wildflowers);
+    const wfBuckets: InstanceTransform[][] = [[], [], []];
+    buckets.wildflowers.forEach((it, idx) => wfBuckets[idx % 3].push(it));
+    wfBuckets.forEach((list, vIdx) => {
+      if (list.length === 0) return;
+      addInstanced(
+        `GrassExtraWildflowers_v${vIdx}`,
+        createSculptedWildflowerVariantGeometry(vIdx as 0 | 1 | 2),
+        makeSwayMat(0.078, 2.0, 0.62, 0.44),
+        list
+      );
+    });
   }
   if (buckets.ferns.length > 0) {
-    addInstanced('GrassExtraFerns', createWoodlandFernGeometry(), makeSwayMat(0.07, 1.55, 0.72), buckets.ferns);
+    addInstanced(
+      'GrassExtraFerns',
+      createWoodlandFernGeometry(),
+      makeSwayMat(0.068, 1.55, 0.72, 0.58),
+      buckets.ferns
+    );
   }
   if (buckets.mushrooms.length > 0) {
     // Mix wild woodland mushroom varieties across grass presets (Portobello, Fly Agaric, Morel, Chanterelle)
@@ -2274,10 +2769,34 @@ export function buildGrassEcosystemPropsGroup(
     });
   }
   if (buckets.reeds.length > 0) {
-    addInstanced('GrassExtraReeds', createTallReedsGeometry(), makeSwayMat(0.12, 1.75), buckets.reeds);
+    addInstanced(
+      'GrassExtraReeds',
+      createTallReedsGeometry(),
+      makeSwayMat(0.115, 1.75, 0.7, 1.1),
+      buckets.reeds
+    );
   }
   if (buckets.cattails.length > 0) {
-    addInstanced('GrassExtraCattails', createOrganicCattailClumpGeometry(), makeSwayMat(0.085, 1.6, 0.92), buckets.cattails);
+    const cattailBuckets: InstanceTransform[][] = [[], [], []];
+    buckets.cattails.forEach((it, idx) => cattailBuckets[idx % 3].push(it));
+    const headTints = ['#FFFFFF', '#F5E8DC', '#E8D9CA', '#FFF6EE', '#DECBB8'];
+    cattailBuckets.forEach((list, vIdx) => {
+      if (list.length === 0) return;
+      const { headGeo, stemLeafGeo } = createOrganicCattailVariantParts(vIdx);
+      addInstanced(
+        `GrassExtraCattailsStems_v${vIdx}`,
+        stemLeafGeo,
+        makeSwayMat(0.085, 1.6, 0.78, 1.15),
+        list
+      );
+      addInstanced(
+        `GrassExtraCattailsHeads_v${vIdx}`,
+        headGeo,
+        makeCattailHeadSwayMat(0.085, 1.6, 1.15),
+        list,
+        (_it, idx) => headTints[(idx + vIdx * 2) % headTints.length]
+      );
+    });
   }
   if (buckets.rocks.length > 0) {
     addInstanced(
@@ -2301,8 +2820,86 @@ export function buildGrassEcosystemPropsGroup(
     );
   }
   if (buckets.berryTufts.length > 0) {
-    addInstanced('GrassExtraBerryTufts', createBerryTuftGeometry(), makeSwayMat(0.06, 1.8, 0.72), buckets.berryTufts);
+    addInstanced(
+      'GrassExtraBerryTufts',
+      createBerryTuftGeometry(),
+      makeSwayMat(0.058, 1.8, 0.72, 0.38),
+      buckets.berryTufts
+    );
   }
 
   return group.children.length > 0 ? group : null;
+}
+
+/**
+ * Attaches a mathematically ground-locked circular-arc cantilever wind sway shader to an
+ * InstancedMesh or Mesh NodeMaterial.
+ *
+ * CRITICAL: In Three.js WebGPU NodeMaterial, `instanceMatrix` is applied to `positionLocal`
+ * BEFORE `positionNode` executes! Using `positionGeometry.y` (where root base === 0.0)
+ * ensures every plant stays 100% pinned at its ground root regardless of terrain elevation,
+ * while its stems & upper leaves bend gracefully in a natural arc with the breeze.
+ */
+export function attachGroundAnchoredSway(
+  mat: MeshStandardNodeMaterial,
+  uTime: ReturnType<typeof asIslandFloatUniformNode>,
+  opts: {
+    swayAmp: number;
+    swayFreq: number;
+    windStr?: number;
+    refHeight?: number;
+  }
+): MeshStandardNodeMaterial {
+  const windStr = THREE.MathUtils.clamp(opts.windStr ?? 1.0, 0.15, 2.2);
+  const refHeight = Math.max(0.18, opts.refHeight ?? 0.85);
+  const maxTiltRad = THREE.MathUtils.clamp(opts.swayAmp * 2.15 * windStr, 0.035, 0.54);
+
+  mat.positionNode = Fn(() => {
+    const worldPos = modelWorldMatrix.mul(vec4(positionLocal, 1.0)).xyz;
+    const ry = max(float(0.0), positionGeometry.y);
+    const hT = clamp(ry.div(float(refHeight)), 0.0, 1.0);
+
+    const windDir = normalize(vec2(0.84, 0.54));
+    const windPerp = vec2(windDir.y.negate(), windDir.x);
+
+    // Coherent rolling breeze wave synchronized with StylizedGrassSystem
+    const waveAlong = dot(vec2(worldPos.x, worldPos.z), windDir)
+      .mul(0.095)
+      .sub(uTime.mul(1.45));
+    const rollingWave = sin(waveAlong).mul(0.5).add(0.5);
+    const localPhase = worldPos.x.mul(0.38).add(worldPos.z.mul(0.34)).add(uTime.mul(opts.swayFreq));
+    const alongAngle = float(maxTiltRad).mul(
+      float(0.16).add(rollingWave.mul(0.52)).add(sin(localPhase).mul(0.45))
+    );
+    const crossAngle = sin(localPhase.mul(0.79)).mul(maxTiltRad * 0.32);
+
+    const bendVec = windDir.mul(alongAngle).add(windPerp.mul(crossAngle));
+    const rawTheta = length(bendVec);
+    const theta = clamp(rawTheta, 0.0, 0.58);
+    const bendDir = select(
+      rawTheta.greaterThan(0.0001),
+      bendVec.div(max(rawTheta, 0.0001)),
+      windDir
+    );
+
+    // Ground-locked circular-arc cantilever bend:
+    // At root base (positionGeometry.y <= 0): ry = 0, alpha = 0 -> arcHoriz = 0, dipY = 0!
+    // Vertical dip preserves stem arc length while keeping root anchored at terrain height.
+    const alpha = theta.mul(hT);
+    const a2 = alpha.mul(alpha);
+    const a4 = a2.mul(a2);
+    const sincA = float(1.0).sub(a2.mul(1.0 / 6.0)).add(a4.mul(1.0 / 120.0));
+    const coscA = alpha.mul(
+      float(0.5).sub(a2.mul(1.0 / 24.0)).add(a4.mul(1.0 / 720.0))
+    );
+
+    const arcHoriz = ry.mul(coscA);
+    const dipY = ry.mul(float(1.0).sub(sincA));
+    return vec3(
+      positionLocal.x.add(bendDir.x.mul(arcHoriz)),
+      positionLocal.y.sub(dipY),
+      positionLocal.z.add(bendDir.y.mul(arcHoriz))
+    );
+  })();
+  return mat;
 }

@@ -2477,27 +2477,40 @@ export function evaluateVistaHeight(
   const shoreRamp = Math.min(1, span / 26);
   const shoreSmooth = shoreRamp * shoreRamp * (3 - 2 * shoreRamp);
 
+  // Domain-warped world coordinates break up repetitive radial symmetry so ridges twist organically
+  const wx = x + Math.sin(z * 0.017 + 0.9) * 24 + Math.cos(x * 0.013 - z * 0.019) * 14;
+  const wz = z + Math.cos(x * 0.018 - 0.5) * 24 + Math.sin(z * 0.015 + x * 0.016) * 14;
+  const wAngle = Math.atan2(wz, wx);
+
   // Rolling forested foothills in near ring (innerR..innerR+120), rising into multi-plane craggy peaks beyond
   const foothillWaves =
-    Math.sin(angle * 5 + 0.6) * 2.8 +
-    Math.cos(angle * 9 - 1.1) * 2.1 +
-    Math.sin(x * 0.022) * Math.cos(z * 0.022) * 3.8 +
-    Math.cos(angle * 15 + span * 0.032) * 1.4;
+    Math.sin(wAngle * 5 + 0.6) * 2.6 +
+    Math.cos(angle * 9 - 1.1) * 1.9 +
+    Math.sin(wx * 0.024) * Math.cos(wz * 0.023) * 4.1 +
+    Math.sin(wx * 0.049 - wz * 0.037) * 1.7 +
+    Math.cos(wAngle * 15 + span * 0.032) * 1.3;
 
   // Mid-range rocky spur ridge between foreground foothills and far alpine wall
-  const midSpurMask = Math.max(0, Math.min(1, (span - 18) / 85)) * Math.max(0, 1 - Math.max(0, (span - 125) / 90));
+  const midSpurMask =
+    Math.max(0, Math.min(1, (span - 18) / 85)) *
+    Math.max(0, 1 - Math.max(0, (span - 125) / 90));
   const midSpur =
-    (Math.abs(Math.sin(angle * 6.5 - 0.7)) * 12.5 +
-      Math.abs(Math.cos(angle * 11.5 + 0.9)) * 7.5) *
+    (Math.abs(Math.sin(wAngle * 6.5 - 0.7)) * 12.0 +
+      Math.abs(Math.cos(angle * 11.5 + 0.9)) * 7.2 +
+      Math.abs(Math.sin(wx * 0.031 + wz * 0.027)) * 5.2) *
     midSpurMask *
     hillScale;
 
   const ridgeMask = Math.max(0, Math.min(1, (span - 40) / 140));
+  const cragDetail =
+    Math.abs(Math.sin(wx * 0.039 + wz * 0.025)) * 7.5 +
+    Math.abs(Math.cos(wx * 0.068 - wz * 0.054)) * 3.8;
   const rawMtnWaves =
-    (Math.abs(Math.sin(angle * 3.5 + 0.4)) * 31 +
-      Math.abs(Math.cos(angle * 7.0 - 0.8)) * 20 +
-      Math.abs(Math.sin(angle * 13.0 + dist * 0.014)) * 12.5 +
-      Math.abs(Math.cos(angle * 21.0 - dist * 0.019)) * 6.5) *
+    (Math.abs(Math.sin(wAngle * 3.5 + 0.4)) * 29 +
+      Math.abs(Math.cos(angle * 7.0 - 0.8)) * 18.5 +
+      Math.abs(Math.sin(wAngle * 13.0 + dist * 0.014)) * 11.5 +
+      Math.abs(Math.cos(angle * 21.0 - dist * 0.019)) * 6.0 +
+      cragDetail) *
     mtnScale;
 
   // Smooth horizontal strata ledges / rock shelves carved into mid & upper mountain slopes

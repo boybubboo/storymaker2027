@@ -1,6 +1,8 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
   Eraser,
+  Eye,
+  EyeOff,
   Lock,
   Paintbrush,
   RotateCcw,
@@ -10,11 +12,18 @@ import {
 } from 'lucide-react';
 import type {
   TerrainData,
+  WaterBankStyle,
   WaterEcosystemPropKind,
   WaterMakerConfig,
   WaterSoilType,
 } from '../../../types/maker';
+import { getTerrainTextureAtlas } from '../../../three/rendering/proceduralTextures';
+import { MOSS_LICHEN_TYPE_META } from '../../../three/world/mossLichenPainter';
 import { resolveGrassConfig } from '../../../three/world/stylizedGrassSystem';
+import {
+  updateLivingSceneControls,
+  useLivingSceneControls,
+} from '../../../three/island/livingSceneControls';
 import {
   IslandTerrain,
   SCRATCH_WATER_CONFIG,
@@ -22,6 +31,7 @@ import {
   WATER_ECOSYSTEM_PROP_CATALOG,
   WATER_SOIL_OPTIONS,
   WATER_SURFACE_STYLE_META,
+  carveWaterBodyIntoTerrain,
   clearAllPaintedWater,
   clearSelectedWaterMask,
   createDefaultDirtAndRoadConfig,
@@ -34,11 +44,152 @@ import {
   selectAllWaterCells,
   waterSoilTypeToLayerIndex,
 } from '../../../utils/terrain';
+
 import { publishGuidanceFromControlEvent } from '../../../utils/storage/editorPrefs';
 import { FieldLabel } from '../../ui/MakerUI';
 import { DrawnTextureBrushIcon } from '../DrawnWorldIcons';
 import { WaterCrossSectionPreview } from '../WaterCrossSectionPreview';
 import type { WorldInspectorPanelContext } from './worldInspectorShared';
+
+const BANK_STYLE_OPTIONS: Array<{
+  id: WaterBankStyle;
+  label: string;
+  hint: string;
+  patch: Partial<WaterMakerConfig>;
+}> = [
+  {
+    id: 'wildDirt',
+    label: 'Wild Dirt',
+    hint: 'Grass lip stepping down onto damp default dirt and pebbled bed',
+    patch: {
+      bankStyle: 'wildDirt',
+      topRimSoil: 'grass',
+      bankSoil: 'dirt',
+      bedSoil: 'pebbles',
+      bankTintColor: '#5A3E2A',
+      bedTintColor: '#8B877E',
+      layerContrast: 1.05,
+      grassOverhangEnabled: true,
+    },
+  },
+  {
+    id: 'mossyForest',
+    label: 'Mossy Forest',
+    hint: 'Soft lush moss banks with overhanging grass tufts and dappled bed',
+    patch: {
+      bankStyle: 'mossyForest',
+      topRimSoil: 'moss',
+      bankSoil: 'moss',
+      bedSoil: 'pebbles',
+      bankTintColor: '#3F5C33',
+      bedTintColor: '#6D7265',
+      layerContrast: 0.88,
+      grassOverhangEnabled: true,
+    },
+  },
+  {
+    id: 'stonyBrook',
+    label: 'Stony Brook',
+    hint: 'Crisp river cobbles and stones spilling up along the waterline',
+    patch: {
+      bankStyle: 'stonyBrook',
+      topRimSoil: 'grass',
+      bankSoil: 'pebbles',
+      bedSoil: 'pebbles',
+      bankTintColor: '#7A766E',
+      bedTintColor: '#98948B',
+      layerContrast: 1.15,
+      grassOverhangEnabled: false,
+    },
+  },
+];
+
+let cachedSoilSwatchThumbs: Record<WaterSoilType, string> | null = null;
+
+function getSoilSwatchThumbnails(): Record<WaterSoilType, string> {
+  if (cachedSoilSwatchThumbs) return cachedSoilSwatchThumbs;
+  const fallback: Record<WaterSoilType, string> = {
+    grass: '/assets/aistudio/grassseamless_bcb2015e.jpg',
+    moss: '',
+    dirt: '',
+    mud: '',
+    sand: '',
+    pebbles: '/assets/aistudio/image_75101fb7.png',
+    rock: '',
+  };
+  if (typeof document === 'undefined') return fallback;
+  try {
+    const atlas = getTerrainTextureAtlas();
+    const snap = (tex: { image?: unknown } | undefined, darken = 1): string => {
+      const img = tex?.image as HTMLCanvasElement | HTMLImageElement | undefined;
+      if (!img) return '';
+      const c = document.createElement('canvas');
+      c.width = 56;
+      c.height = 56;
+      const ctx = c.getContext('2d');
+      if (!ctx) return '';
+      ctx.drawImage(img, 0, 0, 56, 56);
+      if (darken < 0.99) {
+        ctx.fillStyle = `rgba(18, 12, 8, ${1 - darken})`;
+        ctx.fillRect(0, 0, 56, 56);
+      }
+      return c.toDataURL('image/png');
+    };
+    cachedSoilSwatchThumbs = {
+      grass: snap(atlas.grass),
+      moss: snap(atlas.moss),
+      dirt: snap(atlas.dirt),
+      mud: snap(atlas.clumpyDirt, 0.72),
+      sand: snap(atlas.sand),
+      pebbles: '/assets/aistudio/image_75101fb7.png',
+      rock: snap(atlas.rock),
+    };
+    return cachedSoilSwatchThumbs;
+  } catch {
+    return fallback;
+  }
+}
+
+const WaterSoilTexturePicker: React.FC<{
+  value: WaterSoilType;
+  accentRingClass: string;
+  onChange: (next: WaterSoilType) => void;
+}> = ({ value, accentRingClass, onChange }) => {
+  const thumbs = useMemo(() => getSoilSwatchThumbnails(), []);
+  return (
+    <div className="grid grid-cols-7 gap-1 pt-0.5" role="radiogroup">
+      {WATER_SOIL_OPTIONS.map((opt) => {
+        const selected = opt.value === value;
+        const thumbSrc = thumbs[opt.value];
+        return (
+          <button
+            key={opt.value}
+            type="button"
+            role="radio"
+            aria-checked={selected}
+            title={opt.label}
+            onClick={() => onChange(opt.value)}
+            className={`group relative aspect-square rounded-lg overflow-hidden border transition-all ${
+              selected
+                ? `${accentRingClass} ring-2 scale-[1.04] z-10 shadow-sm`
+                : 'border-slate-300/70 dark:border-white/10 opacity-80 hover:opacity-100 hover:border-slate-400 dark:hover:border-white/30'
+            }`}
+            style={{ backgroundColor: opt.swatch }}
+          >
+            {thumbSrc ? (
+              <img
+                src={thumbSrc}
+                alt={opt.label}
+                draggable={false}
+                className="w-full h-full object-cover"
+              />
+            ) : null}
+          </button>
+        );
+      })}
+    </div>
+  );
+};
 
 export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
   store,
@@ -51,6 +202,7 @@ export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
   asideScrollClass,
   controlHintBadge,
 }) => {
+  const [oceanLayerExpanded, setOceanLayerExpanded] = React.useState(false);
   const waterBodies = terrain.waterBodies ?? createDefaultWaterBodies();
   const selectedWb =
     waterBodies.find((wb) => wb.id === store.selectedWaterBodyId) ?? waterBodies[0] ?? null;
@@ -72,7 +224,9 @@ export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
     ? resolveStrokeWaterConfig(firstHighlightedStroke, baseWmc)
     : baseWmc;
   const ecoProps = resolveWaterEcosystemProps(wmc);
+  const livingCtrl = useLivingSceneControls();
   const paintedWaterCount = paintedStrokes.length;
+  const hasExistingWater = paintedWaterCount > 0 || waterBodies.length > 0;
 
   const WATER_REBUILD_KEYS: Array<keyof WaterMakerConfig> = [
     'presetId',
@@ -92,9 +246,75 @@ export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
     'bankTransitionAltitude',
     'layerContrast',
     'grassOverhangEnabled',
+    'bankStyle',
     'surfaceStyle',
     'swampMist',
   ];
+
+  const applyBankStyle = (styleId: WaterBankStyle) => {
+    const preset = BANK_STYLE_OPTIONS.find((opt) => opt.id === styleId);
+    if (!preset) return;
+    store.updateLevel(
+      `set water bank style to ${preset.label}`,
+      (lvl) => {
+        const base = lvl.terrain ?? createInitialTerrain();
+        const curCfg: WaterMakerConfig = {
+          ...createDefaultWaterMakerConfig(),
+          ...(base.waterMakerConfig ?? {}),
+        };
+        const nextCfg: WaterMakerConfig = { ...curCfg, ...preset.patch };
+        const curBodies = base.waterBodies ?? [];
+        const hasHighlightedBodies = curBodies.some((wb) => wb.highlighted);
+        const curStrokes = base.paintedWaterStrokes ?? [];
+        const hasHighlightedStrokes = curStrokes.some((s) => s.highlighted);
+        const scoped = hasHighlightedBodies || hasHighlightedStrokes;
+
+        const nextBodies = curBodies.map((wb) =>
+          !scoped || wb.highlighted ? { ...wb, bankStyle: styleId } : wb
+        );
+        const nextStrokes = curStrokes.map((st) => {
+          const locked = resolveStrokeWaterConfig(st, curCfg);
+          return !scoped || st.highlighted
+            ? { ...st, config: { ...locked, ...preset.patch } }
+            : st.config
+              ? st
+              : { ...st, config: locked };
+        });
+
+        let nextTerrain: TerrainData = {
+          ...base,
+          waterMakerConfig: nextCfg,
+          waterBodies: nextBodies,
+          paintedWaterStrokes: nextStrokes,
+        };
+
+        // Immediately re-carve matching water bodies so the bank texture & shelf swap live
+        for (const wb of nextBodies) {
+          if (!scoped || wb.highlighted) {
+            nextTerrain = carveWaterBodyIntoTerrain(nextTerrain, wb);
+          }
+        }
+        if (nextStrokes.length > 0) {
+          nextTerrain = rebuildPaintedWaterOnTerrain(nextTerrain);
+        }
+
+        const curGrass = resolveGrassConfig(lvl.grass);
+        return {
+          ...lvl,
+          grass: {
+            ...curGrass,
+            underlayerOverhang: Boolean(preset.patch.grassOverhangEnabled),
+            underlayerContrast: preset.patch.layerContrast ?? curGrass.underlayerContrast,
+          },
+          terrain: {
+            ...nextTerrain,
+            revision: (nextTerrain.revision ?? 0) + 1,
+          },
+        };
+      },
+      true
+    );
+  };
 
   const patchWaterMaker = (
     label: string,
@@ -123,6 +343,9 @@ export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
           'deepColor' in patch ||
           'clarity' in patch ||
           'murkiness' in patch ||
+          'foliageReflection' in patch ||
+          'surfaceReflection' in patch ||
+          'causticStrength' in patch ||
           'opacity' in patch ||
           'foamAmount' in patch ||
           'waveSpeed' in patch ||
@@ -132,6 +355,7 @@ export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
           'waterLevelOffset' in patch ||
           'depth' in patch ||
           'bankSlope' in patch ||
+          'fishSpecies' in patch ||
           'ecosystemProps' in patch;
 
         const nextStrokes = curStrokes.map((st) => {
@@ -154,9 +378,9 @@ export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
           (WATER_REBUILD_KEYS.some((k) => k in patch) || 'ecosystemProps' in patch);
 
         const nextBodies =
-          isScopedToHighlight && hasLiveVisualPatch && curBodies.length > 0
+          hasLiveVisualPatch && curBodies.length > 0
             ? curBodies.map((wb) => {
-                if (!wb.highlighted) return wb;
+                if (isScopedToHighlight && !wb.highlighted) return wb;
                 const targetCfg: WaterMakerConfig = {
                   ...curCfg,
                   ...patch,
@@ -167,6 +391,15 @@ export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
                   ...('deepColor' in patch ? { deepMurkColor: targetCfg.deepColor } : {}),
                   ...('clarity' in patch ? { clarity: targetCfg.clarity } : {}),
                   ...('murkiness' in patch ? { murkiness: targetCfg.murkiness } : {}),
+                  ...('foliageReflection' in patch
+                    ? { foliageReflection: targetCfg.foliageReflection }
+                    : {}),
+                  ...('surfaceReflection' in patch
+                    ? { surfaceReflection: targetCfg.surfaceReflection }
+                    : {}),
+                  ...('causticStrength' in patch
+                    ? { causticStrength: targetCfg.causticStrength }
+                    : {}),
                   ...('opacity' in patch ? { opacity: targetCfg.opacity } : {}),
                   ...('foamAmount' in patch ? { foamAmount: targetCfg.foamAmount } : {}),
                   ...('waveSpeed' in patch ? { waveSpeed: targetCfg.waveSpeed } : {}),
@@ -178,6 +411,7 @@ export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
                     : {}),
                   ...('depth' in patch ? { depth: targetCfg.depth } : {}),
                   ...('bankSlope' in patch ? { bankSlope: targetCfg.bankSlope } : {}),
+                  ...('fishSpecies' in patch ? { fishSpecies: targetCfg.fishSpecies } : {}),
                   ...('ecosystemProps' in patch
                     ? { ecosystemProps: resolveWaterEcosystemProps(targetCfg).map((p) => ({ ...p })) }
                     : {}),
@@ -484,6 +718,47 @@ export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
         </div>
       </div>
 
+      {/* Sticky Contextual Target Bar (always visible while scrolling down to Clarity, Foam & Props) */}
+      {hasExistingWater && (
+        <div
+          className={`sticky top-0 z-20 px-2.5 py-2 rounded-xl border-2 flex items-center justify-between gap-2 shadow-md backdrop-blur-sm transition-colors ${
+            hasWaterHighlight
+              ? 'bg-[#2A1C11]/95 border-[#FF8C24] text-[#FFF4E6]'
+              : 'bg-[#17262E]/95 border-[#38BDF8]/70 text-[#E0F2FE]'
+          }`}
+        >
+          <div className="min-w-0 flex-1">
+            <div className="text-[10px] font-black uppercase tracking-wide truncate">
+              {hasWaterHighlight
+                ? 'Editing Highlighted Water Live'
+                : 'Editing Active Water Live'}
+            </div>
+            <div className="text-[9.5px] font-semibold opacity-85 truncate">
+              {hasWaterHighlight
+                ? 'Changes update orange-highlighted water immediately'
+                : 'Sliders update water live; highlight in orange to isolate one body'}
+            </div>
+          </div>
+          {hasWaterHighlight ? (
+            <button
+              type="button"
+              onClick={handleClearWaterHighlight}
+              className="px-2 py-1 rounded-lg bg-[#FF8C24] hover:bg-[#F97316] text-[#17110B] text-[9.5px] font-black uppercase shrink-0 transition-colors"
+            >
+              Clear Orange
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={handleSelectAllWater}
+              className="px-2 py-1 rounded-lg bg-[#0EA5E9] hover:bg-[#38BDF8] text-white text-[9.5px] font-black uppercase shrink-0 transition-colors"
+            >
+              Target All Water
+            </button>
+          )}
+        </div>
+      )}
+
       {/* ORANGE HIGHLIGHT SELECTION FOR WATER AREAS */}
       <div className="p-2.5 rounded-2xl bg-[#D1E2CE] dark:bg-[#0F1C14] border-2 border-[#FF8C24] space-y-2">
         <div className="flex items-center justify-between gap-2">
@@ -568,7 +843,7 @@ export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
             </>
           ) : (
             <>
-              No water highlighted — changing presets or sliders configures your <strong className="text-slate-900 dark:text-white">NEXT</strong> painted water without changing existing water.
+              No water isolated — sliders update your water live. Brush over any creek, pond, or river above to isolate edits to just that area.
             </>
           )}
         </p>
@@ -748,7 +1023,7 @@ export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
           </div>
           <input
             type="range"
-            min={0.1}
+            min={0.05}
             max={4.5}
             step={0.05}
             value={wmc.depth}
@@ -787,7 +1062,7 @@ export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
           </div>
           <input
             type="range"
-            min={-0.5}
+            min={-2.0}
             max={8.0}
             step={0.05}
             value={wmc.waterLevelOffset ?? 0.04}
@@ -892,30 +1167,50 @@ export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
       <div className="p-3 rounded-2xl bg-slate-100 dark:bg-[#1F2430] space-y-2.5">
         <FieldLabel text="3. Bank &amp; Bed Soil Layering (Live)" />
 
+        {/* One-click Bank Style mood switcher */}
+        <div className="space-y-1">
+          <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+            <span>Bank Style</span>
+          </div>
+          <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-white dark:bg-[#171A23] border border-slate-200/70 dark:border-white/5">
+            {BANK_STYLE_OPTIONS.map((opt) => {
+              const active = (wmc.bankStyle ?? 'wildDirt') === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  title={opt.hint}
+                  onClick={() => applyBankStyle(opt.id)}
+                  className={`px-1.5 py-1.5 rounded-lg text-[10px] font-extrabold transition cursor-pointer ${
+                    active
+                      ? 'bg-[#0EA5E9] text-white shadow-sm'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/5'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
         {/* Tier 1: Top Rim Soil */}
         <div className="p-2 rounded-xl bg-white dark:bg-[#171A23] space-y-1.5 border border-slate-200/70 dark:border-white/5">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[10px] font-extrabold uppercase tracking-wide text-emerald-600 dark:text-emerald-400">
               1. Top Rim Soil
             </span>
-            <select
-              value={wmc.topRimSoil}
-              onChange={(e) =>
-                patchWaterMaker(
-                  'change top rim soil',
-                  { topRimSoil: e.target.value as WaterSoilType },
-                  true
-                )
-              }
-              className="px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-[#1F2430] text-[10px] font-bold border border-slate-300/60 dark:border-white/10"
-            >
-              {WATER_SOIL_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
+            <span className="text-[10px] font-bold text-slate-600 dark:text-slate-300">
+              {WATER_SOIL_OPTIONS.find((o) => o.value === wmc.topRimSoil)?.label ?? wmc.topRimSoil}
+            </span>
           </div>
+          <WaterSoilTexturePicker
+            value={wmc.topRimSoil}
+            accentRingClass="border-emerald-400 ring-emerald-500/70"
+            onChange={(next) =>
+              patchWaterMaker('change top rim soil', { topRimSoil: next }, true)
+            }
+          />
           <label className="block space-y-0.5">
             <div className="flex justify-between text-[10px] font-semibold">
               <span>Rim Layer Altitude (above waterline)</span>
@@ -945,24 +1240,17 @@ export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
             <span className="text-[10px] font-extrabold uppercase tracking-wide text-amber-600 dark:text-amber-400">
               2. Bank Wall Soil
             </span>
-            <select
-              value={wmc.bankSoil}
-              onChange={(e) =>
-                patchWaterMaker(
-                  'change bank soil',
-                  { bankSoil: e.target.value as WaterSoilType },
-                  true
-                )
-              }
-              className="px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-[#1F2430] text-[10px] font-bold border border-slate-300/60 dark:border-white/10"
-            >
-              {WATER_SOIL_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
+            <span className="text-[10px] font-bold text-slate-600 dark:text-slate-300">
+              {WATER_SOIL_OPTIONS.find((o) => o.value === wmc.bankSoil)?.label ?? wmc.bankSoil}
+            </span>
           </div>
+          <WaterSoilTexturePicker
+            value={wmc.bankSoil}
+            accentRingClass="border-amber-400 ring-amber-500/70"
+            onChange={(next) =>
+              patchWaterMaker('change bank soil', { bankSoil: next }, true)
+            }
+          />
           <label className="block space-y-0.5">
             <div className="flex justify-between text-[10px] font-semibold">
               <span>Bank → Bed Transition Altitude</span>
@@ -1004,24 +1292,17 @@ export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
             <span className="text-[10px] font-extrabold uppercase tracking-wide text-sky-600 dark:text-sky-400">
               3. Water Bed Soil
             </span>
-            <select
-              value={wmc.bedSoil}
-              onChange={(e) =>
-                patchWaterMaker(
-                  'change bed soil',
-                  { bedSoil: e.target.value as WaterSoilType },
-                  true
-                )
-              }
-              className="px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-[#1F2430] text-[10px] font-bold border border-slate-300/60 dark:border-white/10"
-            >
-              {WATER_SOIL_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
+            <span className="text-[10px] font-bold text-slate-600 dark:text-slate-300">
+              {WATER_SOIL_OPTIONS.find((o) => o.value === wmc.bedSoil)?.label ?? wmc.bedSoil}
+            </span>
           </div>
+          <WaterSoilTexturePicker
+            value={wmc.bedSoil}
+            accentRingClass="border-sky-400 ring-sky-500/70"
+            onChange={(next) =>
+              patchWaterMaker('change bed soil', { bedSoil: next }, true)
+            }
+          />
           <div className="flex items-center justify-between text-[10px] font-semibold">
             <span>Bed &amp; Pebble Tint</span>
             <input
@@ -1032,6 +1313,157 @@ export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
               }
               className="w-7 h-4 rounded border-0 bg-transparent cursor-pointer"
             />
+          </div>
+        </div>
+
+        <div className="p-2 rounded-xl bg-white dark:bg-[#171A23] space-y-2 border border-slate-200/70 dark:border-white/5">
+          <div className="text-[10px] font-extrabold uppercase tracking-wide text-teal-600 dark:text-teal-300">
+            Shoreline Wetness &amp; Boulder Weathering
+          </div>
+          {(
+            [
+              {
+                key: 'shoreWetness',
+                label: 'Wet Margin & Moisture Sheen',
+                val: wmc.shoreWetness ?? 1.0,
+                min: 0,
+                max: 1.5,
+                step: 0.05,
+                fmt: (v: number) => `${Math.round(v * 100)}%`,
+                accent: 'accent-[#0EA5E9]',
+              },
+              {
+                key: 'shoreGravelMix',
+                label: 'Mud, Silt & Gravel Margin (0 = None)',
+                val: wmc.shoreGravelMix ?? 0.9,
+                min: 0,
+                max: 1.4,
+                step: 0.05,
+                fmt: (v: number) => `${Math.round(v * 100)}%`,
+                accent: 'accent-[#D97706]',
+              },
+              {
+                key: 'shoreMarginDepth',
+                label: 'Mud & Shore Margin Depth (Spread)',
+                val: wmc.shoreMarginDepth ?? 1.0,
+                min: 0,
+                max: 2.0,
+                step: 0.05,
+                fmt: (v: number) => `${Math.round(v * 100)}%`,
+                accent: 'accent-[#B45309]',
+              },
+              {
+                key: 'rockSpecular',
+                label: 'River Rock Specular Shine (0% = Matte)',
+                val: wmc.rockSpecular ?? 0.18,
+                min: 0,
+                max: 1.0,
+                step: 0.02,
+                fmt: (v: number) => `${Math.round(v * 100)}%`,
+                accent: 'accent-[#64748B]',
+              },
+              {
+                key: 'boulderWaterline',
+                label: 'Dark Wet Boulder Waterline',
+                val: wmc.boulderWaterline ?? 1.05,
+                min: 0,
+                max: 1.5,
+                step: 0.05,
+                fmt: (v: number) => `${Math.round(v * 100)}%`,
+                accent: 'accent-[#0284C7]',
+              },
+              {
+                key: 'rockMossLichen',
+                label: 'Boulder Moss Coverage',
+                val: wmc.rockMossLichen ?? 1.0,
+                min: 0,
+                max: 1.5,
+                step: 0.05,
+                fmt: (v: number) => `${Math.round(v * 100)}%`,
+                accent: 'accent-[#22C55E]',
+              },
+              {
+                key: 'rockMossScale',
+                label: 'Moss Paint Detail Scale',
+                val: wmc.rockMossScale ?? 1.65,
+                min: 0.5,
+                max: 3.0,
+                step: 0.05,
+                fmt: (v: number) => `${v.toFixed(2)}x`,
+                accent: 'accent-[#16A34A]',
+              },
+              {
+                key: 'rockMossBump',
+                label: 'Stone & Moss 3D Relief',
+                val: wmc.rockMossBump ?? 1.15,
+                min: 0,
+                max: 1.8,
+                step: 0.05,
+                fmt: (v: number) => `${Math.round(v * 100)}%`,
+                accent: 'accent-[#15803D]',
+              },
+            ] as const
+          ).map((ctrl) => (
+            <label key={ctrl.key} className="block space-y-0.5">
+              <div className="flex justify-between text-[10px] font-semibold">
+                <span>{ctrl.label}</span>
+                <span className="tabular-nums text-slate-500">
+                  {ctrl.fmt(ctrl.val)}
+                </span>
+              </div>
+              <input
+                type="range"
+                min={ctrl.min}
+                max={ctrl.max}
+                step={ctrl.step}
+                value={ctrl.val}
+                onChange={(e) =>
+                  patchWaterMaker(`adjust ${ctrl.label}`, {
+                    [ctrl.key]: Number(e.target.value),
+                  })
+                }
+                className={`w-full ${ctrl.accent}`}
+              />
+            </label>
+          ))}
+
+          <div className="pt-1.5 border-t border-slate-200/70 dark:border-white/10 space-y-1">
+            <div className="text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+              River Rock Moss Paint Style
+            </div>
+            <div className="grid grid-cols-3 gap-1">
+              {MOSS_LICHEN_TYPE_META.map((m) => {
+                const active = (wmc.rockMossType ?? 'velvetCushion') === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    title={m.shortDesc}
+                    onClick={() =>
+                      patchWaterMaker(`set rock moss style ${m.label}`, {
+                        rockMossType: m.id,
+                      })
+                    }
+                    className={`py-1 px-1 rounded-lg border text-[10px] font-bold text-center transition-colors ${
+                      active
+                        ? 'bg-[#22C55E]/20 border-[#22C55E] text-emerald-900 dark:text-emerald-100'
+                        : 'bg-slate-50 dark:bg-[#1E2330] border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-300 hover:border-emerald-400'
+                    }`}
+                  >
+                    <div className="flex justify-center gap-0.5 mb-0.5">
+                      {m.defaultColors.map((hex, i) => (
+                        <span
+                          key={i}
+                          className="w-2 h-2 rounded-full border border-black/20"
+                          style={{ backgroundColor: hex }}
+                        />
+                      ))}
+                    </div>
+                    <span className="block truncate leading-tight">{m.label}</span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
 
@@ -1076,7 +1508,19 @@ export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
 
       {/* 4. WATER TYPE, SURFACE & COLOR (LIVE) */}
       <div className="p-3 rounded-2xl bg-slate-100 dark:bg-[#1F2430] space-y-2.5">
-        <FieldLabel text="4. Water Type, Surface &amp; Color (Live)" />
+        <div className="flex items-center justify-between gap-2">
+          <FieldLabel text="4. Water Type, Surface &amp; Color (Live)" />
+          {hasExistingWater && !hasWaterHighlight && (
+            <button
+              type="button"
+              onClick={handleSelectAllWater}
+              className="px-2 py-0.5 rounded-lg bg-[#0EA5E9]/15 hover:bg-[#0EA5E9]/25 border border-[#0EA5E9]/50 text-[#0284C7] dark:text-[#38BDF8] text-[9.5px] font-black shrink-0 transition"
+              title="Highlight all existing water so Clarity, Edge Foam, and Wave sliders update it live"
+            >
+              Apply to All Water
+            </button>
+          )}
+        </div>
 
         <div className="grid grid-cols-3 gap-1">
           {WATER_SURFACE_STYLE_META.map((st) => {
@@ -1143,15 +1587,39 @@ export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
             },
             {
               key: 'opacity',
-              label: 'Surface Opacity & Reflection',
-              min: 0.25,
+              label: 'Surface Opacity',
+              min: 0,
               max: 1,
               step: 0.02,
               fmt: (v: number) => `${Math.round(v * 100)}%`,
             },
             {
+              key: 'surfaceReflection',
+              label: 'Surface Reflections & Wave Glare (0 = None)',
+              min: 0,
+              max: 1.5,
+              step: 0.02,
+              fmt: (v: number) => `${Math.round(v * 100)}%`,
+            },
+            {
+              key: 'foliageReflection',
+              label: 'Canopy & Foliage Reflections',
+              min: 0,
+              max: 1.4,
+              step: 0.02,
+              fmt: (v: number) => `${Math.round(v * 100)}%`,
+            },
+            {
+              key: 'causticStrength',
+              label: 'Underwater Bed Caustics',
+              min: 0,
+              max: 1.5,
+              step: 0.02,
+              fmt: (v: number) => `${Math.round(v * 100)}%`,
+            },
+            {
               key: 'foamAmount',
-              label: 'Shoreline Foam & Whitewater',
+              label: 'Shoreline Foam & Whitewater (0 = None)',
               min: 0,
               max: 1.5,
               step: 0.05,
@@ -1160,15 +1628,15 @@ export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
             {
               key: 'waveSpeed',
               label: 'Wave Speed',
-              min: 0.05,
+              min: 0,
               max: 2.2,
               step: 0.05,
               fmt: (v: number) => `${v.toFixed(2)}×`,
             },
             {
               key: 'windRipple',
-              label: 'Wind Ripples',
-              min: 0.05,
+              label: 'Wind Ripples & Waves (0 = Flat)',
+              min: 0,
               max: 1.6,
               step: 0.05,
               fmt: (v: number) => `${Math.round(v * 100)}%`,
@@ -1183,7 +1651,14 @@ export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
             },
           ] as const
         ).map((s) => {
-          const val = wmc[s.key];
+          const val =
+            s.key === 'surfaceReflection'
+              ? (wmc.surfaceReflection ?? 0.72)
+              : s.key === 'foliageReflection'
+                ? (wmc.foliageReflection ?? 0.85)
+                : s.key === 'causticStrength'
+                  ? (wmc.causticStrength ?? 0.85)
+                  : wmc[s.key];
           return (
             <label key={s.key} className="block space-y-0.5">
               <div className="flex justify-between text-[11px] font-semibold">
@@ -1285,20 +1760,102 @@ export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
                         </span>
                       </div>
                       {slot.enabled && (
-                        <div className="flex items-center gap-2 pl-5">
-                          <span className="text-[9px] text-slate-400">Sparse</span>
-                          <input
-                            type="range"
-                            min={0.1}
-                            max={1.4}
-                            step={0.05}
-                            value={slot.density}
-                            onChange={(e) =>
-                              updateEcoProp(item.kind, { density: Number(e.target.value) })
-                            }
-                            className="flex-1 accent-[#0EA5E9]"
-                          />
-                          <span className="text-[9px] text-slate-400">Dense</span>
+                        <div className="space-y-1 pl-5">
+                          <div className="flex items-center gap-2">
+                            <span className="text-[9px] text-slate-400">Sparse</span>
+                            <input
+                              type="range"
+                              min={0.1}
+                              max={1.4}
+                              step={0.05}
+                              value={slot.density}
+                              onChange={(e) =>
+                                updateEcoProp(item.kind, { density: Number(e.target.value) })
+                              }
+                              className="flex-1 accent-[#0EA5E9]"
+                            />
+                            <span className="text-[9px] text-slate-400">Dense</span>
+                          </div>
+                          {item.kind === 'fish' && (
+                            <div className="space-y-1 pt-0.5">
+                              <div className="grid grid-cols-3 gap-1">
+                                {(
+                                  [
+                                    { id: 'minnows', label: 'Minnows' },
+                                    { id: 'mixed', label: 'Mixed' },
+                                    { id: 'koi', label: 'Koi' },
+                                  ] as const
+                                ).map((sp) => {
+                                  const activeSpecies =
+                                    livingCtrl.fishSpecies === 'auto'
+                                      ? (wmc.fishSpecies ?? 'mixed')
+                                      : livingCtrl.fishSpecies;
+                                  const active = activeSpecies === sp.id;
+                                  return (
+                                    <button
+                                      key={sp.id}
+                                      type="button"
+                                      onClick={() => {
+                                        patchWaterMaker(
+                                          `set fish species to ${sp.label}`,
+                                          { fishSpecies: sp.id },
+                                          true
+                                        );
+                                        updateLivingSceneControls({ fishSpecies: sp.id });
+                                      }}
+                                      className={`py-0.5 px-1 rounded-md text-[9.5px] font-extrabold border transition ${
+                                        active
+                                          ? 'bg-[#0EA5E9] border-[#0EA5E9] text-white'
+                                          : 'bg-slate-100 dark:bg-[#1F2430] border-transparent text-slate-600 dark:text-slate-300'
+                                      }`}
+                                    >
+                                      {sp.label}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <span className="text-[9px] text-slate-400 shrink-0">Speed</span>
+                                <input
+                                  type="range"
+                                  min={0.2}
+                                  max={2.5}
+                                  step={0.05}
+                                  value={livingCtrl.fishSpeed}
+                                  onChange={(e) =>
+                                    updateLivingSceneControls({ fishSpeed: Number(e.target.value) })
+                                  }
+                                  aria-label="Fish swim speed"
+                                  className="flex-1 accent-[#5A8770]"
+                                />
+                                <span className="tabular-nums text-[9.5px] font-bold text-slate-500 w-7 text-right shrink-0">
+                                  {livingCtrl.fishSpeed.toFixed(1)}×
+                                </span>
+                              </div>
+                            </div>
+                          )}
+                          {item.kind === 'dragonflies' && (
+                            <div className="flex items-center gap-2 pt-0.5">
+                              <span className="text-[9px] text-slate-400 shrink-0">Size</span>
+                              <input
+                                type="range"
+                                min={0.28}
+                                max={2.4}
+                                step={0.04}
+                                value={livingCtrl.dragonflySize}
+                                onChange={(e) =>
+                                  updateLivingSceneControls({
+                                    dragonflySize: Number(e.target.value),
+                                  })
+                                }
+                                aria-label="Dragonfly size"
+                                className="flex-1 accent-[#0EA5E9]"
+                              />
+                              <span className="tabular-nums text-[9.5px] font-bold text-slate-500 w-8 text-right shrink-0">
+                                {livingCtrl.dragonflySize.toFixed(2)}×
+                              </span>
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>
@@ -1310,57 +1867,416 @@ export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
         })}
       </div>
 
-      {/* 6. WATER BODIES IN WORLD */}
-      {waterBodies.length > 0 && (
-        <div className="p-3 rounded-2xl bg-slate-100 dark:bg-[#1F2430] space-y-2">
-          <FieldLabel text={`Water Bodies (${waterBodies.length})`} />
-          <div className="space-y-1 max-h-32 overflow-y-auto maker-scroll">
-            {waterBodies.map((wb) => {
-              const active = selectedWb?.id === wb.id;
-              return (
-                <div
-                  key={wb.id}
-                  className={`flex items-center gap-1.5 px-2 py-1.5 rounded-xl border transition ${
-                    active
-                      ? 'bg-sky-500/15 border-sky-400'
-                      : 'bg-white dark:bg-[#171A23] border-transparent'
-                  }`}
+      {/* 6. WATER LAYERS & DEPTH IN WORLD */}
+      {(() => {
+        const oceanVisible = wmc.oceanVisible !== false;
+        const anyLayerHidden = !oceanVisible || waterBodies.some((wb) => wb.visible === false);
+        const totalLayers = waterBodies.length + 1;
+        const isLayerSoloed = (targetId: string | 'ocean') => {
+          if (totalLayers < 2) return false;
+          if (targetId === 'ocean') {
+            return oceanVisible && waterBodies.every((wb) => wb.visible === false);
+          }
+          return (
+            !oceanVisible &&
+            waterBodies.every((wb) => (wb.id === targetId ? wb.visible !== false : wb.visible === false))
+          );
+        };
+        const toggleSoloLayer = (targetId: string | 'ocean') => {
+          const alreadySolo = isLayerSoloed(targetId);
+          store.updateLevel(
+            alreadySolo ? 'show all water layers' : 'solo water layer',
+            (lvl) => {
+              const base = lvl.terrain ?? createInitialTerrain();
+              const curCfg: WaterMakerConfig = {
+                ...createDefaultWaterMakerConfig(),
+                ...(base.waterMakerConfig ?? {}),
+              };
+              const curBodies = base.waterBodies ?? createDefaultWaterBodies();
+              const nextBodies = curBodies.map((b) => ({
+                ...b,
+                visible: alreadySolo ? true : b.id === targetId,
+              }));
+              return {
+                ...lvl,
+                terrain: {
+                  ...base,
+                  waterBodies: nextBodies,
+                  waterMakerConfig: {
+                    ...curCfg,
+                    oceanVisible: alreadySolo ? true : targetId === 'ocean',
+                  },
+                  revision: (base.revision ?? 0) + 1,
+                },
+              };
+            },
+            true
+          );
+        };
+        const showAllLayers = () => {
+          store.updateLevel(
+            'show all water layers',
+            (lvl) => {
+              const base = lvl.terrain ?? createInitialTerrain();
+              const curCfg: WaterMakerConfig = {
+                ...createDefaultWaterMakerConfig(),
+                ...(base.waterMakerConfig ?? {}),
+              };
+              const curBodies = base.waterBodies ?? createDefaultWaterBodies();
+              return {
+                ...lvl,
+                terrain: {
+                  ...base,
+                  waterBodies: curBodies.map((b) => ({ ...b, visible: true })),
+                  waterMakerConfig: { ...curCfg, oceanVisible: true },
+                  revision: (base.revision ?? 0) + 1,
+                },
+              };
+            },
+            true
+          );
+        };
+
+        return (
+          <div className="p-3 rounded-2xl bg-slate-100 dark:bg-[#1F2430] space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <FieldLabel text={`6. Water Layers & Depth (${totalLayers})`} />
+              {anyLayerHidden && (
+                <button
+                  type="button"
+                  onClick={showAllLayers}
+                  className="px-2 py-0.5 rounded-md bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/50 text-sky-700 dark:text-sky-300 text-[9.5px] font-extrabold transition shrink-0"
+                  title="Make all water layers visible again"
                 >
+                  Show All
+                </button>
+              )}
+            </div>
+            <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-snug">
+              Select any water layer below to adjust its surface depth/height, optical depth, or opacity independently, or toggle Eye / Solo to inspect overlapping sheets.
+            </p>
+
+            <div className="space-y-1.5">
+              {waterBodies.map((wb) => {
+                const active = selectedWb?.id === wb.id && !oceanLayerExpanded;
+                const isBodyVisible = wb.visible !== false;
+                const bodySoloed = isLayerSoloed(wb.id);
+                const updateSingleBody = (
+                  patch: Partial<typeof wb>,
+                  recarve = false,
+                  recordUndo = false
+                ) => {
+                  store.updateWaterBody(wb.id, patch, recarve, recordUndo);
+                  if (wb.id.startsWith('water-stroke-')) {
+                    const strokeId = wb.id.slice('water-stroke-'.length);
+                    store.updateLevel(
+                      'sync painted water layer',
+                      (lvl) => {
+                        const base = lvl.terrain ?? createInitialTerrain();
+                        const curCfg: WaterMakerConfig = {
+                          ...createDefaultWaterMakerConfig(),
+                          ...(base.waterMakerConfig ?? {}),
+                        };
+                        const nextStrokes = (base.paintedWaterStrokes ?? []).map((st) => {
+                          if (st.id !== strokeId) return st;
+                          const locked = resolveStrokeWaterConfig(st, curCfg);
+                          return {
+                            ...st,
+                            config: {
+                              ...locked,
+                              ...('waterLevelOffset' in patch
+                                ? { waterLevelOffset: patch.waterLevelOffset }
+                                : {}),
+                              ...('depth' in patch ? { depth: patch.depth } : {}),
+                              ...('opacity' in patch ? { opacity: patch.opacity } : {}),
+                            },
+                          };
+                        });
+                        return {
+                          ...lvl,
+                          terrain: {
+                            ...base,
+                            paintedWaterStrokes: nextStrokes,
+                          },
+                        };
+                      },
+                      false
+                    );
+                  }
+                };
+
+                return (
+                  <div
+                    key={wb.id}
+                    className={`rounded-xl border transition overflow-hidden ${
+                      active
+                        ? 'bg-sky-500/10 border-sky-400'
+                        : 'bg-white dark:bg-[#171A23] border-slate-200/60 dark:border-white/5'
+                    } ${!isBodyVisible ? 'opacity-60' : ''}`}
+                  >
+                    <div className="flex items-center gap-1 px-2 py-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOceanLayerExpanded(false);
+                          store.setSelectedWaterBodyId(wb.id);
+                          store.focusCameraOnWorldPoint({
+                            id: wb.id,
+                            x: wb.center[0],
+                            y: IslandTerrain.waterLevel + (wb.waterLevelOffset ?? 0),
+                            z: wb.center[1],
+                            distance: 32,
+                          });
+                        }}
+                        className="flex items-center gap-2 flex-1 min-w-0 text-left text-[11px] font-bold"
+                      >
+                        <span
+                          className="w-2.5 h-2.5 rounded-full shrink-0 border border-black/25"
+                          style={{ backgroundColor: wb.waterColor }}
+                        />
+                        <span className="truncate flex-1">{wb.name}</span>
+                        <span className="text-[9px] uppercase text-slate-400">{wb.kind}</span>
+                      </button>
+                      {totalLayers >= 2 && (
+                        <button
+                          type="button"
+                          onClick={() => toggleSoloLayer(wb.id)}
+                          className={`px-1.5 py-0.5 rounded-md text-[9px] font-extrabold uppercase border transition shrink-0 ${
+                            bodySoloed
+                              ? 'bg-amber-500 border-amber-500 text-slate-950'
+                              : 'bg-slate-100 dark:bg-[#1F2430] border-transparent text-slate-500 dark:text-slate-300 hover:border-amber-400/60'
+                          }`}
+                          title={bodySoloed ? 'Exit Solo and show all water layers' : 'Solo this water layer (hide all others)'}
+                        >
+                          Solo
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => updateSingleBody({ visible: !isBodyVisible }, false, true)}
+                        className={`p-1 rounded-md transition shrink-0 ${
+                          isBodyVisible
+                            ? 'text-sky-600 dark:text-sky-300 hover:bg-sky-500/15'
+                            : 'text-slate-400 hover:text-slate-200 hover:bg-slate-500/15'
+                        }`}
+                        title={isBodyVisible ? 'Hide this water layer' : 'Show this water layer'}
+                        aria-label={isBodyVisible ? `Hide ${wb.name}` : `Show ${wb.name}`}
+                      >
+                        {isBodyVisible ? <Eye size={12} /> : <EyeOff size={12} />}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => store.deleteWaterBody(wb.id)}
+                        className="p-1 rounded-md text-slate-400 hover:text-rose-500 transition shrink-0"
+                        title="Remove water body"
+                      >
+                        <Trash2 size={11} />
+                      </button>
+                    </div>
+
+                {active && (
+                  <div className="px-2.5 pb-2.5 pt-1 border-t border-slate-200/60 dark:border-white/10 space-y-2">
+                    <label className="block space-y-0.5">
+                      <div className="flex justify-between text-[10px] font-semibold">
+                        <span>Surface Depth / Elevation</span>
+                        <span className="tabular-nums text-slate-500">
+                          {(wb.waterLevelOffset ?? 0) >= 0 ? '+' : ''}
+                          {(wb.waterLevelOffset ?? 0).toFixed(2)}m
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={-2.0}
+                        max={6.0}
+                        step={0.05}
+                        value={wb.waterLevelOffset ?? 0}
+                        onChange={(e) =>
+                          updateSingleBody({ waterLevelOffset: Number(e.target.value) })
+                        }
+                        className="w-full accent-[#0EA5E9]"
+                      />
+                    </label>
+                    <label className="block space-y-0.5">
+                      <div className="flex justify-between text-[10px] font-semibold">
+                        <span>Water Depth (Shallow ↔ Deep)</span>
+                        <span className="tabular-nums text-slate-500">
+                          {(wb.depth ?? 0.85).toFixed(2)}m
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0.05}
+                        max={5.0}
+                        step={0.05}
+                        value={wb.depth ?? 0.85}
+                        onChange={(e) => updateSingleBody({ depth: Number(e.target.value) })}
+                        className="w-full accent-[#0284C7]"
+                      />
+                    </label>
+                    <label className="block space-y-0.5">
+                      <div className="flex justify-between text-[10px] font-semibold">
+                        <span>Layer Opacity (0 = Hidden)</span>
+                        <span className="tabular-nums text-slate-500">
+                          {Math.round((wb.opacity ?? 0.84) * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={1}
+                        step={0.02}
+                        value={wb.opacity ?? 0.84}
+                        onChange={(e) => updateSingleBody({ opacity: Number(e.target.value) })}
+                        className="w-full accent-[#38BDF8]"
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => updateSingleBody({}, true, true)}
+                      className="w-full py-1 rounded-lg bg-[#0EA5E9]/15 hover:bg-[#0EA5E9]/25 border border-[#0EA5E9]/40 text-[#0284C7] dark:text-[#38BDF8] text-[10px] font-extrabold transition"
+                      title="Sculpt the terrain bed below this water layer to match its current Water Depth"
+                    >
+                      Carve Bed to Match Depth
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+
+              {/* Base / Ocean Water Layer */}
+              <div
+                className={`rounded-xl border transition overflow-hidden ${
+                  oceanLayerExpanded
+                    ? 'bg-sky-500/10 border-sky-400'
+                    : 'bg-white dark:bg-[#171A23] border-slate-200/60 dark:border-white/5'
+                } ${!oceanVisible ? 'opacity-60' : ''}`}
+              >
+                <div className="flex items-center gap-1 px-2 py-1.5">
                   <button
                     type="button"
-                    onClick={() => {
-                      store.setSelectedWaterBodyId(wb.id);
-                      store.focusCameraOnWorldPoint({
-                        id: wb.id,
-                        x: wb.center[0],
-                        y: IslandTerrain.waterLevel,
-                        z: wb.center[1],
-                        distance: 32,
-                      });
-                    }}
+                    onClick={() => setOceanLayerExpanded((prev) => !prev)}
                     className="flex items-center gap-2 flex-1 min-w-0 text-left text-[11px] font-bold"
                   >
-                    <span
-                      className="w-2.5 h-2.5 rounded-full shrink-0 border border-black/25"
-                      style={{ backgroundColor: wb.waterColor }}
-                    />
-                    <span className="truncate flex-1">{wb.name}</span>
-                    <span className="text-[9px] uppercase text-slate-400">{wb.kind}</span>
+                    <span className="w-2.5 h-2.5 rounded-full shrink-0 border border-black/25 bg-[#2078EC]" />
+                    <span className="truncate flex-1">Base / Ocean Water Layer</span>
+                    <span className="text-[9px] uppercase text-slate-400">
+                      {Math.round((wmc.oceanOpacity ?? 0.94) * 100)}%
+                    </span>
                   </button>
+                  {totalLayers >= 2 && (
+                    <button
+                      type="button"
+                      onClick={() => toggleSoloLayer('ocean')}
+                      className={`px-1.5 py-0.5 rounded-md text-[9px] font-extrabold uppercase border transition shrink-0 ${
+                        isLayerSoloed('ocean')
+                          ? 'bg-amber-500 border-amber-500 text-slate-950'
+                          : 'bg-slate-100 dark:bg-[#1F2430] border-transparent text-slate-500 dark:text-slate-300 hover:border-amber-400/60'
+                      }`}
+                      title={
+                        isLayerSoloed('ocean')
+                          ? 'Exit Solo and show all water layers'
+                          : 'Solo the Base / Ocean water layer (hide all others)'
+                      }
+                    >
+                      Solo
+                    </button>
+                  )}
                   <button
                     type="button"
-                    onClick={() => store.deleteWaterBody(wb.id)}
-                    className="p-1 rounded-md text-slate-400 hover:text-rose-500 transition"
-                    title="Remove water body"
+                    onClick={() =>
+                      patchWaterMaker(
+                        'toggle base water visibility',
+                        { oceanVisible: !oceanVisible },
+                        true
+                      )
+                    }
+                    className={`p-1 rounded-md transition shrink-0 ${
+                      oceanVisible
+                        ? 'text-sky-600 dark:text-sky-300 hover:bg-sky-500/15'
+                        : 'text-slate-400 hover:text-slate-200 hover:bg-slate-500/15'
+                    }`}
+                    title={oceanVisible ? 'Hide Base / Ocean layer' : 'Show Base / Ocean layer'}
+                    aria-label={
+                      oceanVisible ? 'Hide Base / Ocean Water Layer' : 'Show Base / Ocean Water Layer'
+                    }
                   >
-                    <Trash2 size={11} />
+                    {oceanVisible ? <Eye size={12} /> : <EyeOff size={12} />}
                   </button>
                 </div>
-              );
-            })}
+                {oceanLayerExpanded && (
+              <div className="px-2.5 pb-2.5 pt-1 border-t border-slate-200/60 dark:border-white/10 space-y-2">
+                <label className="block space-y-0.5">
+                  <div className="flex justify-between text-[10px] font-semibold">
+                    <span>Base Water Level</span>
+                    <span className="tabular-nums text-slate-500">
+                      {(wmc.oceanLevelOffset ?? 0) >= 0 ? '+' : ''}
+                      {(wmc.oceanLevelOffset ?? 0).toFixed(2)}m
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={-3.0}
+                    max={4.0}
+                    step={0.05}
+                    value={wmc.oceanLevelOffset ?? 0}
+                    onChange={(e) =>
+                      patchWaterMaker('adjust base water level', {
+                        oceanLevelOffset: Number(e.target.value),
+                      })
+                    }
+                    className="w-full accent-[#0EA5E9]"
+                  />
+                </label>
+                <label className="block space-y-0.5">
+                  <div className="flex justify-between text-[10px] font-semibold">
+                    <span>Base Water Optical Depth</span>
+                    <span className="tabular-nums text-slate-500">
+                      {(wmc.oceanDepth ?? 9.5).toFixed(1)}m
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.2}
+                    max={16.0}
+                    step={0.1}
+                    value={wmc.oceanDepth ?? 9.5}
+                    onChange={(e) =>
+                      patchWaterMaker('adjust base water depth', {
+                        oceanDepth: Number(e.target.value),
+                      })
+                    }
+                    className="w-full accent-[#0284C7]"
+                  />
+                </label>
+                <label className="block space-y-0.5">
+                  <div className="flex justify-between text-[10px] font-semibold">
+                    <span>Base Layer Opacity (0 = Hidden)</span>
+                    <span className="tabular-nums text-slate-500">
+                      {Math.round((wmc.oceanOpacity ?? 0.94) * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.02}
+                    value={wmc.oceanOpacity ?? 0.94}
+                    onChange={(e) =>
+                      patchWaterMaker('adjust base water opacity', {
+                        oceanOpacity: Number(e.target.value),
+                      })
+                    }
+                    className="w-full accent-[#38BDF8]"
+                  />
+                </label>
+              </div>
+            )}
+              </div>
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </aside>
   );
 };

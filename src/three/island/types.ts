@@ -14,6 +14,7 @@ import type {
   TerrainQualityTier,
   TerrainTexturePaletteSettings,
   WaterBodyConfig,
+  WaterMakerConfig,
   WorldMapData,
 } from '../../types/maker';
 import {
@@ -118,6 +119,32 @@ export interface RiverSwimSpline {
   terrain: TerrainData;
 }
 
+export type RiverFishBehavior = 'wander' | 'pucker' | 'seekFood' | 'nibble' | 'flee';
+
+export interface FishFoodPellet {
+  id: number;
+  x: number;
+  y: number;
+  z: number;
+  levelY: number;
+  driftVx: number;
+  driftVz: number;
+  age: number;
+  maxAge: number;
+  bitesLeft: number;
+  maxBites: number;
+  phase: number;
+  mesh: THREE.Mesh;
+  rippleMesh?: THREE.Mesh;
+}
+
+export interface FishHazardPoint {
+  x: number;
+  y: number;
+  z: number;
+  radius?: number;
+}
+
 export interface RiverFishHandle {
   group: THREE.Group;
   bodyGroup: THREE.Group;
@@ -125,6 +152,9 @@ export interface RiverFishHandle {
   tailGroup: THREE.Group;
   pectoralL?: THREE.Object3D;
   pectoralR?: THREE.Object3D;
+  upperLip?: THREE.Object3D;
+  lowerLip?: THREE.Object3D;
+  mouthCavity?: THREE.Object3D;
   spline: RiverSwimSpline;
   riverPoints: [number, number][];
   baseProgress: number;
@@ -144,6 +174,9 @@ export interface RiverFishHandle {
   roll: number;
   currentSpeed: number;
   cruiseSpeed: number;
+  baseScaleX?: number;
+  baseScaleY?: number;
+  baseScaleZ?: number;
   cyclePeriod: number;
   swimPhase: number;
   lat: number;
@@ -152,6 +185,15 @@ export interface RiverFishHandle {
   depthOffset: number;
   targetDepthOffset: number;
   lastElapsed: number;
+  // Fish intelligence & mouth pucker state
+  behavior: RiverFishBehavior;
+  behaviorTimer: number;
+  puckerCooldown: number;
+  puckerPhase: number;
+  mouthOpen: number;
+  targetFoodId: number | null;
+  nibbleTimer: number;
+  lastSpookedElapsed: number;
 }
 
 export interface CaveDripRuntimeHandle {
@@ -233,6 +275,10 @@ export interface IslandSceneHandles {
   refreshWaterDepthInPlace?: (terrain: TerrainData) => void;
   updateWorldMapUniforms?: (ctx?: WorldMapRenderContext) => void;
   updateTallGrassColor?: (hex?: string) => void;
+  updateWaterShorelineUniforms?: (cfg?: WaterMakerConfig) => void;
+  refreshRiverFishInPlace?: (nextLevel: GameLevel) => void;
+  refreshRiverbedEcosystemInPlace?: (nextLevel: GameLevel) => void;
+  updateRiverRockUniforms?: (cfg?: WaterMakerConfig) => void;
   updateGrassEcosystemInPlace?: (nextLevel: GameLevel) => void;
   updateSurfaceVinesInPlace?: (strokes?: SurfaceVineStroke[]) => void;
   volumetricAtmosphere?: VolumetricAtmosphereSystem;

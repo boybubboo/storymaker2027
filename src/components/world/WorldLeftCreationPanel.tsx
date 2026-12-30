@@ -101,9 +101,8 @@ interface DomainCardMeta {
 
 const OPEN_WORLD_LAND_DOMAINS: DomainCardMeta[] = [
   { id: 'select', label: 'Select & Move', hint: 'Pick or drag items', accent: '#8E84B8', Icon: Crosshair },
-  { id: 'mountains', label: 'Mountains', hint: 'Peaks, cliffs & rock', accent: '#CF8B57', Icon: Mountain },
+  { id: 'mountains', label: 'Terrain & Caves', hint: 'Sculpt, paint, rocks & caves', accent: '#CF8B57', Icon: Mountain },
   { id: 'water', label: 'Water', hint: 'Lakes, rivers & shore', accent: '#6398B5', Icon: Waves },
-  { id: 'caves', label: 'Caves', hint: 'Carve grottos', accent: '#9B89B3', Icon: Mountain },
   { id: 'grass', label: 'Grass', hint: 'Meadows & turf', accent: '#5A8770', Icon: Sprout },
   { id: 'dirtRoads', label: 'Dirt & Roads', hint: 'Paths, trails & stone', accent: '#B88454', Icon: Route },
   { id: 'buildings', label: 'Buildings', hint: 'Walls, roofs & doors', accent: '#CF8B57', Icon: Box },
@@ -115,7 +114,6 @@ const ARENA_DOMAINS: DomainCardMeta[] = [
   { id: 'select', label: 'Select & Move', hint: 'Pick or arrange items', accent: '#8E84B8', Icon: Crosshair },
   { id: 'buildings', label: 'Buildings & Doors', hint: 'Walls, roofs & gates', accent: '#CF8B57', Icon: Box },
   { id: 'particleFx', label: 'Particle FX', hint: 'Fireflies, embers, magic & sparks', accent: '#DEC37E', Icon: Sparkles },
-  { id: 'platformerKit', label: 'Interactive Modules', hint: 'Movers, traps & gates', accent: '#5A8770', Icon: Gamepad2 },
 ];
 
 export interface WorldLeftCreationPanelProps {
@@ -581,7 +579,7 @@ export const WorldLeftCreationPanel: React.FC<WorldLeftCreationPanelProps> = ({
     envType === 'openWorld' || isOrganicPlatformer
       ? is2DView
         ? OPEN_WORLD_LAND_DOMAINS.filter((d) => d.id !== 'buildings')
-        : [...OPEN_WORLD_LAND_DOMAINS, { id: 'platformerKit' as const, label: 'Platformer Kit', hint: 'Movers, vines, traps & pads', accent: '#5A8770', Icon: Gamepad2 }]
+        : OPEN_WORLD_LAND_DOMAINS
       : ARENA_DOMAINS;
 
   return (
@@ -1053,43 +1051,10 @@ export const WorldLeftCreationPanel: React.FC<WorldLeftCreationPanelProps> = ({
                   </button>
                 );
               })}
-
-              {!isOrganicPlatformer && envType === 'openWorld' && (
-                <button
-                  type="button"
-                  onClick={() => onSelectDomain('platformerKit')}
-                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-2xl text-left ${EMBOSSED_TAB_BASE} ${
-                    store.activeWorldDomain === 'platformerKit' ? EMBOSSED_TAB_YELLOW : EMBOSSED_TAB_DARK
-                  }`}
-                >
-                  <span
-                    className="w-8 h-8 rounded-xl border border-[#BAC4BB] dark:border-[#2C352F] flex items-center justify-center shrink-0"
-                    style={
-                      store.activeWorldDomain === 'platformerKit'
-                        ? { backgroundColor: 'rgba(27,29,25,0.12)', color: '#1B1D19' }
-                        : { backgroundColor: '#5A877022', color: '#7FA992' }
-                    }
-                  >
-                    <Gamepad2 size={16} />
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="text-xs leading-tight">Platformer Kit</div>
-                    <div
-                      className={`text-[11px] font-semibold truncate ${
-                        store.activeWorldDomain === 'platformerKit'
-                          ? 'text-[#1B1D19]/80 normal-case tracking-normal'
-                          : 'text-slate-600 dark:text-[#9AA39C]'
-                      }`}
-                    >
-                      Movers, vines, traps &amp; pads
-                    </div>
-                  </div>
-                </button>
-              )}
             </div>
 
             {/* Clean Footer Actions */}
-            <div className="shrink-0 p-2.5 border-t border-[#BAC4BB] dark:border-[#2C352F] grid grid-cols-2 gap-2 bg-[#E7ECE5] dark:bg-[#111412]">
+            <div className="shrink-0 p-2.5 border-t border-[#BAC4BB] dark:border-[#2C352F] grid grid-cols-1 gap-2 bg-[#E7ECE5] dark:bg-[#111412]">
               <button
                 type="button"
                 onClick={() => store.setShowingFxLibrary(!store.showingFxLibrary)}
@@ -1099,14 +1064,6 @@ export const WorldLeftCreationPanel: React.FC<WorldLeftCreationPanelProps> = ({
               >
                 <Sparkles size={12} />
                 <span>FX Library</span>
-              </button>
-              <button
-                type="button"
-                onClick={onOpenLandSettings}
-                className={`px-2.5 py-2 rounded-xl text-[11px] inline-flex items-center justify-center gap-1 ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_DARK}`}
-              >
-                <SlidersHorizontal size={12} />
-                <span>Land Rules</span>
               </button>
             </div>
           </div>

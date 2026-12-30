@@ -1567,6 +1567,35 @@ export interface SilvanOakSkeletonData {
   nextBurlId: number;
 }
 
+export interface SilvanLogSliceConfig {
+  /** When true, the Silvan Oak trunk is sliced between cutStartT and cutEndT into a fallen log */
+  enabled: boolean;
+  /** First cut position along the trunk spline (0..1) */
+  cutStartT: number;
+  /** Second cut position along the trunk spline (0..1) */
+  cutEndT: number;
+  /** Lay the sliced timber horizontally on its side flush at y = 0 */
+  layHorizontal: boolean;
+  /** 0 = solid end-grain caps; 0.05..0.55 = hollowed ends; 0.55..1.0 = full through-hollow tunnel */
+  hollowness: number;
+  /** Radial wall thickness fraction when hollow (0.12..0.48) */
+  wallThickness: number;
+  /** Subtle outward flare at both cut ends (0..0.55) */
+  endFlare: number;
+  /** Jagged wood splinters & radial end splits (0 = clean saw cut, 1 = heavily weathered/split) */
+  endSplits: number;
+  /** Length of preserved branch stubs rooted within the sliced span (0..1) */
+  stubLength: number;
+  /** Optional per-bough cut overrides keyed by bough.id (0 = trimmed flush, 0.02..1 = fraction kept) */
+  stubCuts?: Record<string, number>;
+  /** Axial roll angle in degrees (-180..180) when laid horizontally */
+  rollDeg: number;
+  /** Velvety upward-facing moss intensity along the fallen log (0..1.2) */
+  mossAmount: number;
+  /** Deterministic seed for end split notches & splinter pattern */
+  splitSeed?: number;
+}
+
 export interface SilvanOakParams {
   presetId?: SilvanOakPresetId;
   season: SilvanOakSeasonId;
@@ -1600,6 +1629,8 @@ export interface SilvanOakParams {
   wind: number;
   /** Optional hand-sculpted / layered hero skeleton persisted directly in the tree recipe */
   customSkeleton?: SilvanOakSkeletonData;
+  /** Optional Slice-to-Log transformation carved directly from this Silvan trunk */
+  logSlice?: SilvanLogSliceConfig;
 }
 
 export interface EzTreeParams {

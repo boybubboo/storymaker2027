@@ -79,9 +79,8 @@ const PRIMARY_STAGE_TABS: {
   title: string;
   subtitle: string;
 }[] = [
-  { id: 'world', step: 1, title: 'World', subtitle: 'Paint the land' },
-  { id: 'character', step: 2, title: 'Character', subtitle: 'Build & sculpt' },
-  { id: 'audio', step: 3, title: 'Sound', subtitle: 'SFX & music' },
+  { id: 'character', step: 1, title: 'Character', subtitle: 'Build & sculpt' },
+  { id: 'audio', step: 2, title: 'Sound', subtitle: 'SFX & music' },
 ];
 
 const AUTO_SAVE_META_DEBOUNCE_MS = 2500;
@@ -124,6 +123,17 @@ export const EditorShell: React.FC<{ store: MakerStore }> = ({ store }) => {
         window.clearTimeout(syncBannerTimerRef.current);
       }
     };
+  }, []);
+
+  useEffect(() => {
+    const onOpenLoadSave = (e: Event) => {
+      const detail = (e as CustomEvent<{ category?: LoadSaveHubCategory }>).detail;
+      setLoadSaveHubCategory(detail?.category ?? 'defaultScene');
+      setSettingsMenuOpen(false);
+      setCreateMenuOpen(false);
+    };
+    window.addEventListener('storymaker:open-load-save', onOpenLoadSave);
+    return () => window.removeEventListener('storymaker:open-load-save', onOpenLoadSave);
   }, []);
 
   const triggerSyncToStory = (forceImportWorld = false) => {
@@ -274,6 +284,13 @@ export const EditorShell: React.FC<{ store: MakerStore }> = ({ store }) => {
                 >
                   STORY
                 </button>
+                {store.selectedTab === 'world' && (
+                  <span
+                    className={`h-9 px-2 rounded-lg inline-flex items-center justify-center text-[10.5px] uppercase tracking-wider font-black ${SLIM_TAB_BASE} ${EMBOSSED_TAB_YELLOW}`}
+                  >
+                    World Map
+                  </span>
+                )}
                 {PRIMARY_STAGE_TABS.map((tab) => {
                   const active = store.selectedTab === tab.id;
                   const shortLabel = tab.id === 'character' ? 'Char' : tab.title;
@@ -467,6 +484,14 @@ export const EditorShell: React.FC<{ store: MakerStore }> = ({ store }) => {
                 >
                   STORY
                 </button>
+                {store.selectedTab === 'world' && (
+                  <span
+                    title="Full World Map Builder — click STORY to return to your scene"
+                    className={`h-7 px-2.5 rounded-lg inline-flex items-center justify-center text-[11px] uppercase tracking-wider font-bold ${SLIM_TAB_BASE} ${EMBOSSED_TAB_YELLOW}`}
+                  >
+                    World Map
+                  </span>
+                )}
                 {PRIMARY_STAGE_TABS.map((tab) => {
                   const active = store.selectedTab === tab.id;
                   return (
@@ -598,7 +623,7 @@ export const EditorShell: React.FC<{ store: MakerStore }> = ({ store }) => {
                 onClick={() => {
                   const defaultCat: LoadSaveHubCategory =
                     store.selectedTab === 'story'
-                      ? 'animation'
+                      ? 'defaultScene'
                       : store.selectedTab === 'world'
                       ? 'world'
                       : store.selectedTab === 'character'
@@ -1067,11 +1092,14 @@ export const EditorShell: React.FC<{ store: MakerStore }> = ({ store }) => {
             store={store}
             initialAssetId={store.treeMakerTargetAssetId}
             initialSpecies={store.treeMakerInitialSpecies}
+            initialLogSlice={store.treeMakerStartLogSlice}
             onClose={() => {
               store.setTreeMakerInitialSpecies(null);
+              store.setTreeMakerStartLogSlice(false);
               store.setTreeMakerOpen(false);
             }}
             onOpenVertexPainter={() => {
+              store.setTreeMakerStartLogSlice(false);
               store.setTreeMakerOpen(false);
               store.setVertexPaintTarget('forestTree');
             }}

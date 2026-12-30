@@ -103,8 +103,8 @@ const CATEGORY_TABS: {
 }[] = [
   {
     id: 'defaultScene',
-    label: 'Startup Defaults',
-    blurb: 'Folder, hero & world scene',
+    label: 'Default Scene',
+    blurb: 'Save current state as startup scene',
     accent: '#F59E0B',
     Icon: Star,
   },
@@ -255,6 +255,7 @@ export const LoadSaveHubModal: React.FC<LoadSaveHubModalProps> = ({
   const [localFolderInfo, setLocalFolderInfo] = useState<LocalDefaultFolderInfo | null>(null);
   const defaultSceneLoadInputRef = useRef<HTMLInputElement | null>(null);
   const defaultCharLoadInputRef = useRef<HTMLInputElement | null>(null);
+  const [defaultSceneSaveMode, setDefaultSceneSaveMode] = useState<'full' | 'worldOnly'>('full');
   const startupPrefs = store.startupDefaultsPrefs;
 
   const refreshDefaultSceneState = async () => {
@@ -483,7 +484,10 @@ export const LoadSaveHubModal: React.FC<LoadSaveHubModalProps> = ({
     setBusy('def-scene-app');
     setFeedback(null);
     try {
-      const res = await store.saveCurrentAsDefaultScene({ target: 'app', mode: 'worldOnly' });
+      const res = await store.saveCurrentAsDefaultScene({
+        target: 'app',
+        mode: defaultSceneSaveMode,
+      });
       if (!res.ok) {
         if (res.blob) {
           triggerBlobDownload(res.blob, res.filename ?? DEFAULT_SCENE_ARCHIVE_FILENAME);
@@ -495,15 +499,20 @@ export const LoadSaveHubModal: React.FC<LoadSaveHubModalProps> = ({
           });
           return;
         }
-        throw new Error(res.error ?? 'Could not save default world scene.');
+        throw new Error(res.error ?? 'Could not save default scene.');
       }
       store.updateStartupDefaultsPrefs({ useNativeScene: false });
       await refreshDefaultSceneState();
       setFeedback({
         kind: 'ok',
-        text: `Saved "${currentProject.name}" as your world-only default scene (${formatBytes(
-          res.bytes ?? 0
-        )} — no characters or timeline animations).`,
+        text:
+          defaultSceneSaveMode === 'full'
+            ? `Saved "${currentProject.name}" (full current state) as your Default Scene (${formatBytes(
+                res.bytes ?? 0
+              )}).`
+            : `Saved "${currentProject.name}" as your world-only Default Scene (${formatBytes(
+                res.bytes ?? 0
+              )} — no characters or timeline animations).`,
       });
     } catch (err) {
       setFeedback({
@@ -523,11 +532,11 @@ export const LoadSaveHubModal: React.FC<LoadSaveHubModalProps> = ({
       const targetFilename = toDefaultSceneFilename(currentProject.name);
       const built = await store.saveCurrentAsDefaultScene({
         target: 'none',
-        mode: 'worldOnly',
+        mode: defaultSceneSaveMode,
         filename: targetFilename,
       });
       if (!built.ok || !built.blob) {
-        throw new Error(built.error ?? 'Could not pack world-only scene archive.');
+        throw new Error(built.error ?? 'Could not pack default scene archive.');
       }
 
       if (!localFolderInfo?.supported) {
@@ -538,9 +547,14 @@ export const LoadSaveHubModal: React.FC<LoadSaveHubModalProps> = ({
         triggerBlobDownload(built.blob, targetFilename);
         setFeedback({
           kind: 'ok',
-          text: `Downloaded world-only scene "${targetFilename}" (${formatBytes(
-            built.bytes ?? 0
-          )} — no characters or animations).`,
+          text:
+            defaultSceneSaveMode === 'full'
+              ? `Downloaded full default scene "${targetFilename}" (${formatBytes(
+                  built.bytes ?? 0
+                )}).`
+              : `Downloaded world-only scene "${targetFilename}" (${formatBytes(
+                  built.bytes ?? 0
+                )} — no characters or animations).`,
         });
         return;
       }
@@ -2191,6 +2205,31 @@ export const LoadSaveHubModal: React.FC<LoadSaveHubModalProps> = ({
                         </select>
                       )}
 
+                      <div className="inline-flex items-center rounded-lg border border-slate-200/80 dark:border-white/[0.1] bg-slate-100 dark:bg-[#12151E] p-0.5 text-[10px] font-bold">
+                        <button
+                          type="button"
+                          onClick={() => setDefaultSceneSaveMode('full')}
+                          className={`px-2 py-1 rounded-md transition-colors ${
+                            defaultSceneSaveMode === 'full'
+                              ? 'bg-amber-500 text-slate-950'
+                              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                          }`}
+                        >
+                          Full current state
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDefaultSceneSaveMode('worldOnly')}
+                          className={`px-2 py-1 rounded-md transition-colors ${
+                            defaultSceneSaveMode === 'worldOnly'
+                              ? 'bg-amber-500 text-slate-950'
+                              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                          }`}
+                        >
+                          World only
+                        </button>
+                      </div>
+
                       <button
                         type="button"
                         disabled={!currentProject || busy !== null}
@@ -2205,7 +2244,9 @@ export const LoadSaveHubModal: React.FC<LoadSaveHubModalProps> = ({
                         <span>
                           {busy === 'def-scene-local' || busy === 'def-scene-app'
                             ? 'Saving…'
-                            : 'Save Scene as Default'}
+                            : defaultSceneSaveMode === 'full'
+                            ? 'Save Current State as Default'
+                            : 'Save World Only as Default'}
                         </span>
                       </button>
 

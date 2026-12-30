@@ -520,14 +520,32 @@ export class WildlifeFlockingSystem {
 
 
 
+  public getBirdCount(): number {
+    return this.birds.length;
+  }
+
   public update(
     dt: number,
     elapsed: number,
-    heroPos?: THREE.Vector3 | null
+    heroPos?: THREE.Vector3 | null,
+    speedScale = 1.0,
+    birdTuning?: {
+      sizeScale?: number;
+      spreadScale?: number;
+      altitudeOffset?: number;
+      flapSpeed?: number;
+      flapSweep?: number;
+    }
   ): void {
-    if (this.disposed) return;
+    if (this.disposed || !this.group.visible) return;
     this.uTime.value = elapsed;
-    const safeDt = Math.min(0.05, Math.max(0.001, dt));
+    const clampedScale = THREE.MathUtils.clamp(speedScale, 0.15, 3.0);
+    const birdSizeScale = THREE.MathUtils.clamp(birdTuning?.sizeScale ?? 1.0, 0.4, 2.6);
+    const birdSpreadScale = THREE.MathUtils.clamp(birdTuning?.spreadScale ?? 1.0, 0.35, 2.5);
+    const birdAltOffset = birdTuning?.altitudeOffset ?? 0.0;
+    const birdFlapSpeed = THREE.MathUtils.clamp(birdTuning?.flapSpeed ?? 1.0, 0.25, 2.5);
+    const birdFlapSweep = THREE.MathUtils.clamp(birdTuning?.flapSweep ?? 1.0, 0.3, 2.0);
+    const safeDt = Math.min(0.05, Math.max(0.001, dt)) * clampedScale;
 
     // 1. Update Sky Bird Flocks (smooth continuous boids + steady thermal soaring + 3-mesh rigid-wing flapping)
     if (
@@ -578,7 +596,7 @@ export class WildlifeFlockingSystem {
         const toHomeX = b.homeX - b.px;
         const toHomeZ = b.homeZ - b.pz;
         const homeDist = Math.hypot(toHomeX, toHomeZ);
-        const preferredOrbitR = 22 + (i % 5) * 4.5;
+        const preferredOrbitR = (22 + (i % 5) * 4.5) * birdSpreadScale;
 
         let ax = sepX * 3.0;
         let az = sepZ * 3.0;
@@ -613,7 +631,7 @@ export class WildlifeFlockingSystem {
         }
 
         // Serene, level thermal soaring around precomputed safe ceiling (ZERO sudden vertical spikes!)
-        const desiredY = b.baseAltY + Math.sin(elapsed * b.altSpeed + b.altPhase) * 0.45;
+        const desiredY = b.baseAltY + birdAltOffset + Math.sin(elapsed * b.altSpeed + b.altPhase) * 0.45;
         const targetVy = THREE.MathUtils.clamp((desiredY - b.py) * 0.35, -0.45, 0.45);
         b.vy = THREE.MathUtils.damp(b.vy, targetVy, 2.5, safeDt);
 
@@ -630,8 +648,8 @@ export class WildlifeFlockingSystem {
             : 1.2 + ((i * 7 + Math.floor(elapsed * 5)) % 4) * 0.28;
         }
         if (!b.isGliding) {
-          b.wingPhase += safeDt * b.flapRate;
-          const targetAngle = Math.sin(b.wingPhase) * 0.52;
+          b.wingPhase += safeDt * b.flapRate * birdFlapSpeed;
+          const targetAngle = Math.sin(b.wingPhase) * 0.52 * birdFlapSweep;
           b.wingAngle = THREE.MathUtils.damp(b.wingAngle, targetAngle, 14, safeDt);
         } else {
           // Steady upward soaring dihedral while gliding
@@ -657,7 +675,7 @@ export class WildlifeFlockingSystem {
         const desiredBank = THREE.MathUtils.clamp(-turnCross * 0.014, -0.38, 0.38);
         b.bankRoll = THREE.MathUtils.damp(b.bankRoll, desiredBank, 4.0, safeDt);
 
-        const sz = b.scale;
+        const sz = b.scale * birdSizeScale;
         this._euler.set(b.pitch, b.headingYaw, b.bankRoll, 'YXZ');
         this._quat.setFromEuler(this._euler);
 

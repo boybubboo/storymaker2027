@@ -628,6 +628,7 @@ export function useMakerStore() {
   const [treeMakerOpen, setTreeMakerOpen] = useState(false);
   const [treeMakerTargetAssetId, setTreeMakerTargetAssetId] = useState<string | null>(null);
   const [treeMakerInitialSpecies, setTreeMakerInitialSpecies] = useState<TreeSpeciesType | null>(null);
+  const [treeMakerStartLogSlice, setTreeMakerStartLogSlice] = useState(false);
   const [monsterMakerOpen, setMonsterMakerOpen] = useState(false);
   const [monsterMakerTargetEntityId, setMonsterMakerTargetEntityId] = useState<string | null>(null);
   const [monsterMakerInitialBlueprint, setMonsterMakerInitialBlueprint] = useState<MonsterBlueprint | null>(null);
@@ -3381,15 +3382,20 @@ export function useMakerStore() {
           // (procedural scatter trees, custom GLB scatter trees, placed canopy/Silvan oaks, and custom GLB tree entities)
           let nextEntities = lvl.entities;
           let finalTerrain = nextTerrain;
-          if (brush === 'eraseTrees') {
+          if (brush === 'eraseTrees' || brush === 'eraseFlora') {
+            const isFullFlora = brush === 'eraseFlora';
             const treeAssetIds = new Set(
               customAssetsRef.current
-                .filter((a) => a.category === 'tree')
+                .filter((a) =>
+                  isFullFlora
+                    ? a.category === 'tree' || a.category === 'plant' || a.category === 'scenery'
+                    : a.category === 'tree'
+                )
                 .map((a) => a.id)
             );
-            const effRadius = Math.max(radius, 3.0);
+            const effRadius = Math.max(radius, isFullFlora ? 1.5 : 3.0);
 
-            if (treeAssetIds.size > 0 && finalTerrain.scatter.length > 0) {
+            if (!isFullFlora && treeAssetIds.size > 0 && finalTerrain.scatter.length > 0) {
               const keptScatter = finalTerrain.scatter.filter((s) => {
                 if (s.kind !== 'custom' || !s.customAssetId || !treeAssetIds.has(s.customAssetId)) {
                   return true;
@@ -3407,15 +3413,17 @@ export function useMakerStore() {
 
             if (lvl.entities.length > 0) {
               const kept = lvl.entities.filter((ent) => {
-                const isTreeEntity =
+                if (ent.buildingBlock) return true;
+                const isTargetEntity =
                   Boolean(ent.canopyTree) ||
-                  Boolean(ent.customAssetId && treeAssetIds.has(ent.customAssetId));
-                if (!isTreeEntity) return true;
+                  Boolean(ent.customAssetId && treeAssetIds.has(ent.customAssetId)) ||
+                  (isFullFlora && ent.kind === 'scenery');
+                if (!isTargetEntity) return true;
                 const [ex, ez] = levelBoardToWorld(lvl, ent.position);
-                const treeReach = ent.canopyTree
+                const reach = ent.canopyTree
                   ? Math.max(effRadius, (ent.scale ?? 1) * 4.5)
                   : effRadius;
-                return Math.hypot(ex - x, ez - z) > treeReach;
+                return Math.hypot(ex - x, ez - z) > reach;
               });
               if (kept.length !== lvl.entities.length) {
                 nextEntities = kept;
@@ -3437,6 +3445,272 @@ export function useMakerStore() {
       );
     },
     [currentLevel, currentProject, updateLevel, updateProject]
+  );
+
+  const applyBrushStrokeBatch = useCallback(
+    (
+      brush: TerrainBrush,
+      points: Array<{ x: number; z: number }>,
+      radius: number,
+      customAssetId?: string,
+      options?: TerrainBrushOptions
+    ) => {
+      if (points.length === 0) return;
+      const strokeLabel =
+        brush === 'eraseFlora'
+          ? 'erase flora'
+          : brush === 'eraseTrees'
+          ? 'erase trees'
+          : brush === 'eraseWater'
+          ? 'erase water'
+          : brush === 'eraseRoad'
+          ? 'erase road'
+          : brush === 'paintGrassErase'
+          ? 'erase grass'
+          : brush === 'eraseCave'
+          ? 'erase cave'
+          : brush === 'carveRiver' || brush === 'paintWaterLake'
+          ? 'paint water'
+          : brush === 'paintRoad'
+          ? 'paint road'
+          : brush === 'paintGrass'
+          ? 'paint grass'
+          : brush.startsWith('scatter')
+          ? 'paint flora'
+          : 'paint scenery';
+
+      updateLevel(
+        strokeLabel,
+        (lvl) => {
+          const base = lvl.terrain ?? createInitialTerrain();
+          const effectiveRadius =
+            base.worldRadius && base.worldRadius > 0
+              ? base.worldRadius
+              : lvl.worldRadius && lvl.worldRadius > 0
+              ? lvl.worldRadius
+              : IslandTerrain.radius;
+          let workingTerrain =
+            (base.worldRadius ?? 0) !== effectiveRadius
+              ? { ...base, worldRadius: effectiveRadius }
+              : base;
+
+          const shouldAttachDefaults =
+            brush === 'scatterTree' && !lvl.canopyEngine && hasCustomDefaultTreeStyles();
+
+          let nextGrass = lvl.grass;
+          let grassZoneCode = options?.grassZoneCode ?? lvl.grass?.activeZoneCode;
+          if (brush === 'paintGrass') {
+            const gBase = lvl.grass ?? {
+              enabled: true,
+              quality: 'ultra',
+              presetId: 'lawn',
+              viewDistance: 116,
+              bladeHeight: 0.42,
+              bladeWidth: 0.028,
+              windWaveStrength: 0.9,
+              tipGlow: 0.64,
+              interactiveParting: true,
+              underlayerCoverage: 1.0,
+            };
+            const existingZones = { ...(gBase.customStyleZones ?? {}) };
+            if (!grassZoneCode || grassZoneCode < 8) {
+              const usedCodes = Object.keys(existingZones).map((k) => Number(k));
+              grassZoneCode = usedCodes.length > 0 ? Math.min(63, Math.max(...usedCodes) + 1) : 8;
+            }
+            existingZones[grassZoneCode] = snapshotGrassZoneStyle(gBase);
+            nextGrass = {
+              ...gBase,
+              activeZoneCode: grassZoneCode,
+              customStyleZones: existingZones,
+            };
+          }
+
+          const strokeIdSuffix = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+          const waterStrokeId =
+            options?.waterStrokeId ??
+            (brush === 'carveRiver' || brush === 'paintWaterLake'
+              ? `ws_${strokeIdSuffix}`
+              : undefined);
+          const roadStrokeId =
+            options?.roadStrokeId ??
+            (brush === 'paintRoad' ? `rd_${strokeIdSuffix}` : undefined);
+          const roadBaselineHeights =
+            brush === 'paintRoad' ? [...workingTerrain.heights] : undefined;
+
+          let lastDirX = 1;
+          let lastDirZ = 0;
+          for (let i = 0; i < points.length; i++) {
+            const pt = points[i];
+            if (i > 0) {
+              const dx = pt.x - points[i - 1].x;
+              const dz = pt.z - points[i - 1].z;
+              const len = Math.hypot(dx, dz);
+              if (len > 0.05) {
+                lastDirX = dx / len;
+                lastDirZ = dz / len;
+              }
+            } else if (points.length > 1) {
+              const dx = points[1].x - pt.x;
+              const dz = points[1].z - pt.z;
+              const len = Math.hypot(dx, dz);
+              if (len > 0.05) {
+                lastDirX = dx / len;
+                lastDirZ = dz / len;
+              }
+            }
+
+            workingTerrain = applyTerrainBrush(
+              workingTerrain,
+              brush,
+              pt.x,
+              pt.z,
+              radius,
+              customAssetId,
+              {
+                ...options,
+                isStrokeStart: i === 0,
+                worldRadius: effectiveRadius,
+                grassPresetId: options?.grassPresetId ?? lvl.grass?.presetId ?? 'lawn',
+                grassZoneCode,
+                grassUnderlayerCoverage:
+                  options?.grassUnderlayerCoverage ?? lvl.grass?.underlayerCoverage ?? 1.0,
+                strokeDirX: lastDirX,
+                strokeDirZ: lastDirZ,
+                roadBaselineHeights,
+                roadStrokeId,
+                waterStrokeId,
+              }
+            );
+          }
+
+          let nextEntities = lvl.entities;
+          if (brush === 'eraseTrees' || brush === 'eraseFlora') {
+            const isFullFlora = brush === 'eraseFlora';
+            const floraAssetIds = new Set(
+              customAssetsRef.current
+                .filter((a) =>
+                  isFullFlora
+                    ? a.category === 'tree' || a.category === 'plant' || a.category === 'scenery'
+                    : a.category === 'tree'
+                )
+                .map((a) => a.id)
+            );
+            const effRadius = Math.max(radius, isFullFlora ? 1.5 : 3.0);
+
+            if (!isFullFlora && floraAssetIds.size > 0 && workingTerrain.scatter.length > 0) {
+              const keptScatter = workingTerrain.scatter.filter((s) => {
+                if (s.kind !== 'custom' || !s.customAssetId || !floraAssetIds.has(s.customAssetId)) {
+                  return true;
+                }
+                return !points.some((p) => Math.hypot(s.x - p.x, s.z - p.z) <= effRadius);
+              });
+              if (keptScatter.length !== workingTerrain.scatter.length) {
+                workingTerrain = {
+                  ...workingTerrain,
+                  scatter: keptScatter,
+                  revision: workingTerrain.revision + 1,
+                };
+              }
+            }
+
+            if (lvl.entities.length > 0) {
+              const kept = lvl.entities.filter((ent) => {
+                if (ent.buildingBlock) return true;
+                const isTarget =
+                  Boolean(ent.canopyTree) ||
+                  Boolean(ent.customAssetId && floraAssetIds.has(ent.customAssetId)) ||
+                  (isFullFlora && ent.kind === 'scenery');
+                if (!isTarget) return true;
+                const [ex, ez] = levelBoardToWorld(lvl, ent.position);
+                const reach = ent.canopyTree
+                  ? Math.max(effRadius, (ent.scale ?? 1) * 4.5)
+                  : effRadius;
+                return !points.some((p) => Math.hypot(ex - p.x, ez - p.z) <= reach);
+              });
+              if (kept.length !== lvl.entities.length) {
+                nextEntities = kept;
+              }
+            }
+          }
+
+          if (brush === 'eraseVines' && (workingTerrain.surfaceVines?.length ?? 0) > 0) {
+            const effR = Math.max(1.0, radius);
+            const keptVines = workingTerrain.surfaceVines!.filter(
+              (v) =>
+                !v.points.some(([vx, , vz]) =>
+                  points.some((p) => Math.hypot(vx - p.x, vz - p.z) <= effR)
+                )
+            );
+            if (keptVines.length !== workingTerrain.surfaceVines!.length) {
+              workingTerrain = {
+                ...workingTerrain,
+                surfaceVines: keptVines,
+                revision: workingTerrain.revision + 1,
+              };
+            }
+          }
+
+          if (brush === 'eraseMossLichen' && (workingTerrain.mossLichenStrokes?.length ?? 0) > 0) {
+            const effR = Math.max(1.0, radius);
+            const keptMoss = workingTerrain.mossLichenStrokes!.filter(
+              (st) =>
+                !st.points.some(([mx, , mz]) =>
+                  points.some((p) => Math.hypot(mx - p.x, mz - p.z) <= effR + st.radius * 0.45)
+                )
+            );
+            if (keptMoss.length !== workingTerrain.mossLichenStrokes!.length) {
+              workingTerrain = {
+                ...workingTerrain,
+                mossLichenStrokes: keptMoss,
+                revision: workingTerrain.revision + 1,
+              };
+            }
+          }
+
+          return {
+            ...lvl,
+            worldRadius: effectiveRadius,
+            ...(nextGrass ? { grass: nextGrass } : {}),
+            ...(shouldAttachDefaults
+              ? { canopyEngine: buildCanopyConfigFromUserDefaults(undefined) }
+              : {}),
+            ...(nextEntities !== lvl.entities ? { entities: nextEntities } : {}),
+            terrain: workingTerrain,
+          };
+        },
+        true
+      );
+    },
+    [updateLevel]
+  );
+
+  const eraseBuildingBlockAt = useCallback(
+    (x: number, z: number, radius = 3.2) => {
+      updateLevel(
+        'erase building block',
+        (lvl) => {
+          if (lvl.entities.length === 0) return lvl;
+          let bestId: string | null = null;
+          let bestDist = radius;
+          for (const ent of lvl.entities) {
+            if (!ent.buildingBlock) continue;
+            const [ex, ez] = levelBoardToWorld(lvl, ent.position);
+            const d = Math.hypot(ex - x, ez - z);
+            if (d <= bestDist) {
+              bestDist = d;
+              bestId = ent.id;
+            }
+          }
+          if (!bestId) return lvl;
+          return {
+            ...lvl,
+            entities: lvl.entities.filter((e) => e.id !== bestId),
+          };
+        },
+        true
+      );
+    },
+    [updateLevel]
   );
 
   const commitCaveStroke = useCallback(
@@ -6100,6 +6374,46 @@ export function useMakerStore() {
     clearHistory();
   }, [applyProjectsState, bundledDefaultCharacterId, clearHistory, currentProject]);
 
+  const startNewGladeStory = useCallback(() => {
+    const baseProj = currentProject;
+    if (!baseProj) return;
+    const { worldMap: movieWm, level: movieLevel } = buildMovieSetWorldMapAndLevel(uid());
+    let starterStory = createDefaultStoryScene();
+    if (!startupDefaultsPrefsRef.current.useNativeCharacter && bundledDefaultCharacterId) {
+      const heroMeta = customAssetsRef.current.find((a) => a.id === bundledDefaultCharacterId);
+      if (heroMeta) {
+        starterStory = upgradeDefaultStorySceneWithCharacter(starterStory, heroMeta);
+      }
+    }
+    const gladeStory = {
+      ...starterStory,
+      worldImported: true,
+      studioCamera: {
+        position: [0.5, 4.9, 13.6] as [number, number, number],
+        target: [1.1, 1.85, -0.6] as [number, number, number],
+        fov: 46,
+      },
+    };
+    clearSavedPlayProgress(baseProj.id);
+    setPlayFromPoint(null);
+    updateProject('start new Forest Glade story', (proj) => ({
+      ...proj,
+      worldMap: movieWm,
+      levels: [movieLevel],
+      storyScene: gladeStory,
+      updatedAt: new Date().toISOString(),
+    }));
+    setSelectedLevelID(movieLevel.id);
+    setSelectedEntityID(null);
+    setSelectedWaterBodyId(null);
+    setSelectedCaveId(null);
+    setSelectedRoadId(null);
+    setWorldEditorScope(movieLevel.id);
+    setWorldViewMode('3d');
+    setSelectedWorldLandCode(1);
+    setSelectedTab('story');
+  }, [bundledDefaultCharacterId, currentProject, setSelectedTab, updateProject]);
+
   const clearBundledDefaultScene = useCallback(async (): Promise<{ ok: boolean; error?: string }> => {
     const res = await clearDefaultSceneOnServer();
     if (res.ok) {
@@ -7524,16 +7838,25 @@ export function useMakerStore() {
     setTreeMakerTargetAssetId,
     treeMakerInitialSpecies,
     setTreeMakerInitialSpecies,
-    openTreeMaker: (assetId?: string, initialSpecies?: TreeSpeciesType) => {
+    treeMakerStartLogSlice,
+    setTreeMakerStartLogSlice,
+    openTreeMaker: (
+      assetId?: string,
+      initialSpecies?: TreeSpeciesType,
+      opts?: { startLogSlice?: boolean; preserveTab?: boolean }
+    ) => {
       setTreeMakerTargetAssetId(assetId ?? null);
       setTreeMakerInitialSpecies(initialSpecies ?? null);
+      setTreeMakerStartLogSlice(Boolean(opts?.startLogSlice));
       setShowingAssetVault(false);
       setObjectMakerOpen(false);
       setPlantMakerOpen(false);
       setCharacterMakerOpen(false);
       setMonsterMakerOpen(false);
       setSculptStudioOpen(false);
-      setSelectedTab('world');
+      if (!opts?.preserveTab && !opts?.startLogSlice) {
+        setSelectedTab('world');
+      }
       setTreeMakerOpen(true);
     },
     monsterMakerOpen,
@@ -7635,6 +7958,8 @@ export function useMakerStore() {
     addLevel,
     deleteCurrentLevel,
     applyBrush,
+    applyBrushStrokeBatch,
+    eraseBuildingBlockAt,
     commitCaveStroke,
     detectAndCreateRoadBridges,
     addBridgeBetweenPoints,
@@ -7705,6 +8030,7 @@ export function useMakerStore() {
     saveCurrentAsDefaultScene,
     loadDefaultSceneNow,
     loadNativeBlankScene,
+    startNewGladeStory,
     clearBundledDefaultScene,
     importSavedCharacterZip,
     bundledDefaultCharacterId,

@@ -61,6 +61,7 @@ import type {
   StoryCameraFramingPreset,
   StoryModifyContext,
   StoryMotionPresetDef,
+  StorySceneryDomainId,
 } from './storyHelpers';
 import type { AssetCategoryTab } from './leftPanel/StoryLeftShared';
 import { StoryLeftSceneTab } from './leftPanel/StoryLeftSceneTab';
@@ -72,7 +73,7 @@ import type { StoryActionDesignerId } from './storyActionDesigner';
 import type { StoryGestureId } from './storyGestureDesigner';
 import type { HeadPuppetSettings } from './rightPanel/StoryRightFaceStudio';
 import type { LiveDirectorConfig } from './storyLiveDirector';
-import { StoryLeftLookTab } from './leftPanel/StoryLeftLookTab';
+import { StoryLeftLookTab, type StoryLookSubTab } from './leftPanel/StoryLeftLookTab';
 import { StoryLeftStoryboardTab } from './leftPanel/StoryLeftStoryboardTab';
 import type { StageSenseScannedTarget } from './storyStageSense';
 import { useStoryToolHelp } from './StoryToolHelpContext';
@@ -94,6 +95,14 @@ interface StoryLeftPanelProps {
     kind: 'sceneItem' | 'light' | 'lightShaft' | 'camera',
     shouldFocus?: boolean
   ) => void;
+  onSelectLivingElement?: (target: {
+    element: 'fish' | 'dragonflies' | 'birds' | 'wind' | 'heroSetPiece';
+    id?: string;
+    label?: string;
+    sub?: string;
+    x?: number;
+    z?: number;
+  }) => void;
   onToggleVisibility: (id: string, kind: 'sceneItem' | 'light' | 'lightShaft' | 'camera') => void;
   onToggleShowCameraIcons?: () => void;
   onToggleShowLightIcons?: () => void;
@@ -241,9 +250,16 @@ interface StoryLeftPanelProps {
     formatBadge: StoryAnimationFormatBadge,
     sourceAssetId?: string
   ) => void;
+  lookSubTab?: StoryLookSubTab;
+  onChangeLookSubTab?: (tab: StoryLookSubTab) => void;
+  onSelectSceneryDomain?: (domain: StorySceneryDomainId) => void;
+  onToggleWorldSet?: (worldImported: boolean) => void;
+  onOpenFullWorldBuilder?: () => void;
+  onOpenSunShadows?: () => void;
   onOpenSkyAtmosphere?: () => void;
   onOpenPanoramaVista?: () => void;
   onOpenPostFx?: () => void;
+  onOpenCameraFraming?: () => void;
   openPosesInAssetsNonce?: number;
   savedPoseVersion?: number;
   onSaveCharacterPose?: (charId: string, name: string) => SavedPosePreset | null;
@@ -284,6 +300,7 @@ export const StoryLeftPanel: React.FC<StoryLeftPanelProps> = ({
   transformTool: _transformTool,
   onSelectTransformTool: _onSelectTransformTool,
   onSelectAndFocus,
+  onSelectLivingElement,
   onToggleVisibility,
   onToggleShowCameraIcons,
   onToggleShowLightIcons,
@@ -397,9 +414,16 @@ export const StoryLeftPanel: React.FC<StoryLeftPanelProps> = ({
   onCloseSpringBonesSection,
   isPickingMixSlotB = false,
   onPickAnimForMixSlotB,
+  lookSubTab = 'scenery',
+  onChangeLookSubTab,
+  onSelectSceneryDomain,
+  onToggleWorldSet,
+  onOpenFullWorldBuilder,
+  onOpenSunShadows,
   onOpenSkyAtmosphere,
   onOpenPanoramaVista,
   onOpenPostFx,
+  onOpenCameraFraming,
   stageSenseTargets = [],
   openPosesInAssetsNonce = 0,
   savedPoseVersion = 0,
@@ -684,11 +708,13 @@ export const StoryLeftPanel: React.FC<StoryLeftPanelProps> = ({
         {activeTab === 'scene' && (
           <StoryLeftSceneTab
             sceneState={sceneState}
+            currentLevel={store.currentLevel}
             selectedIds={selectedIds}
             modifyContext={modifyContext}
             onChangeTab={onChangeTab}
             onChangeAssetTab={setAssetTab}
             onSelectAndFocus={onSelectAndFocus}
+            onSelectLivingElement={onSelectLivingElement}
             onToggleVisibility={onToggleVisibility}
             onToggleShowCameraIcons={onToggleShowCameraIcons}
             onToggleShowLightIcons={onToggleShowLightIcons}
@@ -847,19 +873,26 @@ export const StoryLeftPanel: React.FC<StoryLeftPanelProps> = ({
             store={store}
             sceneState={sceneState}
             activeViewportFov={activeViewportFov}
+            lookSubTab={lookSubTab}
+            onChangeLookSubTab={(tab) => onChangeLookSubTab?.(tab)}
+            activeSceneryDomain={
+              modifyContext?.kind === 'worldScenery' ? modifyContext.domain : null
+            }
+            onSelectSceneryDomain={(dom) => onSelectSceneryDomain?.(dom)}
+            onToggleWorldSet={(w) => onToggleWorldSet?.(w)}
+            onOpenFullWorldBuilder={() => onOpenFullWorldBuilder?.()}
+            isSunShadowsOpen={modifyContext?.kind === 'sunShadows'}
+            onOpenSunShadows={onOpenSunShadows}
             isSkyAtmosphereOpen={modifyContext?.kind === 'skyAtmosphere'}
             onOpenSkyAtmosphere={onOpenSkyAtmosphere}
             isPanoramaVistaOpen={modifyContext?.kind === 'panoramaVista'}
             onOpenPanoramaVista={onOpenPanoramaVista}
             isPostFxOpen={modifyContext?.kind === 'postFx'}
             onOpenPostFx={onOpenPostFx}
+            isCameraFramingOpen={modifyContext?.kind === 'cameraFraming'}
+            onOpenCameraFraming={onOpenCameraFraming}
             onApplyLookPreset={onApplyLookPreset}
             onUpdateLook={onUpdateLook}
-            onUpdateLight={onUpdateLight}
-            onApplySunPreset={onApplySunPreset}
-            onSelectLight={(id) => onSelectAndFocus(id, 'light')}
-            onApplyCameraFraming={onApplyCameraFraming}
-            onChangeActiveFov={onChangeActiveFov}
           />
         )}
 

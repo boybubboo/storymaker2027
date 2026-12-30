@@ -33,6 +33,7 @@ import type {
   TerrainData,
   VistaPresetId,
   VisualStyleId,
+  WaterMakerConfig,
 } from '../types/maker';
 import {
   ChunkedTerrainSystem,
@@ -138,6 +139,10 @@ import {
   createScatterBuildPlan,
   disposeObject3D,
 } from './island/scatterAndVista';
+import {
+  buildGladeStageGroundingGroup,
+  type StylizedTreePlanRef,
+} from './island/gladeStageGrounding';
 
 export type {
   BuildIslandMeshOptions,
@@ -146,6 +151,8 @@ export type {
   CaveInteractiveHandles,
   ChoppableTreeHandle,
   ComputedAtmosphere,
+  FishFoodPellet,
+  FishHazardPoint,
   HarvestableScatterHandle,
   IslandSceneHandles,
   RiverFishHandle,
@@ -169,7 +176,10 @@ export {
   updateSkyClouds,
 } from './island/rendererAndAtmosphere';
 export {
+  disposeFishFoodPellets,
+  spawnFishFoodSplash,
   updateCaveInteractiveAnimations,
+  updateFishFoodPellets,
   updateRiverFishAnimations,
 } from './island/cavesAndWaterBodies';
 export {
@@ -306,7 +316,7 @@ export function buildIslandMesh(
 
   const isIOS = isIOSDevice();
   const renderSize = TERRAIN_RENDER_SIZE;
-  const waterDepthTexSize = isIOS ? 256 : (worldRadius > 300 ? 768 : 384);
+  const waterDepthTexSize = isIOS ? 256 : (worldRadius > 300 ? 768 : 640);
   const initialQuality = options?.terrainQuality ?? 'balanced';
   syncTerrainAtmosphereQuality(initialQuality);
   const regionalClimateTex = getOrBuildRegionalClimateTexture(terrain);
@@ -329,7 +339,8 @@ export function buildIslandMesh(
     worldRadius,
     terrain.texturePaletteSettings,
     Boolean(terrain.freeformWorld),
-    level.grass?.underlayerCoverage ?? 1.0
+    level.grass?.underlayerCoverage ?? 1.0,
+    terrain.waterMakerConfig
   );
   terrainMatBundle.updateUnderlayerUniforms(
     level.grass?.underlayerContrast ?? 0.92,
@@ -417,39 +428,62 @@ export function buildIslandMesh(
     metalness: 0.08,
     transparent: true,
     opacity: 0.94,
-    alphaTest: 0.01,
     depthWrite: false,
   });
   void waterNormal;
+
+  const uOceanSurfaceY = uniform(
+    IslandTerrain.waterLevel + (terrain.waterMakerConfig?.oceanLevelOffset ?? 0)
+  );
+  const uOceanMaxDepth = uniform(Math.max(0.2, terrain.waterMakerConfig?.oceanDepth ?? 9.5));
+  const uOceanOpacity = uniform(
+    THREE.MathUtils.clamp(terrain.waterMakerConfig?.oceanOpacity ?? 0.94, 0, 1)
+  );
 
   const oceanNodes = createWaterSurfaceNodes({
     waterDepthTex,
     waterDepthTexSize,
     terrainWorldRadius: worldRadius,
-    surfaceYNode: float(IslandTerrain.waterLevel),
+    surfaceYNode: uOceanSurfaceY,
     timeNode: timeUniform,
     baseColorNode: materialColor.rgb,
     deepColorNode: vec3(oceanDeepBlue.r, oceanDeepBlue.g, oceanDeepBlue.b),
-    maxDepthNode: float(9.5),
-    opacityNode: materialOpacity,
+    maxDepthNode: uOceanMaxDepth,
+    opacityNode: uOceanOpacity,
     foamAmountNode: float(1.0),
     waveSpeedNode: float(1.0),
     windRippleNode: float(0.65).add(windUniform.mul(0.55)),
     flowVecNode: vec2(0.18, 0.12),
     boundsFade: true,
+    useMeshEdgeFade: false,
   });
   waterMat.positionNode = oceanNodes.positionNode;
   waterMat.normalNode = oceanNodes.normalNode;
   waterMat.colorNode = oceanNodes.colorNode;
+  waterMat.roughnessNode = oceanNodes.roughnessNode;
 
   const water = new THREE.Mesh(waterGeo, waterMat);
-  water.position.y = IslandTerrain.waterLevel;
+  water.position.y = uOceanSurfaceY.value;
+  water.visible =
+    (terrain.waterMakerConfig?.oceanVisible !== false) && uOceanOpacity.value > 0.004;
   water.receiveShadow = true;
   water.userData.skipBotwStyle = true;
   water.userData.disposeExtra = () => {
     waterDepthTex.dispose();
   };
   islandGroup.add(water);
+
+  const syncOceanWaterUniforms = (cfg?: WaterMakerConfig) => {
+    const nextY = IslandTerrain.waterLevel + (cfg?.oceanLevelOffset ?? 0);
+    const nextDepth = Math.max(0.2, cfg?.oceanDepth ?? 9.5);
+    const nextOpacity = THREE.MathUtils.clamp(cfg?.oceanOpacity ?? 0.94, 0, 1);
+    const nextVisible = cfg?.oceanVisible !== false;
+    uOceanSurfaceY.value = nextY;
+    uOceanMaxDepth.value = nextDepth;
+    uOceanOpacity.value = nextOpacity;
+    water.position.y = nextY;
+    water.visible = nextVisible && nextOpacity > 0.004;
+  };
 
   if (isWorldMapMode) {
     applyBotwStyleToObject(islandGroup, style, { rimStrengthScale: 0.65, shadowLiftScale: 0.85 });
@@ -656,10 +690,27 @@ export function buildIslandMesh(
   if (terrain.surfaceVines && terrain.surfaceVines.length > 0) {
     surfaceVinesContainer.add(buildSurfaceVinesGroup(terrain.surfaceVines));
   }
+  const gladeStageContainer = new THREE.Group();
+  gladeStageContainer.name = 'GladeStageGroundingContainer';
+  const refreshGladeStageGrounding = (
+    targetTerrain: TerrainData,
+    trees: StylizedTreePlanRef[],
+    assets: CustomAssetMeta[]
+  ) => {
+    disposeObject3D(gladeStageContainer);
+    gladeStageContainer.clear();
+    if (isIOS) return;
+    const built = buildGladeStageGroundingGroup(targetTerrain, trees, assets);
+    if (built) {
+      gladeStageContainer.add(built);
+    }
+    gladeStageContainer.visible = sceneryVisibleFlag;
+  };
   const vistaContainer = new THREE.Group();
   const volumetricAtmosphere = new VolumetricAtmosphereSystem(level, isSoftwareGl || isIOS);
   islandGroup.add(
     grassContainer,
+    gladeStageContainer,
     canopyTreesGroup,
     instancedGroup,
     customScatterGroups,
@@ -705,6 +756,10 @@ export function buildIslandMesh(
     updateTexturePaletteUniforms: (cfg) => terrainMatBundle.updateTexturePaletteUniforms(cfg),
     updateUnderlayerUniforms: (contrast, coverage) =>
       terrainMatBundle.updateUnderlayerUniforms(contrast, coverage),
+    updateWaterShorelineUniforms: (cfg) => {
+      terrainMatBundle.updateWaterShorelineUniforms(cfg);
+      syncOceanWaterUniforms(cfg);
+    },
     setCaveXRayMode: (enabled) => {
       if (enabled === activeCaveXRayMode) return;
       activeCaveXRayMode = enabled;
@@ -858,6 +913,7 @@ export function buildIslandMesh(
         harvestableScatter,
         worldMapContext
       );
+      refreshGladeStageGrounding(nextTerrain, nextPlan.stylizedCanopyTrees, nextCustomAssets);
 
       const convertedCache = new Map<THREE.Material, THREE.Material>();
       if (nextPlan.stylizedCanopyTrees.length > 0) {
@@ -986,6 +1042,7 @@ export function buildIslandMesh(
       }
       harvestableScatter.length = 0;
       harvestableScatter.push(...nextHarvestable);
+      refreshGladeStageGrounding(nextTerrain, nextPlan.stylizedCanopyTrees, nextCustomAssets);
       instancedGroup.visible = sceneryVisibleFlag;
       customScatterGroups.visible = sceneryVisibleFlag;
 
@@ -1065,6 +1122,7 @@ export function buildIslandMesh(
     setSceneryVisible: (visible: boolean) => {
       sceneryVisibleFlag = visible;
       grassContainer.visible = visible;
+      gladeStageContainer.visible = visible;
       canopyTreesGroup.visible = visible;
       instancedGroup.visible = visible;
       customScatterGroups.visible = visible;
@@ -1142,6 +1200,44 @@ export function buildIslandMesh(
         islandGroup.add(nextGrassEco);
       }
     },
+    refreshRiverFishInPlace: (nextLevel: GameLevel) => {
+      const nextTerrain = ensureUpgradedTerrain(nextLevel.terrain ?? createInitialTerrain());
+      const nextStyle: VisualStyleId = nextLevel.visualStyle ?? style;
+      if (riverFish && riverFish.length > 0) {
+        for (const rf of riverFish) {
+          islandGroup.remove(rf.group);
+          disposeObject3D(rf.group);
+        }
+      }
+      riverFish = buildRiverFishGroup(nextTerrain, islandGroup, timeUniform);
+      handles.riverFish = riverFish;
+      if (riverFish.length > 0) {
+        for (const rf of riverFish) {
+          applyBotwStyleToObject(rf.group, nextStyle, { rimStrengthScale: 0.82, shadowLiftScale: 0.85 });
+          rf.group.visible = instancedGroup.visible;
+        }
+      }
+    },
+    refreshRiverbedEcosystemInPlace: (nextLevel: GameLevel) => {
+      const nextTerrain = ensureUpgradedTerrain(nextLevel.terrain ?? createInitialTerrain());
+      const nextStyle: VisualStyleId = nextLevel.visualStyle ?? style;
+      if (riverbedEcosystemGroup) {
+        islandGroup.remove(riverbedEcosystemGroup);
+        disposeObject3D(riverbedEcosystemGroup);
+        riverbedEcosystemGroup = null;
+      }
+      const nextRiverbed = isWorldMapMode
+        ? null
+        : buildRiverbedEcosystemGroup(nextTerrain, timeUniform);
+      if (nextRiverbed) {
+        applyBotwStyleToObject(nextRiverbed, nextStyle, { rimStrengthScale: 0.82, shadowLiftScale: 0.85 });
+        riverbedEcosystemGroup = nextRiverbed;
+        islandGroup.add(nextRiverbed);
+      }
+    },
+    updateRiverRockUniforms: (cfg?: WaterMakerConfig) => {
+      riverbedEcosystemGroup?.userData?.updateRockUniforms?.(cfg);
+    },
     updateSurfaceVinesInPlace: (strokes) => {
       if (surfaceVinesContainer.children.length > 0) {
         disposeObject3D(surfaceVinesContainer);
@@ -1170,6 +1266,7 @@ export function buildIslandMesh(
     harvestableScatter,
     worldMapContext
   );
+  refreshGladeStageGrounding(terrain, scatterPlan.stylizedCanopyTrees, customAssets);
 
   const vistaPreset: VistaPresetId = level.vistaPreset ?? 'alpineValley';
   const hasVista = vistaPreset !== 'none' || (level.vistaItems?.length ?? 0) > 0;
@@ -1342,7 +1439,8 @@ export function buildIslandMesh(
         worldRadius,
         terrain.texturePaletteSettings,
         Boolean(terrain.freeformWorld),
-        level.grass?.underlayerCoverage ?? 1.0
+        level.grass?.underlayerCoverage ?? 1.0,
+        terrain.waterMakerConfig
       );
       chunkedTerrain.setMaterial(refreshedBundle.material);
       handles.updateMountainUniforms = refreshedBundle.updateMountainUniforms;
@@ -1356,6 +1454,10 @@ export function buildIslandMesh(
       handles.updateUnderlayerUniforms = refreshedBundle.updateUnderlayerUniforms;
       handles.updateWorldMapUniforms = refreshedBundle.updateWorldMapUniforms;
       handles.updateTallGrassColor = (hex) => refreshedBundle.updateTallGrassColor(hex);
+      handles.updateWaterShorelineUniforms = (cfg) => {
+        refreshedBundle.updateWaterShorelineUniforms(cfg);
+        syncOceanWaterUniforms(cfg);
+      };
       prevTerrainMat.dispose();
       applyBotwStyleToObject(terrainMesh, style, { rimStrengthScale: 0.82, shadowLiftScale: 0.85 });
 
@@ -1582,6 +1684,7 @@ export function updateIslandTerrainGeometryInPlace(
   handles.updateWorldMapUniforms?.(worldMapContext);
   handles.updateProceduralUniforms?.(terrain.proceduralConfig);
   handles.updateTexturePaletteUniforms?.(terrain.texturePaletteSettings);
+  handles.updateWaterShorelineUniforms?.(terrain.waterMakerConfig);
 
   if (worldMapContext?.mode === 'worldMap' && worldMapContext.worldMap) {
     if (handles.waterDepthTex && handles.waterDepthTexData && handles.waterDepthTexSize) {

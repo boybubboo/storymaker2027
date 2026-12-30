@@ -7,6 +7,7 @@ import {
   Compass,
   Eye,
   EyeOff,
+  FilePlus2,
   Footprints,
   Globe,
   Grid3X3,
@@ -23,10 +24,12 @@ import {
   RefreshCw,
   RotateCcw,
   RotateCw,
+  Save,
   Scan,
   ScanSearch,
   Search,
   Sparkles,
+  Star,
   Undo2,
   Unlock,
   UserPen,
@@ -76,6 +79,10 @@ interface StoryToolbarProps {
   onEditCharacterFromStory?: () => void;
   selectedCharacterLabel?: string | null;
   canEditSelectedCharacter?: boolean;
+  onStartGladeStory?: () => void;
+  onLoadSavedDefaultScene?: () => void;
+  onStartBlankStory?: () => void;
+  onOpenDefaultSceneSettings?: () => void;
   showGrid: boolean;
   onToggleGrid: () => void;
   showCameraIcons?: boolean;
@@ -214,6 +221,10 @@ export const StoryToolbar: React.FC<StoryToolbarProps> = ({
   onEditCharacterFromStory,
   selectedCharacterLabel,
   canEditSelectedCharacter = false,
+  onStartGladeStory,
+  onLoadSavedDefaultScene,
+  onStartBlankStory,
+  onOpenDefaultSceneSettings,
   showGrid,
   onToggleGrid,
   showCameraIcons = false,
@@ -266,6 +277,13 @@ export const StoryToolbar: React.FC<StoryToolbarProps> = ({
 
   const [angleMenuOpen, setAngleMenuOpen] = useState(false);
   const angleBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  const [newStoryOpen, setNewStoryOpen] = useState(false);
+  const newStoryBtnRef = useRef<HTMLButtonElement | null>(null);
+  const [newStoryPos, setNewStoryPos] = useState<{ top: number; left: number }>({
+    top: 120,
+    left: 280,
+  });
   const [angleMenuPos, setAngleMenuPos] = useState<{ top: number; left: number }>({
     top: 120,
     left: 190,
@@ -503,13 +521,13 @@ export const StoryToolbar: React.FC<StoryToolbarProps> = ({
 
         <ThickDivider />
 
-        {/* World Globe -> Open Movie Set (Shape Your Land) with Cast & Exact Camera + Hide World toggle */}
+        {/* 3D World Set / Scenery toggle inside Story */}
         <SymbolButton
           helpId="worldBridge"
           label={
             worldImported
-              ? 'Open Movie Set in Shape Your Land (Story Cast & Camera)'
-              : 'Take Cast to Movie Set (Shape Your Land) with Current Framing'
+              ? 'Open Scenery Editor in Look Panel'
+              : 'Enable 3D World Set & Open Scenery Editor'
           }
           active={worldImported}
           accent="green"
@@ -521,7 +539,7 @@ export const StoryToolbar: React.FC<StoryToolbarProps> = ({
         {worldImported && (
           <SymbolButton
             helpId="hideWorld"
-            label="Hide World Stage in Story"
+            label="Switch to Studio Floor"
             active={false}
             onClick={onToggleWorldImport}
           >
@@ -542,6 +560,43 @@ export const StoryToolbar: React.FC<StoryToolbarProps> = ({
           >
             <UserPen size={14} strokeWidth={2.3} />
           </SymbolButton>
+        )}
+
+        {(onStartGladeStory || onLoadSavedDefaultScene || onStartBlankStory) && (
+          <div className="relative group shrink-0">
+            <button
+              ref={newStoryBtnRef}
+              type="button"
+              data-testid="story-new-story-btn"
+              onClick={() => {
+                const next = !newStoryOpen;
+                if (next && newStoryBtnRef.current) {
+                  const r = newStoryBtnRef.current.getBoundingClientRect();
+                  setNewStoryPos({
+                    top: Math.round(r.bottom + 6),
+                    left: Math.min(Math.round(r.left), Math.max(8, window.innerWidth - 268)),
+                  });
+                }
+                setSwitcherOpen(false);
+                setOverlaysOpen(false);
+                setStageSenseOpen(false);
+                setAngleMenuOpen(false);
+                setNewStoryOpen(next);
+              }}
+              title="Start a New Story or Load Your Default Scene"
+              aria-label="New Story"
+              aria-expanded={newStoryOpen}
+              className={`h-8 px-2.5 rounded-lg border flex items-center gap-1.5 text-xs font-bold transition-all active:translate-y-[0.5px] ${
+                newStoryOpen
+                  ? 'bg-[#DEC37E] text-[#1B1D19] border-[#9B854B]/75 dark:border-[#2C332D] shadow-[inset_0_1px_0_rgba(255,255,255,0.58),inset_0_-1.5px_0_rgba(122,96,30,0.28),0_1.5px_2px_rgba(0,0,0,0.2)]'
+                  : 'bg-[#E5EAE3] dark:bg-[#1E2420] border-[#BFC8BF] dark:border-[#323B35] text-slate-800 dark:text-zinc-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.55),inset_0_-1px_0_rgba(0,0,0,0.1),0_1px_2px_rgba(0,0,0,0.12)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),inset_0_-1px_0_rgba(0,0,0,0.35),0_1px_2px_rgba(0,0,0,0.25)] hover:bg-[#ECEFE9] dark:hover:bg-[#262E29] hover:border-[#9B854B]/70 dark:hover:border-[#DEC37E]/50 hover:text-slate-950 dark:hover:text-[#DEC37E]'
+              }`}
+            >
+              <FilePlus2 size={14} strokeWidth={2.2} />
+              <span className="hidden sm:inline whitespace-nowrap">New Story</span>
+              <ChevronDown size={11} strokeWidth={2.4} />
+            </button>
+          </div>
         )}
 
         <ThickDivider />
@@ -1194,6 +1249,113 @@ export const StoryToolbar: React.FC<StoryToolbarProps> = ({
                 </button>
               )}
             </div>
+          </div>
+        </>
+      )}
+
+      {newStoryOpen && (
+        <>
+          <div
+            className="fixed inset-0 z-[90]"
+            onClick={() => setNewStoryOpen(false)}
+          />
+          <div
+            data-testid="story-new-story-menu"
+            role="menu"
+            style={{ top: newStoryPos.top, left: newStoryPos.left }}
+            className="fixed w-64 rounded-2xl border-2 border-[#BFC8BF] dark:border-[#323B35] bg-[#F4F6F3] dark:bg-[#151A17] shadow-[0_18px_40px_rgba(0,0,0,0.48)] p-2 z-[100] space-y-1"
+          >
+            <div className="px-2 pt-0.5 pb-1 text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-[#9BB09E]">
+              Start New Story
+            </div>
+
+            {onStartGladeStory && (
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="story-new-glade-btn"
+                onClick={() => {
+                  setNewStoryOpen(false);
+                  onStartGladeStory();
+                }}
+                className="w-full px-2.5 py-2 rounded-xl border border-[#DEC37E]/45 bg-[#DEC37E]/15 hover:bg-[#DEC37E]/25 flex items-start gap-2.5 text-left transition-colors"
+              >
+                <Globe size={15} className="text-[#8F7023] dark:text-[#DEC37E] shrink-0 mt-0.5" />
+                <span className="flex flex-col min-w-0">
+                  <span className="text-xs font-extrabold text-slate-900 dark:text-[#F6E6B7] leading-tight">
+                    Forest Glade Stage
+                  </span>
+                  <span className="text-[10px] text-slate-600 dark:text-[#B8C4B9] leading-tight mt-0.5">
+                    Mossy log, crossword rock, Silvan oaks &amp; brook
+                  </span>
+                </span>
+              </button>
+            )}
+
+            {onLoadSavedDefaultScene && (
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="story-new-default-btn"
+                onClick={() => {
+                  setNewStoryOpen(false);
+                  onLoadSavedDefaultScene();
+                }}
+                className="w-full px-2.5 py-2 rounded-xl border border-transparent hover:bg-black/[0.06] dark:hover:bg-white/[0.07] flex items-start gap-2.5 text-left transition-colors"
+              >
+                <Star size={14} className="text-amber-500 shrink-0 mt-0.5" />
+                <span className="flex flex-col min-w-0">
+                  <span className="text-xs font-bold text-slate-900 dark:text-zinc-100 leading-tight">
+                    My Saved Default Scene
+                  </span>
+                  <span className="text-[10px] text-slate-500 dark:text-zinc-400 leading-tight mt-0.5">
+                    Load your custom startup scene
+                  </span>
+                </span>
+              </button>
+            )}
+
+            {onStartBlankStory && (
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="story-new-blank-btn"
+                onClick={() => {
+                  setNewStoryOpen(false);
+                  onStartBlankStory();
+                }}
+                className="w-full px-2.5 py-2 rounded-xl border border-transparent hover:bg-black/[0.06] dark:hover:bg-white/[0.07] flex items-start gap-2.5 text-left transition-colors"
+              >
+                <Plus size={14} className="text-slate-600 dark:text-zinc-300 shrink-0 mt-0.5" />
+                <span className="flex flex-col min-w-0">
+                  <span className="text-xs font-bold text-slate-900 dark:text-zinc-100 leading-tight">
+                    Blank Scene
+                  </span>
+                  <span className="text-[10px] text-slate-500 dark:text-zinc-400 leading-tight mt-0.5">
+                    Clean empty stage &amp; timeline
+                  </span>
+                </span>
+              </button>
+            )}
+
+            {onOpenDefaultSceneSettings && (
+              <>
+                <div className="my-1 border-t border-black/10 dark:border-white/10" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="story-open-default-scene-settings-btn"
+                  onClick={() => {
+                    setNewStoryOpen(false);
+                    onOpenDefaultSceneSettings();
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded-lg hover:bg-black/[0.05] dark:hover:bg-white/[0.06] flex items-center gap-2 text-[11px] font-bold text-slate-700 dark:text-zinc-300 transition-colors"
+                >
+                  <Save size={12} className="text-amber-500 shrink-0" />
+                  <span>Save Current as Default Scene…</span>
+                </button>
+              </>
+            )}
           </div>
         </>
       )}

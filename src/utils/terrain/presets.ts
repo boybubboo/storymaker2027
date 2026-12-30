@@ -2835,9 +2835,30 @@ export function carveWaterBodyIntoTerrain(
   const layers = [...terrain.layers];
 
   const waterY = IslandTerrain.waterLevel + wb.waterLevelOffset;
-  const bedY = waterY - Math.max(0.5, wb.depth * 0.82);
+  const bedY = waterY - Math.max(0.05, wb.depth * 0.85);
   const bankSpread = 0.24 + wb.bankSlope * 0.9; // steeper = smaller shoulder
   const outerMult = 1 + bankSpread;
+  const bankStyle = wb.bankStyle ?? 'wildDirt';
+  const resolveFreshwaterLayer = (layerEdge: number, existingLayer: number, noiseVal: number): number => {
+    if (bankStyle === 'mossyForest') {
+      if (layerEdge < 0.24) return 5; // pebbled bed
+      if (layerEdge < 0.42) return noiseVal > 0.25 ? 8 : 6; // dark damp mud & dirt rim
+      if (layerEdge < 0.88) return 4; // lush mossy forest bank
+      return existingLayer;
+    }
+    if (bankStyle === 'stonyBrook') {
+      if (layerEdge < 0.56) return 5; // broad river-cobble & gravel bank
+      if (layerEdge < 0.78) return noiseVal > 0.2 ? 2 : 5; // rock & cobble verge
+      if (layerEdge < 0.88 && existingLayer === 0 && noiseVal > 0.15) return 8; // damp earth seam
+      return existingLayer;
+    }
+    // wildDirt (default): grass turf lip -> wet dark mud & moist sand margin -> pebbled bed
+    if (layerEdge < 0.26) return 5;
+    if (layerEdge < 0.44) return noiseVal > 0.34 ? 1 : noiseVal > -0.22 ? 8 : 6;
+    if (layerEdge < 0.68) return noiseVal < -0.18 ? 8 : 6;
+    if (layerEdge < 0.86 && existingLayer === 0 && noiseVal > 0.32) return 4;
+    return existingLayer;
+  };
 
   if (wb.kind === 'river' || wb.kind === 'stream') {
     const pts: [number, number][] =
@@ -2849,32 +2870,54 @@ export function carveWaterBodyIntoTerrain(
           ];
     const samples = samplePolylineSpline(pts, 120);
     const innerHalf = Math.max(1.2, wb.width * 0.5);
-    const outerHalf = innerHalf * (1 + 0.55 + wb.bankSlope * 1.1);
+    const outerHalf = innerHalf * (1 + 0.72 + wb.bankSlope * 1.15);
     for (let row = 0; row < width; row++) {
       for (let col = 0; col < width; col++) {
         const vx = -worldRadius + col * step;
         const vz = -worldRadius + row * step;
+        const noiseAmt = Math.max(0.25, wb.shoreNoise);
         const noise =
-          wb.shoreNoise *
-          (Math.sin(vx * 0.35 + vz * 0.28) * 0.8 + Math.cos(vz * 0.5 - vx * 0.2) * 0.5);
+          noiseAmt *
+          (Math.sin(vx * 0.29 + vz * 0.23 + Math.cos(vz * 0.19 - vx * 0.14) * 1.2) * 0.56 +
+            Math.cos(vz * 0.58 - vx * 0.41 + Math.sin(vx * 0.37 + vz * 0.31)) * 0.34 +
+            Math.sin(vx * 1.28 - vz * 1.07) * 0.18 +
+            Math.cos(vx * 2.35 + vz * 2.11) * 0.1);
         const d = distToSpline(samples, vx, vz) + noise;
         if (d > outerHalf) continue;
         const idx = row * width + col;
+        const origH = heights[idx];
+        const dirtShelfH = Math.min(origH - 0.14, waterY + 0.14);
         if (d <= innerHalf) {
-          heights[idx] = Math.min(heights[idx], bedY);
-          layers[idx] = 1;
+          heights[idx] = Math.min(origH, bedY);
+          layers[idx] = 5; // pebbled riverbed
         } else {
           const t = (d - innerHalf) / Math.max(0.1, outerHalf - innerHalf);
-          const shaped = Math.pow(quinticSmooth(t), 1.35 - wb.bankSmoothness * 0.65);
-          heights[idx] = bedY * (1 - shaped) + heights[idx] * shaped;
-          if (t < 0.52) layers[idx] = 1;
-          else if (t < 0.78 && layers[idx] === 0) layers[idx] = 4;
+          // Subtle 2-stage stepped profile: wet bed -> gently sloped lower dirt shelf -> crisp soft sod step to grass
+          if (t < 0.62) {
+            const u = t / 0.62;
+            const shaped = Math.pow(quinticSmooth(u), 1.15 - wb.bankSmoothness * 0.4);
+            heights[idx] = Math.min(origH, bedY * (1 - shaped) + dirtShelfH * shaped);
+          } else {
+            const u = (t - 0.62) / 0.38;
+            const lipCurve = 1 - Math.pow(1 - u, 2.0);
+            heights[idx] = Math.min(origH, dirtShelfH * (1 - lipCurve) + origH * lipCurve);
+          }
+          const layerEdge =
+            t +
+            (Math.sin(vx * 1.35 + vz * 0.95 + Math.cos(vz * 0.8 - vx * 0.6)) * 0.08 +
+              Math.cos(vx * 2.6 - vz * 2.2) * 0.045);
+          layers[idx] = resolveFreshwaterLayer(
+            layerEdge,
+            layers[idx],
+            Math.sin(vz * 0.85 + vx * 0.72 + Math.cos(vx * 1.4 - vz * 1.1) * 0.8)
+          );
         }
       }
     }
   } else {
     const rx = Math.max(2, wb.radiusX);
     const rz = Math.max(2, wb.radiusZ);
+    const isFreshBasin = wb.kind === 'pond' || wb.kind === 'lake';
     for (let row = 0; row < width; row++) {
       for (let col = 0; col < width; col++) {
         const vx = -worldRadius + col * step;
@@ -2882,21 +2925,39 @@ export function carveWaterBodyIntoTerrain(
         const ang = Math.atan2(vz - wb.center[1], vx - wb.center[0]);
         const wobble =
           1 +
-          wb.shoreNoise *
+          Math.max(0.2, wb.shoreNoise) *
             0.22 *
-            (Math.sin(ang * 3 + wb.center[0] * 0.1) + Math.cos(ang * 5 - wb.center[1] * 0.1));
+            (Math.sin(ang * 3 + wb.center[0] * 0.1) +
+              Math.cos(ang * 5 - wb.center[1] * 0.1) * 0.68 +
+              Math.sin(ang * 8 + 0.7) * 0.25);
         const u = Math.hypot((vx - wb.center[0]) / (rx * wobble), (vz - wb.center[1]) / (rz * wobble));
         if (u > outerMult) continue;
         const idx = row * width + col;
+        const origH = heights[idx];
         if (u <= 0.68) {
           heights[idx] = bedY;
-          layers[idx] = 1;
+          layers[idx] = isFreshBasin ? 5 : 1;
         } else {
           const t = (u - 0.68) / Math.max(0.05, outerMult - 0.68);
-          const shaped = Math.pow(quinticSmooth(t), 1.35 - wb.bankSmoothness * 0.65);
-          heights[idx] = bedY * (1 - shaped) + heights[idx] * shaped;
-          if (t < 0.45) layers[idx] = 1;
-          else if (t < 0.75 && layers[idx] === 0) layers[idx] = 4;
+          if (isFreshBasin) {
+            const dirtShelfH = Math.min(origH - 0.14, waterY + 0.14);
+            if (t < 0.62) {
+              const su = t / 0.62;
+              const shaped = Math.pow(quinticSmooth(su), 1.15 - wb.bankSmoothness * 0.4);
+              heights[idx] = Math.min(origH, bedY * (1 - shaped) + dirtShelfH * shaped);
+            } else {
+              const su = (t - 0.62) / 0.38;
+              const lipCurve = 1 - Math.pow(1 - su, 2.0);
+              heights[idx] = Math.min(origH, dirtShelfH * (1 - lipCurve) + origH * lipCurve);
+            }
+            const layerEdge = t + Math.sin(vx * 1.2 + vz * 1.05) * 0.08;
+            layers[idx] = resolveFreshwaterLayer(layerEdge, layers[idx], Math.sin(ang * 7));
+          } else {
+            const shaped = Math.pow(quinticSmooth(t), 1.35 - wb.bankSmoothness * 0.65);
+            heights[idx] = bedY * (1 - shaped) + origH * shaped;
+            if (t < 0.45) layers[idx] = 1;
+            else if (t < 0.75 && layers[idx] === 0) layers[idx] = 4;
+          }
         }
       }
     }

@@ -160,8 +160,28 @@ export type StoryModifyContext =
   | { kind: 'skyAtmosphere' }
   | { kind: 'panoramaVista' }
   | { kind: 'postFx' }
+  | { kind: 'sunShadows' }
+  | { kind: 'cameraFraming' }
+  | { kind: 'worldScenery'; domain: StorySceneryDomainId }
+  | {
+      kind: 'livingElement';
+      element: 'fish' | 'dragonflies' | 'birds' | 'wind' | 'heroSetPiece';
+      id?: string;
+      label?: string;
+      sub?: string;
+      x?: number;
+      z?: number;
+    }
   | { kind: 'renderSettings' }
   | null;
+
+export type StorySceneryDomainId =
+  | 'mountains'
+  | 'water'
+  | 'grass'
+  | 'dirtRoads'
+  | 'flora'
+  | 'buildings';
 
 export interface StoryMotionPresetDef {
   id: string;
@@ -759,6 +779,29 @@ export const STORY_LOOK_PRESETS: StoryLookPresetDef[] = [
       godRaysIntensity: 0.55,
       bloomEnabled: true,
       bloomIntensity: 0.36,
+      vignetteEnabled: false,
+    },
+  },
+  {
+    id: 'filteredDaylight',
+    label: 'Filtered Daylight',
+    summary: 'Soft natural daylight highlighting wet stones & clear water',
+    swatchA: '#6E8898',
+    swatchB: '#E7EFEA',
+    keyColor: '#F3F8F5',
+    keyIntensity: 1.55,
+    patch: {
+      sunAngleDeg: 64,
+      exposure: 1.06,
+      ambientFill: 1.38,
+      fogDensity: 0.14,
+      fogColor: '#8CA3AE',
+      skyColor: '#6B8594',
+      contrast: 0.96,
+      godRaysEnabled: false,
+      godRaysIntensity: 0.35,
+      bloomEnabled: true,
+      bloomIntensity: 0.24,
       vignetteEnabled: false,
     },
   },

@@ -4013,6 +4013,7 @@ export function buildSingleCanopyTreeGroup(
     root.userData.silvanHandles = silRes.handles;
     root.userData.silvanGuideCurves = silRes.guideCurves;
     root.userData.silvanSkeleton = silRes.skeleton;
+    root.userData.silvanLogStubs = silRes.logStubs;
     root.userData.silvanStats = silRes.stats;
 
     if (!opts?.baseOnly) {

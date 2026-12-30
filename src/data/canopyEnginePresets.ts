@@ -1112,6 +1112,52 @@ export function createDefaultSilvanOakParams(
   };
 }
 
+export const DEFAULT_SILVAN_LOG_SLICE = {
+  enabled: false,
+  cutStartT: 0.12,
+  cutEndT: 0.72,
+  layHorizontal: true,
+  hollowness: 0.65,
+  wallThickness: 0.24,
+  endFlare: 0.16,
+  endSplits: 0.42,
+  stubLength: 0.58,
+  rollDeg: 0,
+  mossAmount: 0.62,
+  splitSeed: 407,
+} as const;
+
+export function resolveSilvanLogSlice(
+  raw?: Partial<NonNullable<SilvanOakParams['logSlice']>>
+): NonNullable<SilvanOakParams['logSlice']> {
+  let cleanStubCuts: Record<string, number> | undefined;
+  if (raw?.stubCuts && typeof raw.stubCuts === 'object') {
+    const out: Record<string, number> = {};
+    for (const [k, v] of Object.entries(raw.stubCuts)) {
+      if (typeof v === 'number' && Number.isFinite(v)) {
+        out[k] = Math.max(0, Math.min(1, v));
+      }
+    }
+    if (Object.keys(out).length > 0) cleanStubCuts = out;
+  }
+
+  return {
+    enabled: Boolean(raw?.enabled),
+    cutStartT: Math.max(0.02, Math.min(0.96, raw?.cutStartT ?? DEFAULT_SILVAN_LOG_SLICE.cutStartT)),
+    cutEndT: Math.max(0.04, Math.min(0.98, raw?.cutEndT ?? DEFAULT_SILVAN_LOG_SLICE.cutEndT)),
+    layHorizontal: raw?.layHorizontal ?? DEFAULT_SILVAN_LOG_SLICE.layHorizontal,
+    hollowness: Math.max(0, Math.min(1, raw?.hollowness ?? DEFAULT_SILVAN_LOG_SLICE.hollowness)),
+    wallThickness: Math.max(0.12, Math.min(0.48, raw?.wallThickness ?? DEFAULT_SILVAN_LOG_SLICE.wallThickness)),
+    endFlare: Math.max(0, Math.min(0.55, raw?.endFlare ?? DEFAULT_SILVAN_LOG_SLICE.endFlare)),
+    endSplits: Math.max(0, Math.min(1, raw?.endSplits ?? DEFAULT_SILVAN_LOG_SLICE.endSplits)),
+    stubLength: Math.max(0, Math.min(1, raw?.stubLength ?? DEFAULT_SILVAN_LOG_SLICE.stubLength)),
+    ...(cleanStubCuts ? { stubCuts: cleanStubCuts } : {}),
+    rollDeg: Math.max(-180, Math.min(180, raw?.rollDeg ?? DEFAULT_SILVAN_LOG_SLICE.rollDeg)),
+    mossAmount: Math.max(0, Math.min(1.2, raw?.mossAmount ?? DEFAULT_SILVAN_LOG_SLICE.mossAmount)),
+    splitSeed: raw?.splitSeed ?? DEFAULT_SILVAN_LOG_SLICE.splitSeed,
+  };
+}
+
 export function resolveSilvanOakParams(config: Partial<StylizedCanopyConfig>): SilvanOakParams {
   const base = createDefaultSilvanOakParams(config.silvanOak?.presetId ?? 'fangorn');
   if (!config.silvanOak) return base;
@@ -1120,6 +1166,7 @@ export function resolveSilvanOakParams(config: Partial<StylizedCanopyConfig>): S
     ...config.silvanOak,
     barkStyle: config.silvanOak.barkStyle ?? 'gruffalo',
     barkColor: config.silvanOak.barkColor ?? DEFAULT_GRUFFALO_BARK_HEX,
+    logSlice: config.silvanOak.logSlice ? resolveSilvanLogSlice(config.silvanOak.logSlice) : undefined,
   };
 }
 

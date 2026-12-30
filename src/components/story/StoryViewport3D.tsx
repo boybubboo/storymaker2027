@@ -41,19 +41,46 @@ import {
   disposeMossLichenFilmGroup,
 } from '../../three/world/mossLichenPainter';
 import {
+  EraseTargetHaloOverlay,
+  SceneryStrokePreviewOverlay,
+  classifySceneryBrushPreviewMode,
+  findEraseTargets,
+  isEraseTerrainBrush,
+  resampleSmoothStrokePoints,
+  resolveContextualEraseBrush,
+  resolveEffectiveSceneryBrushRadius,
+  resolveSceneryBrushAccentHex,
+  type SceneryPreviewMode,
+  type StrokeSamplePoint,
+} from '../../three/world/sceneryStrokePreview';
+import {
   applyAtmosphere,
   buildIslandMesh,
   createMakerRenderer,
   detectSoftwareGl,
+  disposeFishFoodPellets,
   disposeObject3D,
   ensureSkyDome,
   initMakerRenderer,
   setupSceneEnvironment,
+  spawnFishFoodSplash,
   syncSkyDomeToCamera,
+  updateFishFoodPellets,
+  updateRiverFishAnimations,
   updateSkyClouds,
   type IslandSceneHandles,
 } from '../../three/islandScene';
-import type { ComputedAtmosphere, WorldMapRenderContext } from '../../three/island/types';
+import {
+  applyLivingVisibilityToHandles,
+  computeEffectiveSceneWind,
+  countDragonfliesInHandles,
+  createLivingScatterMatrixCache,
+  getLivingControlsVisibilitySignature,
+  getLivingSceneControls,
+  setLivingSceneSnapshot,
+  syncDragonflyLivingUniforms,
+} from '../../three/island/livingSceneControls';
+import type { ComputedAtmosphere, FishFoodPellet, FishHazardPoint, WorldMapRenderContext } from '../../three/island/types';
 import {
   PostProcessingPipeline,
   type CinemaOpticsRenderConfig,
@@ -162,6 +189,8 @@ import {
   type StoryTransformTool,
   type StoryViewAngle,
   type StoryViewportStats,
+  type TerrainBrush,
+  type ViewportTool,
 } from '../../types/maker';
 import type { StoryAnimPreviewState } from './rightPanel/StoryAnimationImportInspector';
 import type { StoryMixPreviewState } from './rightPanel/StoryMotionMixerPanel';
@@ -191,6 +220,7 @@ import {
   type StoryAssetPreviewTarget,
   type StoryCameraFramingPreset,
   type StoryDialoguePerformanceTrack,
+  type StorySceneryDomainId,
 } from './storyHelpers';
 import {
   computeMotionChainYawCarryDeg,
@@ -713,6 +743,34 @@ interface StoryViewport3DProps {
   postProcessing?: import('../../types/maker').PostProcessingConfig;
   isPhoneViewport?: boolean;
   mobileForcePortraitFrame?: boolean;
+  sceneryBrushActive?: boolean;
+  sceneryDomain?: StorySceneryDomainId | null;
+  sceneryTool?: ViewportTool;
+  sceneryBrush?: TerrainBrush;
+  sceneryBrushRadius?: number;
+  sceneryEraseActive?: boolean;
+  onSceneryTerrainStroke?: (
+    x: number,
+    z: number,
+    radius: number,
+    recordUndo: boolean,
+    brushOverride?: TerrainBrush
+  ) => void;
+  onSceneryStrokeBatchCommit?: (
+    brush: TerrainBrush,
+    points: Array<{ x: number; z: number }>,
+    radius: number
+  ) => void;
+  onSceneryCaveStrokeCommit?: (
+    points: Array<{ x: number; z: number; floorY: number; radius: number; height: number }>
+  ) => void;
+  onSceneryPlaceBuildingAt?: (x: number, y: number, z: number) => void;
+  onSceneryEraseBuildingAt?: (x: number, z: number, radius: number) => void;
+  onSceneryStrokeEnd?: () => void;
+  onSceneryDragPreviewChange?: (
+    state: { dragging: boolean; mode: SceneryPreviewMode; isErasing: boolean } | null
+  ) => void;
+  onSceneryEraseTargetCountChange?: (count: number) => void;
 }
 
 const _raycaster = new THREE.Raycaster();
@@ -2142,6 +2200,20 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
   postProcessing,
   isPhoneViewport = false,
   mobileForcePortraitFrame = false,
+  sceneryBrushActive = false,
+  sceneryDomain = null,
+  sceneryTool = 'move',
+  sceneryBrush = 'raiseGround',
+  sceneryBrushRadius = 8,
+  sceneryEraseActive = false,
+  onSceneryTerrainStroke,
+  onSceneryStrokeBatchCommit,
+  onSceneryCaveStrokeCommit,
+  onSceneryPlaceBuildingAt,
+  onSceneryEraseBuildingAt,
+  onSceneryStrokeEnd,
+  onSceneryDragPreviewChange,
+  onSceneryEraseTargetCountChange,
 }) => {
   const { hoverBind } = useStoryToolHelp();
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -2314,6 +2386,20 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
     postProcessing,
     onSelectStageSenseTarget,
     onStageSenseTargetsChange,
+    sceneryBrushActive,
+    sceneryDomain,
+    sceneryTool,
+    sceneryBrush,
+    sceneryBrushRadius,
+    sceneryEraseActive,
+    onSceneryTerrainStroke,
+    onSceneryStrokeBatchCommit,
+    onSceneryCaveStrokeCommit,
+    onSceneryPlaceBuildingAt,
+    onSceneryEraseBuildingAt,
+    onSceneryStrokeEnd,
+    onSceneryDragPreviewChange,
+    onSceneryEraseTargetCountChange,
   });
 
   stateRef.current = {
@@ -2414,7 +2500,28 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
     postProcessing,
     onSelectStageSenseTarget,
     onStageSenseTargetsChange,
+    sceneryBrushActive,
+    sceneryDomain,
+    sceneryTool,
+    sceneryBrush,
+    sceneryBrushRadius,
+    sceneryEraseActive,
+    onSceneryTerrainStroke,
+    onSceneryStrokeBatchCommit,
+    onSceneryCaveStrokeCommit,
+    onSceneryPlaceBuildingAt,
+    onSceneryEraseBuildingAt,
+    onSceneryStrokeEnd,
+    onSceneryDragPreviewChange,
+    onSceneryEraseTargetCountChange,
   };
+
+  useEffect(() => {
+    if (!sceneryBrushActive || (!sceneryEraseActive && !isEraseTerrainBrush(sceneryBrush))) {
+      stageRef.current?.sceneryEraseHaloOverlay.clear();
+      onSceneryEraseTargetCountChange?.(0);
+    }
+  }, [sceneryBrushActive, sceneryEraseActive, sceneryBrush, onSceneryEraseTargetCountChange]);
 
   const [liveDirectorHudState, setLiveDirectorHudState] = useState<{
     promptText: string;
@@ -2424,6 +2531,11 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
     sampleCount: number;
   } | null>(null);
 
+  const storyFishFoodPelletsRef = useRef<FishFoodPellet[]>([]);
+  const storyLivingMatrixCacheRef = useRef(createLivingScatterMatrixCache());
+  const storyLivingVisSigRef = useRef('');
+  const storyFishSpeciesRef = useRef(getLivingSceneControls().fishSpecies);
+  const storyFishHazardsScratchRef = useRef<FishHazardPoint[]>([]);
   const liveDirectorRuntimeRef = useRef<{
     state: LiveDirectorRuntimeState | null;
     lastMode: string;
@@ -2568,6 +2680,71 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
     };
   }, [liveDirector?.mode, liveDirectorCharId]);
 
+  // Story Mode Fish Food tossing shortcut (B key anywhere + storymaker:toss-fish-food event)
+  useEffect(() => {
+    const tossFromStory = (optX?: number, optZ?: number) => {
+      const refs = stageRef.current;
+      const wh = refs?.worldHandles;
+      if (!refs || !wh || !wh.riverFish || wh.riverFish.length === 0) return;
+      let tx = refs.controls.target.x;
+      let tz = refs.controls.target.z;
+      if (optX !== undefined && optZ !== undefined) {
+        tx = optX;
+        tz = optZ;
+      } else {
+        const heroId = stateRef.current.liveDirectorCharId;
+        const heroEntry = heroId ? refs.itemGroups.get(heroId) : undefined;
+        if (heroEntry && heroEntry.kind === 'character') {
+          const p = heroEntry.group.position;
+          const yaw = heroEntry.group.rotation.y;
+          tx = p.x + Math.sin(yaw) * 1.9;
+          tz = p.z + Math.cos(yaw) * 1.9;
+        }
+      }
+      spawnFishFoodSplash(
+        wh.group,
+        wh.riverFish,
+        tx,
+        tz,
+        storyFishFoodPelletsRef.current,
+        wh.timeUniform.value
+      );
+    };
+    const onStoryKey = (ev: KeyboardEvent) => {
+      if (ev.key.toLowerCase() !== 'b' || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+      const tag = (ev.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      tossFromStory();
+    };
+    const onStoryTossEvt = (ev: Event) => {
+      const d = (ev as CustomEvent<{ x?: number; z?: number }>).detail;
+      tossFromStory(d?.x, d?.z);
+    };
+    const onStoryFocusWorldPoint = (ev: Event) => {
+      const refs = stageRef.current;
+      const d = (ev as CustomEvent<{ x?: number; z?: number; radius?: number }>).detail;
+      if (!refs || typeof d?.x !== 'number' || typeof d?.z !== 'number') return;
+      const curLvl = stateRef.current.currentLevel;
+      const groundY = (curLvl ? sampleStoryWorldGroundY(curLvl, d.x, d.z) : 0) + 0.55;
+      const dist = Math.max(4.2, Math.min(20, (d.radius ?? 2.2) * 3.0));
+      const offset = refs.camera.position.clone().sub(refs.controls.target);
+      if (offset.lengthSq() < 0.01) offset.set(0.35, 0.5, 1.0);
+      offset.normalize().multiplyScalar(dist);
+      if (offset.y < 1.5) offset.y = 1.5;
+      refs.controls.target.set(d.x, groundY, d.z);
+      refs.camera.position.set(d.x + offset.x, groundY + offset.y, d.z + offset.z);
+      refs.controls.update();
+    };
+    window.addEventListener('keydown', onStoryKey);
+    window.addEventListener('storymaker:toss-fish-food', onStoryTossEvt);
+    window.addEventListener('storymaker:focus-world-point', onStoryFocusWorldPoint);
+    return () => {
+      window.removeEventListener('keydown', onStoryKey);
+      window.removeEventListener('storymaker:toss-fish-food', onStoryTossEvt);
+      window.removeEventListener('storymaker:focus-world-point', onStoryFocusWorldPoint);
+    };
+  }, []);
+
   const headPuppetRuntimeRef = useRef<{
     cursorNx: number;
     cursorNy: number;
@@ -2663,6 +2840,10 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
     worldContainer: THREE.Group;
     worldEntitiesContainer: THREE.Group;
     worldHandles: IslandSceneHandles | null;
+    sceneryBrushRing: THREE.Group;
+    sceneryBrushRingMat: THREE.MeshBasicMaterial;
+    sceneryStrokeOverlay: SceneryStrokePreviewOverlay;
+    sceneryEraseHaloOverlay: EraseTargetHaloOverlay;
     itemGroups: Map<
       string,
       {
@@ -3979,6 +4160,38 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
     selectionBox.visible = false;
     scene.add(selectionBox);
 
+    // 3D Live Scenery Brush Ring Cursor (visible only when a Scenery brush is armed in Story)
+    const sceneryBrushRing = new THREE.Group();
+    sceneryBrushRing.name = 'StorySceneryBrushRing';
+    const sceneryBrushRingMat = new THREE.MeshBasicMaterial({
+      color: '#DEC37E',
+      transparent: true,
+      opacity: 0.9,
+      side: THREE.DoubleSide,
+      depthTest: false,
+      depthWrite: false,
+    });
+    const sceneryOuterRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.92, 1.0, 48).rotateX(-Math.PI / 2),
+      sceneryBrushRingMat
+    );
+    sceneryOuterRing.renderOrder = 950;
+    const sceneryInnerDot = new THREE.Mesh(
+      new THREE.CircleGeometry(0.08, 20).rotateX(-Math.PI / 2),
+      sceneryBrushRingMat
+    );
+    sceneryInnerDot.renderOrder = 951;
+    sceneryBrushRing.add(sceneryOuterRing, sceneryInnerDot);
+    sceneryBrushRing.visible = false;
+    scene.add(sceneryBrushRing);
+
+    // 60fps terrain-hugging spline ribbon & semi-opaque ground paint preview for responsive Scenery brushing
+    const sceneryStrokeOverlay = new SceneryStrokePreviewOverlay();
+    scene.add(sceneryStrokeOverlay.group);
+    // 3-draw-call magnetic coral-red highlight halos for Alt-Erase precision
+    const sceneryEraseHaloOverlay = new EraseTargetHaloOverlay();
+    scene.add(sceneryEraseHaloOverlay.group);
+
     const jointIndicator = new THREE.Group();
     jointIndicator.name = 'StoryPuppetJointIndicator';
 
@@ -4208,6 +4421,10 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
       worldContainer,
       worldEntitiesContainer,
       worldHandles: null as IslandSceneHandles | null,
+      sceneryBrushRing,
+      sceneryBrushRingMat,
+      sceneryStrokeOverlay,
+      sceneryEraseHaloOverlay,
       itemGroups: new Map<
         string,
         {
@@ -7300,11 +7517,185 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
       return hitSurf?.point ?? null;
     };
 
+    let sceneryStrokeDragging = false;
+    let sceneryLastStampMs = 0;
+    let sceneryLastStampX = 0;
+    let sceneryLastStampZ = 0;
+    let sceneryDragMode: SceneryPreviewMode = 'liveSculpt';
+    let sceneryActiveBrush: TerrainBrush = 'raiseGround';
+    let sceneryActiveRadius = 8;
+    let sceneryDragIsErasing = false;
+    let sceneryPreviewPts: StrokeSamplePoint[] = [];
+    let sceneryAltKeyHeld = false;
+    let sceneryCavePts: Array<{
+      x: number;
+      z: number;
+      floorY: number;
+      radius: number;
+      height: number;
+    }> = [];
+
+    const sampleSceneryGroundY = (x: number, z: number): number => {
+      const lvl = stateRef.current.currentLevel;
+      if (lvl) return sampleStoryWorldGroundY(lvl, x, z);
+      return 1.15;
+    };
+
+    const raycastStoryWorldTerrain = (
+      clientX: number,
+      clientY: number
+    ): { x: number; y: number; z: number } | null => {
+      const rect = refs.renderer.domElement.getBoundingClientRect();
+      if (
+        clientX < rect.left ||
+        clientX > rect.right ||
+        clientY < rect.top ||
+        clientY > rect.bottom
+      ) {
+        return null;
+      }
+      const activeCam = getActiveViewportCamera();
+      _ndc.x = ((clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
+      _ndc.y = -((clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1;
+      _raycaster.setFromCamera(_ndc, activeCam);
+      const terrainTarget = refs.worldHandles?.terrainMesh ?? refs.worldHandles?.group;
+      if (terrainTarget) {
+        const hits = _raycaster.intersectObject(terrainTarget, true);
+        if (hits.length > 0) {
+          return { x: hits[0].point.x, y: hits[0].point.y, z: hits[0].point.z };
+        }
+      }
+      const fallbackPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -1.15);
+      if (_raycaster.ray.intersectPlane(fallbackPlane, _groundHit)) {
+        return { x: _groundHit.x, y: _groundHit.y, z: _groundHit.z };
+      }
+      return null;
+    };
+
+    let sceneryLastHoverPt: { x: number; y: number; z: number } | null = null;
+    let lastNotifiedEraseTargetCount = 0;
+
+    const notifyEraseTargetCount = (curState: typeof stateRef.current, count: number) => {
+      if (count !== lastNotifiedEraseTargetCount) {
+        lastNotifiedEraseTargetCount = count;
+        curState.onSceneryEraseTargetCountChange?.(count);
+      }
+    };
+
+    const clearSceneryEraseHalos = (curState: typeof stateRef.current) => {
+      refs.sceneryEraseHaloOverlay.clear();
+      notifyEraseTargetCount(curState, 0);
+    };
+
+    const updateSceneryEraseHalos = (
+      curState: typeof stateRef.current,
+      isErasingNow: boolean,
+      effBrush: TerrainBrush,
+      radius: number,
+      samplePts: readonly StrokeSamplePoint[]
+    ) => {
+      const isBuildingErase =
+        curState.sceneryTool === 'add' && curState.sceneryDomain === 'buildings' && isErasingNow;
+      const shouldShowHalos =
+        curState.sceneryBrushActive &&
+        curState.sceneState.worldImported &&
+        !curState.isPreviewMode &&
+        (isErasingNow || isEraseTerrainBrush(effBrush)) &&
+        samplePts.length > 0;
+      if (!shouldShowHalos) {
+        clearSceneryEraseHalos(curState);
+        return;
+      }
+      const res = findEraseTargets({
+        domain: curState.sceneryDomain,
+        effectiveBrush: effBrush,
+        isBuildingErase,
+        points: samplePts,
+        radius: isBuildingErase ? 3.6 : radius,
+        level: curState.currentLevel,
+        customAssets: curState.customAssets,
+      });
+      if (res.targets.length > 0) {
+        refs.sceneryEraseHaloOverlay.update(res.targets, sampleSceneryGroundY);
+      } else {
+        refs.sceneryEraseHaloOverlay.clear();
+      }
+      notifyEraseTargetCount(curState, res.totalCount);
+    };
+
+    const syncSceneryRingAppearance = (curState: typeof stateRef.current) => {
+      if (!curState.sceneryBrushActive || !refs.sceneryBrushRing.visible) {
+        clearSceneryEraseHalos(curState);
+        return;
+      }
+      const isErasingNow = Boolean(curState.sceneryEraseActive || sceneryAltKeyHeld);
+      const baseBrush = curState.sceneryBrush ?? 'raiseGround';
+      const effBrush = isErasingNow
+        ? resolveContextualEraseBrush(curState.sceneryDomain, baseBrush)
+        : baseBrush;
+      refs.sceneryBrushRingMat.color.set(
+        resolveSceneryBrushAccentHex(curState.sceneryDomain, effBrush, isErasingNow)
+      );
+      if (sceneryLastHoverPt) {
+        const effR = resolveEffectiveSceneryBrushRadius(
+          effBrush,
+          curState.sceneryBrushRadius ?? 8,
+          curState.currentLevel
+        );
+        updateSceneryEraseHalos(
+          curState,
+          isErasingNow,
+          effBrush,
+          effR,
+          sceneryStrokeDragging && sceneryPreviewPts.length > 0
+            ? sceneryPreviewPts
+            : [{ x: sceneryLastHoverPt.x, z: sceneryLastHoverPt.z }]
+        );
+      }
+    };
+
+    const cancelActiveSceneryPreviewStroke = () => {
+      if (!sceneryStrokeDragging) return false;
+      sceneryStrokeDragging = false;
+      sceneryPreviewPts = [];
+      sceneryCavePts = [];
+      refs.sceneryStrokeOverlay.clear();
+      clearSceneryEraseHalos(stateRef.current);
+      refs.gizmoDragging = false;
+      refs.lastGizmoDragEndMs = performance.now();
+      if (refs.controls) refs.controls.enabled = true;
+      stateRef.current.onSceneryDragPreviewChange?.(null);
+      return true;
+    };
+
+    const onSceneryModKeyChange = (ev: KeyboardEvent) => {
+      if (ev.key === 'Alt') {
+        sceneryAltKeyHeld = ev.type === 'keydown';
+        syncSceneryRingAppearance(stateRef.current);
+      } else if (
+        ev.type === 'keydown' &&
+        ev.key === 'Escape' &&
+        sceneryStrokeDragging &&
+        (sceneryDragMode === 'spline' || sceneryDragMode === 'areaPaint')
+      ) {
+        if (cancelActiveSceneryPreviewStroke()) {
+          ev.preventDefault();
+          ev.stopImmediatePropagation();
+        }
+      }
+    };
+
+    const onSceneryWindowBlur = () => {
+      sceneryAltKeyHeld = false;
+      syncSceneryRingAppearance(stateRef.current);
+    };
+
     const onPointerDown = (ev: PointerEvent) => {
       downX = ev.clientX;
       downY = ev.clientY;
       wasGizmoDown = refs.gizmoDragging;
       ctrlHeld = ev.ctrlKey;
+      sceneryAltKeyHeld = ev.altKey;
       const hasOrbitMod = ev.ctrlKey || ev.metaKey || ev.shiftKey;
       const wantsPan = stateRef.current.panMode || ev.ctrlKey;
       const cur = stateRef.current;
@@ -7319,6 +7710,104 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
         ev.preventDefault();
         cur.onHeadPuppetViewportClick?.('stop');
         return;
+      }
+
+      // Live 3D Scenery Brushing with Cast Ghost-Lock (ignores characters/props while sculpting/painting)
+      if (
+        ev.button === 0 &&
+        cur.sceneryBrushActive &&
+        cur.sceneState.worldImported &&
+        !cur.isPreviewMode &&
+        !hasOrbitMod &&
+        !wantsPan
+      ) {
+        const hit = raycastStoryWorldTerrain(ev.clientX, ev.clientY);
+        if (hit) {
+          const isErasing = Boolean(cur.sceneryEraseActive || ev.altKey);
+          if (cur.sceneryTool === 'add' && cur.sceneryDomain === 'buildings') {
+            if (isErasing) {
+              cur.onSceneryEraseBuildingAt?.(hit.x, hit.z, 3.6);
+              clearSceneryEraseHalos(cur);
+            } else {
+              cur.onSceneryPlaceBuildingAt?.(hit.x, hit.y, hit.z);
+            }
+            ev.stopPropagation();
+            ev.preventDefault();
+            return;
+          }
+
+          const baseBrush = cur.sceneryBrush ?? 'raiseGround';
+          const effectiveBrush = isErasing
+            ? resolveContextualEraseBrush(cur.sceneryDomain, baseBrush)
+            : baseBrush;
+          const radius = resolveEffectiveSceneryBrushRadius(
+            effectiveBrush,
+            cur.sceneryBrushRadius ?? 8,
+            cur.currentLevel
+          );
+          const previewMode = classifySceneryBrushPreviewMode(
+            effectiveBrush,
+            cur.currentLevel?.terrain?.floraScatterSettings
+          );
+
+          // Dot placement: immediate single-click plot without any preview delay
+          if (previewMode === 'dot') {
+            cur.onSceneryTerrainStroke?.(hit.x, hit.z, radius, true, effectiveBrush);
+            cur.onSceneryStrokeEnd?.();
+            ev.stopPropagation();
+            ev.preventDefault();
+            return;
+          }
+
+          sceneryStrokeDragging = true;
+          sceneryDragMode = previewMode;
+          sceneryActiveBrush = effectiveBrush;
+          sceneryActiveRadius = radius;
+          sceneryDragIsErasing = isErasing;
+          sceneryLastStampMs = performance.now();
+          sceneryLastStampX = hit.x;
+          sceneryLastStampZ = hit.z;
+          refs.gizmoDragging = true;
+          if (refs.controls) refs.controls.enabled = false;
+
+          if (previewMode === 'liveSculpt') {
+            sceneryPreviewPts = [];
+            sceneryCavePts = [];
+            cur.onSceneryTerrainStroke?.(hit.x, hit.z, radius, true, effectiveBrush);
+          } else {
+            // 60fps responsive spline ribbon or semi-opaque ground paint preview -> commits cleanly on release!
+            sceneryPreviewPts = [{ x: hit.x, z: hit.z }];
+            if (effectiveBrush === 'carveCave') {
+              const nodeRadius = Math.max(2.6, Math.min(11.0, radius * 0.82));
+              const nodeHeight = Math.max(3.4, Math.min(7.2, 3.8 + radius * 0.25));
+              const floorY = Math.max(0.7, Math.min(hit.y - 0.1, 4.5));
+              sceneryCavePts = [{ x: hit.x, z: hit.z, floorY, radius: nodeRadius, height: nodeHeight }];
+            } else {
+              sceneryCavePts = [];
+            }
+            const accentHex = resolveSceneryBrushAccentHex(
+              cur.sceneryDomain,
+              effectiveBrush,
+              isErasing
+            );
+            refs.sceneryStrokeOverlay.update(
+              previewMode,
+              sceneryPreviewPts,
+              radius,
+              accentHex,
+              sampleSceneryGroundY
+            );
+            updateSceneryEraseHalos(cur, isErasing, effectiveBrush, radius, sceneryPreviewPts);
+            cur.onSceneryDragPreviewChange?.({
+              dragging: true,
+              mode: previewMode,
+              isErasing,
+            });
+          }
+          ev.stopPropagation();
+          ev.preventDefault();
+          return;
+        }
       }
 
       const gizmoAxisPre = (refs.transformControls as unknown as { axis?: string | null })?.axis;
@@ -7738,7 +8227,115 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
     };
 
     const onWindowPointerMove = (ev: PointerEvent) => {
-      if (stateRef.current.headPuppet && stateRef.current.headPuppet.mode !== 'off') {
+      const curMove = stateRef.current;
+      if (curMove.sceneryBrushActive && curMove.sceneState.worldImported && !curMove.isPreviewMode) {
+        sceneryAltKeyHeld = ev.altKey;
+        const hit = raycastStoryWorldTerrain(ev.clientX, ev.clientY);
+        if (hit) {
+          const isErasingNow = sceneryStrokeDragging
+            ? sceneryDragIsErasing
+            : Boolean(curMove.sceneryEraseActive || ev.altKey);
+          const baseBrush = curMove.sceneryBrush ?? 'raiseGround';
+          const effBrush = sceneryStrokeDragging
+            ? sceneryActiveBrush
+            : isErasingNow
+            ? resolveContextualEraseBrush(curMove.sceneryDomain, baseBrush)
+            : baseBrush;
+          const hoverMode = classifySceneryBrushPreviewMode(
+            effBrush,
+            curMove.currentLevel?.terrain?.floraScatterSettings
+          );
+          const r =
+            curMove.sceneryTool === 'add' && curMove.sceneryDomain === 'buildings'
+              ? 1.8
+              : hoverMode === 'dot'
+              ? 0.9
+              : resolveEffectiveSceneryBrushRadius(
+                  effBrush,
+                  curMove.sceneryBrushRadius ?? 8,
+                  curMove.currentLevel
+                );
+          sceneryLastHoverPt = hit;
+          refs.sceneryBrushRing.position.set(hit.x, hit.y + 0.14, hit.z);
+          refs.sceneryBrushRing.scale.set(r, 1, r);
+          refs.sceneryBrushRingMat.color.set(
+            resolveSceneryBrushAccentHex(curMove.sceneryDomain, effBrush, isErasingNow)
+          );
+          refs.sceneryBrushRing.visible = true;
+
+          if (!sceneryStrokeDragging) {
+            updateSceneryEraseHalos(curMove, isErasingNow, effBrush, r, [{ x: hit.x, z: hit.z }]);
+          }
+
+          if (sceneryStrokeDragging) {
+            const now = performance.now();
+            const movedDist = Math.hypot(hit.x - sceneryLastStampX, hit.z - sceneryLastStampZ);
+            if (sceneryDragMode === 'liveSculpt') {
+              if (now - sceneryLastStampMs >= 55 && movedDist >= 0.35) {
+                sceneryLastStampMs = now;
+                sceneryLastStampX = hit.x;
+                sceneryLastStampZ = hit.z;
+                curMove.onSceneryTerrainStroke?.(
+                  hit.x,
+                  hit.z,
+                  sceneryActiveRadius,
+                  false,
+                  sceneryActiveBrush
+                );
+              }
+            } else if (sceneryDragMode === 'spline' || sceneryDragMode === 'areaPaint') {
+              const minStep = sceneryDragMode === 'spline' ? 0.55 : 0.45;
+              if (movedDist >= minStep) {
+                sceneryLastStampX = hit.x;
+                sceneryLastStampZ = hit.z;
+                sceneryPreviewPts.push({ x: hit.x, z: hit.z });
+                if (sceneryActiveBrush === 'carveCave' && sceneryCavePts.length > 0) {
+                  const first = sceneryCavePts[0];
+                  sceneryCavePts.push({
+                    x: hit.x,
+                    z: hit.z,
+                    floorY: first.floorY,
+                    radius: first.radius,
+                    height: first.height,
+                  });
+                }
+                const accentHex = resolveSceneryBrushAccentHex(
+                  curMove.sceneryDomain,
+                  sceneryActiveBrush,
+                  sceneryDragIsErasing
+                );
+                refs.sceneryStrokeOverlay.update(
+                  sceneryDragMode,
+                  sceneryPreviewPts,
+                  sceneryActiveRadius,
+                  accentHex,
+                  sampleSceneryGroundY
+                );
+                if (sceneryDragIsErasing || isEraseTerrainBrush(sceneryActiveBrush)) {
+                  updateSceneryEraseHalos(
+                    curMove,
+                    sceneryDragIsErasing,
+                    sceneryActiveBrush,
+                    sceneryActiveRadius,
+                    sceneryPreviewPts
+                  );
+                }
+              }
+            }
+            return;
+          }
+        } else {
+          sceneryLastHoverPt = null;
+          refs.sceneryBrushRing.visible = false;
+          clearSceneryEraseHalos(curMove);
+        }
+      } else if (refs.sceneryBrushRing.visible || refs.sceneryEraseHaloOverlay.group.visible) {
+        sceneryLastHoverPt = null;
+        refs.sceneryBrushRing.visible = false;
+        clearSceneryEraseHalos(curMove);
+      }
+
+      if (curMove.headPuppet && curMove.headPuppet.mode !== 'off') {
         const rect = refs.renderer.domElement.getBoundingClientRect();
         const cx = rect.left + rect.width * 0.5;
         const cy = rect.top + rect.height * 0.5;
@@ -8135,6 +8732,40 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
     };
 
     const finishDotDrag = () => {
+      if (sceneryStrokeDragging) {
+        const curEnd = stateRef.current;
+        const committedMode = sceneryDragMode;
+        const committedBrush = sceneryActiveBrush;
+        const committedRadius = sceneryActiveRadius;
+        const rawPreviewPts = sceneryPreviewPts;
+        const cavePtsToCommit = sceneryCavePts;
+
+        sceneryStrokeDragging = false;
+        sceneryPreviewPts = [];
+        sceneryCavePts = [];
+        refs.sceneryStrokeOverlay.clear();
+        clearSceneryEraseHalos(curEnd);
+        refs.gizmoDragging = false;
+        refs.lastGizmoDragEndMs = performance.now();
+        if (refs.controls) refs.controls.enabled = true;
+        curEnd.onSceneryDragPreviewChange?.(null);
+
+        if (committedBrush === 'carveCave' && cavePtsToCommit.length > 0) {
+          curEnd.onSceneryCaveStrokeCommit?.(cavePtsToCommit);
+        } else if (
+          (committedMode === 'spline' || committedMode === 'areaPaint') &&
+          rawPreviewPts.length > 0
+        ) {
+          const stampSpacing =
+            committedMode === 'spline'
+              ? Math.max(0.75, committedRadius * 0.36)
+              : Math.max(0.85, committedRadius * 0.45);
+          const smoothPts = resampleSmoothStrokePoints(rawPreviewPts, stampSpacing, 64);
+          curEnd.onSceneryStrokeBatchCommit?.(committedBrush, smoothPts, committedRadius);
+        }
+        curEnd.onSceneryStrokeEnd?.();
+        return true;
+      }
       if (springDrawer.isDrawing) {
         const cur = stateRef.current;
         const completed = springDrawer.finishStroke(cur.springBoneDrawSegments ?? 4);
@@ -8214,6 +8845,10 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
       if (ev.button !== 0) return;
 
       const cur = stateRef.current;
+      // Cast Ghost-Lock: never accidentally select cast/props while a Scenery brush is armed
+      if (cur.sceneryBrushActive && cur.sceneState.worldImported && !cur.isPreviewMode) {
+        return;
+      }
       // Armed 2-click Volumetric Light Shaft line drawing (Target -> Source)
       if (!cur.isPreviewMode && cur.shaftDrawState && cur.onPickShaftDrawPoint) {
         const hitPt = raycastShaftDrawPoint(ev.clientX, ev.clientY, cur.shaftDrawState);
@@ -8739,6 +9374,9 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
       domEl.addEventListener('wheel', onViewportWheel, { passive: true });
       window.addEventListener('pointermove', onWindowPointerMove);
       window.addEventListener('pointerup', finishDotDrag);
+      window.addEventListener('keydown', onSceneryModKeyChange, true);
+      window.addEventListener('keyup', onSceneryModKeyChange);
+      window.addEventListener('blur', onSceneryWindowBlur);
 
       refs.transformControls = transformControls;
       refs.controls = controls;
@@ -8759,6 +9397,9 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
       domEl.removeEventListener('wheel', onViewportWheel);
       window.removeEventListener('pointermove', onWindowPointerMove);
       window.removeEventListener('pointerup', finishDotDrag);
+      window.removeEventListener('keydown', onSceneryModKeyChange, true);
+      window.removeEventListener('keyup', onSceneryModKeyChange);
+      window.removeEventListener('blur', onSceneryWindowBlur);
       if (refs.transformControls) {
         refs.transformControls.removeEventListener('dragging-changed', onGizmoDraggingChanged);
         refs.transformControls.removeEventListener('objectChange', onGizmoObjectChange);
@@ -9259,10 +9900,11 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
             refs.scene.getObjectByName('maker-stars');
           if (starsObj) starsObj.scale.setScalar(1);
           syncSkyDomeToCamera(refs.scene, liveViewCam.position);
+          const skyWindCtrl = getLivingSceneControls();
           updateSkyClouds(
             refs.scene,
             effElapsedSec,
-            look.skyDomeEnabled ? (look.weatherWind ?? 0.4) : (cur.currentLevel.wind ?? 0.4)
+            skyWindCtrl.windEnabled ? computeEffectiveSceneWind(effElapsedSec, skyWindCtrl) : 0
           );
         } else if (look.skyDomeEnabled) {
           ensureSkyDome(refs.scene);
@@ -9422,7 +10064,12 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
             );
           }
           syncSkyDomeToCamera(refs.scene, liveViewCam.position);
-          updateSkyClouds(refs.scene, effElapsedSec, look.weatherWind ?? 0.4);
+          const skyWindCtrl = getLivingSceneControls();
+          updateSkyClouds(
+            refs.scene,
+            effElapsedSec,
+            skyWindCtrl.windEnabled ? computeEffectiveSceneWind(effElapsedSec, skyWindCtrl) : 0
+          );
         } else {
           const skyDome =
             (refs.scene.userData.__makerSkyDome as THREE.Mesh | undefined) ??
@@ -11347,13 +11994,42 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
 
               while (ldWrap.pendingTriggers.length > 0) {
                 const trig = ldWrap.pendingTriggers.shift()!;
-                triggerLiveDirectorAction({
-                  runtime: ldWrap.state,
-                  config: ldCfg,
-                  forcedAction: trig.action,
-                  upperBodyOnly: trig.upperBodyOnly,
-                  sampleGroundY: sampleLdGroundY,
-                });
+                // Context action: pressing Space beside the brook with no higher-priority prop tosses fish crumbs!
+                let tossedCrumbs = false;
+                const wh = refs.worldHandles;
+                const ldHeroEntry = cur.liveDirectorCharId
+                  ? refs.itemGroups.get(cur.liveDirectorCharId)
+                  : undefined;
+                if (
+                  !trig.action &&
+                  !ldWrap.state.nearestCandidate &&
+                  cur.sceneState.worldImported &&
+                  wh?.riverFish &&
+                  wh.riverFish.length > 0 &&
+                  ldHeroEntry &&
+                  ldHeroEntry.kind === 'character'
+                ) {
+                  const p = ldHeroEntry.group.position;
+                  const yaw = ldHeroEntry.group.rotation.y;
+                  tossedCrumbs = spawnFishFoodSplash(
+                    wh.group,
+                    wh.riverFish,
+                    p.x + Math.sin(yaw) * 1.9,
+                    p.z + Math.cos(yaw) * 1.9,
+                    storyFishFoodPelletsRef.current,
+                    wh.timeUniform.value,
+                    5.2
+                  );
+                }
+                if (!tossedCrumbs) {
+                  triggerLiveDirectorAction({
+                    runtime: ldWrap.state,
+                    config: ldCfg,
+                    forcedAction: trig.action,
+                    upperBodyOnly: trig.upperBodyOnly,
+                    sampleGroundY: sampleLdGroundY,
+                  });
+                }
               }
 
               // Compute camera forward XZ for natural screen-relative steering
@@ -15040,13 +15716,17 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
             const reach = THREE.MathUtils.clamp(camToTargetDist * 0.78, 4.0, 12.0);
             _storyWeatherFocus.copy(camera.position).addScaledVector(_storyWeatherFwd, reach);
             _storyWeatherFocus.y = refs.controls.target.y + 1.4;
-            const windRad = ((look.weatherWindAngleDeg ?? 32) * Math.PI) / 180;
+            const stageWindCtrl = getLivingSceneControls();
+            const windRad = ((stageWindCtrl.windDirectionDeg ?? look.weatherWindAngleDeg ?? 32) * Math.PI) / 180;
+            const stageWindStrength = stageWindCtrl.windEnabled
+              ? computeEffectiveSceneWind(effElapsedSec, stageWindCtrl)
+              : 0;
             refs.stageWeather.update(
               refs.renderer,
               dt,
               effElapsedSec,
               activeWeather,
-              look.weatherWind ?? 0.45,
+              stageWindStrength,
               look.weatherIntensity ?? 0.65,
               Math.cos(windRad),
               Math.sin(windRad),
@@ -15206,18 +15886,20 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
           if (wh.timeUniform) {
             wh.timeUniform.value = effElapsedSec;
           }
+          const sceneWindCtrl = getLivingSceneControls();
           if (wh.windUniform) {
-            const storyWeather = cur.sceneState.look?.weatherKind;
-            const storyWind = cur.sceneState.look?.weatherWind;
-            const effWeather =
-              storyWeather && storyWeather !== 'none'
-                ? storyWeather
-                : cur.currentLevel?.weather;
-            const effWind =
-              typeof storyWind === 'number'
-                ? storyWind
-                : (cur.currentLevel?.wind ?? 0.5);
-            wh.windUniform.value = computeWeatherWindFactor(effWeather, effWind);
+            if (!sceneWindCtrl.windEnabled) {
+              wh.windUniform.value = 0;
+            } else {
+              const storyWeather = cur.sceneState.look?.weatherKind;
+              const effWeather =
+                storyWeather && storyWeather !== 'none'
+                  ? storyWeather
+                  : cur.currentLevel?.weather;
+              const effWind = computeEffectiveSceneWind(effElapsedSec, sceneWindCtrl);
+              wh.windUniform.value =
+                effWind <= 0.001 ? 0 : computeWeatherWindFactor(effWeather, effWind);
+            }
           }
           wh.chunkedTerrain?.updateLOD(camera.position, 'balanced');
           if (wh.grassSystem) {
@@ -15235,8 +15917,60 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
               refs.hemiLight,
               refs.scene,
               effElapsedSec,
-              wh.windUniform?.value ?? 1.0,
+              wh.windUniform?.value ?? 0,
               heroCharEntry?.group.position ?? null
+            );
+          }
+          // Keep Story mode brook fish alive: swimming, tail propulsion, mouth puckers, food seeking, & character spook!
+          const storyLivingCtrl = getLivingSceneControls();
+          if (storyLivingCtrl.fishSpecies !== storyFishSpeciesRef.current && cur.currentLevel) {
+            storyFishSpeciesRef.current = storyLivingCtrl.fishSpecies;
+            wh.refreshRiverFishInPlace?.(cur.currentLevel);
+            storyLivingVisSigRef.current = '';
+            setLivingSceneSnapshot({
+              fishCount: wh.riverFish?.length ?? 0,
+              dragonflyCount: countDragonfliesInHandles(wh),
+              birdCount: 0,
+              source: 'story',
+            });
+          }
+          const curStoryLivingSig = getLivingControlsVisibilitySignature(storyLivingCtrl);
+          if (curStoryLivingSig !== storyLivingVisSigRef.current) {
+            storyLivingVisSigRef.current = curStoryLivingSig;
+            applyLivingVisibilityToHandles(wh, storyLivingCtrl, storyLivingMatrixCacheRef.current);
+          }
+          syncDragonflyLivingUniforms(wh, storyLivingCtrl, dt);
+          if (wh.riverFish && wh.riverFish.length > 0) {
+            updateFishFoodPellets(storyFishFoodPelletsRef.current, dt, effElapsedSec);
+            const hazards = storyFishHazardsScratchRef.current;
+            hazards.length = 0;
+            refs.itemGroups.forEach((entry) => {
+              if (entry.kind !== 'character') return;
+              hazards.push({
+                x: entry.group.position.x,
+                y: entry.group.position.y,
+                z: entry.group.position.z,
+                radius: 4.1,
+              });
+            });
+            updateRiverFishAnimations(
+              wh.riverFish,
+              effElapsedSec,
+              undefined,
+              undefined,
+              storyFishFoodPelletsRef.current,
+              hazards,
+              storyLivingCtrl.fishSpeed,
+              storyLivingCtrl.fishVisible,
+              {
+                sizeScale: storyLivingCtrl.fishSize,
+                spreadScale: storyLivingCtrl.fishSpread,
+                depthOffset: storyLivingCtrl.fishDepth,
+                tailBoost: storyLivingCtrl.fishTailBoost,
+                puckerRate: storyLivingCtrl.fishPuckerRate,
+                spookRadius: storyLivingCtrl.fishSpookRadius,
+                foodRange: storyLivingCtrl.fishFoodRange,
+              }
             );
           }
         }
@@ -15913,6 +16647,7 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
       refs.cinemaEnvRig = null;
       refs.canopyGoboRig?.dispose();
       refs.canopyGoboRig = null;
+      disposeFishFoodPellets(storyFishFoodPelletsRef.current);
       refs.worldHandles?.chunkedTerrain?.dispose();
       refs.worldHandles?.grassSystem?.dispose();
       refs.worldHandles?.volumetricAtmosphere?.dispose();
@@ -15928,6 +16663,8 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
       springRuntimes.forEach((rt) => rt.restoreAllMeshes());
       springRuntimes.clear();
       springOverlay.dispose();
+      refs.sceneryStrokeOverlay.dispose();
+      refs.sceneryEraseHaloOverlay.dispose();
       disposeObject3D(pinRig.root);
       poseAssistVisuals.dispose();
       marionetteOverlay.dispose();
@@ -16559,6 +17296,7 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
     if (!refs) return;
     const abortController = new AbortController();
 
+    disposeFishFoodPellets(storyFishFoodPelletsRef.current);
     refs.worldHandles?.chunkedTerrain?.dispose();
     refs.worldHandles?.grassSystem?.dispose();
     refs.worldHandles?.volumetricAtmosphere?.dispose();
@@ -16612,6 +17350,22 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
     });
     refs.worldHandles = handles;
     refs.worldContainer.add(handles.group);
+    storyLivingVisSigRef.current = '';
+    storyFishSpeciesRef.current = getLivingSceneControls().fishSpecies;
+    const publishStoryLiving = () => {
+      if (abortController.signal.aborted || refs.worldHandles !== handles) return;
+      storyLivingVisSigRef.current = '';
+      setLivingSceneSnapshot({
+        fishCount: handles.riverFish?.length ?? 0,
+        dragonflyCount: countDragonfliesInHandles(handles),
+        birdCount: 0,
+        source: 'story',
+      });
+    };
+    publishStoryLiving();
+    if (handles.pendingFoliagePromise) {
+      void handles.pendingFoliagePromise.then(publishStoryLiving);
+    }
 
     const worldVisualStyle = currentLevel.visualStyle ?? 'painterlyPBR';
     for (const ent of currentLevel.entities) {
@@ -16673,8 +17427,8 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
     }
 
     // Keep the viewport orbit camera cleanly above the newly imported terraformed terrain
-    // (Skip when restoring a saved Story-World bridge return camera pose.)
-    if (!initialCameraPose) {
+    // (Skip when restoring a saved Story-World bridge return camera pose or actively brushing scenery.)
+    if (!initialCameraPose && !stateRef.current.sceneryBrushActive) {
       const targetTerrainY = sampleStoryWorldGroundY(
         currentLevel,
         refs.controls.target.x,

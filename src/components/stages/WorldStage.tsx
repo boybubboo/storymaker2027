@@ -320,9 +320,30 @@ export const WorldStage: React.FC<{ store: MakerStore }> = ({ store }) => {
     null
   );
   const [cameraPresetRequest, setCameraPresetRequest] = useState<{
-    preset: 'iso' | 'top' | 'north' | 'east';
+    preset: 'iso' | 'top' | 'north' | 'east' | 'gladeWide' | 'nigelLog' | 'tinyRock';
     nonce: number;
   } | null>(null);
+  const [stageMenuOpen, setStageMenuOpen] = useState(false);
+  const [activeGladeShot, setActiveGladeShot] = useState<'gladeWide' | 'nigelLog' | 'tinyRock' | null>(null);
+  const stageMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!stageMenuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (stageMenuRef.current && !stageMenuRef.current.contains(e.target as Node)) {
+        setStageMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setStageMenuOpen(false);
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [stageMenuOpen]);
 
   const [worldMapSelectMode, setWorldMapSelectMode] = useState(false);
   const [cameraNavMode, setCameraNavMode] = useState<'brush' | 'pan' | 'rotate'>('brush');
@@ -3156,6 +3177,12 @@ export const WorldStage: React.FC<{ store: MakerStore }> = ({ store }) => {
     setRailPanelMode('inspector');
     selectWorldDomain('mountains');
     setRightSheetOpen(true);
+    setActiveGladeShot('gladeWide');
+    setStageMenuOpen(false);
+    // Queue Wide Glade establishing cut after the rebuilt terrain mounts
+    window.setTimeout(() => {
+      setCameraPresetRequest({ preset: 'gladeWide', nonce: Date.now() });
+    }, 90);
   };
 
   const handleLoadDemoWorld = () => {
@@ -3722,18 +3749,19 @@ export const WorldStage: React.FC<{ store: MakerStore }> = ({ store }) => {
               }
               brushStrength={store.terrainBrushStrength}
               onBrushStroke={(x, z, meta) => {
+                const effBrush = meta?.brushOverride ?? brush;
                 const floraCfg = resolveFloraScatterSettings(
                   currentLevel.terrain?.floraScatterSettings
                 );
                 const activeFlowerKeys = getActiveFlowerVariantKeys(floraCfg);
                 const activePlantKeys = getActivePlantVariantKeys(floraCfg);
                 store.applyBrush(
-                  brush,
+                  effBrush,
                   x,
                   z,
                   brushRadius,
                   meta?.isStart ?? false,
-                  brush === 'scatterCustom' ? activeScatterAssetId : undefined,
+                  effBrush === 'scatterCustom' ? activeScatterAssetId : undefined,
                   {
                     strength: store.terrainBrushStrength,
                     falloff: store.terrainBrushFalloff,
@@ -3747,26 +3775,58 @@ export const WorldStage: React.FC<{ store: MakerStore }> = ({ store }) => {
                     ...(meta?.roadBaselineHeights ? { roadBaselineHeights: meta.roadBaselineHeights } : {}),
                     ...(meta?.roadStrokeId ? { roadStrokeId: meta.roadStrokeId } : {}),
                     ...(meta?.waterStrokeId ? { waterStrokeId: meta.waterStrokeId } : {}),
-                    ...(brush === 'scatterRock' ? { rockConfig: floraCfg.rocks } : {}),
-                    ...(brush === 'scatterTree' ? { treeConfig: floraCfg.trees } : {}),
-                    ...(brush === 'scatterMushroom' ? { mushroomConfig: floraCfg.mushrooms } : {}),
-                    ...((brush === 'scatterTree' && floraCfg.treePlacementMode === 'dot') ||
-                    (brush === 'scatterRock' && floraCfg.rockPlacementMode === 'dot') ||
-                    (brush === 'scatterMushroom' &&
+                    ...(effBrush === 'scatterRock' ? { rockConfig: floraCfg.rocks } : {}),
+                    ...(effBrush === 'scatterTree' ? { treeConfig: floraCfg.trees } : {}),
+                    ...(effBrush === 'scatterMushroom' ? { mushroomConfig: floraCfg.mushrooms } : {}),
+                    ...((effBrush === 'scatterTree' && floraCfg.treePlacementMode === 'dot') ||
+                    (effBrush === 'scatterRock' && floraCfg.rockPlacementMode === 'dot') ||
+                    (effBrush === 'scatterMushroom' &&
                       (floraCfg.mushrooms?.placementMode ?? 'dot') === 'dot') ||
-                    ((brush === 'scatterPlant' ||
-                      brush === 'scatterFlower' ||
-                      brush === 'scatterCustom') &&
+                    ((effBrush === 'scatterPlant' ||
+                      effBrush === 'scatterFlower' ||
+                      effBrush === 'scatterCustom') &&
                       floraCfg.plantPlacementMode === 'dot')
                       ? { singleItem: true }
                       : {}),
-                    ...(brush === 'scatterFlower'
+                    ...(effBrush === 'scatterFlower'
                       ? {
                           botanicalVariantKey: activeFlowerKeys[0],
                           botanicalVariantKeys: activeFlowerKeys,
                         }
                       : {}),
-                    ...(brush === 'scatterPlant'
+                    ...(effBrush === 'scatterPlant'
+                      ? {
+                          botanicalVariantKey: activePlantKeys[0],
+                          botanicalVariantKeys: activePlantKeys,
+                        }
+                      : {}),
+                  }
+                );
+              }}
+              onCommitBrushBatch={(effBrush, pts, radius) => {
+                const floraCfg = resolveFloraScatterSettings(
+                  currentLevel.terrain?.floraScatterSettings
+                );
+                const activeFlowerKeys = getActiveFlowerVariantKeys(floraCfg);
+                const activePlantKeys = getActivePlantVariantKeys(floraCfg);
+                store.applyBrushStrokeBatch(
+                  effBrush,
+                  pts,
+                  radius,
+                  effBrush === 'scatterCustom' ? activeScatterAssetId : undefined,
+                  {
+                    strength: store.terrainBrushStrength,
+                    falloff: store.terrainBrushFalloff,
+                    ...(effBrush === 'scatterRock' ? { rockConfig: floraCfg.rocks } : {}),
+                    ...(effBrush === 'scatterTree' ? { treeConfig: floraCfg.trees } : {}),
+                    ...(effBrush === 'scatterMushroom' ? { mushroomConfig: floraCfg.mushrooms } : {}),
+                    ...(effBrush === 'scatterFlower'
+                      ? {
+                          botanicalVariantKey: activeFlowerKeys[0],
+                          botanicalVariantKeys: activeFlowerKeys,
+                        }
+                      : {}),
+                    ...(effBrush === 'scatterPlant'
                       ? {
                           botanicalVariantKey: activePlantKeys[0],
                           botanicalVariantKeys: activePlantKeys,
@@ -4222,6 +4282,115 @@ export const WorldStage: React.FC<{ store: MakerStore }> = ({ store }) => {
                     <DrawnMap2DIcon size={14} />
                     <span>2D</span>
                   </button>
+                </div>
+              )}
+
+              {/* Compact Stage Shots & Glade Stage Reset Menu (Open World 3D) */}
+              {envType === 'openWorld' && !is2DView && (
+                <div ref={stageMenuRef} className="relative">
+                  <SkeuoHoverTip
+                    title="Glade Stage & Camera Shots"
+                    description="Switch cleanly between **Wide Glade**, **Nigel Close-Up**, and **Tiny Rock**, or spin up a fresh default **Glade Stage**."
+                    placement="bottom"
+                  >
+                    <button
+                      type="button"
+                      data-testid="glade-stage-menu-btn"
+                      onClick={() => setStageMenuOpen((v) => !v)}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-xs font-black transition-colors ${EMBOSSED_TAB_BASE} ${
+                        stageMenuOpen ? EMBOSSED_TAB_YELLOW : EMBOSSED_TAB_DARK
+                      }`}
+                    >
+                      <Camera size={14} />
+                      <span>Stage</span>
+                      <ChevronDown
+                        size={12}
+                        className={`transition-transform duration-150 ${stageMenuOpen ? 'rotate-180' : ''}`}
+                      />
+                    </button>
+                  </SkeuoHoverTip>
+
+                  {stageMenuOpen && (
+                    <div
+                      data-testid="glade-stage-menu"
+                      className="absolute right-0 mt-2 w-60 rounded-2xl bg-[#181D1A]/95 backdrop-blur-md border-2 border-[#323D36] shadow-[0_18px_40px_rgba(0,0,0,0.52)] p-2 z-50"
+                    >
+                      <div className="px-2 pt-1 pb-1.5 text-[10px] font-black uppercase tracking-wider text-[#9BB09E]">
+                        Camera Shots
+                      </div>
+                      <div className="flex flex-col gap-1">
+                        {(
+                          [
+                            {
+                              id: 'gladeWide' as const,
+                              label: 'Wide Glade',
+                              hint: 'Log, rock, oaks & brook',
+                            },
+                            {
+                              id: 'nigelLog' as const,
+                              label: 'Nigel Close-Up',
+                              hint: 'Framed on mossy log',
+                            },
+                            {
+                              id: 'tinyRock' as const,
+                              label: 'Tiny Rock',
+                              hint: 'Framed on crossword rock',
+                            },
+                          ] as const
+                        ).map((shot) => {
+                          const active = activeGladeShot === shot.id;
+                          return (
+                            <button
+                              key={shot.id}
+                              type="button"
+                              data-testid={`glade-shot-${shot.id}`}
+                              onClick={() => {
+                                setActiveGladeShot(shot.id);
+                                setCameraPresetRequest({ preset: shot.id, nonce: Date.now() });
+                              }}
+                              className={`flex items-center justify-between px-2.5 py-2 rounded-xl text-left transition-colors ${
+                                active
+                                  ? 'bg-[#DEC37E]/20 border border-[#DEC37E]/55 text-[#F6E6B7]'
+                                  : 'border border-transparent text-[#DCE4DC] hover:bg-white/8'
+                              }`}
+                            >
+                              <div className="flex flex-col">
+                                <span className="text-xs font-extrabold leading-tight">
+                                  {shot.label}
+                                </span>
+                                <span className="text-[10px] text-[#95A398] leading-tight mt-0.5">
+                                  {shot.hint}
+                                </span>
+                              </div>
+                              <Camera
+                                size={13}
+                                className={active ? 'text-[#DEC37E]' : 'text-[#7A8A7E]'}
+                              />
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div className="my-2 border-t border-[#2D3831]" />
+
+                      <button
+                        type="button"
+                        data-testid="reset-to-glade-stage-btn"
+                        onClick={handleLoadMovieSet}
+                        className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-left text-[#E8DFC5] hover:bg-[#DEC37E]/18 border border-[#3A473E] hover:border-[#DEC37E]/45 transition-colors"
+                      >
+                        <RotateCcw size={14} className="text-[#DEC37E] shrink-0" />
+                        <div className="flex flex-col min-w-0">
+                          <span className="text-xs font-extrabold leading-tight">
+                            Reset to Glade Stage
+                          </span>
+                          <span className="text-[10px] text-[#97A69A] leading-tight mt-0.5">
+                            Fresh log, rock, oaks & brook · Undoable
+                          </span>
+                        </div>
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
 

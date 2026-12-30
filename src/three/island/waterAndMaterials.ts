@@ -65,6 +65,7 @@ import type {
   TerrainQualityTier,
   TerrainTexturePaletteSettings,
   VisualStyleId,
+  WaterMakerConfig,
 } from '../../types/maker';
 import {
   resolveTerrainQualityThresholds,
@@ -77,6 +78,7 @@ import {
   getProcessedSurfaceTextures,
 } from '../rendering/customTextureManager';
 import {
+  IslandTerrain,
   createDefaultDirtAndRoadConfig,
   createDefaultMountainConfig,
   getTerrainRadius,
@@ -135,21 +137,25 @@ export interface WaterSurfaceNodesParams {
   opacityNode: any;
   clarityNode?: any;
   murkinessNode?: any;
+  foliageReflectionNode?: any;
+  surfaceReflectionNode?: any;
+  causticStrengthNode?: any;
   foamAmountNode: any;
   waveSpeedNode: any;
   windRippleNode: any;
   flowVecNode: any;
   selectedGlowNode?: any;
   boundsFade?: boolean;
+  useMeshEdgeFade?: boolean;
 }
 
 const GERSTNER_COMPONENTS = [
-  { dx: 0.86, dz: 0.51, freq: 0.34, speed: 1.45, amp: 0.022, steep: 0.38 },
-  { dx: -0.62, dz: 0.78, freq: 0.48, speed: 1.18, amp: 0.017, steep: 0.34 },
-  { dx: 0.41, dz: -0.91, freq: 0.72, speed: 1.78, amp: 0.012, steep: 0.28 },
-  { dx: -0.94, dz: -0.34, freq: 1.05, speed: 2.15, amp: 0.008, steep: 0.22 },
-  { dx: 0.19, dz: 0.98, freq: 1.48, speed: 2.65, amp: 0.005, steep: 0.16 },
-  { dx: -0.52, dz: -0.85, freq: 2.02, speed: 3.12, amp: 0.0035, steep: 0.12 },
+  { dx: 0.86, dz: 0.51, freq: 3.4, speed: 1.65, amp: 0.0032, steep: 0.14 },
+  { dx: -0.62, dz: 0.78, freq: 4.9, speed: 1.45, amp: 0.0024, steep: 0.12 },
+  { dx: 0.41, dz: -0.91, freq: 6.8, speed: 1.95, amp: 0.0018, steep: 0.10 },
+  { dx: -0.94, dz: -0.34, freq: 9.2, speed: 2.35, amp: 0.0013, steep: 0.09 },
+  { dx: 0.19, dz: 0.98, freq: 12.1, speed: 2.8, amp: 0.0009, steep: 0.07 },
+  { dx: -0.52, dz: -0.85, freq: 15.6, speed: 3.25, amp: 0.0006, steep: 0.06 },
 ] as const;
 
 /**
@@ -163,8 +169,9 @@ export function sampleWaterWaveHeightAt(
   windRipple = 0.5,
   waveSpeed = 0.5
 ): number {
-  const ampScale = (0.35 + Math.max(0, windRipple) * 0.85);
-  const speedScale = 0.45 + Math.max(0, waveSpeed) * 1.15;
+  const ampScale = Math.max(0, windRipple) * 0.85;
+  if (ampScale <= 0.0001) return 0;
+  const speedScale = Math.max(0, waveSpeed) * 1.15;
   let y = 0;
   for (let i = 0; i < GERSTNER_COMPONENTS.length; i++) {
     const c = GERSTNER_COMPONENTS[i];
@@ -198,22 +205,28 @@ export function createWaterSurfaceNodes(params: WaterSurfaceNodesParams) {
     opacityNode,
     clarityNode = float(0.76),
     murkinessNode = float(0.22),
+    foliageReflectionNode = float(0.84),
+    surfaceReflectionNode = float(0.75),
+    causticStrengthNode = float(0.9),
     foamAmountNode,
     waveSpeedNode,
     windRippleNode,
     flowVecNode,
     selectedGlowNode,
     boundsFade = false,
+    useMeshEdgeFade = false,
   } = params;
 
   // Pure helper invoked only inside Fn() blocks so every .toVar()/.addAssign() has a valid TSL stack
   const evalWaveNormalAndJacobian = (wpXZ: any, tVal: any, withCapillary: boolean) => {
     const iceFreeze = smoothstep(0.03, 0.26, snowU.uSnowCoverage);
     const liquidWaveFactor = float(1.0).sub(iceFreeze.mul(0.97));
-    const speedScaleV = waveSpeedNode.mul(1.15).add(0.45);
+    const speedScaleV = max(0.0, waveSpeedNode).mul(1.15);
     const flowP = wpXZ.sub(flowVecNode.mul(tVal.mul(0.75)));
     const detailGain = mix(0.55, 1.15, sharedU.uWaterDetailLevel);
-    const slopeScale = float(0.45).add(windRippleNode.mul(0.92)).mul(detailGain).mul(liquidWaveFactor);
+    const rippleGain = clamp(windRippleNode, 0.0, 2.0);
+    const rippleActive = smoothstep(0.0, 0.06, rippleGain);
+    const slopeScale = rippleGain.mul(0.92).mul(detailGain).mul(liquidWaveFactor);
 
     const dHx = float(0.0).toVar();
     const dHz = float(0.0).toVar();
@@ -226,20 +239,20 @@ export function createWaterSurfaceNodes(params: WaterSurfaceNodesParams) {
         .add(flowP.y.mul(gc.dz))
         .mul(gc.freq)
         .add(tVal.mul(gc.speed).mul(speedScaleV));
-      const slopeBase = gc.amp * gc.freq * 1.45;
+      const slopeBase = gc.amp * gc.freq * 1.12;
       const c = cos(ph);
       const s = sin(ph);
       dHx.addAssign(c.mul(gc.dx * slopeBase));
       dHz.addAssign(c.mul(gc.dz * slopeBase));
-      jacobianCompress.addAssign(s.mul(gc.steep).mul(float(0.35).add(windRippleNode.mul(0.65))));
+      jacobianCompress.addAssign(s.mul(gc.steep).mul(rippleGain));
     }
 
-    // Add interactive 2D wave-equation ripple slope normals
+    // Add interactive 2D wave-equation ripple slope normals (quiet when windRipple == 0)
     const rippleSampleUv = fract(wpXZ.div(rippleState.uExtent));
     const rippleTexel = rippleState.textureNode.sample(rippleSampleUv);
-    const rNx = rippleTexel.g.sub(0.5).mul(0.85).mul(rippleState.uStrength).mul(liquidWaveFactor);
-    const rNz = rippleTexel.b.sub(0.5).mul(0.85).mul(rippleState.uStrength).mul(liquidWaveFactor);
-    const rHeight = abs(rippleTexel.r.sub(0.5)).mul(2.0).mul(liquidWaveFactor);
+    const rNx = rippleTexel.g.sub(0.5).mul(0.85).mul(rippleState.uStrength).mul(liquidWaveFactor).mul(rippleActive);
+    const rNz = rippleTexel.b.sub(0.5).mul(0.85).mul(rippleState.uStrength).mul(liquidWaveFactor).mul(rippleActive);
+    const rHeight = abs(rippleTexel.r.sub(0.5)).mul(2.0).mul(liquidWaveFactor).mul(rippleActive);
 
     // Subtle static crystalline ice micro-facets when frozen
     const iceFacetX = sin(wpXZ.x.mul(3.4).add(cos(wpXZ.y.mul(2.7)).mul(1.2))).mul(0.014).mul(iceFreeze);
@@ -253,19 +266,21 @@ export function createWaterSurfaceNodes(params: WaterSurfaceNodesParams) {
       const closeCapillaryFade = float(1.0)
         .sub(smoothstep(10.0, 42.0, camDistXZ))
         .mul(smoothstep(0.25, 0.8, sharedU.uWaterDetailLevel))
+        .mul(rippleActive)
+        .mul(clamp(rippleGain, 0.0, 1.4))
         .mul(liquidWaveFactor);
-      const capUv = wpXZ.mul(2.35).sub(flowVecNode.mul(tVal.mul(1.85)));
+      const capUv = wpXZ.mul(5.4).sub(flowVecNode.mul(tVal.mul(1.85)));
       const capX = cos(capUv.x.mul(1.7).add(sin(capUv.y.mul(1.4)).mul(0.8)).add(tVal.mul(2.8)))
-        .mul(0.024)
+        .mul(0.015)
         .mul(closeCapillaryFade);
       const capZ = sin(capUv.y.mul(1.9).sub(cos(capUv.x.mul(1.3)).mul(0.8)).sub(tVal.mul(2.3)))
-        .mul(0.024)
+        .mul(0.015)
         .mul(closeCapillaryFade);
       totalDx.addAssign(capX);
       totalDz.addAssign(capZ);
     }
 
-    const whitecap = smoothstep(0.48, 0.86, jacobianCompress.mul(liquidWaveFactor).add(rHeight.mul(0.45)));
+    const whitecap = smoothstep(0.54, 0.9, jacobianCompress.mul(liquidWaveFactor).add(rHeight.mul(0.45)));
     return {
       normalWorld: normalize(vec3(totalDx.negate(), float(1.0), totalDz.negate())),
       whitecap,
@@ -276,8 +291,10 @@ export function createWaterSurfaceNodes(params: WaterSurfaceNodesParams) {
   const positionNode = Fn(() => {
     const iceFreeze = smoothstep(0.03, 0.26, snowU.uSnowCoverage);
     const liquidWaveFactor = float(1.0).sub(iceFreeze.mul(0.97));
-    const ampScaleV = float(0.35).add(windRippleNode.mul(0.85)).mul(liquidWaveFactor);
-    const speedScaleV = waveSpeedNode.mul(1.15).add(0.45);
+    const rippleGainV = clamp(windRippleNode, 0.0, 2.0);
+    const rippleActiveV = smoothstep(0.0, 0.06, rippleGainV);
+    const ampScaleV = rippleGainV.mul(0.8).mul(liquidWaveFactor);
+    const speedScaleV = max(0.0, waveSpeedNode).mul(1.15);
 
     const gx = float(0.0).toVar();
     const gy = float(0.0).toVar();
@@ -298,7 +315,12 @@ export function createWaterSurfaceNodes(params: WaterSurfaceNodesParams) {
 
     // Add live splash/rain ripple displacement in toroidal world space
     const rippleVertexUv = fract(vec2(positionWorld.x, positionWorld.z).div(rippleState.uExtent));
-    const rippleVertexH = rippleState.textureNode.sample(rippleVertexUv).r.sub(0.5).mul(0.22).mul(liquidWaveFactor);
+    const rippleVertexH = rippleState.textureNode
+      .sample(rippleVertexUv)
+      .r.sub(0.5)
+      .mul(0.18)
+      .mul(liquidWaveFactor)
+      .mul(rippleActiveV);
 
     return vec3(
       positionLocal.x.add(gx),
@@ -372,8 +394,9 @@ export function createWaterSurfaceNodes(params: WaterSurfaceNodesParams) {
       .mul(0.5)
       .add(0.5);
     const flowStreak = smoothstep(0.52, 0.88, flowWave)
-      .mul(float(0.08).add(min(float(0.24), flowStrength.mul(0.16))))
-      .mul(float(0.55).add(windRippleNode.mul(0.45)))
+      .mul(min(float(0.24), flowStrength.mul(0.18)))
+      .mul(smoothstep(0.0, 0.08, windRippleNode))
+      .mul(clamp(windRippleNode, 0.0, 1.5))
       .mul(liquidWaveFactor);
 
     const causticLight = vec3(0.0).toVar();
@@ -406,11 +429,19 @@ export function createWaterSurfaceNodes(params: WaterSurfaceNodesParams) {
           .mul(float(0.55).add(clarityClamped.mul(0.65)))
           .mul(smoothstep(0.32, 0.78, sharedU.uWaterDetailLevel))
           .mul(liquidWaveFactor);
-        causticLight.assign(sharedU.uSunColor.mul(causticRidge).mul(causticMask).mul(0.46));
+        causticLight.assign(
+          sharedU.uSunColor
+            .mul(causticRidge)
+            .mul(causticMask)
+            .mul(0.48)
+            .mul(clamp(causticStrengthNode, 0.0, 1.6))
+        );
       }
     );
 
-    // 3. Planar atmospheric sky reflection, backlit turquoise SSS & diamond solar sparkle
+    // 3. Planar atmospheric sky + woodland canopy/foliage reflections, backlit SSS & crisp solar sparkle
+    const reflGain = clamp(surfaceReflectionNode, 0.0, 1.5);
+    const reflZeroGate = smoothstep(0.0, 0.08, reflGain);
     const viewDir = normalize(cameraPosition.sub(wp));
     const reflDir = normalize(reflect(viewDir.negate(), waveN));
     const reflElev = clamp(reflDir.y, 0.0, 1.0);
@@ -419,10 +450,32 @@ export function createWaterSurfaceNodes(params: WaterSurfaceNodesParams) {
 
     const sunDirN = normalize(sharedU.uSunDir);
     const reflSunDot = max(0.0, dot(reflDir, sunDirN));
-    const sunGlint = pow(reflSunDot, 96.0).mul(0.78);
-    const diamondGlint = pow(reflSunDot, 280.0).mul(1.2);
-    const sunSheen = pow(reflSunDot, 16.0).mul(0.18);
-    const skyReflCol = skyReflBase.add(sharedU.uSunColor.mul(sunGlint.add(diamondGlint).add(sunSheen)));
+    const sunGlint = pow(reflSunDot, 84.0).mul(0.42).mul(reflGain).mul(reflZeroGate);
+    const diamondGlint = pow(reflSunDot, 260.0).mul(0.78).mul(reflGain).mul(reflZeroGate);
+    const skyReflOnly = skyReflBase.add(sharedU.uSunColor.mul(sunGlint.add(diamondGlint)));
+
+    // Dappled surrounding forest canopy & shoreline foliage reflection distorted by wave normals
+    const foliageReflAmt = clamp(foliageReflectionNode, 0.0, 1.5).mul(reflZeroGate);
+    const canopyReflUv = wpXZ.mul(0.16).add(vec2(waveN.x, waveN.z).mul(3.4));
+    const canopyMacro = tNoise2DTsl(canopyReflUv.add(vec2(2.4, 7.1)));
+    const canopyLeaf = tNoise2DTsl(canopyReflUv.mul(2.85).sub(vec2(waveN.z, waveN.x).mul(1.8)));
+    const canopyDensity = smoothstep(0.32, 0.78, canopyMacro.mul(0.62).add(canopyLeaf.mul(0.38)));
+    const canopyHorizonMask = float(1.0).sub(smoothstep(0.12, 0.72, reflElev));
+    const bankProximityRefl = mix(float(0.88), float(0.42), smoothstep(0.25, 2.2, waterDepth));
+    const canopyCov = clamp(
+      canopyDensity.mul(canopyHorizonMask).mul(bankProximityRefl).mul(foliageReflAmt).mul(0.88),
+      0.0,
+      0.86
+    );
+    const deepCanopyGreen = vec3(0.055, 0.145, 0.072);
+    const sunlitLeafGreen = vec3(0.17, 0.31, 0.13);
+    const dappledGoldGreen = vec3(0.27, 0.37, 0.15);
+    const foliageReflTone = mix(
+      mix(deepCanopyGreen, sunlitLeafGreen, canopyLeaf),
+      dappledGoldGreen,
+      smoothstep(0.62, 0.92, canopyMacro).mul(0.55)
+    ).mul(float(1.0).sub(sharedU.uNightFactor.mul(0.76)));
+    const skyReflCol = mix(skyReflOnly, foliageReflTone, canopyCov);
 
     // Physical Schlick Fresnel (IOR 1.333 -> F0 = 0.02) + shallow backlit turquoise subsurface scatter
     const ndv = clamp(dot(waveN, viewDir), 0.0, 1.0);
@@ -431,10 +484,12 @@ export function createWaterSurfaceNodes(params: WaterSurfaceNodesParams) {
     const sssWaveMask = smoothstep(0.05, 0.65, float(1.0).sub(depthNorm))
       .mul(float(0.35).add(backLight.mul(0.65)))
       .mul(float(1.0).sub(sharedU.uNightFactor.mul(0.85)));
-    const sssTurquoise = vec3(0.09, 0.46, 0.5).mul(sssWaveMask).mul(0.42);
+    const sssTurquoise = vec3(0.09, 0.46, 0.5).mul(sssWaveMask).mul(0.28);
 
     // Screen-space Beer-Lambert underwater refraction distorted by live wave normals
-    const refractStrength = clamp(waterDepth.mul(0.011), float(0.0018), float(0.024)).mul(liquidWaveFactor);
+    const refractStrength = clamp(waterDepth.mul(0.011), float(0.0018), float(0.024))
+      .mul(smoothstep(0.0, 0.1, windRippleNode))
+      .mul(liquidWaveFactor);
     const refractUv = clamp(
       screenUV.add(vec2(waveN.x, waveN.z).mul(refractStrength)),
       vec2(0.002),
@@ -454,50 +509,74 @@ export function createWaterSurfaceNodes(params: WaterSurfaceNodesParams) {
       .add(sssTurquoise)
       .add(vec3(0.14, 0.25, 0.32).mul(flowStreak));
     const reflMixAmt = clamp(
-      fresnel.mul(mix(0.80, 0.52, clarityClamped.mul(float(1.0).sub(depthNorm)))),
+      fresnel.mul(mix(0.62, 0.34, clarityClamped.mul(float(1.0).sub(depthNorm)))).add(canopyCov.mul(0.14)),
       0.0,
-      0.84
-    );
-    const reflectedWater = mix(waterWithCaustics, skyReflCol, reflMixAmt);
+      0.78
+    )
+      .mul(clamp(reflGain, 0.0, 1.25))
+      .mul(reflZeroGate);
+    const reflectedWater = mix(waterWithCaustics, skyReflCol, clamp(reflMixAmt, 0.0, 0.88));
 
-    // 4. Stylized Breath-of-the-Wild lacy shoreline edge foam, lapping wavelets & Jacobian whitecaps
+    // 4. Organic FBM mesh-edge feathering + Z-safe terrain intersection feathering + delicate lacy waterline foam
+    const meshEdgeFeather = useMeshEdgeFade
+      ? (() => {
+          const edgeAttr = attribute('aEdgeFade', 'float');
+          const edgeFbm = tFbm2DTsl(wpXZ.mul(0.92).add(vec2(3.1, 7.9)))
+            .mul(0.62)
+            .add(tNoise2DTsl(wpXZ.mul(2.95).sub(vec2(8.4, 2.3))).mul(0.38));
+          return smoothstep(0.05, 0.62, edgeAttr.add(edgeFbm.sub(0.5).mul(0.42))).mul(
+            smoothstep(0.0, 0.09, edgeAttr)
+          );
+        })()
+      : float(1.0);
+
+    const zSafeGate = smoothstep(0.025, 0.24, waterDepth);
+    const depthBreak = tFbm2DTsl(wpXZ.mul(1.25).add(vec2(3.7, 9.2)))
+      .sub(0.5)
+      .mul(0.22)
+      .add(tNoise2DTsl(wpXZ.mul(3.4).sub(vec2(11.4, 5.1))).sub(0.5).mul(0.1));
+    const effShoreDepth = max(
+      float(0.0),
+      waterDepth.add(depthBreak.mul(smoothstep(0.0, 0.16, waterDepth)))
+    );
+    const organicDepthFade = smoothstep(0.03, 0.44, effShoreDepth);
+    const shoreFeather = zSafeGate.mul(organicDepthFade).mul(meshEdgeFeather);
+
+    const foamGain = clamp(foamAmountNode, 0.0, 1.5);
+    const foamZeroGate = smoothstep(0.0, 0.06, foamGain);
     const shoreFoam = float(0.0).toVar();
-    If(waterDepth.lessThan(2.45), () => {
-      const n1 = sin(wpXZ.x.mul(1.08).add(wpXZ.y.mul(0.84)).add(timeNode.mul(1.35).mul(liquidWaveFactor))).mul(0.5).add(0.5);
-      const n2 = cos(wpXZ.x.mul(1.92).sub(wpXZ.y.mul(1.48)).sub(timeNode.mul(1.1).mul(liquidWaveFactor))).mul(0.5).add(0.5);
-      const foamLace = sin(wpXZ.x.mul(3.35).add(cos(wpXZ.y.mul(2.95)).mul(1.35)).sub(timeNode.mul(1.6).mul(liquidWaveFactor))).mul(0.5).add(0.5);
-      const organicNoise = mix(n1, n2, 0.5);
+    If(effShoreDepth.lessThan(2.0).and(foamGain.greaterThan(0.01)), () => {
+      const foamFbm = tFbm2DTsl(
+        wpXZ
+          .mul(2.15)
+          .add(vec2(timeNode.mul(0.18).mul(liquidWaveFactor), timeNode.mul(-0.14).mul(liquidWaveFactor)))
+      );
+      const foamMicro = tNoise2DTsl(
+        wpXZ
+          .mul(6.4)
+          .sub(vec2(timeNode.mul(0.26).mul(liquidWaveFactor), timeNode.mul(0.21).mul(liquidWaveFactor)))
+      );
+      const lacyBreakup = smoothstep(0.44, 0.84, foamFbm.mul(0.64).add(foamMicro.mul(0.36)));
 
       const contactLine = float(1.0)
-        .sub(smoothstep(0.015, 0.24, waterDepth))
-        .mul(smoothstep(0.0, 0.018, waterDepth));
-      const edgeBand = float(1.0)
-        .sub(smoothstep(0.02, 0.58, waterDepth))
-        .mul(smoothstep(0.0, 0.028, waterDepth));
-      const lacyEdge = max(
-        contactLine.mul(0.96),
-        edgeBand.mul(smoothstep(0.14, 0.54, organicNoise.mul(0.52).add(foamLace.mul(0.48)).add(edgeBand.mul(0.5))))
-      );
+        .sub(smoothstep(0.02, 0.16, effShoreDepth))
+        .mul(smoothstep(0.005, 0.045, effShoreDepth))
+        .mul(zSafeGate);
 
-      const waveBand = smoothstep(0.06, 0.32, waterDepth).mul(
-        float(1.0).sub(smoothstep(1.15, 2.35, waterDepth))
+      const waveBand = smoothstep(0.24, 0.56, effShoreDepth).mul(
+        float(1.0).sub(smoothstep(1.05, 1.95, effShoreDepth))
       );
-      const ripplePhase = sin(waterDepth.mul(8.6).sub(timeNode.mul(2.55).mul(liquidWaveFactor)).add(organicNoise.mul(2.4)))
+      const ripplePhase = sin(
+        effShoreDepth.mul(9.2).sub(timeNode.mul(2.4).mul(liquidWaveFactor)).add(foamFbm.mul(3.4))
+      )
         .mul(0.5)
         .add(0.5);
-      const rippleWave = smoothstep(0.44, 0.76, ripplePhase);
-      const secondaryRipple = smoothstep(
-        0.58,
-        0.86,
-        sin(waterDepth.mul(14.2).sub(timeNode.mul(3.4).mul(liquidWaveFactor)).sub(foamLace.mul(2.1)))
-          .mul(0.5)
-          .add(0.5)
-      ).mul(float(1.0).sub(smoothstep(0.45, 1.25, waterDepth)));
-      const stylizedWaveFoam = waveBand.mul(max(rippleWave, secondaryRipple.mul(0.75))).mul(float(0.58).add(foamLace.mul(0.42)));
+      const rippleWave = smoothstep(0.68, 0.92, ripplePhase).mul(lacyBreakup);
+      const stylizedWaveFoam = waveBand.mul(rippleWave).mul(0.42);
 
       shoreFoam.assign(
         clamp(
-          lacyEdge.mul(1.08).add(stylizedWaveFoam.mul(0.82)).mul(foamAmountNode),
+          contactLine.mul(lacyBreakup).mul(0.68).add(stylizedWaveFoam).mul(foamGain).mul(foamZeroGate).mul(shoreFeather),
           0.0,
           1.0
         )
@@ -506,10 +585,10 @@ export function createWaterSurfaceNodes(params: WaterSurfaceNodesParams) {
 
     // Combine shoreline foam with Jacobian wave-crest whitecaps + splash ring froth
     const whitecapFoam = clamp(
-      waveEval.whitecap.mul(0.72).mul(foamAmountNode).add(waveEval.rippleHeight.mul(0.38)),
+      waveEval.whitecap.mul(0.62).mul(foamGain).mul(foamZeroGate).add(waveEval.rippleHeight.mul(0.28).mul(foamZeroGate)),
       0.0,
-      0.85
-    );
+      0.75
+    ).mul(shoreFeather);
     const totalFoam = clamp(max(shoreFoam, whitecapFoam), 0.0, 1.0);
 
     let shadedWater = reflectedWater;
@@ -521,20 +600,20 @@ export function createWaterSurfaceNodes(params: WaterSurfaceNodesParams) {
     }
 
     const foamTint = mix(vec3(0.95, 0.99, 1.0), sharedU.uSunColor, 0.1);
-    const outRgb = min(mix(shadedWater, foamTint, totalFoam.mul(0.86)), vec3(1.55)).toVar();
+    const outRgb = min(mix(shadedWater, foamTint, totalFoam.mul(0.72)), vec3(1.55)).toVar();
 
-    // Clarity-driven underwater visibility alpha: crystal riverbed & swimming fish in shallows, rich depth absorption deeper down
-    const shoreFeather = smoothstep(0.0, 0.24, waterDepth);
-    const deepOpacityCurve = smoothstep(0.22, 3.45, waterDepth.mul(float(0.58).add(murkClamped.mul(1.08))));
-    const clearWindowFloor = mix(0.68, 0.18, clarityClamped).add(murkClamped.mul(0.28));
-    const depthAlphaMult = mix(clamp(clearWindowFloor, 0.16, 0.92), 1.0, deepOpacityCurve);
-    const viewAngleBoost = fresnel.mul(0.32);
+    // Clarity-driven underwater visibility alpha: crystal riverbed & dirt bank edge in shallows, rich depth absorption deeper down
+    const opacityZeroGate = smoothstep(0.0, 0.04, opacityNode);
+    const deepOpacityCurve = smoothstep(0.24, 3.6, waterDepth.mul(float(0.58).add(murkClamped.mul(1.08))));
+    const clearWindowFloor = mix(0.50, 0.08, clarityClamped).add(murkClamped.mul(0.24));
+    const depthAlphaMult = mix(clamp(clearWindowFloor, 0.08, 0.88), 1.0, deepOpacityCurve);
+    const viewAngleBoost = fresnel.mul(0.16).mul(clamp(reflGain, 0.0, 1.25)).mul(reflZeroGate).mul(opacityZeroGate);
     const outAlpha = clamp(
       opacityNode
         .mul(shoreFeather)
         .mul(depthAlphaMult)
         .add(viewAngleBoost.mul(shoreFeather))
-        .add(totalFoam.mul(0.44)),
+        .add(totalFoam.mul(0.22).mul(shoreFeather).mul(opacityZeroGate)),
       0.0,
       1.0
     ).toVar();
@@ -580,14 +659,19 @@ export function createWaterSurfaceNodes(params: WaterSurfaceNodesParams) {
       const frozenSurfaceCol = mix(glossyIceRefl, snowTintRgb, snowCoatMask);
 
       outRgb.assign(mix(outRgb, min(frozenSurfaceCol, vec3(1.45)), iceFreeze));
-      const frozenAlpha = clamp(smoothstep(0.0, 0.16, waterDepth).mul(0.96), 0.0, 0.97);
+      const frozenAlpha = clamp(smoothstep(0.0, 0.16, waterDepth).mul(meshEdgeFeather).mul(0.96), 0.0, 0.97);
       outAlpha.assign(mix(outAlpha, max(outAlpha, frozenAlpha), iceFreeze));
     });
 
     return vec4(outRgb as unknown as THREE.Vector3, outAlpha as unknown as number);
   })();
 
-  return { positionNode, normalNode, colorNode };
+  const roughnessNode = Fn(() => {
+    const reflGain = clamp(surfaceReflectionNode, 0.0, 1.5);
+    return mix(float(1.0), float(0.16), smoothstep(0.0, 0.25, reflGain));
+  })();
+
+  return { positionNode, normalNode, colorNode, roughnessNode };
 }
 
 export function xformTerrainUvTsl(uvNode: any, params: THREE.Vector4, rotRad: number) {
@@ -644,6 +728,7 @@ export interface TerrainMaterialBundle {
   setCaveXRayMode: (enabled: boolean) => void;
   updateWorldMapUniforms: (ctx?: WorldMapRenderContext) => void;
   updateTallGrassColor: (hex?: string) => void;
+  updateWaterShorelineUniforms: (cfg?: WaterMakerConfig) => void;
 }
 
 export function createTerrainMaterial(
@@ -664,7 +749,8 @@ export function createTerrainMaterial(
   terrainWorldRadius = 156,
   texturePaletteSettings?: TerrainTexturePaletteSettings,
   isFreeformBareEarth = false,
-  underlayerCoverage = 1.0
+  underlayerCoverage = 1.0,
+  waterMakerConfig?: WaterMakerConfig
 ): TerrainMaterialBundle {
   const atlas = getTerrainTextureAtlas();
   const grassTint = new THREE.Color(biomeGroundHex);
@@ -739,6 +825,20 @@ export function createTerrainMaterial(
   const uUnderlayerContrast = uniform(underlayerContrast);
   const uUnderlayerCoverage = uniform(THREE.MathUtils.clamp(underlayerCoverage, 0, 1));
   const uCaveXRayMode = uniform(0);
+  // x: shoreWetness (0..1.5), y: shoreGravelMix (0..1.5), z: rockMossLichen, w: boulderWaterline
+  const uShoreConfig = uniform(
+    new THREE.Vector4(
+      waterMakerConfig?.shoreWetness ?? 0.94,
+      waterMakerConfig?.shoreGravelMix ?? 0.72,
+      waterMakerConfig?.rockMossLichen ?? 0.95,
+      waterMakerConfig?.boulderWaterline ?? 1.0
+    )
+  );
+  // x: shoreMarginDepth (0..2.0), y: active stream/water elevation offset above sea level
+  const uShoreMarginDepth = uniform(waterMakerConfig?.shoreMarginDepth ?? 1.0);
+  const uShoreWaterY = uniform(
+    IslandTerrain.waterLevel + Math.max(-2.0, waterMakerConfig?.waterLevelOffset ?? 0)
+  );
 
   const uWorldMapMode = uniform(worldMapContext?.mode === 'worldMap' ? 1 : 0);
   const uGrayOtherLand = uniform(
@@ -772,7 +872,7 @@ export function createTerrainMaterial(
         customPath.settings.offsetY
       )
     : new THREE.Vector4(1.25, 1.25, 0, 0);
-  const cobbleUv = customPath ? pathUv.clone() : new THREE.Vector4(1.35, 1.35, 0, 0);
+  const cobbleUv = customPath ? pathUv.clone() : new THREE.Vector4(2.75, 2.75, 0, 0);
   const pathRot = customPath ? THREE.MathUtils.degToRad(customPath.settings.rotationDeg ?? 0) : 0;
 
   const rockUv = customRock
@@ -789,7 +889,7 @@ export function createTerrainMaterial(
   const uWind = asIslandFloatUniformNode(windUniform, 0.45);
   const texGrass = customGrass ? customGrass.map : atlas.grass;
   const texRock = customRock ? customRock.map : atlas.rock;
-  const texPath = customPath ? customPath.map : atlas.cobble;
+  const texPath = customPath ? customPath.map : atlas.riverbedPebbles;
   const texDirt = customPath ? customPath.map : atlas.dirt;
   const isToon = style === 'celToon';
 
@@ -876,12 +976,15 @@ export function createTerrainMaterial(
     const uvW = wpXZ.mul(0.16);
     const orgMacro = tNoise2DTsl(wpXZ.mul(0.22));
     const orgFine = tNoise2DTsl(wpXZ.mul(0.76).add(vec2(11.3, 4.7)));
-    const tuftGrain = sin(wp.x.mul(1.9).add(cos(wp.z.mul(1.6)).mul(1.2))).mul(cos(wp.z.mul(1.8).sub(wp.x.mul(0.9)))).mul(0.5).add(0.5);
-    const tuftNoise = orgFine.mul(0.65).add(tuftGrain.mul(0.35));
+    const rotWP = vec2(
+      wp.x.mul(0.80).add(wp.z.mul(0.60)),
+      wp.z.mul(0.80).sub(wp.x.mul(0.60))
+    );
+    const tuftNoise = orgFine.mul(0.62).add(tNoise2DTsl(rotWP.mul(1.18).add(vec2(27.4, 15.9))).mul(0.38));
     const edgeJitter = orgMacro.sub(0.5).mul(0.38).add(orgFine.sub(0.5).mul(0.22));
 
-    const dapple1 = sin(wp.x.mul(0.075).add(sin(wp.z.mul(0.055)).mul(1.4))).mul(cos(wp.z.mul(0.068).add(0.6)));
-    const dapple2 = sin(wp.x.mul(0.14).sub(wp.z.mul(0.11)).add(1.8)).mul(0.5);
+    const dapple1 = tNoise2DTsl(rotWP.mul(0.068).add(vec2(4.3, 19.1))).sub(0.5).mul(2.0);
+    const dapple2 = tNoise2DTsl(vec2(wp.x.mul(-0.53).add(wp.z.mul(0.85)), wp.x.mul(0.85).add(wp.z.mul(0.53))).mul(0.145).add(vec2(31.7, 7.2))).sub(0.5);
     const meadowVar = float(0.94).add(dapple1.add(dapple2).mul(0.055)).add(orgFine.sub(0.5).mul(0.09));
 
     const slopeAmt = clamp(float(1.0).sub(abs(wn.y)), 0.0, 1.0);
@@ -889,16 +992,31 @@ export function createTerrainMaterial(
     const slopeSin = sqrt(clamp(float(1.0).sub(wn.y.mul(wn.y)), 0.0, 1.0));
 
     // Precompute bank, mountain rock, moss crevice, and snow masks so texture fetches are strictly branch-gated
-    const waterElev = wp.y.add(1.65);
-    const bankMask = float(1.0)
+    const marginDepthSpan = clamp(uShoreMarginDepth, 0.0, 2.2);
+    const marginDepthActive = smoothstep(0.0, 0.06, marginDepthSpan);
+    const seaElev = wp.y.add(1.65);
+    const streamElev = wp.y.sub(uShoreWaterY);
+    const bankHalfSpan = float(0.65).mul(mix(float(0.18), float(1.85), clamp(marginDepthSpan.mul(0.5), 0.0, 1.0)));
+    const seaBankMask = float(1.0)
       .sub(
         smoothstep(
-          float(0.14).add(edgeJitter.mul(0.4)),
-          float(1.22).add(edgeJitter.mul(0.65)),
-          waterElev
+          float(0.08).add(edgeJitter.mul(0.4)),
+          float(0.32).add(bankHalfSpan).add(edgeJitter.mul(0.65)),
+          seaElev
         )
       )
-      .mul(smoothstep(-0.85, -0.05, waterElev));
+      .mul(smoothstep(float(-0.25).sub(bankHalfSpan.mul(0.85)), float(-0.04), seaElev));
+    const streamBankMask = float(1.0)
+      .sub(
+        smoothstep(
+          float(0.04).add(edgeJitter.mul(0.28)),
+          float(0.18).add(bankHalfSpan.mul(0.75)).add(edgeJitter.mul(0.45)),
+          streamElev
+        )
+      )
+      .mul(smoothstep(float(-0.20).sub(bankHalfSpan.mul(0.75)), float(-0.02), streamElev))
+      .mul(smoothstep(0.01, 0.16, clamp(vW1.y.add(vW1.z).add(vW2.y).add(vW0.y), 0.0, 1.0)));
+    const bankMask = max(seaBankMask, streamBankMask).mul(marginDepthActive);
 
     const mNoiseBase = orgMacro;
     const mRidged = float(1.0).sub(abs(mNoiseBase.mul(2.0).sub(1.0)));
@@ -1003,7 +1121,7 @@ export function createTerrainMaterial(
       1.0
     );
     const dirtOrBankPresence = clamp(
-      vW0.y.add(vW1.z).add(vW2.y).add(bankMask.mul(0.95)),
+      vW0.y.add(vW1.z).add(vW2.y).add(vW1.y.mul(0.75)).add(bankMask.mul(0.95)),
       0.0,
       1.0
     );
@@ -1013,14 +1131,30 @@ export function createTerrainMaterial(
     // so branch-gated texture().grad(dx, dy) calls compile to textureSampleGrad in WGSL (100% legal inside non-uniform If blocks)
     const dUvWX = dFdx(uvW);
     const dUvWY = dFdy(uvW);
-    const grassWarp = vec2(orgMacro.sub(0.5), orgFine.sub(0.5)).mul(0.055);
-    const uvGrass = xformTerrainUvTsl(uvW.add(grassWarp), grassUv, grassRot);
+    // Organic isotropic noise-driven domain warp + mirrored golden-angle rotations across 3 scales
+    // so zero repeating grid rows, vertical seams, or directional bands appear in the meadow underlay.
+    const gNoiseA = tNoise2DTsl(rotWP.mul(0.085).add(vec2(5.7, 13.4))).sub(0.5);
+    const gNoiseB = tNoise2DTsl(rotWP.mul(0.145).add(vec2(29.1, 3.8))).sub(0.5);
+    const gNoiseC = tNoise2DTsl(vec2(wpXZ.x.mul(-0.62).add(wpXZ.y.mul(0.78)), wpXZ.x.mul(0.78).add(wpXZ.y.mul(0.62))).mul(0.115).add(vec2(17.2, 41.6))).sub(0.5);
+    const grassWarpA = vec2(gNoiseA, orgMacro.sub(0.5)).mul(0.34).add(vec2(orgFine.sub(0.5), gNoiseB).mul(0.09));
+    const grassWarpB = vec2(gNoiseB.negate(), gNoiseC).mul(0.38).sub(vec2(orgMacro.sub(0.5), orgFine.sub(0.5)).mul(0.08));
+    const grassWarpC = vec2(gNoiseC.negate(), gNoiseA.negate()).mul(0.31).add(vec2(orgFine.sub(0.5), gNoiseB).mul(0.07));
+
+    const uvGrass = xformTerrainUvTsl(uvW.mul(0.94).add(grassWarpA), grassUv, grassRot + 0.21);
     const dUvGrassX = dFdx(uvGrass);
     const dUvGrassY = dFdy(uvGrass);
-    const uvGrassAlt = xformTerrainUvTsl(uvW.mul(0.63).add(vec2(17.3, 9.1)).sub(grassWarp.mul(0.7)), grassUv, grassRot + 0.73);
+    const uvGrassAlt = xformTerrainUvTsl(
+      vec2(uvW.x.negate(), uvW.y).mul(0.73).add(vec2(17.3, 9.1)).add(grassWarpB),
+      grassUv,
+      grassRot + 1.29
+    );
     const dUvGrassAltX = dFdx(uvGrassAlt);
     const dUvGrassAltY = dFdy(uvGrassAlt);
-    const uvGrassMacro = xformTerrainUvTsl(uvW.mul(0.39).add(vec2(29.7, 43.2)), grassUv, grassRot - 1.14);
+    const uvGrassMacro = xformTerrainUvTsl(
+      vec2(uvW.x, uvW.y.negate()).mul(1.31).add(vec2(41.7, 23.9)).add(grassWarpC),
+      grassUv,
+      grassRot + 2.43
+    );
     const dUvGrassMacroX = dFdx(uvGrassMacro);
     const dUvGrassMacroY = dFdy(uvGrassMacro);
     const rockWarp = vec2(orgMacro.sub(0.5), orgFine.sub(0.5)).mul(0.045);
@@ -1042,9 +1176,16 @@ export function createTerrainMaterial(
     const uvSnowAlt = xformTerrainUvTsl(uvW.mul(0.52).add(vec2(23.1, 14.8)), new THREE.Vector4(1, 1, 0, 0), 0.71);
     const dUvSnowAltX = dFdx(uvSnowAlt);
     const dUvSnowAltY = dFdy(uvSnowAlt);
-    const uvCobble = xformTerrainUvTsl(uvW, cobbleUv, pathRot);
+    const uvCobble = xformTerrainUvTsl(uvW.add(rockWarp.mul(0.35)), cobbleUv, pathRot);
     const dUvCobbleX = dFdx(uvCobble);
     const dUvCobbleY = dFdy(uvCobble);
+    const uvCobbleAlt = xformTerrainUvTsl(
+      uvW.mul(0.71).add(vec2(11.4, 19.7)).sub(rockWarp.mul(0.28)),
+      cobbleUv,
+      pathRot + 0.79
+    );
+    const dUvCobbleAltX = dFdx(uvCobbleAlt);
+    const dUvCobbleAltY = dFdy(uvCobbleAlt);
     const uvDirt = xformTerrainUvTsl(uvW, pathUv, pathRot);
     const dUvDirtX = dFdx(uvDirt);
     const dUvDirtY = dFdy(uvDirt);
@@ -1089,22 +1230,38 @@ export function createTerrainMaterial(
       const cGrassA = texture(texGrass, uvGrass).grad(dUvGrassX, dUvGrassY).rgb;
       const cGrassB = texture(texGrass, uvGrassAlt).grad(dUvGrassAltX, dUvGrassAltY).rgb;
       const cGrassC = texture(texGrass, uvGrassMacro).grad(dUvGrassMacroX, dUvGrassMacroY).rgb;
-      const antiTileBlend2 = smoothstep(0.18, 0.82, orgFine.mul(0.62).add(dapple1.mul(0.24).add(0.24)));
-      const cGrassNear = mix(cGrassA, cGrassB, antiTileBlend.mul(0.56));
+
+      // Competing non-periodic organic patch weights + blade-brightness height-blending
+      // so patches trade cleanly between 3 distinct orientations (never ghosting a fixed base grid!).
+      const lumA = cGrassA.r.mul(0.299).add(cGrassA.g.mul(0.587)).add(cGrassA.b.mul(0.114));
+      const lumB = cGrassB.r.mul(0.299).add(cGrassB.g.mul(0.587)).add(cGrassB.b.mul(0.114));
+      const lumC = cGrassC.r.mul(0.299).add(cGrassC.g.mul(0.587)).add(cGrassC.b.mul(0.114));
+
+      const pRawA = gNoiseA.add(0.5).mul(0.58).add(orgMacro.mul(0.42));
+      const pRawB = gNoiseB.add(0.5).mul(0.58).add(orgFine.mul(0.42));
+      const pRawC = gNoiseC.add(0.5).mul(0.58).add(float(1.0).sub(orgMacro).mul(0.42));
+
+      const wExpA = pow(max(float(0.0001), pRawA.add(lumA.mul(0.26))), float(3.2));
+      const wExpB = pow(max(float(0.0001), pRawB.add(lumB.mul(0.26))), float(3.2));
+      const wExpC = pow(max(float(0.0001), pRawC.add(lumC.mul(0.26))), float(3.2));
+      const wNorm = float(1.0).div(wExpA.add(wExpB).add(wExpC));
+      const cGrassBlended = cGrassA
+        .mul(wExpA.mul(wNorm))
+        .add(cGrassB.mul(wExpB.mul(wNorm)))
+        .add(cGrassC.mul(wExpC.mul(wNorm)));
+
       const cGrassMacro = customGrass
-        ? mix(cGrassNear, cGrassC, antiTileBlend2.mul(0.28))
-        : mix(cGrassNear, cGrassC, antiTileBlend2.mul(0.38))
-            .mul(1.12)
-            .add(vec3(0.022, 0.048, 0.010));
-      // Up-close non-tiling blade & tuft grain detail (uGrassStyle.y) + sunlit patch dapple (uGrassStyle.z) + hue variation (uGrassStyle.x)
-      const bladeMicroStreak = sin(wp.x.mul(7.8).add(cos(wp.z.mul(6.4)).mul(1.9)))
-        .mul(cos(wp.z.mul(8.2).sub(wp.x.mul(5.1))))
-        .mul(0.5)
-        .add(0.5);
+        ? cGrassBlended
+        : cGrassBlended.mul(1.12).add(vec3(0.022, 0.048, 0.010));
+
+      // Broad non-repeating storybook meadow tone breakup using rotated noise fields
+      const meadowDriftA = dapple1.mul(0.5).add(0.5);
+      const meadowDriftB = dapple2.add(0.5);
+      const cloverTone = mix(vec3(0.92, 0.99, 0.89), vec3(1.06, 1.04, 0.86), meadowDriftA.mul(0.6).add(meadowDriftB.mul(0.4)));
+
       const grassUnderlay = float(0.84)
-        .add(tuftNoise.mul(float(0.18).add(uGrassStyle.y.mul(0.28))))
-        .add(bladeMicroStreak.sub(0.5).mul(uGrassStyle.y.mul(0.22)))
-        .mul(float(0.88).add(orgMacro.mul(float(0.12).add(uGrassStyle.z.mul(0.24)))));
+        .add(tuftNoise.mul(float(0.16).add(uGrassStyle.y.mul(0.24))))
+        .mul(float(0.86).add(orgMacro.mul(float(0.14).add(uGrassStyle.z.mul(0.24)))));
       const userGrassHueTint = mix(
         vec3(0.82, 1.06, 0.86),
         vec3(1.16, 1.08, 0.72),
@@ -1116,8 +1273,8 @@ export function createTerrainMaterial(
         smoothstep(0.52, 0.88, climWarm).mul(0.45)
       );
       const regionalGrassTint = customGrass
-        ? mix(vec3(1.0), warmMeadowShift.mul(userGrassHueTint), float(grassTintStrength))
-        : warmMeadowShift.mul(userGrassHueTint);
+        ? mix(vec3(1.0), warmMeadowShift.mul(userGrassHueTint).mul(cloverTone), float(grassTintStrength))
+        : warmMeadowShift.mul(userGrassHueTint).mul(cloverTone);
       const customUnderlay = customGrass
         ? mix(float(1.0), grassUnderlay, float(0.35 + grassTintStrength * 0.45))
         : grassUnderlay;
@@ -1303,36 +1460,46 @@ export function createTerrainMaterial(
       cMoss.assign(mix(cMossRaw, mossTargetHue, 0.66).mul(clumpCushionShade).mul(1.14));
     });
 
-    // PEBBLES (Layer 5): Crushed Gravel ↔ Smooth River Stones, Mixed ↔ Uniform Size, Density & 3D Bump
-    const cCobble = vec3(0.58, 0.56, 0.53).toVar();
+    // RIVERBED & PEBBLES (Layer 5): Seamless organic multi-toned river pebbles, moist sand & submerged stone
+    const cCobble = vec3(0.46, 0.44, 0.43).toVar();
     If(vW1.y.greaterThan(0.002), () => {
-      const cCobbleTex = texture(texPath, uvCobble).grad(dUvCobbleX, dUvCobbleY).rgb;
-      const pebScale = mix(float(5.2), float(3.4), clamp(uPebblesStyle.y, 0.0, 1.0));
-      const pebGrid = wpXZ.mul(pebScale);
-      const pebCell = floor(pebGrid);
-      const pebLocal = fract(pebGrid).sub(0.5);
-      const pebHash = tHash21Tsl(pebCell);
-      const pebJitter = vec2(pebHash.sub(0.5), fract(pebHash.mul(17.3)).sub(0.5)).mul(
-        mix(float(0.45), float(0.12), clamp(uPebblesStyle.y, 0.0, 1.0))
+      const sizeScale = mix(float(1.18), float(0.84), clamp(uPebblesStyle.y, 0.0, 1.0));
+      const cRiverA = texture(texPath, uvCobble.mul(sizeScale))
+        .grad(dUvCobbleX.mul(sizeScale), dUvCobbleY.mul(sizeScale))
+        .rgb;
+      const cRiverB = texture(texPath, uvCobbleAlt.mul(sizeScale))
+        .grad(dUvCobbleAltX.mul(sizeScale), dUvCobbleAltY.mul(sizeScale))
+        .rgb;
+      const riverBlended = mix(cRiverA, cRiverB, antiTileBlend.mul(0.38));
+
+      // Multi-toned natural river stone palette: warm ochre-tan, cool river slate, olive-moss, dark silt pockets
+      const warmStoneTint = vec3(1.14, 1.02, 0.84);
+      const coolSlateTint = vec3(0.84, 0.90, 0.96);
+      const oliveAlgaeTint = vec3(0.88, 0.98, 0.80);
+      const toneSwitch = orgMacro.mul(0.65).add(orgFine.mul(0.35));
+      const mineralTint = mix(
+        mix(coolSlateTint, warmStoneTint, smoothstep(0.22, 0.68, toneSwitch)),
+        oliveAlgaeTint,
+        smoothstep(0.68, 0.92, dapple2.add(0.5)).mul(0.48)
       );
-      const pebDist = length(pebLocal.sub(pebJitter));
-      const pebRad = mix(float(0.24), float(0.44), clamp(uPebblesStyle.z, 0.0, 1.0)).mul(
-        mix(float(0.72).add(pebHash.mul(0.5)), float(1.0), clamp(uPebblesStyle.y, 0.0, 1.0))
+      // Subtle natural moist sand pockets between riverbed stones (gritty & never a flat tan sheet)
+      const bedSandMicro = tNoise2DTsl(wpXZ.mul(7.6).add(vec2(9.2, 4.1)));
+      const sandPocketMask = smoothstep(0.58, 0.88, orgFine.mul(0.55).add(bedSandMicro.mul(0.45)));
+      const moistBedSand = mix(vec3(0.42, 0.36, 0.27), vec3(0.54, 0.46, 0.35), bedSandMicro);
+      // Gentle crevice contrast controlled by density slider while preserving authentic stone detail
+      const stoneLum = dot(riverBlended, vec3(0.299, 0.587, 0.114));
+      const contrastBoost = mix(float(0.92), float(1.18), clamp(uPebblesStyle.z, 0.0, 1.0));
+      const contrasted = clamp(
+        riverBlended.sub(vec3(0.38)).mul(contrastBoost).add(vec3(0.38)),
+        vec3(0.04),
+        vec3(0.98)
       );
-      const stoneMask = smoothstep(pebRad.add(0.06), pebRad.sub(0.08), pebDist);
-      const stoneDome = clamp(float(1.0).sub(pebDist.div(max(0.1, pebRad))), 0.0, 1.0);
-      const stoneHue = mix(
-        vec3(0.46, 0.44, 0.42),
-        mix(vec3(0.68, 0.64, 0.58), vec3(0.52, 0.58, 0.64), fract(pebHash.mul(7.9))),
-        pebHash
+      const crownSheen = smoothstep(0.46, 0.78, stoneLum)
+        .mul(clamp(uPebblesStyle.x, 0.0, 1.0))
+        .mul(0.06);
+      cCobble.assign(
+        mix(contrasted.mul(mineralTint).add(vec3(crownSheen)), moistBedSand, sandPocketMask.mul(0.14))
       );
-      const riverSmoothHighlight = pow(stoneDome, mix(float(0.6), float(1.8), uPebblesStyle.x)).mul(0.32);
-      const proceduralPebbleCol = mix(
-        cCobbleTex.mul(0.62),
-        stoneHue.add(vec3(riverSmoothHighlight)),
-        stoneMask
-      );
-      cCobble.assign(mix(cCobbleTex, proceduralPebbleCol, 0.76));
     });
 
     const vWeather0 = attribute('aWeather0', 'vec4');
@@ -1456,7 +1623,15 @@ export function createTerrainMaterial(
         dirtTinted.mul(1.18),
         smoothstep(0.58, 0.90, grooveWave).mul(0.58)
       );
-      dirtTinted.assign(mix(dirtTinted, grooveCol, isGrooved.mul(float(0.48).add(rutTrackContrast.mul(0.44)))));
+      // Keep natural stream-bank dirt free of wagon-rut stripes where dirt borders riverbed pebbles
+      const notRiverBankDirt = float(1.0).sub(smoothstep(0.02, 0.25, vW1.y));
+      dirtTinted.assign(
+        mix(
+          dirtTinted,
+          grooveCol,
+          isGrooved.mul(float(0.48).add(rutTrackContrast.mul(0.44))).mul(notRiverBankDirt)
+        )
+      );
 
       // Bumpy: clod mounds and recessed hollows
       const clodField = tNoise2DTsl(wpXZ.mul(2.35).add(vec2(4.2, 9.1)))
@@ -1599,23 +1774,26 @@ export function createTerrainMaterial(
     );
     const w2z = select(vW2.z.greaterThan(0.01), raggedNoise.mul(0.70).add(hGrass.sub(0.5).mul(0.28)), 0.0);
 
-    // Natural organic splat blending with crisp fine debris breakup along road borders
-    const w0Band = clamp(vW0Eff.add(vec4(w0x, w0y, w0z, w0w).mul(0.24)), 0.0, 1.0);
-    const roadEdgeGain = mix(float(0.16), float(0.46), uDirtEdgeRoughness);
+    // Smooth triangle-boundary feathering + multi-scale ragged noise so zero straight polygon lines appear
+    const w0Edge = smoothstep(0.0, 0.085, vW0Eff);
+    const w1Edge = smoothstep(0.0, 0.085, vW1);
+    const w2Edge = smoothstep(0.0, 0.085, vW2);
+    const w0Band = clamp(vW0Eff.add(vec4(w0x, w0y, w0z, w0w).mul(0.28).mul(w0Edge)), 0.0, 1.0);
+    const roadEdgeGain = mix(float(0.18), float(0.48), uDirtEdgeRoughness);
     const w1Band = clamp(
-      vW1.add(vec3(w1x.mul(0.24), w1y.mul(0.24), w1z.mul(roadEdgeGain))),
+      vW1.add(vec3(w1x.mul(0.28), w1y.mul(0.28), w1z.mul(roadEdgeGain)).mul(w1Edge)),
       0.0,
       1.0
     );
     const w2Band = clamp(
-      vW2.add(vec3(w2x.mul(0.24), w2y.mul(roadEdgeGain), w2z.mul(0.24))),
+      vW2.add(vec3(w2x.mul(0.28), w2y.mul(roadEdgeGain), w2z.mul(0.28)).mul(w2Edge)),
       0.0,
       1.0
     );
 
-    const w0 = w0Band.mul(w0Band).mul(step(0.001, vW0Eff));
-    const w1 = w1Band.mul(w1Band).mul(step(0.001, vW1));
-    const w2 = w2Band.mul(w2Band).mul(step(0.001, vW2));
+    const w0 = w0Band.mul(w0Band).mul(w0Edge);
+    const w1 = w1Band.mul(w1Band).mul(w1Edge);
+    const w2 = w2Band.mul(w2Band).mul(w2Edge);
     const sumW = w0.x
       .add(w0.y)
       .add(w0.z)
@@ -1653,8 +1831,9 @@ export function createTerrainMaterial(
       .div(sumW)
       .toVar();
 
-    // River & lake banks (only evaluated near shoreline band)
-    If(bankMask.greaterThan(0.005), () => {
+    // River & lake banks (only evaluated near shoreline band, and scales smoothly with shore wetness/gravel mix)
+    const shoreMixPresence = clamp(max(uShoreConfig.x, uShoreConfig.y), 0.0, 1.0);
+    If(bankMask.greaterThan(0.005).and(shoreMixPresence.greaterThan(0.004)), () => {
       const paintedSandRatio = smoothstep(0.08, 0.42, vW0.y);
       const chocolateLoam = mix(cClumpyDirt.mul(0.84), cSand.mul(0.95), 0.55);
       const naturalBankCol = mix(
@@ -1662,48 +1841,169 @@ export function createTerrainMaterial(
         mix(cSand, chocolateLoam, float(0.38).add(orgFine.mul(0.24))),
         paintedSandRatio
       );
-      texCol.assign(mix(texCol, naturalBankCol, bankMask.mul(mix(0.46, 0.68, paintedSandRatio))));
+      texCol.assign(
+        mix(
+          texCol,
+          naturalBankCol,
+          bankMask.mul(mix(0.46, 0.68, paintedSandRatio)).mul(shoreMixPresence)
+        )
+      );
     });
 
-    // --- ORGANIC CURVED GRASS-TO-DIRT UNDERLAYER & CREEK-BANK SOD LIP TRANSITION (branch-gated to boundaries only!) ---
+    // --- ORGANIC CURVED GRASS-TO-DIRT OVERLAP & CREEK-BANK SOD LIP TRANSITION (branch-gated to boundaries only!) ---
     If(sodEdgeActive.and(uUnderlayerContrast.greaterThan(0.01)), () => {
-      const turfMacroCurve = orgMacro.sub(0.5).mul(0.46);
-      const turfFineClump = tNoise2DTsl(wpXZ.mul(1.85).add(vec2(orgMacro.mul(1.4), orgFine.mul(1.2)))).sub(0.5).mul(0.24);
-      const turfMicroRoot = tuftNoise.sub(0.5).mul(0.14);
-      const turfOrganicWarp = turfMacroCurve.add(turfFineClump).add(turfMicroRoot);
-      const grassBoundaryField = grassPresence.sub(dirtOrBankPresence.mul(0.85)).add(turfOrganicWarp);
+      const turfMacroCurve = orgMacro.sub(0.5).mul(0.52);
+      const turfFineClump = tNoise2DTsl(wpXZ.mul(2.1).add(vec2(orgMacro.mul(1.4), orgFine.mul(1.2)))).sub(0.5).mul(0.30);
+      const turfFingerClump = tNoise2DTsl(rotWP.mul(4.4).sub(vec2(orgFine.mul(1.6), 3.7))).sub(0.5).mul(0.18);
+      const turfMicroRoot = tuftNoise.sub(0.5).mul(0.16);
+      const turfOrganicWarp = turfMacroCurve.add(turfFineClump).add(turfFingerClump).add(turfMicroRoot);
+      const grassBoundaryField = grassPresence.sub(dirtOrBankPresence.mul(0.84)).add(turfOrganicWarp);
 
-      const sodLipMask = smoothstep(-0.04, 0.11, grassBoundaryField)
-        .mul(float(1.0).sub(smoothstep(0.14, 0.38, grassBoundaryField)))
-        .mul(smoothstep(0.06, 0.26, dirtOrBankPresence))
+      // Irregular fingers of slightly higher grass creeping onto the dirt lip
+      const sodLipMask = smoothstep(-0.06, 0.12, grassBoundaryField)
+        .mul(float(1.0).sub(smoothstep(0.18, 0.44, grassBoundaryField)))
+        .mul(smoothstep(0.04, 0.24, dirtOrBankPresence))
         .mul(clamp(uUnderlayerContrast, 0.0, 1.5));
       const sodBevelHighlight = float(0.86)
-        .add(smoothstep(0.02, 0.16, grassBoundaryField).mul(0.28))
+        .add(smoothstep(0.01, 0.18, grassBoundaryField).mul(0.30))
         .add(turfMicroRoot.mul(0.5));
       const fibrousSodCol = mix(
-        cGrass.mul(vec3(0.76, 0.88, 0.64)),
-        mix(cMoss.mul(0.82), cClumpyDirt.mul(0.95), smoothstep(0.5, 0.85, turfFineClump.add(0.5))),
-        tuftNoise
+        cGrass.mul(vec3(0.78, 0.90, 0.64)),
+        mix(cDirt.mul(0.92), cClumpyDirt.mul(0.96), smoothstep(0.35, 0.8, turfFineClump.add(0.5))),
+        tuftNoise.mul(0.65).add(0.15)
       ).mul(sodBevelHighlight);
-      texCol.assign(mix(texCol, fibrousSodCol, clamp(sodLipMask.mul(0.86), 0.0, 0.92)));
+      texCol.assign(mix(texCol, fibrousSodCol, clamp(sodLipMask.mul(0.92), 0.0, 0.94)));
 
-      const undercutShadowMask = smoothstep(-0.36, -0.1, grassBoundaryField)
-        .mul(float(1.0).sub(smoothstep(-0.06, 0.06, grassBoundaryField)))
-        .mul(smoothstep(0.06, 0.28, grassPresence))
+      // Soft dark earthy undercut/root shadow immediately below the slightly raised turf edge
+      const undercutShadowMask = smoothstep(-0.34, -0.10, grassBoundaryField)
+        .mul(float(1.0).sub(smoothstep(-0.07, 0.05, grassBoundaryField)))
+        .mul(smoothstep(0.05, 0.26, grassPresence))
         .mul(clamp(uUnderlayerContrast, 0.0, 1.5));
       const darkUndercutSoil = mix(
-        vec3(0.17, 0.11, 0.07),
-        mix(uDirtShoreCol.mul(0.48), cClumpyDirt.mul(0.45), 0.5),
+        vec3(0.15, 0.095, 0.06),
+        mix(uDirtShoreCol.mul(0.52), cDirt.mul(0.46), 0.52),
         tuftNoise
       );
       texCol.assign(
         mix(
           texCol,
-          mix(texCol.mul(0.44), darkUndercutSoil, 0.68),
-          clamp(undercutShadowMask.mul(float(0.76).add(slopeAmt.mul(0.48))), 0.0, 0.88)
+          mix(texCol.mul(0.46), darkUndercutSoil, 0.72),
+          clamp(undercutShadowMask.mul(float(0.82).add(slopeAmt.mul(0.48))), 0.0, 0.88)
         )
       );
     });
+
+    // Intricate natural wet shoreline transition: organic FBM-warped damp dark soil, granular silt & embedded gravel (zeroable to 0)
+    const dirtBankW = clamp(vW1.z.add(vW2.y), 0.0, 1.0);
+    const shoreSandW = clamp(vW0.y, 0.0, 1.0);
+    const mudAndSandW = clamp(dirtBankW.add(shoreSandW.mul(0.85)), 0.0, 1.0);
+    const shoreWetnessAmt = clamp(uShoreConfig.x, 0.0, 1.5);
+    const shoreGravelAmt = clamp(uShoreConfig.y, 0.0, 1.5);
+    const marginDepthAmt = clamp(uShoreMarginDepth, 0.0, 2.2);
+    const marginDepthGate = smoothstep(0.0, 0.06, marginDepthAmt);
+    const gravelActive = shoreGravelAmt.greaterThan(0.004);
+    const wetnessActive = shoreWetnessAmt.greaterThan(0.004);
+    const marginSeamRaw = smoothstep(0.002, 0.38, vW1.y).mul(smoothstep(0.002, 0.4, mudAndSandW));
+    If(
+      marginSeamRaw
+        .greaterThan(0.004)
+        .or(vW2.y.greaterThan(0.04))
+        .and(gravelActive.or(wetnessActive))
+        .and(marginDepthAmt.greaterThan(0.004)),
+      () => {
+        const marginFbm = tFbm2DTsl(wpXZ.mul(0.74).add(vec2(4.2, 11.7)));
+        const marginWarpA = tNoise2DTsl(wpXZ.mul(1.38).add(vec2(marginFbm.mul(2.4), orgFine.mul(1.8))));
+        const marginWarpB = tNoise2DTsl(rotWP.mul(3.65).sub(vec2(orgFine.mul(2.5), 7.4)));
+        const marginBreakC = tNoise2DTsl(wpXZ.mul(8.9).add(vec2(13.2, 4.9)));
+        const marginGrit = tNoise2DTsl(wpXZ.mul(18.5).sub(vec2(5.7, 17.2)));
+        const tinyStoneNoise = tNoise2DTsl(wpXZ.mul(12.2).add(vec2(6.3, 14.1)));
+
+        const marginEdgeJitter = marginFbm
+          .sub(0.5)
+          .mul(0.54)
+          .add(marginWarpA.sub(0.5).mul(0.32))
+          .add(marginWarpB.sub(0.5).mul(0.22))
+          .add(marginBreakC.sub(0.5).mul(0.14));
+        const depthReachScale = mix(float(0.14), float(1.45), clamp(marginDepthAmt.mul(0.5), 0.0, 1.0));
+        const pebbleGate = smoothstep(0.0, mix(float(0.34), float(0.08), clamp(marginDepthAmt.mul(0.5), 0.0, 1.0)), vW1.y);
+        const mudGate = smoothstep(0.0, mix(float(0.34), float(0.08), clamp(marginDepthAmt.mul(0.5), 0.0, 1.0)), mudAndSandW);
+        const fbmPatchBreakup = smoothstep(
+          mix(float(0.46), float(0.08), clamp(marginDepthAmt.mul(0.5), 0.0, 1.0)),
+          mix(float(0.92), float(0.68), clamp(marginDepthAmt.mul(0.5), 0.0, 1.0)),
+          marginFbm.mul(0.52).add(marginWarpB.mul(0.32)).add(marginBreakC.mul(0.16))
+        );
+        const seamShift = float(marginDepthAmt).sub(1.0).mul(0.16);
+        const pebbleWetSeam = smoothstep(0.02, 0.44, vW1.y.add(seamShift).add(marginEdgeJitter.mul(0.62)))
+          .mul(pebbleGate)
+          .mul(smoothstep(0.02, 0.46, mudAndSandW.add(seamShift).add(marginEdgeJitter.mul(0.62))))
+          .mul(mudGate)
+          .mul(fbmPatchBreakup)
+          .mul(depthReachScale)
+          .mul(marginDepthGate);
+
+        const gravelFade = smoothstep(0.0, 0.08, shoreGravelAmt);
+        const marginBlendW = clamp(
+          pebbleWetSeam.mul(1.38).mul(shoreGravelAmt).mul(gravelFade),
+          0.0,
+          0.84
+        );
+        If(marginBlendW.greaterThan(0.004), () => {
+          const marginField = marginWarpB.mul(0.52).add(marginBreakC.mul(0.32)).add(marginGrit.mul(0.16));
+          const embeddedPebbleMask = smoothstep(
+            0.54,
+            0.84,
+            tinyStoneNoise.mul(0.56).add(marginGrit.mul(0.24)).add(tuftNoise.mul(0.2))
+          )
+            .mul(pebbleWetSeam)
+            .mul(shoreGravelAmt);
+          const wetDarkEarthCol = mix(
+            vec3(0.075, 0.048, 0.03),
+            vec3(0.15, 0.102, 0.064),
+            marginField
+          );
+          const granularSiltCol = mix(
+            vec3(0.28, 0.22, 0.15),
+            vec3(0.39, 0.32, 0.22),
+            marginGrit.mul(0.6).add(marginBreakC.mul(0.4))
+          );
+          const mudSandMarginCol = mix(
+            wetDarkEarthCol,
+            granularSiltCol,
+            smoothstep(0.38, 0.84, marginField.mul(0.68).add(shoreSandW.mul(0.42)))
+          );
+          const gravelStoneCol = mix(
+            vec3(0.32, 0.3, 0.27),
+            vec3(0.52, 0.47, 0.39),
+            tinyStoneNoise.mul(0.5).add(tuftNoise.mul(0.5))
+          );
+          const blendedMarginCol = mix(
+            mudSandMarginCol,
+            gravelStoneCol,
+            clamp(embeddedPebbleMask.mul(0.88), 0.0, 0.92)
+          );
+          texCol.assign(mix(texCol, blendedMarginCol, marginBlendW));
+
+          const shoreMossPockets = smoothstep(0.56, 0.86, orgMacro.mul(0.55).add(marginWarpB.mul(0.45)))
+            .mul(smoothstep(0.04, 0.35, dirtBankW))
+            .mul(smoothstep(0.01, 0.25, vW1.y.add(vW1.x)))
+            .mul(gravelFade);
+          texCol.assign(mix(texCol, cMoss.mul(0.72), clamp(shoreMossPockets.mul(0.58), 0.0, 0.62)));
+        });
+
+        const wetFade = smoothstep(0.0, 0.08, shoreWetnessAmt);
+        const dampEdgeFactor = clamp(
+          pebbleWetSeam
+            .mul(1.85)
+            .mul(float(0.65).add(marginBreakC.mul(0.45)))
+            .add(vW2.y.mul(0.32).mul(fbmPatchBreakup))
+            .mul(shoreWetnessAmt)
+            .mul(wetFade),
+          0.0,
+          0.92
+        );
+        texCol.assign(mix(texCol, texCol.mul(vec3(0.48, 0.44, 0.38)), dampEdgeFactor.mul(0.64)));
+      }
+    );
 
     // --- PROCEDURAL DIRT & TRAIL WATER PUDDLES (branch-gated to flat dirt/trail pixels only!) ---
     const isPuddleTextureStyle = float(1.0).sub(smoothstep(0.2, 0.8, abs(uDirtSurfaceStyle.sub(3.0))));
@@ -1945,10 +2245,29 @@ export function createTerrainMaterial(
     const vW2 = attribute('aW2', 'vec3');
     const wpXZ = vec2(wp.x, wp.z);
     const slopeSin = sqrt(clamp(float(1.0).sub(wn.y.mul(wn.y)), 0.0, 1.0));
-    const uvGrassBump = xformTerrainUvTsl(wpXZ.mul(0.16), grassUv, grassRot);
+    const gBumpRot = vec2(
+      wpXZ.x.mul(0.80).add(wpXZ.y.mul(0.60)),
+      wpXZ.y.mul(0.80).sub(wpXZ.x.mul(0.60))
+    );
+    const gBumpNA = tNoise2DTsl(gBumpRot.mul(0.085).add(vec2(5.7, 13.4))).sub(0.5);
+    const gBumpNB = tNoise2DTsl(gBumpRot.mul(0.145).add(vec2(29.1, 3.8))).sub(0.5);
+    const gBumpNC = tNoise2DTsl(vec2(wpXZ.x.mul(-0.62).add(wpXZ.y.mul(0.78)), wpXZ.x.mul(0.78).add(wpXZ.y.mul(0.62))).mul(0.115).add(vec2(17.2, 41.6))).sub(0.5);
+    const gBumpBaseUv = wpXZ.mul(0.16);
+    const uvGrassBump = xformTerrainUvTsl(
+      gBumpBaseUv.mul(0.94).add(vec2(gBumpNA, gBumpNB).mul(0.34)),
+      grassUv,
+      grassRot + 0.21
+    );
     const dUvGrassBumpX = dFdx(uvGrassBump);
     const dUvGrassBumpY = dFdy(uvGrassBump);
-    const uvGrassBumpAlt = xformTerrainUvTsl(wpXZ.mul(0.16 * 0.63).add(vec2(17.3, 9.1)), grassUv, grassRot + 0.73);
+    const uvGrassBumpAlt = xformTerrainUvTsl(
+      vec2(gBumpBaseUv.x.negate(), gBumpBaseUv.y)
+        .mul(0.73)
+        .add(vec2(17.3, 9.1))
+        .add(vec2(gBumpNB.negate(), gBumpNC).mul(0.38)),
+      grassUv,
+      grassRot + 1.29
+    );
     const dUvGrassBumpAltX = dFdx(uvGrassBumpAlt);
     const dUvGrassBumpAltY = dFdy(uvGrassBumpAlt);
     const uvDirtBump = xformTerrainUvTsl(wpXZ.mul(0.20), pathUv, pathRot);
@@ -1957,6 +2276,16 @@ export function createTerrainMaterial(
     const uvDirtBumpAlt = xformTerrainUvTsl(wpXZ.mul(0.125).add(vec2(11.7, 23.4)), pathUv, pathRot + 0.68);
     const dUvDirtBumpAltX = dFdx(uvDirtBumpAlt);
     const dUvDirtBumpAltY = dFdy(uvDirtBumpAlt);
+    const uvRiverBump = xformTerrainUvTsl(wpXZ.mul(0.16), cobbleUv, pathRot);
+    const dUvRiverBumpX = dFdx(uvRiverBump);
+    const dUvRiverBumpY = dFdy(uvRiverBump);
+    const uvRiverBumpAlt = xformTerrainUvTsl(
+      wpXZ.mul(0.16 * 0.71).add(vec2(11.4, 19.7)),
+      cobbleUv,
+      pathRot + 0.79
+    );
+    const dUvRiverBumpAltX = dFdx(uvRiverBumpAlt);
+    const dUvRiverBumpAltY = dFdy(uvRiverBumpAlt);
     const grassWeight = clamp(vW0.x.add(vW1.x.mul(0.75)).add(vW2.z), 0.0, 1.0)
       .mul(float(1.0).sub(smoothstep(0.28, 0.62, slopeSin)));
 
@@ -2022,17 +2351,22 @@ export function createTerrainMaterial(
 
       If(closeFade.mul(grassWeight).greaterThan(0.01), () => {
         const bumpEps = float(0.006);
-        const gH0 = texture(atlas.grassBump, uvGrassBump).grad(dUvGrassBumpX, dUvGrassBumpY).r
-          .mul(0.62)
-          .add(texture(atlas.grassBump, uvGrassBumpAlt).grad(dUvGrassBumpAltX, dUvGrassBumpAltY).r.mul(0.38));
-        const gHx = texture(atlas.grassBump, uvGrassBump.add(vec2(bumpEps, 0.0))).grad(dUvGrassBumpX, dUvGrassBumpY).r
-          .mul(0.62)
-          .add(texture(atlas.grassBump, uvGrassBumpAlt.add(vec2(bumpEps, 0.0))).grad(dUvGrassBumpAltX, dUvGrassBumpAltY).r.mul(0.38))
-          .sub(gH0);
-        const gHz = texture(atlas.grassBump, uvGrassBump.add(vec2(0.0, bumpEps))).grad(dUvGrassBumpX, dUvGrassBumpY).r
-          .mul(0.62)
-          .add(texture(atlas.grassBump, uvGrassBumpAlt.add(vec2(0.0, bumpEps))).grad(dUvGrassBumpAltX, dUvGrassBumpAltY).r.mul(0.38))
-          .sub(gH0);
+        const bumpMixW = smoothstep(0.18, 0.82, gBumpNA.add(0.5));
+        const gH0 = mix(
+          texture(atlas.grassBump, uvGrassBump).grad(dUvGrassBumpX, dUvGrassBumpY).r,
+          texture(atlas.grassBump, uvGrassBumpAlt).grad(dUvGrassBumpAltX, dUvGrassBumpAltY).r,
+          bumpMixW
+        );
+        const gHx = mix(
+          texture(atlas.grassBump, uvGrassBump.add(vec2(bumpEps, 0.0))).grad(dUvGrassBumpX, dUvGrassBumpY).r,
+          texture(atlas.grassBump, uvGrassBumpAlt.add(vec2(bumpEps, 0.0))).grad(dUvGrassBumpAltX, dUvGrassBumpAltY).r,
+          bumpMixW
+        ).sub(gH0);
+        const gHz = mix(
+          texture(atlas.grassBump, uvGrassBump.add(vec2(0.0, bumpEps))).grad(dUvGrassBumpX, dUvGrassBumpY).r,
+          texture(atlas.grassBump, uvGrassBumpAlt.add(vec2(0.0, bumpEps))).grad(dUvGrassBumpAltX, dUvGrassBumpAltY).r,
+          bumpMixW
+        ).sub(gH0);
         const grassBumpStr = grassWeight.mul(closeFade).mul(float(0.85).add(uGrassStyle.y.mul(0.95)));
         totalDx.addAssign(gHx.mul(grassBumpStr));
         totalDz.addAssign(gHz.mul(grassBumpStr));
@@ -2108,6 +2442,63 @@ export function createTerrainMaterial(
         const soilBumpStr = bareSoilW.mul(dirtCloseFade).mul(float(0.85).add(uSoilStyle.z.mul(0.95)));
         totalDx.addAssign(sHx.mul(2.85).add(soilCx.mul(1.05)).add(soilGx.mul(0.85)).mul(soilBumpStr));
         totalDz.addAssign(sHz.mul(2.85).add(soilCz.mul(1.05)).add(soilGz.mul(0.85)).mul(soilBumpStr));
+      });
+
+      // Riverbed gravel & cobble tactile 3D normal relief from synchronized 512px riverbedPebblesBump
+      If(vW1.y.greaterThan(0.02).and(dirtCloseFade.greaterThan(0.01)), () => {
+        const rSizeScale = mix(float(1.18), float(0.84), clamp(uPebblesStyle.y, 0.0, 1.0));
+        const rEps = float(0.0038);
+        const uvRA = uvRiverBump.mul(rSizeScale);
+        const dUvRAX = dUvRiverBumpX.mul(rSizeScale);
+        const dUvRAY = dUvRiverBumpY.mul(rSizeScale);
+        const uvRB = uvRiverBumpAlt.mul(rSizeScale);
+        const dUvRBX = dUvRiverBumpAltX.mul(rSizeScale);
+        const dUvRBY = dUvRiverBumpAltY.mul(rSizeScale);
+        const rH0 = texture(atlas.riverbedPebblesBump, uvRA).grad(dUvRAX, dUvRAY).r
+          .mul(0.68)
+          .add(texture(atlas.riverbedPebblesBump, uvRB).grad(dUvRBX, dUvRBY).r.mul(0.32));
+        const rHx = texture(atlas.riverbedPebblesBump, uvRA.add(vec2(rEps, 0.0))).grad(dUvRAX, dUvRAY).r
+          .mul(0.68)
+          .add(texture(atlas.riverbedPebblesBump, uvRB.add(vec2(rEps, 0.0))).grad(dUvRBX, dUvRBY).r.mul(0.32))
+          .sub(rH0);
+        const rHz = texture(atlas.riverbedPebblesBump, uvRA.add(vec2(0.0, rEps))).grad(dUvRAX, dUvRAY).r
+          .mul(0.68)
+          .add(texture(atlas.riverbedPebblesBump, uvRB.add(vec2(0.0, rEps))).grad(dUvRBX, dUvRBY).r.mul(0.32))
+          .sub(rH0);
+        const riverBumpStr = vW1.y.mul(dirtCloseFade).mul(float(1.35).add(uPebblesStyle.w.mul(1.85)));
+        totalDx.addAssign(rHx.mul(riverBumpStr));
+        totalDz.addAssign(rHz.mul(riverBumpStr));
+      });
+
+      // Subtle tactile sod-lip edge bump & embedded shoreline grit pebbles where water laps mud/sand/dirt
+      const nGrassBank = clamp(vW0.x.add(vW1.x.mul(0.75)).add(vW2.z), 0.0, 1.0);
+      const nDirtBank = clamp(vW1.z.add(vW2.y).add(vW1.y.mul(0.8)).add(vW0.y.mul(0.65)), 0.0, 1.0);
+      const sodLipNormalMask = smoothstep(0.05, 0.35, nGrassBank)
+        .mul(smoothstep(0.05, 0.35, nDirtBank))
+        .mul(dirtCloseFade);
+      If(sodLipNormalMask.greaterThan(0.01), () => {
+        const lipP = wpXZ.mul(3.1).add(vec2(gBumpNA.mul(2.1), gBumpNB.mul(2.1)));
+        const lipH0 = tNoise2DTsl(lipP);
+        const lipDx = tNoise2DTsl(lipP.add(vec2(0.14, 0.0))).sub(lipH0);
+        const lipDz = tNoise2DTsl(lipP.add(vec2(0.0, 0.14))).sub(lipH0);
+        const lipGain = sodLipNormalMask.mul(1.85);
+        totalDx.addAssign(lipDx.mul(lipGain));
+        totalDz.addAssign(lipDz.mul(lipGain));
+      });
+      const shoreGritNoise = tNoise2DTsl(wpXZ.mul(2.4).add(vec2(5.1, 12.7))).sub(0.5).mul(0.32);
+      const shoreGritMask = smoothstep(0.02, 0.36, vW1.y.add(shoreGritNoise.mul(smoothstep(0.0, 0.08, vW1.y))))
+        .mul(smoothstep(0.02, 0.38, clamp(vW1.z.add(vW2.y).add(vW0.y.mul(0.75)), 0.0, 1.0).add(shoreGritNoise)))
+        .mul(dirtCloseFade)
+        .mul(clamp(uShoreConfig.y, 0.0, 1.5))
+        .mul(smoothstep(0.0, 0.08, uShoreConfig.y));
+      If(shoreGritMask.greaterThan(0.01), () => {
+        const gritP = wpXZ.mul(12.2).add(vec2(3.7, 9.1));
+        const grit0 = tNoise2DTsl(gritP);
+        const gritDx = tNoise2DTsl(gritP.add(vec2(0.11, 0.0))).sub(grit0);
+        const gritDz = tNoise2DTsl(gritP.add(vec2(0.0, 0.11))).sub(grit0);
+        const gritGain = shoreGritMask.mul(1.55);
+        totalDx.addAssign(gritDx.mul(gritGain));
+        totalDz.addAssign(gritDz.mul(gritGain));
       });
 
       perturbedWorld.assign(normalize(wn.add(vec3(totalDx.negate(), strataDy.negate(), totalDz.negate()))));
@@ -2195,6 +2586,29 @@ export function createTerrainMaterial(
       const mudHollowMask = float(1.0).sub(smoothstep(0.18, 0.54, dirtH)).mul(float(0.45).add(dampPatch.mul(0.55)));
       const dirtRoughVal = mix(float(0.95), float(0.48), clamp(mudHollowMask, 0.0, 0.88));
       finalRough.assign(mix(finalRough, dirtRoughVal, anyDirtRoughW));
+    });
+
+    // Persistent capillary shoreline moisture sheen on wet mud, moist sand, and waterside pebbles (grass stays matte!)
+    const shoreGrassBlock = float(1.0).sub(smoothstep(0.34, 0.72, clamp(vW0.x.add(vW2.z), 0.0, 1.0)));
+    const shoreMudSandW = clamp(vW1.z.add(vW2.y).add(vW0.y.mul(0.85)), 0.0, 1.0);
+    const shoreWetJitter = tNoise2DTsl(vec2(wp.x, wp.z).mul(1.85).add(vec2(4.1, 11.7))).sub(0.5).mul(0.34);
+    const shoreMarginWet = clamp(
+      smoothstep(0.02, 0.38, vW1.y.add(shoreWetJitter.mul(smoothstep(0.0, 0.09, vW1.y))))
+        .mul(smoothstep(0.02, 0.4, shoreMudSandW.add(shoreWetJitter.mul(smoothstep(0.0, 0.09, shoreMudSandW)))))
+        .mul(2.1)
+        .add(vW2.y.mul(0.36))
+        .mul(shoreGrassBlock)
+        .mul(clamp(uShoreConfig.x, 0.0, 1.5))
+        .mul(smoothstep(0.0, 0.08, uShoreConfig.x))
+        .mul(smoothstep(0.0, 0.06, clamp(uShoreMarginDepth, 0.0, 2.2)))
+        .mul(mix(float(0.35), float(1.45), clamp(uShoreMarginDepth.mul(0.5), 0.0, 1.0))),
+      0.0,
+      1.0
+    );
+    If(shoreMarginWet.greaterThan(0.01), () => {
+      const sheenMicro = smoothstep(0.28, 0.78, tNoise2DTsl(vec2(wp.x, wp.z).mul(2.6).add(vec2(7.2, 3.9))));
+      const wetShoreRough = mix(float(0.34), float(0.14), sheenMicro);
+      finalRough.assign(mix(finalRough, wetShoreRough, shoreMarginWet.mul(0.92)));
     });
 
     const slopeAmt = clamp(float(1.0).sub(abs(wn.y)), 0.0, 1.0);
@@ -2309,6 +2723,16 @@ export function createTerrainMaterial(
     },
     updateTallGrassColor: (hex?: string) => {
       uTallGrassPatchCol.value.set(hex || '#76BD44');
+    },
+    updateWaterShorelineUniforms: (cfg?: WaterMakerConfig) => {
+      uShoreConfig.value.set(
+        cfg?.shoreWetness ?? 0.94,
+        cfg?.shoreGravelMix ?? 0.72,
+        cfg?.rockMossLichen ?? 0.95,
+        cfg?.boulderWaterline ?? 1.0
+      );
+      uShoreMarginDepth.value = THREE.MathUtils.clamp(cfg?.shoreMarginDepth ?? 1.0, 0, 2.2);
+      uShoreWaterY.value = IslandTerrain.waterLevel + Math.max(-2.0, cfg?.waterLevelOffset ?? 0);
     },
   };
 }

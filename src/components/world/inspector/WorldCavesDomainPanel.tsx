@@ -17,7 +17,11 @@ import { publishGuidanceFromControlEvent } from '../../../utils/storage/editorPr
 import { FieldLabel } from '../../ui/MakerUI';
 import type { WorldInspectorPanelContext } from './worldInspectorShared';
 
-export const WorldCavesDomainPanel: React.FC<WorldInspectorPanelContext> = ({
+export interface WorldCavesDomainPanelProps extends WorldInspectorPanelContext {
+  embeddedBody?: boolean;
+}
+
+export const WorldCavesDomainPanel: React.FC<WorldCavesDomainPanelProps> = ({
   store,
   activeTool,
   setTool,
@@ -30,6 +34,7 @@ export const WorldCavesDomainPanel: React.FC<WorldInspectorPanelContext> = ({
   patchFloraSettings,
   asideScrollClass,
   controlHintBadge,
+  embeddedBody = false,
 }) => {
   const [, setCavePreselectTick] = useState(0);
   const caves = terrain.caves ?? [];
@@ -97,32 +102,30 @@ export const WorldCavesDomainPanel: React.FC<WorldInspectorPanelContext> = ({
     { id: 'lushGrotto', label: 'Lush Overgrown Grotto' },
   ];
 
-  return (
-    <aside
-      onPointerDownCapture={(e) => publishGuidanceFromControlEvent(e, controlHintBadge)}
-      onFocusCapture={(e) => publishGuidanceFromControlEvent(e, controlHintBadge)}
-      className={asideScrollClass}
-    >
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <Mountain size={16} className="text-[#D99B26] dark:text-[#F3C454]" />
-          <h2 className="text-sm font-black text-slate-900 dark:text-[#F7F3E9]">Caves &amp; Grottos</h2>
+  const content = (
+    <>
+      {!embeddedBody && (
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <Mountain size={16} className="text-[#D99B26] dark:text-[#F3C454]" />
+            <h2 className="text-sm font-black text-slate-900 dark:text-[#F7F3E9]">Caves &amp; Grottos</h2>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setTool('terrain');
+              setBrush('carveCave');
+            }}
+            className={`px-2.5 py-1 rounded-xl text-[11px] font-black border-2 transition-colors ${
+              activeTool === 'terrain' && brush === 'carveCave'
+                ? 'bg-[#F3C454] border-[#2F503B] text-[#171C18]'
+                : 'bg-[#E6F0E4] dark:bg-[#1B2F23] border-[#365B43] text-[#26734D] dark:text-[#F3C454]'
+            }`}
+          >
+            Carve Tunnel
+          </button>
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            setTool('terrain');
-            setBrush('carveCave');
-          }}
-          className={`px-2.5 py-1 rounded-xl text-[11px] font-black border-2 transition-colors ${
-            activeTool === 'terrain' && brush === 'carveCave'
-              ? 'bg-[#F3C454] border-[#2F503B] text-[#171C18]'
-              : 'bg-[#E6F0E4] dark:bg-[#1B2F23] border-[#365B43] text-[#26734D] dark:text-[#F3C454]'
-          }`}
-        >
-          Carve Tunnel
-        </button>
-      </div>
+      )}
 
       {/* Live X-Ray Mountain Cave Carver & Fast Sculpt Performance */}
       <div className="p-2.5 rounded-2xl bg-[#D1E2CE] dark:bg-[#0F1C14] border-2 border-[#365B43] space-y-2">
@@ -994,9 +997,6 @@ export const WorldCavesDomainPanel: React.FC<WorldInspectorPanelContext> = ({
                 }`}
               >
                 <span className="truncate flex items-center gap-1.5">
-                  {active && (
-                    <span className="w-2 h-2 rounded-full bg-amber-950 ring-2 ring-white/70 animate-pulse shrink-0" />
-                  )}
                   {c.name || `Cave Grotto ${idx + 1}`}
                 </span>
                 <span className={`text-[10px] tabular-nums ${active ? 'text-amber-950 font-bold' : 'opacity-75'}`}>
@@ -1279,6 +1279,20 @@ export const WorldCavesDomainPanel: React.FC<WorldInspectorPanelContext> = ({
           </div>
         </div>
       )}
+    </>
+  );
+
+  if (embeddedBody) {
+    return <div className="space-y-3">{content}</div>;
+  }
+
+  return (
+    <aside
+      onPointerDownCapture={(e) => publishGuidanceFromControlEvent(e, controlHintBadge)}
+      onFocusCapture={(e) => publishGuidanceFromControlEvent(e, controlHintBadge)}
+      className={asideScrollClass}
+    >
+      {content}
     </aside>
   );
 };

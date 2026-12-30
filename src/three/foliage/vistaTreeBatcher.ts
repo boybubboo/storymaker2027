@@ -1,4 +1,18 @@
 import * as THREE from 'three';
+import { MeshStandardNodeMaterial } from 'three/webgpu';
+import {
+  Fn,
+  clamp,
+  float,
+  mix,
+  normalWorld,
+  normalize,
+  positionWorld,
+  texture,
+  vec2,
+  vec3,
+  vec4,
+} from 'three/tsl';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type {
   SceneryTextureSlot,
@@ -10,6 +24,7 @@ import { applyBotwStyleToObject } from '../rendering/botwStyleUtils';
 import { buildSingleCanopyTreeGroup } from './canopyClusterBuilder';
 import { getTerrainTextureAtlas } from '../rendering/proceduralTextures';
 import { createSculptedCanopyLobeGeometry } from './treeGeometry';
+import { tFbm2DTsl, tNoise2DTsl } from '../island/waterAndMaterials';
 
 export interface VistaTreePlacement {
   x: number;
@@ -827,7 +842,7 @@ export function buildVistaTreeSpeciesInstancedGroup(opts: {
   const botwCache = new Map<THREE.Material, THREE.Material>();
 
   if (nearPlacements.length > 0) {
-    const trunkMat = new THREE.MeshStandardMaterial({
+    const trunkMat = new MeshStandardNodeMaterial({
       color: '#FFFFFF',
       vertexColors: true,
       map: barkMap,
@@ -835,8 +850,18 @@ export function buildVistaTreeSpeciesInstancedGroup(opts: {
       metalness: 0.0,
       envMapIntensity: 0.42,
     });
+    trunkMat.colorNode = Fn(() => {
+      const wp = positionWorld;
+      const barkSample = texture(barkMap).rgb;
+      const grain = tNoise2DTsl(wp.xz.mul(1.35).add(vec2(wp.y.mul(0.9), 4.7)));
+      const mossSpeck = tFbm2DTsl(wp.xz.mul(0.45).add(vec2(wp.y.mul(0.35), 9.1)));
+      const barkMod = mix(vec3(0.84, 0.81, 0.78), vec3(1.12, 1.09, 1.04), grain);
+      const mossTint = isBirchLike ? vec3(0.9, 0.94, 0.86) : vec3(0.76, 0.88, 0.68);
+      const finalBark = mix(barkSample.mul(barkMod), barkSample.mul(mossTint), mossSpeck.mul(0.28));
+      return vec4(finalBark, float(1.0));
+    })();
 
-    const foliageMat = new THREE.MeshStandardMaterial({
+    const foliageMat = new MeshStandardNodeMaterial({
       color: '#FFFFFF',
       vertexColors: true,
       map: leafMap,
@@ -844,6 +869,45 @@ export function buildVistaTreeSpeciesInstancedGroup(opts: {
       metalness: 0.0,
       envMapIntensity: 0.34,
     });
+    foliageMat.colorNode = Fn(() => {
+      const wp = positionWorld;
+      const leafSample = texture(leafMap).rgb;
+      const groveMacro = tFbm2DTsl(wp.xz.mul(0.052).add(vec2(3.7, 8.9)));
+      const crownMottle = tFbm2DTsl(wp.xz.mul(0.34).add(vec2(wp.y.mul(0.28), 6.2)));
+      const microLeaf = tNoise2DTsl(wp.xz.mul(1.25).add(vec2(wp.y.mul(1.05), 1.9)));
+
+      // Sunlit golden-olive vs cool emerald-spruce mottling breaks up solid canopy domes
+      const coolShadeFilter = isPineLike
+        ? vec3(0.8, 0.94, 1.06)
+        : isBirchLike
+        ? vec3(0.88, 1.0, 0.92)
+        : vec3(0.84, 0.96, 1.02);
+      const warmSunFilter = isPineLike
+        ? vec3(1.08, 1.06, 0.82)
+        : isBirchLike
+        ? vec3(1.15, 1.09, 0.78)
+        : vec3(1.14, 1.05, 0.8);
+
+      const hueMottle = mix(coolShadeFilter, warmSunFilter, clamp(groveMacro.mul(0.55).add(crownMottle.mul(0.55)), 0.0, 1.0));
+      const leafContrast = float(0.84).add(microLeaf.mul(0.32));
+      const finalFoliage = leafSample.mul(hueMottle).mul(leafContrast);
+      return vec4(finalFoliage, float(1.0));
+    })();
+    foliageMat.normalNode = Fn(() => {
+      const wp = positionWorld;
+      const wn = normalize(normalWorld);
+      const eps = float(0.24);
+      const d0 = tNoise2DTsl(wp.xz.mul(1.35).add(vec2(wp.y.mul(1.1), 2.3)));
+      const dx = tNoise2DTsl(wp.xz.add(vec2(eps, 0.0)).mul(1.35).add(vec2(wp.y.mul(1.1), 2.3)));
+      const dz = tNoise2DTsl(wp.xz.add(vec2(0.0, eps)).mul(1.35).add(vec2(wp.y.mul(1.1), 2.3)));
+      const bumpStrength = float(0.22);
+      return normalize(vec3(wn.x.sub(dx.sub(d0).div(eps).mul(bumpStrength)), wn.y, wn.z.sub(dz.sub(d0).div(eps).mul(bumpStrength))));
+    })();
+    foliageMat.roughnessNode = Fn(() => {
+      const wp = positionWorld;
+      const n = tNoise2DTsl(wp.xz.mul(0.95).add(vec2(wp.y.mul(0.8), 5.1)));
+      return clamp(float(0.87).add(n.sub(0.5).mul(0.18)), 0.72, 0.96);
+    })();
 
     const trunkInst = new THREE.InstancedMesh(trunkGeo, trunkMat, nearPlacements.length);
     trunkInst.castShadow = false;
@@ -858,31 +922,58 @@ export function buildVistaTreeSpeciesInstancedGroup(opts: {
       foliageInst.userData.isWinterDeciduousFoliage = true;
     }
 
+    const coolFilter = isPineLike
+      ? new THREE.Color(0.82, 0.96, 1.09)
+      : isBirchLike
+      ? new THREE.Color(0.88, 1.01, 0.93)
+      : new THREE.Color(0.85, 0.97, 1.03);
+    const warmFilter = isPineLike
+      ? new THREE.Color(1.09, 1.05, 0.8)
+      : isBirchLike
+      ? new THREE.Color(1.16, 1.09, 0.76)
+      : new THREE.Color(1.14, 1.04, 0.78);
+    const russetFilter = new THREE.Color(1.16, 0.92, 0.76);
+
     for (let i = 0; i < nearPlacements.length; i++) {
       const p = nearPlacements[i];
       const baseS = p.s * treeScaleMultiplier;
-      const xzVar = 0.93 + ((i * 13) % 7) * 0.025;
-      const yVar = 0.9 + ((i * 17) % 9) * 0.028;
+      const rndA = Math.abs(Math.sin(i * 12.9898 + p.x * 0.13 + p.z * 0.07) * 43758.5453) % 1;
+      const rndB = Math.abs(Math.sin(i * 78.233 + p.z * 0.19 - p.x * 0.09) * 24634.6345) % 1;
+      const grove =
+        Math.sin(p.x * 0.021 + p.z * 0.017) * 0.56 +
+        Math.cos(p.x * 0.047 - p.z * 0.036) * 0.44;
+
+      const xVar = 0.88 + rndA * 0.24;
+      const zVar = 0.88 + rndB * 0.24;
+      const yVar = 0.85 + ((i * 17) % 11) * 0.03;
+      const tiltX = (rndA - 0.5) * 0.09;
+      const tiltZ = (rndB - 0.5) * 0.09;
 
       dummy.position.set(p.x, p.y, p.z);
-      dummy.rotation.set(0, p.rot, 0);
-      dummy.scale.set(baseS * xzVar, baseS * yVar, baseS * xzVar);
+      dummy.rotation.set(tiltX, p.rot, tiltZ);
+      dummy.scale.set(baseS * xVar, baseS * yVar, baseS * zVar);
       dummy.updateMatrix();
 
       trunkInst.setMatrixAt(i, dummy.matrix);
       foliageInst.setMatrixAt(i, dummy.matrix);
 
-      const barkShade = 0.9 + (i % 5) * 0.04;
-      instTint.setRGB(barkShade, barkShade, barkShade);
+      const barkLum = 0.84 + rndA * 0.22;
+      const barkWarm = (rndB - 0.5) * 0.08;
+      instTint.setRGB(
+        THREE.MathUtils.clamp(barkLum + barkWarm, 0.72, 1.12),
+        THREE.MathUtils.clamp(barkLum, 0.72, 1.1),
+        THREE.MathUtils.clamp(barkLum - barkWarm * 0.7, 0.7, 1.08)
+      );
       trunkInst.setColorAt(i, instTint);
 
-      const leafShade = 0.89 + ((i * 7) % 6) * 0.04;
-      const warmBias = ((i % 3) - 1) * 0.03;
-      instTint.setRGB(
-        THREE.MathUtils.clamp(leafShade + warmBias, 0.78, 1.14),
-        THREE.MathUtils.clamp(leafShade, 0.78, 1.14),
-        THREE.MathUtils.clamp(leafShade - warmBias * 0.65, 0.78, 1.14)
-      );
+      // Spatial grove + per-tree hue & luminance blend so distant woodlands never look uniform
+      const hueT = THREE.MathUtils.clamp(0.5 + grove * 0.38 + (rndA - 0.5) * 0.55, 0, 1);
+      instTint.copy(coolFilter).lerp(warmFilter, hueT);
+      if (!isPineLike && rndB > 0.84) {
+        instTint.lerp(russetFilter, (rndB - 0.84) * 3.2);
+      }
+      const lumScale = 0.88 + grove * 0.07 + (rndB - 0.5) * 0.2;
+      instTint.multiplyScalar(THREE.MathUtils.clamp(lumScale, 0.74, 1.16));
       foliageInst.setColorAt(i, instTint);
     }
 

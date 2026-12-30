@@ -2,12 +2,15 @@ import React, { useMemo, useState } from 'react';
 import {
   BookmarkPlus,
   Box,
+  Bug,
   Camera,
   CameraOff,
   ChevronDown,
   ChevronRight,
   Eye,
   EyeOff,
+  Feather,
+  Fish,
   Flag,
   Focus,
   FolderOpen,
@@ -15,16 +18,20 @@ import {
   LightbulbOff,
   Link2,
   Lock,
+  Mountain,
   RotateCcw,
   Search,
   Sparkles,
   Sun,
   Trash2,
+  TreePine,
   Unlock,
   User,
   Video,
+  Wind,
 } from 'lucide-react';
 import type {
+  GameLevel,
   StoryAttachJoint,
   StoryBeatMarker,
   StoryLeftTab,
@@ -32,6 +39,14 @@ import type {
   StorySceneItem,
   StorySceneState,
 } from '../../../types/maker';
+import {
+  getHeroSetPiecesFromLevel,
+  toggleHiddenScatterId,
+  updateLivingSceneControls,
+  useLivingSceneControls,
+  useLivingSceneSnapshot,
+} from '../../../three/island/livingSceneControls';
+import { getStoryFxControlGroup } from '../../../data/storyFxCatalog';
 import {
   EMBOSSED_TAB_BASE,
   EMBOSSED_TAB_DARK,
@@ -47,10 +62,11 @@ import {
 import { buildCameraTimelineSpans } from '../storyCameraTimeline';
 import type { AssetCategoryTab } from './StoryLeftShared';
 
-type SceneFilterKind = 'all' | 'character' | 'prop' | 'fx' | 'light' | 'camera';
+type SceneFilterKind = 'all' | 'character' | 'prop' | 'living' | 'fx' | 'light' | 'camera';
 
 export interface StoryLeftSceneTabProps {
   sceneState: StorySceneState;
+  currentLevel?: GameLevel | null;
   selectedIds: string[];
   modifyContext: StoryModifyContext;
   onChangeTab: (tab: StoryLeftTab) => void;
@@ -60,6 +76,14 @@ export interface StoryLeftSceneTabProps {
     kind: 'sceneItem' | 'light' | 'lightShaft' | 'camera',
     shouldFocus?: boolean
   ) => void;
+  onSelectLivingElement?: (target: {
+    element: 'fish' | 'dragonflies' | 'birds' | 'wind' | 'heroSetPiece';
+    id?: string;
+    label?: string;
+    sub?: string;
+    x?: number;
+    z?: number;
+  }) => void;
   onToggleVisibility: (id: string, kind: 'sceneItem' | 'light' | 'lightShaft' | 'camera') => void;
   onToggleShowCameraIcons?: () => void;
   onToggleShowLightIcons?: () => void;
@@ -90,11 +114,13 @@ export interface StoryLeftSceneTabProps {
 
 export const StoryLeftSceneTab: React.FC<StoryLeftSceneTabProps> = ({
   sceneState,
+  currentLevel = null,
   selectedIds,
   modifyContext,
   onChangeTab,
   onChangeAssetTab,
   onSelectAndFocus,
+  onSelectLivingElement,
   onToggleVisibility,
   onToggleShowCameraIcons,
   onToggleShowLightIcons,
@@ -124,8 +150,44 @@ export const StoryLeftSceneTab: React.FC<StoryLeftSceneTabProps> = ({
   const [dropCharId, setDropCharId] = useState<string | null>(null);
   const [setsOpen, setSetsOpen] = useState(true);
   const [newSetName, setNewSetName] = useState('');
+  const livingCtrl = useLivingSceneControls();
+  const livingSnap = useLivingSceneSnapshot();
 
   const sceneQ = sceneSearch.trim().toLowerCase();
+  const heroSetPieces = useMemo(
+    () =>
+      getHeroSetPiecesFromLevel(currentLevel).filter(
+        (sp) => !sceneQ || sp.label.toLowerCase().includes(sceneQ) || sp.sub.toLowerCase().includes(sceneQ)
+      ),
+    [currentLevel, sceneQ]
+  );
+  const showFishRow =
+    livingSnap.fishCount > 0 && (!sceneQ || 'brook fish swimming pond river stream'.includes(sceneQ));
+  const showDragonflyRow =
+    livingSnap.dragonflyCount > 0 && (!sceneQ || 'dragonflies dragonfly water insects'.includes(sceneQ));
+  const showBirdRow =
+    livingSnap.birdCount > 0 && (!sceneQ || 'birds flock sky wildlife'.includes(sceneQ));
+  const livingFxItems = useMemo(
+    () =>
+      sceneState.items.filter((i) => {
+        if (i.kind !== 'fx') return false;
+        const isWildlifeFx = (i.fxLayers ?? []).some(
+          (l) => getStoryFxControlGroup(l.config.preset) === 'wildlife'
+        );
+        if (!isWildlifeFx) return false;
+        return !sceneQ || i.name.toLowerCase().includes(sceneQ);
+      }),
+    [sceneState.items, sceneQ]
+  );
+  const showWindRow =
+    !sceneQ || 'wind breeze gusts atmosphere storm calm'.includes(sceneQ);
+  const livingCount =
+    1 +
+    (livingSnap.fishCount > 0 ? 1 : 0) +
+    (livingSnap.dragonflyCount > 0 ? 1 : 0) +
+    (livingSnap.birdCount > 0 ? 1 : 0) +
+    livingFxItems.length +
+    heroSetPieces.length;
   const characters = useMemo(
     () =>
       sceneState.items.filter(
@@ -452,6 +514,7 @@ export const StoryLeftSceneTab: React.FC<StoryLeftSceneTabProps> = ({
               { id: 'all', label: 'All' },
               { id: 'character', label: 'Characters' },
               { id: 'prop', label: 'Props' },
+              { id: 'living', label: livingCount > 0 ? `Living (${livingCount})` : 'Living' },
               { id: 'fx', label: `FX (${fxItems.length})` },
               { id: 'light', label: 'Lights' },
               { id: 'camera', label: 'Cameras' },
@@ -470,6 +533,398 @@ export const StoryLeftSceneTab: React.FC<StoryLeftSceneTabProps> = ({
           ))}
         </div>
       </div>
+
+      {/* Living Creatures, Atmosphere Wind, FX Wildlife & One-Off Hero Set Pieces (select to tune on the right!) */}
+      {(sceneFilter === 'all' || sceneFilter === 'living') &&
+        (showWindRow ||
+          showFishRow ||
+          showDragonflyRow ||
+          showBirdRow ||
+          livingFxItems.length > 0 ||
+          heroSetPieces.length > 0 ||
+          sceneFilter === 'living') && (
+          <section className="space-y-1.5">
+            <div className="flex items-center justify-between px-0.5">
+              <span className="text-xs font-display font-extrabold uppercase tracking-wider text-[#2D4F3E] dark:text-[#8BB59D]">
+                Living &amp; Set Pieces ({livingCount})
+              </span>
+              <span className="text-[9.5px] font-bold text-slate-500 dark:text-[#8F9A93]">
+                Select to tune →
+              </span>
+            </div>
+
+            {!showWindRow &&
+            !showFishRow &&
+            !showDragonflyRow &&
+            !showBirdRow &&
+            livingFxItems.length === 0 &&
+            heroSetPieces.length === 0 ? (
+              <div className="px-3 py-2.5 rounded-xl bg-[#DCE3DA]/55 dark:bg-[#0E110F] border border-dashed border-[#BAC4BB] dark:border-[#2C352F] text-[11px] text-slate-600 dark:text-[#9AA39C]">
+                No matching living elements found.
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                {showWindRow && (() => {
+                  const isSel =
+                    modifyContext?.kind === 'livingElement' && modifyContext.element === 'wind';
+                  const windPct = Math.round(livingCtrl.windStrength * 100);
+                  const windMood =
+                    livingCtrl.windStrength <= 0.25
+                      ? 'calm'
+                      : livingCtrl.windStrength <= 0.6
+                      ? 'breeze'
+                      : livingCtrl.windStrength <= 1.05
+                      ? 'blustery'
+                      : 'storm';
+                  return (
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => onSelectLivingElement?.({ element: 'wind' })}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          onSelectLivingElement?.({ element: 'wind' });
+                        }
+                      }}
+                      className={`px-2.5 py-2 rounded-xl border flex items-center gap-2 cursor-pointer transition-colors ${
+                        isSel
+                          ? 'bg-[#DEC37E]/18 border-[#DEC37E] text-slate-900 dark:text-[#ECEFEA]'
+                          : 'bg-[#E7ECE5]/80 dark:bg-[#161A17] border-[#BAC4BB] dark:border-[#2C352F] hover:border-[#DEC37E]/65'
+                      }`}
+                    >
+                      <span
+                        className={`shrink-0 ${
+                          livingCtrl.windEnabled
+                            ? 'text-[#3F6B82] dark:text-[#8BB59D]'
+                            : 'text-slate-400 dark:text-[#66706A]'
+                        }`}
+                      >
+                        <Wind size={14} />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-extrabold truncate text-slate-900 dark:text-[#ECEFEA]">
+                          Scene Wind
+                        </div>
+                        <div className="text-[10px] text-slate-600 dark:text-[#9AA39C] truncate">
+                          {livingCtrl.windEnabled
+                            ? `On · ${windPct}% ${windMood}`
+                            : 'Off · still'}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          updateLivingSceneControls({ windEnabled: !livingCtrl.windEnabled });
+                        }}
+                        title={
+                          livingCtrl.windEnabled
+                            ? 'Switch wind off for complete stillness'
+                            : 'Switch scene wind back on'
+                        }
+                        className={`px-2 py-1 rounded-lg text-[9.5px] font-extrabold shrink-0 ${EMBOSSED_TAB_BASE} ${
+                          livingCtrl.windEnabled ? EMBOSSED_TAB_GREEN : EMBOSSED_TAB_DARK
+                        }`}
+                      >
+                        {livingCtrl.windEnabled ? 'On' : 'Off'}
+                      </button>
+                    </div>
+                  );
+                })()}
+
+                {showFishRow && (() => {
+                  const isSel =
+                    modifyContext?.kind === 'livingElement' && modifyContext.element === 'fish';
+                  return (
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => onSelectLivingElement?.({ element: 'fish' })}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          onSelectLivingElement?.({ element: 'fish' });
+                        }
+                      }}
+                      className={`px-2.5 py-2 rounded-xl border flex items-center gap-2 cursor-pointer transition-colors ${
+                        isSel
+                          ? 'bg-[#DEC37E]/18 border-[#DEC37E] text-slate-900 dark:text-[#ECEFEA]'
+                          : 'bg-[#E7ECE5]/80 dark:bg-[#161A17] border-[#BAC4BB] dark:border-[#2C352F] hover:border-[#DEC37E]/65'
+                      }`}
+                    >
+                      <span className="text-[#3F6B82] dark:text-[#78B5C9] shrink-0">
+                        <Fish size={14} />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-extrabold truncate text-slate-900 dark:text-[#ECEFEA]">
+                          Brook Fish
+                        </div>
+                        <div className="text-[10px] text-slate-600 dark:text-[#9AA39C] truncate">
+                          {livingSnap.fishCount} swimming · {livingCtrl.fishSpeed.toFixed(1)}× speed · {livingCtrl.fishSize.toFixed(1)}× size
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          window.dispatchEvent(new CustomEvent('storymaker:toss-fish-food'));
+                        }}
+                        title="Toss crumbs into the brook (shortcut: B)"
+                        className={`px-2 py-1 rounded-lg text-[9.5px] font-extrabold shrink-0 ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_GREEN}`}
+                      >
+                        Feed
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          updateLivingSceneControls({ fishVisible: !livingCtrl.fishVisible });
+                        }}
+                        title={livingCtrl.fishVisible ? 'Hide brook fish' : 'Show brook fish'}
+                        className="p-1 rounded-md text-slate-600 dark:text-[#9AA39C] hover:text-slate-900 dark:hover:text-[#ECEFEA] shrink-0"
+                      >
+                        {livingCtrl.fishVisible ? <Eye size={13} /> : <EyeOff size={13} />}
+                      </button>
+                    </div>
+                  );
+                })()}
+
+                {showDragonflyRow && (() => {
+                  const isSel =
+                    modifyContext?.kind === 'livingElement' &&
+                    modifyContext.element === 'dragonflies';
+                  return (
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => onSelectLivingElement?.({ element: 'dragonflies' })}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          onSelectLivingElement?.({ element: 'dragonflies' });
+                        }
+                      }}
+                      className={`px-2.5 py-2 rounded-xl border flex items-center gap-2 cursor-pointer transition-colors ${
+                        isSel
+                          ? 'bg-[#DEC37E]/18 border-[#DEC37E] text-slate-900 dark:text-[#ECEFEA]'
+                          : 'bg-[#E7ECE5]/80 dark:bg-[#161A17] border-[#BAC4BB] dark:border-[#2C352F] hover:border-[#DEC37E]/65'
+                      }`}
+                    >
+                      <span className="text-[#5A8770] dark:text-[#8BB59D] shrink-0">
+                        <Bug size={14} />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-extrabold truncate text-slate-900 dark:text-[#ECEFEA]">
+                          Water Dragonflies
+                        </div>
+                        <div className="text-[10px] text-slate-600 dark:text-[#9AA39C] truncate">
+                          {livingSnap.dragonflyCount} hovering · {livingCtrl.dragonflySize.toFixed(1)}× size · {livingCtrl.dragonflySpread.toFixed(1)}× spread
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          updateLivingSceneControls({
+                            dragonfliesVisible: !livingCtrl.dragonfliesVisible,
+                          });
+                        }}
+                        title={
+                          livingCtrl.dragonfliesVisible ? 'Hide dragonflies' : 'Show dragonflies'
+                        }
+                        className="p-1 rounded-md text-slate-600 dark:text-[#9AA39C] hover:text-slate-900 dark:hover:text-[#ECEFEA] shrink-0"
+                      >
+                        {livingCtrl.dragonfliesVisible ? <Eye size={13} /> : <EyeOff size={13} />}
+                      </button>
+                    </div>
+                  );
+                })()}
+
+                {showBirdRow && (() => {
+                  const isSel =
+                    modifyContext?.kind === 'livingElement' && modifyContext.element === 'birds';
+                  return (
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => onSelectLivingElement?.({ element: 'birds' })}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          onSelectLivingElement?.({ element: 'birds' });
+                        }
+                      }}
+                      className={`px-2.5 py-2 rounded-xl border flex items-center gap-2 cursor-pointer transition-colors ${
+                        isSel
+                          ? 'bg-[#DEC37E]/18 border-[#DEC37E] text-slate-900 dark:text-[#ECEFEA]'
+                          : 'bg-[#E7ECE5]/80 dark:bg-[#161A17] border-[#BAC4BB] dark:border-[#2C352F] hover:border-[#DEC37E]/65'
+                      }`}
+                    >
+                      <span className="text-[#856A28] dark:text-[#DEC37E] shrink-0">
+                        <Feather size={14} />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-extrabold truncate text-slate-900 dark:text-[#ECEFEA]">
+                          Sky Birds
+                        </div>
+                        <div className="text-[10px] text-slate-600 dark:text-[#9AA39C] truncate">
+                          {livingSnap.birdCount} soaring · {livingCtrl.birdSpeed.toFixed(1)}× speed · {livingCtrl.birdSize.toFixed(1)}× size
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          updateLivingSceneControls({ birdsVisible: !livingCtrl.birdsVisible });
+                        }}
+                        title={livingCtrl.birdsVisible ? 'Hide birds' : 'Show birds'}
+                        className="p-1 rounded-md text-slate-600 dark:text-[#9AA39C] hover:text-slate-900 dark:hover:text-[#ECEFEA] shrink-0"
+                      >
+                        {livingCtrl.birdsVisible ? <Eye size={13} /> : <EyeOff size={13} />}
+                      </button>
+                    </div>
+                  );
+                })()}
+
+                {/* Placed FX Wildlife Emitters (Butterflies, Bees, Fireflies, FX Dragonflies, FX Birds) */}
+                {livingFxItems.map((fxItem) => {
+                  const isSel = selectedIds.includes(fxItem.id);
+                  const mainLayer = fxItem.fxLayers?.[0];
+                  const subText = mainLayer
+                    ? `FX · ${mainLayer.config.critterCount} critters · ${mainLayer.config.roamRadius.toFixed(1)}m spread`
+                    : 'FX Wildlife Emitter';
+                  return (
+                    <div
+                      key={fxItem.id}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => onSelectAndFocus(fxItem.id, 'sceneItem')}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          onSelectAndFocus(fxItem.id, 'sceneItem');
+                        }
+                      }}
+                      className={`px-2.5 py-2 rounded-xl border flex items-center gap-2 cursor-pointer transition-colors ${
+                        isSel
+                          ? 'bg-[#DEC37E]/18 border-[#DEC37E] text-slate-900 dark:text-[#ECEFEA]'
+                          : 'bg-[#E7ECE5]/80 dark:bg-[#161A17] border-[#BAC4BB] dark:border-[#2C352F] hover:border-[#DEC37E]/65'
+                      }`}
+                    >
+                      <span
+                        className="shrink-0"
+                        style={{ color: fxItem.fxAccentHex ?? '#F3C454' }}
+                      >
+                        <Sparkles size={14} />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-extrabold truncate text-slate-900 dark:text-[#ECEFEA]">
+                          {fxItem.name}
+                        </div>
+                        <div className="text-[10px] text-slate-600 dark:text-[#9AA39C] truncate">
+                          {subText}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onToggleVisibility(fxItem.id, 'sceneItem');
+                        }}
+                        title={fxItem.visible ? `Hide ${fxItem.name}` : `Show ${fxItem.name}`}
+                        className="p-1 rounded-md text-slate-600 dark:text-[#9AA39C] hover:text-slate-900 dark:hover:text-[#ECEFEA] shrink-0"
+                      >
+                        {fxItem.visible ? <Eye size={13} /> : <EyeOff size={13} />}
+                      </button>
+                    </div>
+                  );
+                })}
+
+                {heroSetPieces.map((sp) => {
+                  const isHidden = livingCtrl.hiddenScatterIds.includes(sp.id);
+                  const isSel =
+                    modifyContext?.kind === 'livingElement' &&
+                    modifyContext.element === 'heroSetPiece' &&
+                    modifyContext.id === sp.id;
+                  return (
+                    <div
+                      key={sp.id}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() =>
+                        onSelectLivingElement?.({
+                          element: 'heroSetPiece',
+                          id: sp.id,
+                          label: sp.label,
+                          sub: sp.sub,
+                          x: sp.x,
+                          z: sp.z,
+                        })
+                      }
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          onSelectLivingElement?.({
+                            element: 'heroSetPiece',
+                            id: sp.id,
+                            label: sp.label,
+                            sub: sp.sub,
+                            x: sp.x,
+                            z: sp.z,
+                          });
+                        }
+                      }}
+                      className={`px-2.5 py-2 rounded-xl border flex items-center gap-2 cursor-pointer transition-colors ${
+                        isSel
+                          ? 'bg-[#DEC37E]/18 border-[#DEC37E] text-slate-900 dark:text-[#ECEFEA]'
+                          : 'bg-[#E7ECE5]/80 dark:bg-[#161A17] border-[#BAC4BB] dark:border-[#2C352F] hover:border-[#DEC37E]/65'
+                      }`}
+                    >
+                      <span className="text-[#856A28] dark:text-[#DEC37E] shrink-0">
+                        {sp.kind === 'log' ? (
+                          <TreePine size={14} />
+                        ) : sp.kind === 'rock' ? (
+                          <Mountain size={14} />
+                        ) : (
+                          <Box size={14} />
+                        )}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-extrabold truncate text-slate-900 dark:text-[#ECEFEA]">
+                          {sp.label}
+                        </div>
+                        <div className="text-[10px] text-slate-600 dark:text-[#9AA39C] truncate">
+                          {sp.sub}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          window.dispatchEvent(
+                            new CustomEvent('storymaker:focus-world-point', {
+                              detail: { x: sp.x, z: sp.z, radius: 2.2 },
+                            })
+                          );
+                        }}
+                        title={`Frame camera on ${sp.label}`}
+                        className="p-1 rounded-md text-slate-600 dark:text-[#9AA39C] hover:text-slate-900 dark:hover:text-[#ECEFEA] shrink-0"
+                      >
+                        <Focus size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleHiddenScatterId(sp.id);
+                        }}
+                        title={isHidden ? `Show ${sp.label}` : `Hide ${sp.label}`}
+                        className="p-1 rounded-md text-slate-600 dark:text-[#9AA39C] hover:text-slate-900 dark:hover:text-[#ECEFEA] shrink-0"
+                      >
+                        {isHidden ? <EyeOff size={13} /> : <Eye size={13} />}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        )}
 
       {/* Characters + Attached Children */}
       {(sceneFilter === 'all' || sceneFilter === 'character') && (

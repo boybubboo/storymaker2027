@@ -1,6 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { StoryOrthoViewLockMode } from '../../types/story';
-import { Pause, Play, X } from 'lucide-react';
+import { ChevronUp, Eraser, Pause, Play, RotateCcw, X } from 'lucide-react';
+import {
+  classifySceneryBrushPreviewMode,
+  describeSceneryBrushAction,
+  isEraseTerrainBrush,
+  resolveSceneryBrushAccentHex,
+  type SceneryPreviewMode,
+} from '../../three/world/sceneryStrokePreview';
+import {
+  getActiveFlowerVariantKeys,
+  getActivePlantVariantKeys,
+  resolveFloraScatterSettings,
+} from '../../three/world/rockBuilder';
 import {
   requestOpenContextualAiModal,
   useRegisterStudioAiBridge,
@@ -17,6 +29,9 @@ import { buildNativeStoryAnimationLibrary } from '../../data/motionLibrary';
 import { cloneStoryFxLayers } from '../../data/storyFxCatalog';
 import {
   createDefaultLivingLife,
+  type BuildingBlockConfig,
+  type BuildingMaterialId,
+  type BuildingShapeId,
   type StoryAnimationLayer,
   type StoryAttachJoint,
   type StoryAttachmentKeyframe,
@@ -35,12 +50,16 @@ import {
   type StoryTransformTool,
   type StoryViewAngle,
   type StoryViewportStats,
+  type TerrainBrush,
+  type ViewportTool,
 } from '../../types/maker';
 import { AudioEngine } from '../../utils/audio/audio';
 import { resolveStoryItemLinkedAssetId } from '../../utils/storySync';
-import { uid } from '../../utils/terrain';
+import { levelWorldToBoard, uid } from '../../utils/terrain';
 import { hasOpenWorldLandMass } from '../../utils/world/worldMap';
 import { StoryLeftPanel } from '../story/StoryLeftPanel';
+import type { StoryLookSubTab } from '../story/leftPanel/StoryLeftLookTab';
+import type { ActiveBlockToolAdjustments } from '../world/WorldDomainInspector';
 import type { StoryDesignerPreviewConfig } from '../story/storyDesignerPreview';
 import { cloneSpringBoneChains } from '../story/springBones/SpringBoneManager';
 import type { StoryAnimateSubTab } from '../story/leftPanel/StoryLeftAnimateTab';
@@ -155,6 +174,7 @@ import {
   type StoryAssetPreviewTarget,
   type StoryCameraFramingPreset,
   type StoryModifyContext,
+  type StorySceneryDomainId,
 } from '../story/storyHelpers';
 import {
   bakeAllLayersToBase,
@@ -226,6 +246,32 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
   );
 
   const [leftTab, setLeftTab] = useState<StoryLeftTab>('scene');
+  const [lookSubTab, setLookSubTab] = useState<StoryLookSubTab>('scenery');
+  const [sceneryTool, setSceneryTool] = useState<ViewportTool>('move');
+  const [sceneryBrush, setSceneryBrush] = useState<TerrainBrush>('raiseGround');
+  const [sceneryBrushRadius, setSceneryBrushRadius] = useState<number>(8);
+  const [sceneryBuildShape, setSceneryBuildShape] = useState<BuildingShapeId>('wallCube');
+  const [sceneryBuildMaterial, setSceneryBuildMaterial] =
+    useState<BuildingMaterialId>('hewnStone');
+  const [sceneryBlockAdj, setSceneryBlockAdj] = useState<ActiveBlockToolAdjustments>({
+    rotation: 0,
+    scale: 1,
+    scaleX: 1,
+    scaleY: 1,
+    scaleZ: 1,
+    edgeWear: 0.25,
+  });
+  const [sceneryScatterAssetId, setSceneryScatterAssetId] = useState<string | null>(null);
+  const [sceneryEraseLock, setSceneryEraseLock] = useState<boolean>(false);
+  const [sceneryAltHeld, setSceneryAltHeld] = useState<boolean>(false);
+  const [sceneryDragPreview, setSceneryDragPreview] = useState<{
+    dragging: boolean;
+    mode: SceneryPreviewMode;
+    isErasing: boolean;
+  } | null>(null);
+  const [sceneryEraseTargetCount, setSceneryEraseTargetCount] = useState<number>(0);
+  const [timelineTucked, setTimelineTucked] = useState<boolean>(false);
+  const prevLookSceneryEditingRef = useRef<boolean>(false);
   const [animateSubTab, setAnimateSubTab] = useState<StoryAnimateSubTab>('mannequin');
   const [audioScrubEnabled, setAudioScrubEnabled] = useState<boolean>(true);
   const [selectedStoryboardShotId, setSelectedStoryboardShotId] = useState<string | null>(null);
@@ -1403,6 +1449,67 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
       if (cam) setActiveViewportFov(cam.fov);
     }
   }, [sceneState.activeCameraId, sceneState.cameras]);
+
+  const activeSceneryDomain: StorySceneryDomainId | null =
+    leftTab === 'look' && modifyContext?.kind === 'worldScenery' ? modifyContext.domain : null;
+  const isEditingScenery =
+    leftTab === 'look' &&
+    (lookSubTab === 'scenery' || modifyContext?.kind === 'worldScenery');
+  const sceneryBrushActive = Boolean(
+    activeSceneryDomain &&
+      sceneState.worldImported &&
+      (sceneryTool === 'terrain' ||
+        (activeSceneryDomain === 'buildings' && sceneryTool === 'add'))
+  );
+
+  // Auto-tuck bottom timeline while sculpting/editing scenery in Look, and restore when switching away
+  useEffect(() => {
+    const wasEditing = prevLookSceneryEditingRef.current;
+    if (isEditingScenery && !wasEditing) {
+      setTimelineTucked(true);
+    } else if (!isEditingScenery && wasEditing) {
+      setTimelineTucked(false);
+    }
+    prevLookSceneryEditingRef.current = isEditingScenery;
+    if (!activeSceneryDomain) {
+      setSceneryTool((prev) => (prev === 'move' ? prev : 'move'));
+      setSceneryEraseLock(false);
+    }
+  }, [isEditingScenery, activeSceneryDomain]);
+
+  const sceneryEraseActive = sceneryBrushActive && (sceneryEraseLock || sceneryAltHeld);
+
+  // Track Alt (contextual erase) and Esc (disarm when idle) cleanly while a Scenery brush is armed
+  useEffect(() => {
+    if (!sceneryBrushActive) {
+      setSceneryAltHeld(false);
+      setSceneryDragPreview(null);
+      return;
+    }
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Alt') {
+        ev.preventDefault();
+        setSceneryAltHeld(true);
+      } else if (ev.key === 'Escape' && !ev.defaultPrevented) {
+        setSceneryEraseLock(false);
+        setSceneryTool('move');
+      }
+    };
+    const onKeyUp = (ev: KeyboardEvent) => {
+      if (ev.key === 'Alt') {
+        setSceneryAltHeld(false);
+      }
+    };
+    const onBlur = () => setSceneryAltHeld(false);
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, [sceneryBrushActive]);
 
   // Esc exits Play Show fullscreen preview cleanly
   useEffect(() => {
@@ -4175,6 +4282,219 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
     });
   }, []);
 
+  const handleToggleWorldSet = useCallback(
+    (nextWorldImported: boolean) => {
+      let targetLevel = currentLevel;
+      if (nextWorldImported) {
+        const ensured = store.ensureMovieSetWorldForStory();
+        targetLevel = ensured.level ?? currentLevel;
+      } else {
+        setSceneryTool('move');
+      }
+      updateStoryScene(
+        (prev) => {
+          if (prev.worldImported === nextWorldImported) return prev;
+          return {
+            ...prev,
+            worldImported: nextWorldImported,
+            items: regroundStoryItemsForWorldToggle(
+              prev.items,
+              prev.worldImported,
+              nextWorldImported,
+              targetLevel
+            ),
+            cameras: shiftStoryCamerasForWorldToggle(
+              prev.cameras,
+              prev.worldImported,
+              nextWorldImported,
+              targetLevel
+            ),
+          };
+        },
+        { label: nextWorldImported ? 'Switch to 3D World Set' : 'Switch to Studio Floor' }
+      );
+    },
+    [currentLevel, store, updateStoryScene]
+  );
+
+  const handleSelectSceneryDomain = useCallback(
+    (domain: StorySceneryDomainId) => {
+      if (!sceneState.worldImported) {
+        handleToggleWorldSet(true);
+      }
+      store.setActiveWorldDomain(domain);
+      setLeftTab('look');
+      setLookSubTab('scenery');
+      setModifyContext({ kind: 'worldScenery', domain });
+      if (domain === 'buildings') {
+        setSceneryTool('add');
+      } else {
+        setSceneryTool('terrain');
+        if (domain === 'mountains') setSceneryBrush('raiseGround');
+        else if (domain === 'water') setSceneryBrush('paintWaterLake');
+        else if (domain === 'grass') setSceneryBrush('paintGrass');
+        else if (domain === 'dirtRoads') setSceneryBrush('paintRoad');
+        else if (domain === 'flora') setSceneryBrush('scatterTree');
+      }
+    },
+    [sceneState.worldImported, handleToggleWorldSet, store]
+  );
+
+  const buildSceneryBrushOptions = useCallback(
+    (effectiveBrush: TerrainBrush, isStart = false) => {
+      const floraCfg = resolveFloraScatterSettings(currentLevel?.terrain?.floraScatterSettings);
+      const activeFlowerKeys = getActiveFlowerVariantKeys(floraCfg);
+      const activePlantKeys = getActivePlantVariantKeys(floraCfg);
+      const isDot =
+        (effectiveBrush === 'scatterTree' && floraCfg.treePlacementMode === 'dot') ||
+        (effectiveBrush === 'scatterRock' && floraCfg.rockPlacementMode === 'dot') ||
+        (effectiveBrush === 'scatterMushroom' &&
+          (floraCfg.mushrooms?.placementMode ?? 'dot') === 'dot') ||
+        ((effectiveBrush === 'scatterPlant' ||
+          effectiveBrush === 'scatterFlower' ||
+          effectiveBrush === 'scatterCustom') &&
+          floraCfg.plantPlacementMode === 'dot');
+      return {
+        strength: store.terrainBrushStrength,
+        falloff: store.terrainBrushFalloff,
+        isStrokeStart: isStart,
+        ...(effectiveBrush === 'scatterRock' ? { rockConfig: floraCfg.rocks } : {}),
+        ...(effectiveBrush === 'scatterTree' ? { treeConfig: floraCfg.trees } : {}),
+        ...(effectiveBrush === 'scatterMushroom' ? { mushroomConfig: floraCfg.mushrooms } : {}),
+        ...(isDot ? { singleItem: true } : {}),
+        ...(effectiveBrush === 'scatterFlower'
+          ? {
+              botanicalVariantKey: activeFlowerKeys[0],
+              botanicalVariantKeys: activeFlowerKeys,
+            }
+          : {}),
+        ...(effectiveBrush === 'scatterPlant'
+          ? {
+              botanicalVariantKey: activePlantKeys[0],
+              botanicalVariantKeys: activePlantKeys,
+            }
+          : {}),
+      };
+    },
+    [currentLevel, store.terrainBrushFalloff, store.terrainBrushStrength]
+  );
+
+  const handleSceneryTerrainStroke = useCallback(
+    (
+      x: number,
+      z: number,
+      radius: number,
+      recordUndo: boolean,
+      brushOverride?: TerrainBrush
+    ) => {
+      const effBrush = brushOverride ?? sceneryBrush;
+      store.applyBrush(
+        effBrush,
+        x,
+        z,
+        radius,
+        recordUndo,
+        effBrush === 'scatterCustom' ? sceneryScatterAssetId ?? undefined : undefined,
+        buildSceneryBrushOptions(effBrush, recordUndo)
+      );
+    },
+    [store, sceneryBrush, sceneryScatterAssetId, buildSceneryBrushOptions]
+  );
+
+  const handleSceneryStrokeBatchCommit = useCallback(
+    (brush: TerrainBrush, points: Array<{ x: number; z: number }>, radius: number) => {
+      store.applyBrushStrokeBatch(
+        brush,
+        points,
+        radius,
+        brush === 'scatterCustom' ? sceneryScatterAssetId ?? undefined : undefined,
+        buildSceneryBrushOptions(brush, true)
+      );
+    },
+    [store, sceneryScatterAssetId, buildSceneryBrushOptions]
+  );
+
+  const handleSceneryEraseBuildingAt = useCallback(
+    (x: number, z: number, radius: number) => {
+      store.eraseBuildingBlockAt(x, z, radius);
+    },
+    [store]
+  );
+
+  const handleSceneryCaveStrokeCommit = useCallback(
+    (points: Array<{ x: number; z: number; floorY: number; radius: number; height: number }>) => {
+      if (!points.length) return;
+      store.commitCaveStroke({
+        points: points.map((p) => ({
+          x: p.x,
+          z: p.z,
+          radius: p.radius,
+          height: p.height,
+        })),
+        floorY: points[0].floorY,
+      });
+    },
+    [store]
+  );
+
+  const handleSceneryPlaceBuildingAt = useCallback(
+    (x: number, y: number, z: number) => {
+      if (!currentLevel) return;
+      const pos = levelWorldToBoard(currentLevel, x, z);
+      const bbPatch: Partial<BuildingBlockConfig> = {
+        ...(sceneryBlockAdj.scaleX !== 1 ? { scaleX: sceneryBlockAdj.scaleX } : {}),
+        ...(sceneryBlockAdj.scaleY !== 1 ? { scaleY: sceneryBlockAdj.scaleY } : {}),
+        ...(sceneryBlockAdj.scaleZ !== 1 ? { scaleZ: sceneryBlockAdj.scaleZ } : {}),
+        ...(sceneryBlockAdj.edgeWear > 0 || sceneryBuildMaterial === 'sandstone'
+          ? { edgeWear: sceneryBlockAdj.edgeWear }
+          : {}),
+        ...(sceneryBuildShape === 'archway' && sceneryBlockAdj.archStyle
+          ? { archStyle: sceneryBlockAdj.archStyle }
+          : {}),
+        ...(sceneryBuildShape === 'windowWall' && sceneryBlockAdj.windowStyle
+          ? { windowStyle: sceneryBlockAdj.windowStyle }
+          : {}),
+        ...(sceneryBuildShape === 'fence' && sceneryBlockAdj.fenceStyle
+          ? { fenceStyle: sceneryBlockAdj.fenceStyle }
+          : {}),
+      };
+      store.addBuildingBlockEntity(sceneryBuildShape, sceneryBuildMaterial, pos, {
+        elevationY: y,
+        rotation: sceneryBlockAdj.rotation,
+        scale: sceneryBlockAdj.scale,
+        ...(Object.keys(bbPatch).length > 0 ? { buildingBlockPatch: bbPatch } : {}),
+      });
+    },
+    [currentLevel, sceneryBuildShape, sceneryBuildMaterial, sceneryBlockAdj, store]
+  );
+
+  const handleSceneryStrokeEnd = useCallback(() => {
+    if (!sceneState.worldImported || !currentLevel) return;
+    // Gently re-ground characters resting on the sculpted terrain without creating a separate undo step
+    updateStoryScene(
+      (prev) => {
+        let changed = false;
+        const nextItems = prev.items.map((item) => {
+          if (item.locked || item.kind === 'audio' || item.parentItemId) return item;
+          if (item.kind !== 'character') return item;
+          const plantedY = sampleStoryWorldGroundY(currentLevel, item.position[0], item.position[2]);
+          if (Math.abs(plantedY - item.position[1]) < 0.02) return item;
+          changed = true;
+          return {
+            ...item,
+            position: [item.position[0], Number(plantedY.toFixed(3)), item.position[2]] as [
+              number,
+              number,
+              number,
+            ],
+          };
+        });
+        return changed ? { ...prev, items: nextItems } : prev;
+      },
+      false
+    );
+  }, [sceneState.worldImported, currentLevel, updateStoryScene]);
+
   const handleEnterWorldFromStory = useCallback(
     (opts?: { ensureMovieSet?: boolean }): boolean => {
       const shouldEnsureMovieSet = opts?.ensureMovieSet !== false;
@@ -4485,36 +4805,42 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
           studioCameraMoved={isStudioCameraMoved}
           onResetStudioCamera={handleResetStudioCamera}
           worldImported={sceneState.worldImported}
-          onToggleWorldImport={() =>
-            updateStoryScene(
-              (prev) => {
-                const nextWorldImported = !prev.worldImported;
-                return {
-                  ...prev,
-                  worldImported: nextWorldImported,
-                  items: regroundStoryItemsForWorldToggle(
-                    prev.items,
-                    prev.worldImported,
-                    nextWorldImported,
-                    currentLevel
-                  ),
-                  cameras: shiftStoryCamerasForWorldToggle(
-                    prev.cameras,
-                    prev.worldImported,
-                    nextWorldImported,
-                    currentLevel
-                  ),
-                };
-              },
-              true
-            )
-          }
+          onToggleWorldImport={() => handleToggleWorldSet(!sceneState.worldImported)}
           onEditWorldFromStory={() => {
-            handleEnterWorldFromStory({ ensureMovieSet: true });
+            if (activeSceneryDomain) {
+              setLeftTab('look');
+              setLookSubTab('scenery');
+            } else {
+              handleSelectSceneryDomain('mountains');
+            }
           }}
           onEditCharacterFromStory={handleEditCharacterFromStory}
           selectedCharacterLabel={activeCharacter?.name ?? null}
           canEditSelectedCharacter={Boolean(activeCharacter)}
+          onStartGladeStory={() => {
+            store.startNewGladeStory();
+          }}
+          onLoadSavedDefaultScene={() => {
+            void store.loadDefaultSceneNow({ preferLocalFolder: true, allowPermissionPrompt: true }).then((res) => {
+              if (!res.ok) {
+                window.dispatchEvent(
+                  new CustomEvent('storymaker:open-load-save', {
+                    detail: { category: 'defaultScene' },
+                  })
+                );
+              }
+            });
+          }}
+          onStartBlankStory={() => {
+            store.loadNativeBlankScene();
+          }}
+          onOpenDefaultSceneSettings={() => {
+            window.dispatchEvent(
+              new CustomEvent('storymaker:open-load-save', {
+                detail: { category: 'defaultScene' },
+              })
+            );
+          }}
           showGrid={sceneState.showGrid}
           onToggleGrid={() =>
             updateStoryScene((prev) => ({ ...prev, showGrid: !prev.showGrid }))
@@ -4585,7 +4911,28 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
               mobileDrawerMode={isPhone}
               store={store}
               activeTab={leftTab}
-              onChangeTab={setLeftTab}
+              onChangeTab={(nextTab) => {
+                setLeftTab(nextTab);
+                if (nextTab === 'look') {
+                  if (
+                    lookSubTab === 'scenery' &&
+                    modifyContext?.kind !== 'worldScenery' &&
+                    modifyContext?.kind !== 'panoramaVista'
+                  ) {
+                    if (sceneState.worldImported) {
+                      setModifyContext({ kind: 'worldScenery', domain: 'mountains' });
+                    }
+                  } else if (
+                    lookSubTab === 'lighting' &&
+                    modifyContext?.kind !== 'sunShadows' &&
+                    modifyContext?.kind !== 'skyAtmosphere' &&
+                    modifyContext?.kind !== 'postFx' &&
+                    modifyContext?.kind !== 'cameraFraming'
+                  ) {
+                    setModifyContext({ kind: 'sunShadows' });
+                  }
+                }
+              }}
               sceneState={sceneState}
               selectedIds={selectedIds}
               modifyContext={modifyContext}
@@ -4593,6 +4940,18 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
               transformTool={transformTool}
               onSelectTransformTool={setTransformTool}
               onSelectAndFocus={handleSelectAndFocus}
+              onSelectLivingElement={(target) => {
+                setSelectedIds([]);
+                setModifyContext({
+                  kind: 'livingElement',
+                  element: target.element,
+                  id: target.id,
+                  label: target.label,
+                  sub: target.sub,
+                  x: target.x,
+                  z: target.z,
+                });
+              }}
               onToggleVisibility={handleToggleVisibility}
               onToggleShowCameraIcons={handleToggleCameraIcons}
               onToggleShowLightIcons={handleToggleLightIcons}
@@ -4925,14 +5284,62 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
               onCloseSpringBonesSection={handleExitSpringBoneEdit}
               isPickingMixSlotB={isPickingMixSlotB}
               onPickAnimForMixSlotB={handlePickAnimForMixSlotB}
-              onOpenSkyAtmosphere={() => setModifyContext({ kind: 'skyAtmosphere' })}
-              onOpenPanoramaVista={() => setModifyContext({ kind: 'panoramaVista' })}
-              onOpenPostFx={() => setModifyContext({ kind: 'postFx' })}
+              lookSubTab={lookSubTab}
+              onChangeLookSubTab={(nextSub) => {
+                setLookSubTab(nextSub);
+                if (nextSub === 'lighting') {
+                  setSceneryTool('move');
+                  if (
+                    modifyContext?.kind !== 'sunShadows' &&
+                    modifyContext?.kind !== 'skyAtmosphere' &&
+                    modifyContext?.kind !== 'postFx' &&
+                    modifyContext?.kind !== 'cameraFraming'
+                  ) {
+                    setModifyContext({ kind: 'sunShadows' });
+                  }
+                } else if (nextSub === 'scenery' && sceneState.worldImported) {
+                  if (
+                    modifyContext?.kind !== 'worldScenery' &&
+                    modifyContext?.kind !== 'panoramaVista'
+                  ) {
+                    setModifyContext({ kind: 'worldScenery', domain: 'mountains' });
+                  }
+                }
+              }}
+              onSelectSceneryDomain={handleSelectSceneryDomain}
+              onToggleWorldSet={handleToggleWorldSet}
+              onOpenFullWorldBuilder={() => {
+                setSceneryTool('move');
+                store.setWorldEditorScope('worldMap');
+                handleEnterWorldFromStory({ ensureMovieSet: true });
+                store.setWorldEditorScope('worldMap');
+              }}
+              onOpenSunShadows={() => {
+                setSceneryTool('move');
+                setModifyContext({ kind: 'sunShadows' });
+              }}
+              onOpenSkyAtmosphere={() => {
+                setSceneryTool('move');
+                setModifyContext({ kind: 'skyAtmosphere' });
+              }}
+              onOpenPanoramaVista={() => {
+                setSceneryTool('move');
+                setModifyContext({ kind: 'panoramaVista' });
+              }}
+              onOpenPostFx={() => {
+                setSceneryTool('move');
+                setModifyContext({ kind: 'postFx' });
+              }}
+              onOpenCameraFraming={() => {
+                setSceneryTool('move');
+                setModifyContext({ kind: 'cameraFraming' });
+              }}
               stageSenseTargets={stageSenseTargets}
             />
             </MaybeMobileDrawer>
           )}
 
+          <div className="relative flex-1 min-w-0 min-h-0 flex">
           <StoryViewport3D
             isPhoneViewport={isPhone}
             mobileForcePortraitFrame={isPhone && mobileFrameMode === '9:16'}
@@ -5366,7 +5773,139 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
             onChangeDesignerSlowMo={setDesignerSlowMo}
             onToggleDesignerSoloStage={() => setDesignerSoloStage((v) => !v)}
             onExitDesignerPreview={() => setDesignerStageActive(false)}
+            sceneryBrushActive={sceneryBrushActive}
+            sceneryDomain={activeSceneryDomain}
+            sceneryTool={sceneryTool}
+            sceneryBrush={sceneryBrush}
+            sceneryBrushRadius={sceneryBrushRadius}
+            sceneryEraseActive={sceneryEraseActive}
+            onSceneryTerrainStroke={handleSceneryTerrainStroke}
+            onSceneryStrokeBatchCommit={handleSceneryStrokeBatchCommit}
+            onSceneryCaveStrokeCommit={handleSceneryCaveStrokeCommit}
+            onSceneryPlaceBuildingAt={handleSceneryPlaceBuildingAt}
+            onSceneryEraseBuildingAt={handleSceneryEraseBuildingAt}
+            onSceneryStrokeEnd={handleSceneryStrokeEnd}
+            onSceneryDragPreviewChange={setSceneryDragPreview}
+            onSceneryEraseTargetCountChange={setSceneryEraseTargetCount}
           />
+          {sceneryBrushActive && !isPreviewMode && (() => {
+            const isErasingUi = sceneryEraseActive || isEraseTerrainBrush(sceneryBrush);
+            const actionInfo = describeSceneryBrushAction(
+              activeSceneryDomain,
+              sceneryBrush,
+              sceneryEraseActive
+            );
+            const dotColor = resolveSceneryBrushAccentHex(
+              activeSceneryDomain,
+              sceneryBrush,
+              sceneryEraseActive
+            );
+            const previewKind = classifySceneryBrushPreviewMode(
+              sceneryBrush,
+              currentLevel?.terrain?.floraScatterSettings
+            );
+            const showRadiusSlider = sceneryTool === 'terrain' && previewKind !== 'dot';
+            return (
+              <div className="pointer-events-none absolute inset-x-0 bottom-3 z-30 flex justify-center px-3">
+                <div
+                  className={`pointer-events-auto flex items-center gap-2.5 px-3 py-1.5 rounded-xl border shadow-lg transition-colors ${
+                    isErasingUi
+                      ? 'bg-[#2B1719] border-[#F2545B]/60 text-[#FFE8EA]'
+                      : 'bg-[#E7ECE5] dark:bg-[#161A17] border-[#BAC4BB] dark:border-[#2C352F] text-slate-900 dark:text-[#F0F2EF]'
+                  }`}
+                >
+                  <span className="flex items-center gap-1.5 text-[11px] font-bold tracking-wide whitespace-nowrap">
+                    <span
+                      className="w-2 h-2 rounded-full shrink-0"
+                      style={{ backgroundColor: dotColor }}
+                    />
+                    <span
+                      className={
+                        isErasingUi
+                          ? 'text-[#FF8C92]'
+                          : 'text-[#3F6351] dark:text-[#98C4AD]'
+                      }
+                    >
+                      {actionInfo.verb} {actionInfo.target}
+                    </span>
+                    {isErasingUi && sceneryEraseTargetCount > 0 && (
+                      <span className="px-1.5 py-0.5 rounded bg-[#F2545B]/25 border border-[#FF858B]/50 text-[10px] font-mono font-bold text-[#FFD5D8]">
+                        {sceneryEraseTargetCount}
+                      </span>
+                    )}
+                  </span>
+                  {sceneryDragPreview?.dragging ? (
+                    <span className="text-[10px] font-semibold opacity-85 whitespace-nowrap">
+                      {actionInfo.releaseHint} · Esc cancels
+                    </span>
+                  ) : (
+                    <>
+                      {showRadiusSlider && (
+                        <label
+                          className={`flex items-center gap-1.5 text-[10px] font-semibold ${
+                            isErasingUi
+                              ? 'text-[#F5B4B8]'
+                              : 'text-slate-600 dark:text-[#A4B3A8]'
+                          }`}
+                        >
+                          <span>Size</span>
+                          <input
+                            type="range"
+                            min={2}
+                            max={22}
+                            step={1}
+                            value={sceneryBrushRadius}
+                            onChange={(e) => setSceneryBrushRadius(Number(e.target.value))}
+                            className={`w-20 ${isErasingUi ? 'accent-[#F2545B]' : 'accent-[#5A8770]'}`}
+                          />
+                          <span className="font-mono w-6 text-right">{sceneryBrushRadius}m</span>
+                        </label>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setSceneryEraseLock((v) => !v)}
+                        title="Toggle contextual erase mode (or hold Alt while brushing)"
+                        className={`px-2 py-1 rounded-lg border text-[10px] font-bold flex items-center gap-1 whitespace-nowrap transition-colors ${
+                          isErasingUi
+                            ? 'bg-[#F2545B] text-white border-[#FF858B]'
+                            : 'bg-[#D3DDD1] dark:bg-[#1E2420] border-[#BAC4BB] dark:border-[#2C352F] text-slate-700 dark:text-[#C5D1C8] hover:text-slate-900 dark:hover:text-white'
+                        }`}
+                      >
+                        <Eraser size={11} />
+                        <span>{sceneryAltHeld ? 'Erasing (Alt)' : sceneryEraseLock ? 'Erase On' : 'Erase (Alt)'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!store.canUndo}
+                        onClick={handleStoryUndo}
+                        title="Undo last stroke"
+                        className={`px-2 py-1 rounded-lg border text-[10px] font-bold disabled:opacity-40 flex items-center gap-1 ${
+                          isErasingUi
+                            ? 'bg-[#3D2023] border-[#F2545B]/40 text-[#FFD6D9] hover:text-white'
+                            : 'bg-[#D3DDD1] dark:bg-[#1E2420] border-[#BAC4BB] dark:border-[#2C352F] text-slate-700 dark:text-[#C5D1C8] hover:text-slate-900 dark:hover:text-white'
+                        }`}
+                      >
+                        <RotateCcw size={11} />
+                        Undo
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSceneryEraseLock(false);
+                          setSceneryTool('move');
+                        }}
+                        title="Finish brushing and return to camera orbit (Esc)"
+                        className="px-2.5 py-1 rounded-lg bg-[#5A8770] text-[#F4F7F4] border border-[#3F6351] hover:bg-[#4F7963] text-[10px] font-bold whitespace-nowrap"
+                      >
+                        Done (Esc)
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
+          </div>
 
           {!isPreviewMode && (
             <MaybeMobileDrawer
@@ -5382,6 +5921,9 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
               sceneState={sceneState}
               selectedIds={selectedIds}
               modifyContext={modifyContext}
+              onOpenFxAssets={() => {
+                setLeftTab('assets');
+              }}
               activeCharacter={activeCharacter}
               playhead={playhead}
               isFaceTabActive={leftTab === 'animate' && animateSubTab === 'face'}
@@ -6049,14 +6591,75 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
                 viewportActionsRef.current?.focusDesignerAngle?.(charId, angle);
               }}
               onChangeDesignerPreview={setDesignerPreview}
+              onApplySunPreset={handleApplySunPreset}
+              onSelectLight={(lightId) => handleSelectAndFocus(lightId, 'light', true)}
+              activeViewportFov={activeViewportFov}
+              onApplyCameraFraming={handleApplyCameraFraming}
+              onChangeActiveFov={handleChangeActiveFov}
+              sceneryTool={sceneryTool}
+              onChangeSceneryTool={setSceneryTool}
+              sceneryBrush={sceneryBrush}
+              onChangeSceneryBrush={setSceneryBrush}
+              sceneryBrushRadius={sceneryBrushRadius}
+              onChangeSceneryBrushRadius={setSceneryBrushRadius}
+              sceneryBuildShape={sceneryBuildShape}
+              onChangeSceneryBuildShape={setSceneryBuildShape}
+              sceneryBuildMaterial={sceneryBuildMaterial}
+              onChangeSceneryBuildMaterial={setSceneryBuildMaterial}
+              sceneryBlockAdj={sceneryBlockAdj}
+              onChangeSceneryBlockAdj={setSceneryBlockAdj}
+              sceneryScatterAssetId={sceneryScatterAssetId}
+              onChangeSceneryScatterAssetId={setSceneryScatterAssetId}
+              sceneryEraseActive={sceneryEraseActive}
+              sceneryEraseLock={sceneryEraseLock}
+              onToggleSceneryEraseLock={() => setSceneryEraseLock((v) => !v)}
+              onDisarmSceneryBrush={() => {
+                setSceneryEraseLock(false);
+                setSceneryTool('move');
+              }}
             />
             </MaybeMobileDrawer>
           )}
           {!isPreviewMode && !isPhone && <StoryHoverHelpOverlay />}
         </div>
 
-        {/* Full-Width Drag-Resizable Bottom 3-Track Timeline & Curve Editor */}
-        {!isPreviewMode && (
+        {/* Full-Width Drag-Resizable Bottom 3-Track Timeline & Curve Editor (auto-tucked while sculpting scenery) */}
+        {!isPreviewMode && !isPhone && timelineTucked ? (
+          <div className="shrink-0 h-8 px-3 rounded-xl bg-[#E7ECE5] dark:bg-[#141715] border border-[#BAC4BB] dark:border-[#2C352F] flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  stopAudioScrubGrain();
+                  setSeamLoopWindow(null);
+                  setIsPreviewingStoryboardShot(false);
+                  setViewportPreviewSource('main');
+                  if (!isPlaying && playhead >= 0.99) setPlayhead(0);
+                  setIsPlaying((p) => !p);
+                }}
+                className="px-2 py-0.5 rounded-md bg-[#5A8770] text-[#F4F7F4] border border-[#3F6351] hover:bg-[#4F7963] text-[10px] font-bold flex items-center gap-1"
+                title={isPlaying ? 'Pause' : 'Play'}
+              >
+                {isPlaying ? <Pause size={11} /> : <Play size={11} />}
+                <span>{isPlaying ? 'Pause' : 'Play'}</span>
+              </button>
+              <span className="text-[11px] font-mono font-bold text-[#856A28] dark:text-[#DEC37E]">
+                {formatFrameTimecode(playhead, sceneState.duration, sceneState.fps ?? 30)}
+              </span>
+              <span className="text-[11px] text-slate-600 dark:text-[#8E9D92]">
+                Timeline tucked while shaping scenery
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setTimelineTucked(false)}
+              className="px-2.5 py-0.5 rounded-md bg-[#D3DDD1] dark:bg-[#1E2420] border border-[#BAC4BB] dark:border-[#2C352F] text-[10px] font-bold text-slate-800 dark:text-[#E2EAE4] hover:border-[#5A8770] flex items-center gap-1"
+            >
+              <ChevronUp size={12} />
+              Show Timeline
+            </button>
+          </div>
+        ) : !isPreviewMode && (
           <MaybeMobileTimelineDock
             enabled={isPhone}
             open={mobileTimelineOpen}

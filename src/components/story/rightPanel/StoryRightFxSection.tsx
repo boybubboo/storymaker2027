@@ -621,7 +621,7 @@ export const StoryRightFxSection: React.FC<StoryRightFxSectionProps> = ({
                   onChange={(v) => updateActiveConfig({ critterCount: Math.round(v) })}
                 />
                 <SliderNumericPair
-                  label="Roam Area"
+                  label="Roam Spread"
                   value={cfg.roamRadius}
                   min={0.5}
                   max={18}
@@ -641,12 +641,12 @@ export const StoryRightFxSection: React.FC<StoryRightFxSectionProps> = ({
                   label="Creature Size"
                   value={cfg.critterSize}
                   min={0.08}
-                  max={1.8}
+                  max={2.2}
                   step={0.02}
                   onChange={(v) => updateActiveConfig({ critterSize: v })}
                 />
                 <SliderNumericPair
-                  label="Erraticness"
+                  label="Erraticness / Darting"
                   value={cfg.erraticness}
                   min={0}
                   max={1.5}
@@ -670,6 +670,122 @@ export const StoryRightFxSection: React.FC<StoryRightFxSectionProps> = ({
                   unit="°"
                   onChange={(v) => updateActiveConfig({ wingFlapAmplitude: v })}
                 />
+
+                {(cfg.preset === 'bees' ||
+                  cfg.preset === 'beesHive' ||
+                  cfg.preset === 'beesChasing' ||
+                  cfg.preset === 'flies') && (
+                  <div className="p-2 rounded-lg bg-[#0B1710] border border-[#365B43]/80 space-y-2">
+                    <div className="text-[10px] font-black uppercase tracking-wider text-[#F3C454]">
+                      Swarm &amp; Buzz Behavior
+                    </div>
+                    <div className="grid grid-cols-3 gap-1">
+                      {[
+                        { label: 'Calm Orbit', speed: 1.4, err: 0.35, rad: 1.8 },
+                        { label: 'Busy Hive', speed: 2.8, err: 0.75, rad: 2.6 },
+                        { label: 'Chase Swarm', speed: 4.8, err: 1.25, rad: 1.6 },
+                      ].map((bp) => (
+                        <button
+                          key={bp.label}
+                          type="button"
+                          onClick={() =>
+                            updateActiveConfig({
+                              moveSpeed: bp.speed,
+                              erraticness: bp.err,
+                              roamRadius: bp.rad,
+                            })
+                          }
+                          className="py-1 px-1 rounded text-[9px] font-extrabold border bg-[#15251B] hover:bg-[#1F3A29] text-[#DCE8DC] hover:text-[#F3C454] border-[#365B43]"
+                        >
+                          {bp.label}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="grid grid-cols-4 gap-1">
+                      {[
+                        { label: 'Few (8)', count: 8 },
+                        { label: 'Swarm (18)', count: 18 },
+                        { label: 'Dense (32)', count: 32 },
+                        { label: 'Cloud (50)', count: 50 },
+                      ].map((opt) => (
+                        <button
+                          key={opt.label}
+                          type="button"
+                          onClick={() => updateActiveConfig({ critterCount: opt.count })}
+                          className={`py-1 px-1 rounded text-[9px] font-bold border ${
+                            cfg.critterCount === opt.count
+                              ? 'bg-[#2BB673] text-[#07150D] border-[#07150D] font-black'
+                              : 'bg-[#15251B] text-[#9CB0A3] border-[#365B43]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {cfg.preset === 'fireflies' && (
+                  <div className="p-2 rounded-lg bg-[#0B1710] border border-[#365B43]/80 space-y-2">
+                    <div className="text-[10px] font-black uppercase tracking-wider text-[#F3C454]">
+                      Firefly Drift &amp; Glow Mood
+                    </div>
+                    <div className="grid grid-cols-3 gap-1">
+                      {[
+                        { label: 'Soft Drift', speed: 0.45, err: 0.25, glow: 1.4, rad: 4.5 },
+                        { label: 'Glade Magic', speed: 0.85, err: 0.45, glow: 2.2, rad: 6.5 },
+                        { label: 'Lantern Cloud', speed: 0.65, err: 0.55, glow: 2.8, rad: 2.2 },
+                      ].map((fp) => (
+                        <button
+                          key={fp.label}
+                          type="button"
+                          onClick={() =>
+                            updateActiveConfig({
+                              moveSpeed: fp.speed,
+                              erraticness: fp.err,
+                              glowEnabled: true,
+                              emissiveIntensity: fp.glow,
+                              roamRadius: fp.rad,
+                            })
+                          }
+                          className="py-1 px-1 rounded text-[9px] font-extrabold border bg-[#15251B] hover:bg-[#1F3A29] text-[#DCE8DC] hover:text-[#F3C454] border-[#365B43]"
+                        >
+                          {fp.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {cfg.preset === 'dragonflies' && (
+                  <div className="p-2 rounded-lg bg-[#0B1710] border border-[#365B43]/80 space-y-2">
+                    <div className="text-[10px] font-black uppercase tracking-wider text-[#F3C454]">
+                      Dragonfly Hover &amp; Dart
+                    </div>
+                    <div className="grid grid-cols-3 gap-1">
+                      {[
+                        { label: 'Pond Hover', speed: 1.6, err: 0.45, rad: 3.2 },
+                        { label: 'Brook Dart', speed: 3.6, err: 0.95, rad: 5.5 },
+                        { label: 'Wide Patrol', speed: 2.8, err: 0.6, rad: 9.0 },
+                      ].map((dp) => (
+                        <button
+                          key={dp.label}
+                          type="button"
+                          onClick={() =>
+                            updateActiveConfig({
+                              moveSpeed: dp.speed,
+                              erraticness: dp.err,
+                              roamRadius: dp.rad,
+                            })
+                          }
+                          className="py-1 px-1 rounded text-[9px] font-extrabold border bg-[#15251B] hover:bg-[#1F3A29] text-[#DCE8DC] hover:text-[#F3C454] border-[#365B43]"
+                        >
+                          {dp.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 {(cfg.preset === 'butterflies' || cfg.preset === 'moths') && (
                   <div className="p-2 rounded-lg bg-[#0B1710] border border-[#365B43]/80 space-y-2">

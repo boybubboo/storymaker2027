@@ -19,6 +19,7 @@ import {
   RotateCcw,
   RotateCw,
   Save,
+  Scissors,
   Sparkles,
   Trees,
   Upload,
@@ -55,6 +56,7 @@ import {
   FRUIT_DISTRIBUTION_OPTIONS,
   LEAF_SEASON_PRESETS,
   resolveEzTreeParams,
+  resolveSilvanLogSlice,
   resolveSilvanOakParams,
   resolveSpeciesConfig,
   TREE_BARK_STYLE_OPTIONS,
@@ -91,6 +93,15 @@ import {
   type SilvanSculptHandle,
 } from '../../three/foliage/silvanOakBuilder';
 import { SilvanSculptSession } from '../../three/foliage/silvanSculptController';
+import {
+  SilvanTrunkSliceOverlay,
+  type SilvanBranchCutHit,
+  type SilvanLogBranchStubMeta,
+} from '../../three/foliage/silvanLogBuilder';
+import {
+  SilvanLogCraftPanel,
+  type SilvanLogSlicePhase,
+} from './SilvanLogCraftPanel';
 import {
   collectReferencedTextureIds,
   loadCustomTextureToCache,
@@ -137,6 +148,7 @@ import type {
   FeatureFrequency,
   FoliageTextureStyle,
   FruitDistributionMode,
+  SilvanLogSliceConfig,
   SilvanOakParams,
   SilvanOakSeasonId,
   SilvanOakSkeletonData,
@@ -303,6 +315,8 @@ function cloneExportSafeTreeGroup(src: THREE.Object3D): THREE.Group {
       alphaTest?: number;
       side?: THREE.Side;
       map?: THREE.Texture | null;
+      bumpMap?: THREE.Texture | null;
+      bumpScale?: number;
       emissive?: THREE.Color;
       emissiveIntensity?: number;
     };
@@ -316,6 +330,8 @@ function cloneExportSafeTreeGroup(src: THREE.Object3D): THREE.Group {
       alphaTest: typeof anyMat.alphaTest === 'number' ? anyMat.alphaTest : 0,
       side: anyMat.side ?? THREE.FrontSide,
       map: anyMat.map ?? null,
+      bumpMap: anyMat.bumpMap ?? null,
+      bumpScale: typeof anyMat.bumpScale === 'number' ? anyMat.bumpScale : 0.03,
       emissive: anyMat.emissive ? anyMat.emissive.clone() : new THREE.Color('#000000'),
       emissiveIntensity: typeof anyMat.emissiveIntensity === 'number' ? anyMat.emissiveIntensity : 0,
     });
@@ -347,7 +363,7 @@ function cloneExportSafeTreeGroup(src: THREE.Object3D): THREE.Group {
     grp.rotation.copy(node.rotation);
     grp.scale.copy(node.scale);
     for (const child of node.children) {
-      if (child.name === 'SilvanSculptOverlay') continue;
+      if (child.name === 'SilvanSculptOverlay' || child.name === 'SilvanSliceOverlay') continue;
       grp.add(cloneNode(child));
     }
     return grp;
@@ -418,6 +434,7 @@ interface CanopyEngineModalProps {
   store: MakerStore;
   initialAssetId?: string | null;
   initialSpecies?: TreeSpeciesType | null;
+  initialLogSlice?: boolean;
   onClose: () => void;
   onOpenVertexPainter?: () => void;
 }
@@ -426,6 +443,7 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
   store,
   initialAssetId = null,
   initialSpecies = null,
+  initialLogSlice = false,
   onClose,
   onOpenVertexPainter,
 }) => {
@@ -446,6 +464,12 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
   const [savedTreeAssetNote, setSavedTreeAssetNote] = useState<string | null>(null);
   const [cacheTick, setCacheTick] = useState(0);
   const [silvanSculptMode, setSilvanSculptMode] = useState(false);
+  const [logSlicePhase, setLogSlicePhase] = useState<SilvanLogSlicePhase>('off');
+  const [sliceCut1T, setSliceCut1T] = useState<number | null>(null);
+  const [sliceHoverT, setSliceHoverT] = useState<number | null>(null);
+  const [trimBranchesEnabled, setTrimBranchesEnabled] = useState(true);
+  const [logBranchStubs, setLogBranchStubs] = useState<SilvanLogBranchStubMeta[]>([]);
+  const [hoveredBranchCut, setHoveredBranchCut] = useState<SilvanBranchCutHit | null>(null);
   const [silvanUndoStack, setSilvanUndoStack] = useState<SilvanOakSkeletonData[]>([]);
   const [silvanStats, setSilvanStats] = useState<{
     boughs: number;
@@ -487,6 +511,20 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
   paintBrushRef.current = paintBrush;
   const silvanSculptModeRef = useRef(silvanSculptMode);
   silvanSculptModeRef.current = silvanSculptMode;
+  const logSlicePhaseRef = useRef<SilvanLogSlicePhase>(logSlicePhase);
+  logSlicePhaseRef.current = logSlicePhase;
+  const sliceCut1TRef = useRef<number | null>(sliceCut1T);
+  sliceCut1TRef.current = sliceCut1T;
+  const sliceHoverTRef = useRef<number | null>(sliceHoverT);
+  sliceHoverTRef.current = sliceHoverT;
+  const slicePointerDownRef = useRef<{ x: number; y: number } | null>(null);
+  const logRollInRef = useRef<number>(0);
+  const commitTrunkSliceRef = useRef<(tA: number, tB: number) => void>(() => {});
+  const trimBranchesEnabledRef = useRef(trimBranchesEnabled);
+  trimBranchesEnabledRef.current = trimBranchesEnabled;
+  const hoveredBranchCutRef = useRef<SilvanBranchCutHit | null>(hoveredBranchCut);
+  hoveredBranchCutRef.current = hoveredBranchCut;
+  const commitBranchCutRef = useRef<(stubId: string, newFrac: number) => void>(() => {});
   const liveSilvanDragSkelRef = useRef<SilvanRuntimeSkeleton | null>(null);
   const silvanDragRafRef = useRef<number | null>(null);
 
@@ -511,6 +549,7 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
     windUniform: { value: number };
     paintSession: MakerVertexPaintSession;
     silvanSculpt: SilvanSculptSession;
+    sliceOverlay: SilvanTrunkSliceOverlay;
     paintableMeshes: THREE.Mesh[];
     centerTree: THREE.Group | null;
   } | null>(null);
@@ -540,6 +579,8 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
   const isSilvanOak = cfg.treeGeneratorMode === 'silvanOak';
   const ezCfg = resolveEzTreeParams(cfg);
   const silCfg = resolveSilvanOakParams(cfg);
+  const resolvedLogSlice = resolveSilvanLogSlice(silCfg.logSlice);
+  const isLogCrafted = isSilvanOak && logSlicePhase === 'crafted' && Boolean(silCfg.logSlice?.enabled);
   const styleRef = useRef(style);
   styleRef.current = style;
   const baseOnlyPreviewRef = useRef(baseOnlyPreview);
@@ -549,7 +590,88 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
     if (!isSilvanOak && silvanSculptMode) {
       setSilvanSculptMode(false);
     }
-  }, [isSilvanOak, silvanSculptMode]);
+    if (!isSilvanOak && logSlicePhase !== 'off') {
+      setLogSlicePhase('off');
+      setSliceCut1T(null);
+      setSliceHoverT(null);
+      setHoveredBranchCut(null);
+      setLogBranchStubs([]);
+    }
+  }, [isSilvanOak, silvanSculptMode, logSlicePhase]);
+
+  useEffect(() => {
+    if (logSlicePhase !== 'crafted' || activeTab === 'paint' || !trimBranchesEnabled) {
+      hoveredBranchCutRef.current = null;
+      setHoveredBranchCut(null);
+      if (logSlicePhase !== 'pickCut1' && logSlicePhase !== 'pickCut2') {
+        previewRefs.current?.sliceOverlay.setVisible(false);
+        previewRefs.current?.sliceOverlay.updateBranchCutPreview(null);
+      }
+    }
+  }, [logSlicePhase, activeTab, trimBranchesEnabled]);
+
+  // If opening an already-sliced Silvan log asset, restore crafted log studio state automatically
+  useEffect(() => {
+    if (initialLogSlice) return;
+    if (isSilvanOak && silCfg.logSlice?.enabled && logSlicePhase === 'off') {
+      setLogSlicePhase('crafted');
+    }
+  }, [isSilvanOak, silCfg.logSlice?.enabled, initialAssetId, initialLogSlice]);
+
+  // If launched from a "Make Log" button, switch directly to Silvan Oak & start Step 1 of trunk slicing
+  const didAutoStartLogSliceRef = useRef(false);
+  useEffect(() => {
+    if (!initialLogSlice || initialAssetId || didAutoStartLogSliceRef.current) return;
+    didAutoStartLogSliceRef.current = true;
+    setSilvanSculptMode(false);
+    setActiveTab('base');
+    setSliceCut1T(null);
+    setSliceHoverT(null);
+    setLogSlicePhase('pickCut1');
+    setTreeAssetName('Mossy Oak Log');
+
+    store.updateLevel(
+      'open silvan oak log slicer',
+      (lvl) => {
+        const seeded = lvl.canopyEngine ?? buildCanopyConfigFromUserDefaults(undefined);
+        const baseOak = createDefaultSpeciesConfig('oak');
+        const prevSil = seeded?.silvanOak ?? createDefaultSilvanOakParams('fangorn');
+        const nextSil: SilvanOakParams = {
+          ...prevSil,
+          barkStyle: prevSil.barkStyle ?? 'gruffalo',
+          logSlice: undefined,
+        };
+        const next: StylizedCanopyConfig = {
+          ...baseOak,
+          ...(seeded ?? {}),
+          treeType: 'oak',
+          treeGeneratorMode: 'silvanOak',
+          seed: seeded?.silvanOak ? seeded.seed : 48271,
+          silvanOak: nextSil,
+        };
+        next.speciesProfiles = {
+          ...(seeded?.speciesProfiles ?? {}),
+          oak: stripProfiles(next),
+        };
+        return {
+          ...lvl,
+          canopyEngine: next,
+        };
+      },
+      false
+    );
+
+    const focusTimer = window.setTimeout(() => {
+      const liveRefs = previewRefs.current;
+      if (liveRefs) {
+        liveRefs.treesContainer.rotation.y = 0;
+        liveRefs.controls.target.set(0, 2.3, 0);
+        liveRefs.controls.update();
+      }
+    }, 80);
+    return () => window.clearTimeout(focusTimer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialLogSlice, initialAssetId]);
 
   const updateConfig = (
     patch: Partial<StylizedCanopyConfig>,
@@ -606,12 +728,12 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
   }, [initialAssetId]);
 
   useEffect(() => {
-    if (initialAssetId || !initialSpecies) return;
+    if (initialAssetId || initialLogSlice || !initialSpecies) return;
     if (initialSpecies !== activeSpecies) {
       switchSpecies(initialSpecies);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialSpecies, initialAssetId]);
+  }, [initialSpecies, initialAssetId, initialLogSlice]);
 
   const setTreePaintStrokes = (
     updater: (prev: VertexPaintStroke[]) => VertexPaintStroke[],
@@ -782,6 +904,125 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
     );
   };
 
+  const updateSilvanLogSlice = (
+    patch: Partial<SilvanLogSliceConfig>,
+    label = 'update silvan log slice',
+    recordUndo = false
+  ) => {
+    const baseSil = resolveSilvanOakParams(cfgRef.current);
+    const curSlice = resolveSilvanLogSlice(baseSil.logSlice);
+    updateSilvanOak(
+      {
+        logSlice: {
+          ...curSlice,
+          ...patch,
+        },
+      },
+      label,
+      recordUndo
+    );
+  };
+
+  const setStubCut = (stubId: string, lengthFrac: number | undefined) => {
+    const baseSil = resolveSilvanOakParams(cfgRef.current);
+    const curSlice = resolveSilvanLogSlice(baseSil.logSlice);
+    const nextCuts: Record<string, number> = { ...(curSlice.stubCuts ?? {}) };
+    if (lengthFrac === undefined) {
+      delete nextCuts[stubId];
+    } else {
+      nextCuts[stubId] = Math.max(0, Math.min(1, lengthFrac));
+    }
+    const label =
+      lengthFrac === undefined
+        ? 'restore log branch'
+        : lengthFrac <= 0.015
+        ? 'trim log branch flush'
+        : 'cut log branch';
+    updateSilvanLogSlice(
+      { stubCuts: Object.keys(nextCuts).length > 0 ? nextCuts : undefined },
+      label,
+      true
+    );
+  };
+  commitBranchCutRef.current = (stubId: string, newFrac: number) => {
+    setStubCut(stubId, newFrac);
+  };
+
+  const resetAllStubCuts = () => {
+    updateSilvanLogSlice({ stubCuts: undefined }, 'restore all log branches', true);
+  };
+
+  const commitTrunkSlice = (tA: number, tB: number) => {
+    const startT = Math.max(0.03, Math.min(tA, tB));
+    const endT = Math.min(0.97, Math.max(tA, tB));
+    const safeEnd = Math.max(startT + 0.08, endT);
+    const baseSil = resolveSilvanOakParams(cfgRef.current);
+    const curSlice = resolveSilvanLogSlice(baseSil.logSlice);
+    setSilvanSculptMode(false);
+    setSliceCut1T(null);
+    setSliceHoverT(null);
+    setLogSlicePhase('crafted');
+    setActiveTab('base');
+    logRollInRef.current = 1.0;
+
+    if (
+      !treeAssetName.trim() ||
+      treeAssetName === 'Stylized Tree' ||
+      SILVAN_OAK_PRESETS.some((p) => p.name === treeAssetName)
+    ) {
+      setTreeAssetName('Mossy Oak Log');
+    }
+
+    updateSilvanOak(
+      {
+        logSlice: {
+          ...curSlice,
+          enabled: true,
+          cutStartT: startT,
+          cutEndT: safeEnd,
+          layHorizontal: true,
+        },
+      },
+      'slice silvan trunk into log',
+      true
+    );
+
+    const liveRefs = previewRefs.current;
+    if (liveRefs) {
+      liveRefs.sliceOverlay.setVisible(false);
+      liveRefs.controls.target.set(0, 0.9, 0);
+      liveRefs.controls.update();
+    }
+  };
+  commitTrunkSliceRef.current = commitTrunkSlice;
+
+  const enterLogSliceMode = () => {
+    setSilvanSculptMode(false);
+    setActiveTab('base');
+    setSliceCut1T(null);
+    setSliceHoverT(null);
+    setLogSlicePhase('pickCut1');
+    const liveRefs = previewRefs.current;
+    if (liveRefs) {
+      liveRefs.treesContainer.rotation.y = 0;
+      liveRefs.controls.target.set(0, 2.3, 0);
+      liveRefs.controls.update();
+    }
+  };
+
+  const exitLogSliceMode = () => {
+    setLogSlicePhase('off');
+    setSliceCut1T(null);
+    setSliceHoverT(null);
+    const liveRefs = previewRefs.current;
+    if (liveRefs) {
+      liveRefs.sliceOverlay.setVisible(false);
+    }
+    if (resolveSilvanOakParams(cfgRef.current).logSlice?.enabled) {
+      updateSilvanLogSlice({ enabled: false }, 'exit silvan log mode', true);
+    }
+  };
+
   const applySilvanPreset = (preset: SilvanOakPresetMeta) => {
     setSilvanUndoStack([]);
     setTreeAssetName(preset.name);
@@ -840,7 +1081,32 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
     const beforeSnap = serializeSilvanSkeleton(skel);
     setSilvanUndoStack((prev) => [...prev.slice(-23), beforeSnap]);
     if (kind === 'bough') {
-      layerSilvanBough(skel, curSil);
+      const added = layerSilvanBough(skel, curSil);
+      // When grafting onto an already-sliced log, root the new branch inside the kept trunk section
+      if (curSil.logSlice?.enabled && skel.trunk.points.length >= 2) {
+        const s = resolveSilvanLogSlice(curSil.logSlice);
+        const safeT0 = Math.max(0.02, Math.min(s.cutStartT, s.cutEndT));
+        const safeT1 = Math.min(0.98, Math.max(s.cutStartT, s.cutEndT));
+        const lo = Math.min(safeT1 - 0.04, safeT0 + 0.1);
+        const hi = Math.max(lo, safeT1 - 0.1);
+        const span = Math.max(0, hi - lo);
+        const existingInSlice = skel.boughs.filter(
+          (b) => b.id !== added.id && b.attachT >= safeT0 + 0.02 && b.attachT <= safeT1 - 0.02
+        ).length;
+        const targetT =
+          span > 0.01
+            ? lo + (((existingInSlice * 0.382) + 0.27) % 1) * span
+            : (safeT0 + safeT1) * 0.5;
+        const trunkCurve = new THREE.CatmullRomCurve3(
+          skel.trunk.points,
+          false,
+          'centripetal',
+          0.5
+        );
+        const delta = trunkCurve.getPoint(targetT).sub(trunkCurve.getPoint(added.attachT));
+        added.attachT = targetT;
+        added.points = added.points.map((pt) => pt.clone().add(delta));
+      }
     } else if (kind === 'root') {
       layerSilvanRoot(skel, curSil);
     } else {
@@ -1053,6 +1319,9 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
         }
       },
     });
+    const sliceOverlay = new SilvanTrunkSliceOverlay();
+    scene.add(sliceOverlay.group);
+
     const refsObj = {
       scene,
       camera,
@@ -1063,12 +1332,72 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
       windUniform,
       paintSession,
       silvanSculpt,
+      sliceOverlay,
       paintableMeshes: [] as THREE.Mesh[],
       centerTree: null as THREE.Group | null,
     };
     previewRefs.current = refsObj;
 
+    const sliceRaycaster = new THREE.Raycaster();
+    const slicePointerNdc = new THREE.Vector2();
+    const raycastTrunkSliceT = (e: PointerEvent): number | null => {
+      if (!refsObj.centerTree) return null;
+      const dom = refsObj.renderer.domElement;
+      const rect = dom.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return null;
+      slicePointerNdc.set(
+        ((e.clientX - rect.left) / rect.width) * 2 - 1,
+        -((e.clientY - rect.top) / rect.height) * 2 + 1
+      );
+      sliceRaycaster.setFromCamera(slicePointerNdc, camera);
+      const hits = sliceRaycaster.intersectObject(refsObj.centerTree, true);
+      for (let i = 0; i < hits.length; i++) {
+        const hitObj = hits[i].object;
+        if (hitObj instanceof THREE.Mesh && hitObj.name !== 'SilvanOak3DLeafSprigs') {
+          return refsObj.sliceOverlay.projectWorldPointToT(hits[i].point);
+        }
+      }
+      return null;
+    };
+
+    const raycastBranchCut = (e: PointerEvent): SilvanBranchCutHit | null => {
+      if (!refsObj.centerTree) return null;
+      const dom = refsObj.renderer.domElement;
+      const rect = dom.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return null;
+      slicePointerNdc.set(
+        ((e.clientX - rect.left) / rect.width) * 2 - 1,
+        -((e.clientY - rect.top) / rect.height) * 2 + 1
+      );
+      sliceRaycaster.setFromCamera(slicePointerNdc, camera);
+      const hits = sliceRaycaster.intersectObject(refsObj.centerTree, true);
+      for (let i = 0; i < hits.length; i++) {
+        const hitObj = hits[i].object;
+        if (
+          hitObj instanceof THREE.Mesh &&
+          hitObj.name !== 'SilvanOak3DLeafSprigs' &&
+          hitObj.name !== 'SilvanLogEndGrain' &&
+          hitObj.name !== 'SilvanLogHollowInterior'
+        ) {
+          const hit = refsObj.sliceOverlay.projectWorldPointToBranchCut(hits[i].point);
+          if (hit) return hit;
+        }
+      }
+      return null;
+    };
+
     const onPointerDown = (e: PointerEvent) => {
+      const phase = logSlicePhaseRef.current;
+      const isTrimmingBranchNow =
+        phase === 'crafted' &&
+        activeTabRef.current !== 'paint' &&
+        trimBranchesEnabledRef.current &&
+        !spaceOrbitingRef.current;
+      if ((phase === 'pickCut1' || phase === 'pickCut2' || isTrimmingBranchNow) && e.button === 0) {
+        slicePointerDownRef.current = { x: e.clientX, y: e.clientY };
+        if (phase === 'pickCut1' || phase === 'pickCut2') return;
+      }
+
       const isPaintingNow =
         activeTabRef.current === 'paint' &&
         paintToolRef.current === 'paint' &&
@@ -1088,6 +1417,39 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
     };
 
     const onPointerHoverCursor = (e: PointerEvent) => {
+      const phase = logSlicePhaseRef.current;
+      if ((phase === 'pickCut1' || phase === 'pickCut2') && refsObj.centerTree) {
+        const hitT = raycastTrunkSliceT(e);
+        sliceHoverTRef.current = hitT;
+        setSliceHoverT(hitT);
+        refsObj.sliceOverlay.setVisible(true);
+        refsObj.sliceOverlay.updatePreview(hitT, sliceCut1TRef.current);
+        refsObj.renderer.domElement.style.cursor = hitT !== null ? 'crosshair' : 'grab';
+        return;
+      }
+
+      const isTrimmingBranchNow =
+        phase === 'crafted' &&
+        activeTabRef.current !== 'paint' &&
+        trimBranchesEnabledRef.current &&
+        !spaceOrbitingRef.current;
+      if (isTrimmingBranchNow && refsObj.centerTree) {
+        const hit = raycastBranchCut(e);
+        const prev = hoveredBranchCutRef.current;
+        const changed =
+          (prev === null) !== (hit === null) ||
+          (prev !== null &&
+            hit !== null &&
+            (prev.stubId !== hit.stubId ||
+              Math.abs(prev.newLengthFrac - hit.newLengthFrac) > 0.015));
+        hoveredBranchCutRef.current = hit;
+        if (changed) setHoveredBranchCut(hit);
+        refsObj.sliceOverlay.setVisible(Boolean(hit));
+        refsObj.sliceOverlay.updateBranchCutPreview(hit);
+        refsObj.renderer.domElement.style.cursor = hit !== null ? 'crosshair' : 'grab';
+        return;
+      }
+
       const isPaintingNow =
         activeTabRef.current === 'paint' &&
         paintToolRef.current === 'paint' &&
@@ -1124,6 +1486,51 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
     };
 
     const onPointerUp = (e: PointerEvent) => {
+      const phase = logSlicePhaseRef.current;
+      if (slicePointerDownRef.current && (phase === 'pickCut1' || phase === 'pickCut2')) {
+        const down = slicePointerDownRef.current;
+        slicePointerDownRef.current = null;
+        const dragDist = Math.hypot(e.clientX - down.x, e.clientY - down.y);
+        if (dragDist < 6) {
+          const hitT = raycastTrunkSliceT(e) ?? sliceHoverTRef.current;
+          if (hitT !== null) {
+            if (phase === 'pickCut1') {
+              sliceCut1TRef.current = hitT;
+              setSliceCut1T(hitT);
+              setLogSlicePhase('pickCut2');
+              refsObj.sliceOverlay.updatePreview(hitT, hitT);
+            } else if (phase === 'pickCut2' && sliceCut1TRef.current !== null) {
+              if (Math.abs(hitT - sliceCut1TRef.current) >= 0.06) {
+                commitTrunkSliceRef.current(sliceCut1TRef.current, hitT);
+              }
+            }
+          }
+        }
+        return;
+      }
+
+      if (
+        slicePointerDownRef.current &&
+        phase === 'crafted' &&
+        activeTabRef.current !== 'paint' &&
+        trimBranchesEnabledRef.current
+      ) {
+        const down = slicePointerDownRef.current;
+        slicePointerDownRef.current = null;
+        const dragDist = Math.hypot(e.clientX - down.x, e.clientY - down.y);
+        if (dragDist < 6) {
+          const hit = raycastBranchCut(e) ?? hoveredBranchCutRef.current;
+          if (hit) {
+            hoveredBranchCutRef.current = null;
+            setHoveredBranchCut(null);
+            refsObj.sliceOverlay.setVisible(false);
+            refsObj.sliceOverlay.updateBranchCutPreview(null);
+            commitBranchCutRef.current(hit.stubId, hit.newLengthFrac);
+          }
+        }
+        return;
+      }
+
       if (refsObj.paintSession.brushing) {
         const completed = refsObj.paintSession.finishStroke(refsObj.renderer.domElement, e.pointerId);
         if (completed) {
@@ -1189,9 +1596,26 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
         timeUniform.value = timer.getElapsed();
         const isPaintingTab = activeTabRef.current === 'paint';
         const isSculptingSilvan = silvanSculptModeRef.current;
-        windUniform.value = isPaintingTab || isSculptingSilvan ? 0 : previewWindFactorRef.current;
-        if (autoSpinRef.current && !isPaintingTab && !isSculptingSilvan) {
+        const isPickingLogSlice =
+          logSlicePhaseRef.current === 'pickCut1' || logSlicePhaseRef.current === 'pickCut2';
+        windUniform.value =
+          isPaintingTab || isSculptingSilvan || isPickingLogSlice
+            ? 0
+            : previewWindFactorRef.current;
+        if (
+          autoSpinRef.current &&
+          !isPaintingTab &&
+          !isSculptingSilvan &&
+          !isPickingLogSlice &&
+          hoveredBranchCutRef.current === null
+        ) {
           treesContainer.rotation.y += dt * 0.22;
+        }
+        if (logRollInRef.current > 0 && refsObj.centerTree) {
+          logRollInRef.current = Math.max(0, logRollInRef.current - dt * 2.25);
+          const ease = logRollInRef.current * logRollInRef.current;
+          refsObj.centerTree.rotation.z = ease * (Math.PI * 0.36);
+          refsObj.centerTree.position.y = ease * 0.55;
         }
         controls.update();
         renderer.render(scene, camera);
@@ -1301,6 +1725,7 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
         silvanDragRafRef.current = null;
       }
       refsObj.silvanSculpt.dispose();
+      refsObj.sliceOverlay.dispose();
       refsObj.paintSession.dispose(scene);
       controls.dispose();
       timer.dispose();
@@ -1351,14 +1776,35 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
       liveRefs.centerTree = null;
 
       const curCfg = cfgRef.current;
+      const slicePhaseNow = logSlicePhaseRef.current;
+      const isPickingSliceNow =
+        curCfg.treeGeneratorMode === 'silvanOak' &&
+        (slicePhaseNow === 'pickCut1' || slicePhaseNow === 'pickCut2');
+      const isLogCraftNow =
+        curCfg.treeGeneratorMode === 'silvanOak' &&
+        slicePhaseNow === 'crafted' &&
+        Boolean(curCfg.silvanOak?.logSlice?.enabled);
+
+      // While picking trunk cuts, always show the standing leafless trunk so the user can slice cleanly
       const baseCfg: StylizedCanopyConfig = {
         ...curCfg,
         vertexPaintStrokes: undefined,
+        ...(isPickingSliceNow && curCfg.silvanOak
+          ? {
+              silvanOak: {
+                ...curCfg.silvanOak,
+                logSlice: curCfg.silvanOak.logSlice
+                  ? { ...curCfg.silvanOak.logSlice, enabled: false }
+                  : undefined,
+              },
+            }
+          : {}),
       };
       const strokes = curCfg.vertexPaintStrokes ?? [];
-      const sculptFocusOnly =
-        curCfg.treeGeneratorMode === 'silvanOak' && silvanSculptModeRef.current;
-      if (sculptFocusOnly) {
+      const singleFocusOnly =
+        curCfg.treeGeneratorMode === 'silvanOak' &&
+        (silvanSculptModeRef.current || isPickingSliceNow || isLogCraftNow);
+      if (singleFocusOnly) {
         liveRefs.treesContainer.rotation.y = 0;
       }
 
@@ -1369,7 +1815,7 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
       ];
 
       positions.forEach(([px, py, pz, key], idx) => {
-        if (sculptFocusOnly && idx !== 1) return;
+        if (singleFocusOnly && idx !== 1) return;
         const tree = buildSingleCanopyTreeGroup(
           baseCfg,
           `${key}_${idx}`,
@@ -1377,15 +1823,15 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
           liveRefs.timeUniform,
           undefined,
           {
-            baseOnly: baseOnlyPreview,
+            baseOnly: baseOnlyPreview || isPickingSliceNow,
             previewIndex: idx,
             sceneryTextures: currentLevel?.sceneryTextures,
             weatherWindUniform: liveRefs.windUniform,
             enableVertexPaint: true,
           }
         );
-        tree.position.set(sculptFocusOnly ? 0 : px, py, sculptFocusOnly ? 0 : pz);
-        tree.rotation.y = sculptFocusOnly ? 0 : idx * 1.95;
+        tree.position.set(singleFocusOnly ? 0 : px, py, singleFocusOnly ? 0 : pz);
+        tree.rotation.y = singleFocusOnly ? 0 : idx * 1.95;
         liveRefs.treesContainer.add(tree);
 
         const meshes = prepareObjectForVertexPainting(tree);
@@ -1400,10 +1846,38 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
             const handles = (tree.userData.silvanHandles as SilvanSculptHandle[] | undefined) ?? [];
             const guides = (tree.userData.silvanGuideCurves as SilvanGuideCurve[] | undefined) ?? [];
             liveRefs.silvanSculpt.bindToHost(host, handles, guides);
-            liveRefs.silvanSculpt.setEnabled(silvanSculptModeRef.current);
+            liveRefs.silvanSculpt.setEnabled(silvanSculptModeRef.current && !isPickingSliceNow && !isLogCraftNow);
+            if (isPickingSliceNow) {
+              setLogBranchStubs([]);
+              liveRefs.sliceOverlay.bindToTrunk(
+                host,
+                (tree.userData.silvanSkeleton as SilvanRuntimeSkeleton | undefined) ?? null,
+                resolveSilvanOakParams(baseCfg)
+              );
+              liveRefs.sliceOverlay.setVisible(true);
+              liveRefs.sliceOverlay.updatePreview(sliceHoverTRef.current, sliceCut1TRef.current);
+            } else if (isLogCraftNow) {
+              const stubs =
+                (tree.userData.silvanLogStubs as SilvanLogBranchStubMeta[] | undefined) ?? [];
+              setLogBranchStubs(stubs);
+              liveRefs.sliceOverlay.bindToLogStubs(host, stubs);
+              const showActiveHover =
+                activeTabRef.current !== 'paint' &&
+                trimBranchesEnabledRef.current &&
+                hoveredBranchCutRef.current !== null;
+              liveRefs.sliceOverlay.setVisible(showActiveHover);
+              liveRefs.sliceOverlay.updateBranchCutPreview(
+                showActiveHover ? hoveredBranchCutRef.current : null
+              );
+            } else {
+              setLogBranchStubs([]);
+              liveRefs.sliceOverlay.setVisible(false);
+            }
             setSilvanStats(tree.userData.silvanStats ?? null);
           } else {
             liveRefs.silvanSculpt.setEnabled(false);
+            liveRefs.sliceOverlay.setVisible(false);
+            setLogBranchStubs([]);
             setSilvanStats(null);
           }
         }
@@ -1418,7 +1892,15 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
 
     const timerId = window.setTimeout(rebuildTrees, 55);
     return () => window.clearTimeout(timerId);
-  }, [structuralTreeSig, style, cacheTick, baseOnlyPreview, silvanSculptMode, currentLevel?.sceneryTextures]);
+  }, [
+    structuralTreeSig,
+    style,
+    cacheTick,
+    baseOnlyPreview,
+    silvanSculptMode,
+    logSlicePhase,
+    currentLevel?.sceneryTextures,
+  ]);
 
   // Replay non-destructive vertex paint strokes across all 3 showcase trees when strokes change
   useEffect(() => {
@@ -1555,7 +2037,8 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
     setSavedTreeAssetNote(null);
     const liveRefs = previewRefs.current;
     const dummyTime = liveRefs?.timeUniform ?? { value: 0 };
-    const cleanName = treeAssetName.trim() || `${activeSpeciesLabel} Tree`;
+    const cleanName =
+      treeAssetName.trim() || (isLogCrafted ? 'Mossy Oak Log' : `${activeSpeciesLabel} Tree`);
     const recipeToSave: StylizedCanopyConfig = JSON.parse(JSON.stringify(cfg));
     let builtTree: THREE.Group | null = null;
     let exportGroup: THREE.Group | null = null;
@@ -1582,15 +2065,15 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
         applyVertexPaintStrokesToObject(thumbGroup, recipeToSave.vertexPaintStrokes);
       }
       const thumbnailOverride = await renderObject3DThumbnail(thumbGroup, {
-        azimuthRad: 0.45,
-        elevationFactor: 0.34,
-        zoom: 1.04,
+        azimuthRad: isLogCrafted ? 0.62 : 0.45,
+        elevationFactor: isLogCrafted ? 0.36 : 0.34,
+        zoom: isLogCrafted ? 1.12 : 1.04,
       });
 
       const savedMeta = await store.saveGeneratedAsset({
         existingAssetId: editingAssetId ?? undefined,
         name: cleanName,
-        category: 'tree',
+        category: isLogCrafted ? 'prop' : 'tree',
         buffer,
         treeRecipe: recipeToSave,
         vertexPaintStrokes:
@@ -1601,7 +2084,15 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
         keepMetricScale: true,
       });
       setEditingAssetId(savedMeta.id);
-      setSavedTreeAssetNote(editingAssetId ? 'Updated in Trees!' : 'Saved to Trees!');
+      setSavedTreeAssetNote(
+        isLogCrafted
+          ? editingAssetId
+            ? 'Updated Prop!'
+            : 'Saved as Prop!'
+          : editingAssetId
+          ? 'Updated in Trees!'
+          : 'Saved to Trees!'
+      );
       window.setTimeout(() => setSavedTreeAssetNote(null), 2600);
     } catch (err) {
       setUploadError(err instanceof Error ? err.message : 'Could not save tree asset.');
@@ -1902,10 +2393,38 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
           <div className="relative lg:w-[54%] h-72 lg:h-auto shrink-0 bg-[#0E110F] border-b lg:border-b-0 lg:border-r border-[#BAC4BB] dark:border-[#2C352F]">
             <div ref={previewMountRef} className="w-full h-full" />
 
-            {/* Top-left hint & Silvan Sculpt Banner */}
+            {/* Top-left hint & Silvan Sculpt / Slice-to-Log Banner */}
             <div className="absolute top-3 left-3 right-3 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
               <div className="px-3 py-1.5 rounded-xl bg-[#111412]/90 border border-[#2C352F] text-[11px] font-semibold text-[#CBD4CC]">
-                {isSilvanOak && silvanSculptMode ? (
+                {isSilvanOak && logSlicePhase === 'pickCut1' ? (
+                  <span className="text-[#DEC37E] font-bold">
+                    Slice Step 1 of 2 · Glide over the trunk &amp; click to place the first cut (drag to orbit)
+                  </span>
+                ) : isSilvanOak && logSlicePhase === 'pickCut2' ? (
+                  <span className="text-[#5CE09B] font-bold">
+                    Slice Step 2 of 2 · Click a second cut on the trunk to carve &amp; lay the log
+                  </span>
+                ) : isLogCrafted ? (
+                  <span className="text-[#DEC37E] font-bold">
+                    {hoveredBranchCut && activeTab !== 'paint' && trimBranchesEnabled
+                      ? hoveredBranchCut.newLengthFrac <= 0.015
+                        ? `Click to trim ${hoveredBranchCut.label} flush`
+                        : `Click to cut ${hoveredBranchCut.label} to ${Math.round(hoveredBranchCut.newLengthFrac * 100)}%`
+                      : `Silvan Sliced Log · ${
+                          resolvedLogSlice.hollowness > 0.04
+                            ? resolvedLogSlice.hollowness >= 0.52
+                              ? 'Through-Hollow'
+                              : 'Hollow Ends'
+                            : 'Solid Growth Rings'
+                        }${
+                          activeTab !== 'paint' &&
+                          trimBranchesEnabled &&
+                          logBranchStubs.some((s) => !s.isRemoved)
+                            ? ' · Click any branch to cut'
+                            : ' · Drag to orbit'
+                        }`}
+                  </span>
+                ) : isSilvanOak && silvanSculptMode ? (
                   <span className="text-[#DEC37E] font-bold">
                     Sculpt Mode · Drag golden trunk, amber bough &amp; green root spline nodes
                   </span>
@@ -1921,20 +2440,47 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
 
               {isSilvanOak && (
                 <div className="flex items-center gap-1.5 pointer-events-auto">
+                  {logSlicePhase === 'off' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (activeTab === 'paint') setActiveTab('base');
+                        setSilvanSculptMode((v) => !v);
+                      }}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-extrabold whitespace-nowrap transition-colors ${
+                        silvanSculptMode
+                          ? 'bg-[#DEC37E] border-[#8F7434] text-[#1B1D19]'
+                          : 'bg-[#111412]/90 hover:bg-[#1E2420] border-[#DEC37E]/55 text-[#DEC37E]'
+                      }`}
+                    >
+                      <GitBranch size={13} />
+                      <span>{silvanSculptMode ? 'Done Sculpting' : 'Sculpt Splines'}</span>
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     onClick={() => {
-                      if (activeTab === 'paint') setActiveTab('base');
-                      setSilvanSculptMode((v) => !v);
+                      if (logSlicePhase === 'off') {
+                        enterLogSliceMode();
+                      } else {
+                        exitLogSliceMode();
+                      }
                     }}
                     className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-extrabold whitespace-nowrap transition-colors ${
-                      silvanSculptMode
+                      logSlicePhase !== 'off'
                         ? 'bg-[#DEC37E] border-[#8F7434] text-[#1B1D19]'
-                        : 'bg-[#111412]/90 hover:bg-[#1E2420] border-[#DEC37E]/55 text-[#DEC37E]'
+                        : 'bg-[#111412]/90 hover:bg-[#1E2420] border-[#5CE09B]/55 text-[#98F5C2]'
                     }`}
                   >
-                    <GitBranch size={13} />
-                    <span>{silvanSculptMode ? 'Done Sculpting' : 'Sculpt Splines'}</span>
+                    <Scissors size={13} />
+                    <span>
+                      {logSlicePhase === 'off'
+                        ? 'Slice into Log'
+                        : logSlicePhase === 'crafted'
+                        ? 'Back to Tree'
+                        : 'Cancel Slice'}
+                    </span>
                   </button>
                 </div>
               )}
@@ -2055,24 +2601,54 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
               onChange={(e) => handleUploadGlb('fruit', e)}
             />
 
-            {/* Tab Navigation */}
-            <div className="shrink-0 px-4 pt-3 pb-2 border-b border-[#BAC4BB] dark:border-[#2C352F] grid grid-cols-7 gap-1">
-              {tabs.map((tab) => (
+            {/* Contextual Tab Navigation: Simplified 2-tab deck when slicing/crafting a Silvan Log */}
+            {isSilvanOak && logSlicePhase !== 'off' ? (
+              <div className="shrink-0 px-4 pt-3 pb-2 border-b border-[#BAC4BB] dark:border-[#2C352F] grid grid-cols-2 gap-1.5">
                 <button
-                  key={tab.id}
                   type="button"
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`inline-flex items-center justify-center gap-1 py-2 px-1 rounded-xl text-[10px] font-extrabold whitespace-nowrap transition-colors ${
-                    activeTab === tab.id
+                  onClick={() => setActiveTab('base')}
+                  className={`inline-flex items-center justify-center gap-1.5 py-2 px-2 rounded-xl text-[11px] font-extrabold whitespace-nowrap transition-colors ${
+                    activeTab !== 'paint'
                       ? 'bg-[#5A8770] text-[#F4F7F4]'
                       : 'bg-[#DCE3DA] dark:bg-[#1E2420] text-[#555F56] dark:text-[#9CA69D] hover:text-[#1A201B] dark:hover:text-[#EEF0EC]'
                   }`}
                 >
-                  {tab.icon}
-                  <span>{tab.label}</span>
+                  <Scissors size={12} />
+                  <span>{logSlicePhase === 'crafted' ? 'Log Craft & Bark' : 'Slice Trunk'}</span>
                 </button>
-              ))}
-            </div>
+                <button
+                  type="button"
+                  disabled={logSlicePhase !== 'crafted'}
+                  onClick={() => setActiveTab('paint')}
+                  className={`inline-flex items-center justify-center gap-1.5 py-2 px-2 rounded-xl text-[11px] font-extrabold whitespace-nowrap transition-colors disabled:opacity-45 ${
+                    activeTab === 'paint'
+                      ? 'bg-[#5A8770] text-[#F4F7F4]'
+                      : 'bg-[#DCE3DA] dark:bg-[#1E2420] text-[#555F56] dark:text-[#9CA69D] hover:text-[#1A201B] dark:hover:text-[#EEF0EC]'
+                  }`}
+                >
+                  <Paintbrush size={12} />
+                  <span>{paintCount > 0 ? `Paint Moss (${paintCount})` : 'Paint Moss'}</span>
+                </button>
+              </div>
+            ) : (
+              <div className="shrink-0 px-4 pt-3 pb-2 border-b border-[#BAC4BB] dark:border-[#2C352F] grid grid-cols-7 gap-1">
+                {tabs.map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setActiveTab(tab.id)}
+                    className={`inline-flex items-center justify-center gap-1 py-2 px-1 rounded-xl text-[10px] font-extrabold whitespace-nowrap transition-colors ${
+                      activeTab === tab.id
+                        ? 'bg-[#5A8770] text-[#F4F7F4]'
+                        : 'bg-[#DCE3DA] dark:bg-[#1E2420] text-[#555F56] dark:text-[#9CA69D] hover:text-[#1A201B] dark:hover:text-[#EEF0EC]'
+                    }`}
+                  >
+                    {tab.icon}
+                    <span>{tab.label}</span>
+                  </button>
+                ))}
+              </div>
+            )}
 
             {/* Scrollable Tab Content */}
             <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4">
@@ -2082,8 +2658,50 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
                 </div>
               )}
 
+              {/* CONTEXTUAL SILVAN LOG SLICER & CRAFT PANEL */}
+              {isSilvanOak && logSlicePhase !== 'off' && activeTab !== 'paint' && (
+                <SilvanLogCraftPanel
+                  phase={logSlicePhase}
+                  silCfg={silCfg}
+                  logSlice={resolvedLogSlice}
+                  cut1T={sliceCut1T}
+                  hoverT={sliceHoverT}
+                  treeScale={cfg.treeScale ?? 1.0}
+                  mossColor={cfg.mossColor ?? '#5D8E34'}
+                  branchStubs={logBranchStubs}
+                  trimBranchesEnabled={trimBranchesEnabled}
+                  onToggleTrimBranches={() => setTrimBranchesEnabled((v) => !v)}
+                  onSetStubCut={setStubCut}
+                  onResetAllStubCuts={resetAllStubCuts}
+                  onUpdateLogSlice={updateSilvanLogSlice}
+                  onUpdateSilvan={updateSilvanOak}
+                  onUpdateScale={(v) => updateConfig({ treeScale: v })}
+                  onUpdateMossColor={(hex) => updateConfig({ mossColor: hex }, 'log moss tone')}
+                  onGraftLayer={(kind) => handleSilvanGraftLayer(kind)}
+                  onApplyManualSlice={(s, e) => commitTrunkSlice(s, e)}
+                  onResetCut1={() => {
+                    setSliceCut1T(null);
+                    setLogSlicePhase('pickCut1');
+                  }}
+                  onResliceTrunk={enterLogSliceMode}
+                  onExitLogMode={exitLogSliceMode}
+                  onOpenMossPainter={() => {
+                    setPaintBrush((b) => ({
+                      ...b,
+                      mode: 'paint',
+                      target: 'branches',
+                      color: cfg.mossColor ?? '#5D8E34',
+                      radius: 0.45,
+                      opacity: 0.72,
+                    }));
+                    setPaintTool('paint');
+                    setActiveTab('paint');
+                  }}
+                />
+              )}
+
               {/* TAB 1: BASE & BARK */}
-              {activeTab === 'base' && (
+              {activeTab === 'base' && !(isSilvanOak && logSlicePhase !== 'off') && (
                 <>
                   {isSilvanOak && (
                     <>
@@ -5881,7 +6499,7 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
                   type="text"
                   value={treeAssetName}
                   onChange={(e) => setTreeAssetName(e.target.value)}
-                  placeholder="Tree asset name…"
+                  placeholder={isLogCrafted ? 'Log prop name…' : 'Tree asset name…'}
                   className="w-32 px-2.5 py-1.5 rounded-xl bg-white dark:bg-[#1C212D] border border-slate-200 dark:border-white/[0.1] text-xs font-bold focus:outline-none focus:border-[#20B46A]"
                 />
                 <button
@@ -5894,31 +6512,48 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
                   <span>
                     {savingTreeAsset
                       ? 'Saving…'
-                      : savedTreeAssetNote ?? (editingAssetId ? 'Update Tree Asset' : 'Save to Trees')}
+                      : savedTreeAssetNote ??
+                        (isLogCrafted
+                          ? editingAssetId
+                            ? 'Update Log Prop'
+                            : 'Save as Prop'
+                          : editingAssetId
+                          ? 'Update Tree Asset'
+                          : 'Save to Trees')}
                   </span>
                 </button>
                 <button
                   type="button"
                   onClick={() => {
-                    store.addCanopyTreeEntity(cfg, undefined, activeSpeciesLabel);
+                    store.addCanopyTreeEntity(
+                      cfg,
+                      undefined,
+                      isLogCrafted
+                        ? treeAssetName.trim() || 'Mossy Oak Log'
+                        : activeSpeciesLabel
+                    );
                     onClose();
                   }}
                   className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#20B46A] hover:bg-[#1B9E5C] text-white text-xs font-extrabold whitespace-nowrap"
                 >
                   <Plus size={13} />
-                  <span>Place 1 {activeSpeciesLabel}</span>
+                  <span>
+                    {isLogCrafted ? 'Place Log in Scene' : `Place 1 ${activeSpeciesLabel}`}
+                  </span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    store.scatterCanopyGrove(cfg, 10);
-                    onClose();
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#20B46A]/15 hover:bg-[#20B46A]/25 text-[#20B46A] text-xs font-extrabold whitespace-nowrap"
-                >
-                  <Trees size={13} />
-                  <span>Scatter 10 Grove</span>
-                </button>
+                {!isLogCrafted && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      store.scatterCanopyGrove(cfg, 10);
+                      onClose();
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#20B46A]/15 hover:bg-[#20B46A]/25 text-[#20B46A] text-xs font-extrabold whitespace-nowrap"
+                  >
+                    <Trees size={13} />
+                    <span>Scatter 10 Grove</span>
+                  </button>
+                )}
                 {onOpenVertexPainter && (
                   <button
                     type="button"

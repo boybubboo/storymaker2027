@@ -17,9 +17,11 @@ import type {
   WorldInspectorPanelContext,
 } from './inspector/worldInspectorShared';
 import { WorldMapOverviewPanel } from './inspector/WorldMapOverviewPanel';
-import { WorldTerrainDomainPanel } from './inspector/WorldTerrainDomainPanel';
+import {
+  WorldTerrainDomainPanel,
+  type WorldTerrainModeTab,
+} from './inspector/WorldTerrainDomainPanel';
 import { WorldWaterDomainPanel } from './inspector/WorldWaterDomainPanel';
-import { WorldCavesDomainPanel } from './inspector/WorldCavesDomainPanel';
 import { WorldGrassDomainPanel } from './inspector/WorldGrassDomainPanel';
 import { WorldRoadsDomainPanel } from './inspector/WorldRoadsDomainPanel';
 import { WorldFloraDomainPanel } from './inspector/WorldFloraDomainPanel';
@@ -37,13 +39,19 @@ export const WorldDomainInspector: React.FC<WorldDomainInspectorProps> = (props)
   } = props;
 
   const { currentLevel, currentProject } = store;
-  const [terrainModeTab, setTerrainModeTab] = useState<'sculpt' | 'texture' | 'rocks'>('sculpt');
+  const [terrainModeTab, setTerrainModeTab] = useState<WorldTerrainModeTab>('sculpt');
 
   const domain = store.activeWorldDomain;
   const controlHintBadge = domain === 'atmosphere' ? 'Atmosphere Control' : 'Control Tip';
 
   useEffect(() => {
-    if (domain === 'mountains' && brush === 'scatterRock') {
+    if (
+      domain === 'caves' ||
+      brush === 'carveCave' ||
+      brush.startsWith('cave')
+    ) {
+      setTerrainModeTab('caves');
+    } else if (domain === 'mountains' && brush === 'scatterRock') {
       setTerrainModeTab('rocks');
     }
   }, [domain, brush]);
@@ -181,11 +189,11 @@ export const WorldDomainInspector: React.FC<WorldDomainInspectorProps> = (props)
 
   const envType = getEnvironmentType(currentLevel);
 
-  if (envType === 'openWorld' && store.worldEditorScope === 'worldMap') {
+  if (!embedded && envType === 'openWorld' && store.worldEditorScope === 'worldMap') {
     return <WorldMapOverviewPanel ctx={ctx} />;
   }
 
-  if (domain === 'mountains') {
+  if (domain === 'mountains' || domain === 'caves') {
     return (
       <WorldTerrainDomainPanel
         ctx={ctx}
@@ -197,10 +205,6 @@ export const WorldDomainInspector: React.FC<WorldDomainInspectorProps> = (props)
 
   if (domain === 'water') {
     return <WorldWaterDomainPanel {...ctx} />;
-  }
-
-  if (domain === 'caves') {
-    return <WorldCavesDomainPanel {...ctx} />;
   }
 
   if (domain === 'grass') {

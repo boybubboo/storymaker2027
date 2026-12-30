@@ -306,7 +306,7 @@ function makePrng(seed: number): () => number {
 // Procedural Seamless PBR Moss & Lichen Texture Generator (Cached)
 // -----------------------------------------------------------------------------
 
-interface MossTextureBundle {
+export interface MossTextureBundle {
   detailMap: THREE.CanvasTexture;
   maskMap: THREE.CanvasTexture;
   normalMap: THREE.CanvasTexture;
@@ -389,7 +389,7 @@ function deriveNormalFromHeight(
   return tex;
 }
 
-function getMossTextureBundle(type: MossLichenType): MossTextureBundle {
+export function getMossTextureBundle(type: MossLichenType): MossTextureBundle {
   const existing = _textureCache.get(type);
   if (existing) return existing;
 

@@ -18,7 +18,7 @@ import type {
 } from '../inventory';
 import type { PlayerBuildingConfig, PlayerBuiltPiece } from '../playerBuilding';
 import type { CharacterWardrobe } from '../clothing';
-import type { VisualStyleId, CameraMode, EnvironmentType, ObjectInteractionAttributeId, ObjectInteractionCalibration, BuiltinMechanismTemplate, ObjectMechanism, ExportedAssetBundle, ExportedVoiceBundle, SceneryTextureSlot, EntityMaterialVariant, SurfaceTextureSettings, ExportedTextureBundle, VertexPaintStroke, StageTab, MotionStudioSection, BiomeId, SkyPresetId, WeatherKind, MoonVisibilityMode, StarTintMode, VistaPresetId, VistaPropItem, LevelStyle, CompleteCondition, TemplateCategory, CritterAttitude, CritterWarmTrigger, MisfitAbilityId, PropPresetId, GameplayMode, RpgLevelConfig, BuildingBlockConfig, DoorConfig, WallColliderBox, RoguelikeTorchAnchor, DungeonPropStyle, DungeonTrapStyle, DungeonStyleConfig, DungeonRoomSpec, RoguelikeConfig, DrivingConfig, EntityKind, FxEmitterConfig, StylizedCanopyConfig, TreeMossConfig, AudioAssetKind } from './assets';
+import type { VisualStyleId, CameraMode, EnvironmentType, ObjectInteractionAttributeId, ObjectInteractionCalibration, BuiltinMechanismTemplate, ObjectMechanism, ExportedAssetBundle, ExportedVoiceBundle, SceneryTextureSlot, EntityMaterialVariant, SurfaceTextureSettings, ExportedTextureBundle, VertexPaintStroke, StageTab, MotionStudioSection, BiomeId, SkyPresetId, WeatherKind, MoonVisibilityMode, StarTintMode, VistaPresetId, VistaPropItem, LevelStyle, CompleteCondition, TemplateCategory, CritterAttitude, CritterWarmTrigger, MisfitAbilityId, PropPresetId, GameplayMode, RpgLevelConfig, BuildingBlockConfig, DoorConfig, WallColliderBox, RoguelikeTorchAnchor, DungeonPropStyle, DungeonTrapStyle, DungeonStyleConfig, DungeonRoomSpec, RoguelikeConfig, DrivingConfig, EntityKind, FxEmitterConfig, StylizedCanopyConfig, SilvanLogSliceConfig, TreeMossConfig, AudioAssetKind } from './assets';
 import type { StorySceneState } from '../story';
 import type { BaddieAIConfig, MonsterBlueprint, HeroProfileConfig } from './creatureAndHero';
 
@@ -491,7 +491,9 @@ export type TerrainBrush =
   | 'eraseVines'
   | 'paintMossLichen'
   | 'eraseMossLichen'
-  | 'eraseTrees';
+  | 'eraseTrees'
+  | 'eraseFlora'
+  | 'eraseCave';
 
 export type TerrainBrushFalloff = 'smooth' | 'dome' | 'peak' | 'plateau';
 
@@ -823,6 +825,14 @@ export interface ScatterItem {
   mushroomSeed?: number;
   /** Per-tree painted moss override applied via In-Game Tree Moss Painter or Inspector */
   mossOverride?: TreeMossConfig;
+  /** Optional per-item Silvan Oak slice-to-log override (lets one glade mix cut logs and upright oaks) */
+  silvanLogSlice?: SilvanLogSliceConfig;
+  /** Optional per-item Silvan Oak moss override (0..1) */
+  silvanMoss?: number;
+  /** Optional per-item Silvan Oak buttress root flare override (0.3..1.75) */
+  silvanRootFlare?: number;
+  /** Optional per-item deterministic Silvan Oak seed override */
+  silvanSeed?: number;
   /** True when automatically spawned along a painted road shoulder (updated live when roadside settings change) */
   roadGenerated?: boolean;
   /** RoadsideScenerySlot ID that spawned this item */
@@ -892,6 +902,8 @@ export interface ProceduralTerrainConfig {
 
 export type WaterBodyKind = 'lake' | 'river' | 'stream' | 'pond';
 
+export type WaterBankStyle = 'wildDirt' | 'mossyForest' | 'stonyBrook';
+
 export interface WaterBodyConfig {
   id: string;
   name: string;
@@ -909,6 +921,14 @@ export interface WaterBodyConfig {
   clarity?: number;
   /** Suspended silt / murky depth haze (0..1) */
   murkiness?: number;
+  /** Reflected canopy & bank foliage intensity on water surface (0..1.5) */
+  foliageReflection?: number;
+  /** Master water surface sky/sun glare & reflective wave intensity (0..1.5, 0 = none) */
+  surfaceReflection?: number;
+  /** Underwater light caustic brightness on shallow pebble beds (0..1.6) */
+  causticStrength?: number;
+  /** Native fish palette/scale style for this water body */
+  fishSpecies?: 'minnows' | 'koi' | 'mixed';
   depth: number; // 0.3..5.0m
   foamAmount: number; // 0..1.5
   waveSpeed: number; // 0..2.5
@@ -918,10 +938,14 @@ export interface WaterBodyConfig {
   bankSlope: number; // 0.15 steep .. 1.0 gradual
   bankSmoothness: number; // 0..1
   shoreNoise: number; // 0..1
+  /** Quick visual mood preset for the shoreline bank edge */
+  bankStyle?: WaterBankStyle;
   /** Optional explicit swamp mist toggle for murky mires & bogs */
   swampMist?: boolean;
   /** True when this water body is currently highlighted in orange for scoped slider edits */
   highlighted?: boolean;
+  /** Whether this water body is visible in the scene (default true) */
+  visible?: boolean;
   /** Optional per-water-body ecosystem prop configuration */
   ecosystemProps?: WaterEcosystemPropSlot[];
 }
@@ -931,6 +955,7 @@ export type WaterEcosystemPresetId =
   | 'swamp'
   | 'creek'
   | 'stream'
+  | 'naturalBrook'
   | 'river'
   | 'pond'
   | 'lake'
@@ -1025,10 +1050,38 @@ export interface WaterMakerConfig {
   layerContrast: number;
   /** Enable 3D overhanging grass lip at the top of water banks */
   grassOverhangEnabled: boolean;
+  /** Quick one-click shoreline mood preset */
+  bankStyle?: WaterBankStyle;
   /** Tint color for bank soil/shore earth */
   bankTintColor: string;
   /** Tint color for riverbed pebbles & stones */
   bedTintColor: string;
+  /** Wet shoreline moisture sheen & darkened damp bank margin (0..1.5) */
+  shoreWetness?: number;
+  /** Muddy-sandy soil & embedded river gravel blending along water margins (0..1.5) */
+  shoreGravelMix?: number;
+  /** Vertical & lateral depth/spread of the muddy-silty bank margin (0 = none/paper-thin .. 2.0 = wide/deep) */
+  shoreMarginDepth?: number;
+  /** Elevation offset of the global Base / Ocean water layer relative to IslandTerrain.waterLevel (-3..4m) */
+  oceanLevelOffset?: number;
+  /** Optical absorption depth of the global Base / Ocean water layer (0.2..16m) */
+  oceanDepth?: number;
+  /** Opacity of the global Base / Ocean water layer (0..1, 0 = hidden) */
+  oceanOpacity?: number;
+  /** Whether the global Base / Ocean water layer is visible (default true) */
+  oceanVisible?: boolean;
+  /** Natural moss & crustose lichen weathering on shoreline boulders & rocks (0..1.6) */
+  rockMossLichen?: number;
+  /** Specular shine on river boulders & pebbles (0 = velvety matte stone .. 1 = glossy wet polish, default 0.18) */
+  rockSpecular?: number;
+  /** Procedural moss/lichen paint style applied to river boulders (uses Moss & Lichen Painter bundles) */
+  rockMossType?: MossLichenType;
+  /** Texture detail scale of moss/lichen on river boulders (0.5..3.0, default 1.65) */
+  rockMossScale?: number;
+  /** Normal relief & stone grain bump on river boulders & moss tufts (0..1.8, default 1.15) */
+  rockMossBump?: number;
+  /** Darkened glossy wet waterline collar on river boulders & fieldstones (0..1.5) */
+  boulderWaterline?: number;
   /** Water surface motion & character preset */
   surfaceStyle: WaterSurfaceStyle;
   /** Shallow / hero water tint */
@@ -1041,6 +1094,12 @@ export interface WaterMakerConfig {
   murkiness: number;
   /** Surface reflection & opacity (0.2..1.0) */
   opacity: number;
+  /** Reflected sky-canopy foliage & overhanging leaf reflections on the water surface (0..1.5) */
+  foliageReflection?: number;
+  /** Master surface sky/sun glare & reflective wave intensity (0..1.5, 0 = none) */
+  surfaceReflection?: number;
+  /** Underwater shallow light caustic sparkle on pebbles (0..1.6) */
+  causticStrength?: number;
   /** Shoreline & whitewater foam intensity (0..1.5) */
   foamAmount: number;
   /** Wave oscillation speed (0..2.5) */
@@ -1051,6 +1110,8 @@ export interface WaterMakerConfig {
   flowSpeed: number;
   /** Drifting low-lying swamp mist over murky water */
   swampMist: boolean;
+  /** Fish species style ('minnows' tiny native stream fish, 'koi' storybook orange/green, or 'mixed') */
+  fishSpecies?: 'minnows' | 'koi' | 'mixed';
   /** Tickable ecosystem props & wildlife with per-item density */
   ecosystemProps: WaterEcosystemPropSlot[];
   /** Also populate coastal ocean shallows with ticked ocean life (coral, seaweed, shells, reef fish) */

@@ -666,20 +666,38 @@ function getIvyLeafTemplate(): THREE.BufferGeometry {
 
 function getWeedBladeTemplate(): THREE.BufferGeometry {
   if (!brushTemplateGeos.weedBlade) {
-    // Bent 2-segment tapered 3D grass blade (origin at bottom center y=0)
-    const positions = new Float32Array([
-      // Lower half front & back thickness
-      -0.16, 0.0, 0.0,   0.16, 0.0, 0.0,   0.1, 0.55, 0.1,
-      -0.16, 0.0, 0.0,   0.1, 0.55, 0.1,  -0.1, 0.55, 0.1,
-      // Upper tip curving outward
-      -0.1, 0.55, 0.1,   0.1, 0.55, 0.1,   0.0, 1.05, 0.28,
-      // Back side normals
-      0.16, 0.0, 0.0,   -0.16, 0.0, 0.0,   0.1, 0.55, 0.1,
-      -0.16, 0.0, 0.0,  -0.1, 0.55, 0.1,   0.1, 0.55, 0.1,
-      0.1, 0.55, 0.1,   -0.1, 0.55, 0.1,   0.0, 1.05, 0.28,
-    ]);
+    // Smooth 5-segment organically arching tapered weed blade (origin at bottom center y=0)
+    const segs = 5;
+    const pts: Array<[number, number, number, number]> = [];
+    for (let s = 0; s <= segs; s++) {
+      const t = s / segs;
+      const halfW = s === segs ? 0.0 : 0.13 * (0.72 + 0.28 * Math.sin(t * Math.PI * 0.7)) * Math.pow(1 - t, 0.75);
+      const y = t * 1.04 - Math.pow(Math.max(0, t - 0.55) / 0.45, 2) * 0.09;
+      const z = t * t * (1.55 - 0.55 * t) * 0.34;
+      const xWave = Math.sin(t * Math.PI * 1.1) * 0.025;
+      pts.push([xWave, y, z, halfW]);
+    }
+    const pos: number[] = [];
+    const pushDoubleTri = (
+      ax: number, ay: number, az: number,
+      bx: number, by: number, bz: number,
+      cx: number, cy: number, cz: number
+    ) => {
+      pos.push(ax, ay, az, bx, by, bz, cx, cy, cz);
+      pos.push(ax, ay, az, cx, cy, cz, bx, by, bz);
+    };
+    for (let s = 0; s < segs - 1; s++) {
+      const [x0, y0, z0, w0] = pts[s];
+      const [x1, y1, z1, w1] = pts[s + 1];
+      pushDoubleTri(x0 - w0, y0, z0, x0 + w0, y0, z0, x1 + w1, y1, z1);
+      pushDoubleTri(x0 - w0, y0, z0, x1 + w1, y1, z1, x1 - w1, y1, z1);
+    }
+    const [xb, yb, zb, wb] = pts[segs - 1];
+    const [xt, yt, zt] = pts[segs];
+    pushDoubleTri(xb - wb, yb, zb, xb + wb, yb, zb, xt, yt, zt);
+
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
     g.computeVertexNormals();
     g.userData.isSharedPooledGeometry = true;
     brushTemplateGeos.weedBlade = g;

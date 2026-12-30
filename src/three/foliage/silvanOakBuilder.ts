@@ -44,6 +44,10 @@ import type {
   VisualStyleId,
 } from '../../types/maker';
 import { getProceduralBarkTextures } from './treeBarkTextures';
+import {
+  buildSilvanSlicedLogGroup,
+  type SilvanLogBranchStubMeta,
+} from './silvanLogBuilder';
 import { attachBotwPainterlyShader, getSharedBotwUniforms } from '../rendering/botwStyleUtils';
 import { applySurfaceTextureToMaterial } from '../rendering/customTextureManager';
 import {
@@ -2877,9 +2881,16 @@ function createSilvanBarkNodeMaterial(options: {
     mossBright.copy(customMoss).multiplyScalar(1.08);
   }
 
-  nodeMat.userData.uSilvanWindAmp = Math.max(0, (params.wind ?? 0.65) * (config.windSway ?? 1.0));
+  const isSlicedLog = Boolean(params.logSlice?.enabled);
+  nodeMat.userData.uSilvanWindAmp = isSlicedLog
+    ? 0
+    : Math.max(0, (params.wind ?? 0.65) * (config.windSway ?? 1.0));
   nodeMat.userData.uSilvanTreeHeight = Math.max(2.0, treeHeight);
-  nodeMat.userData.uSilvanMoss = clampNum(params.moss ?? 0.65, 0, 1.25);
+  nodeMat.userData.uSilvanMoss = clampNum(
+    isSlicedLog ? (params.logSlice?.mossAmount ?? 0.62) : (params.moss ?? 0.65),
+    0,
+    1.25
+  );
   nodeMat.userData.uSilvanMossDark = new THREE.Vector3(mossDark.r, mossDark.g, mossDark.b);
   nodeMat.userData.uSilvanMossLight = new THREE.Vector3(mossBright.r, mossBright.g, mossBright.b);
   nodeMat.userData.hasVertexPaintHsv = true;
@@ -3148,6 +3159,7 @@ export interface BuiltSilvanOakResult {
   handles: SilvanSculptHandle[];
   guideCurves: SilvanGuideCurve[];
   skeleton: SilvanRuntimeSkeleton;
+  logStubs?: SilvanLogBranchStubMeta[];
   trunkTopY: number;
   treeHeight: number;
   rootSinkLocal: number;
@@ -3194,6 +3206,45 @@ export function buildSilvanOakGroup(
   const skeleton = useExactCustomSkeleton
     ? deserializeSilvanSkeleton(params.customSkeleton!)
     : createSilvanOakSkeleton(effectiveSeed, params);
+
+  if (params.logSlice?.enabled) {
+    const logBarkMat = createSilvanBarkNodeMaterial({
+      config,
+      params,
+      style,
+      sceneryTextures: opts?.sceneryTextures,
+      timeUniform,
+      weatherWindUniform,
+      treeHeight: 3.0,
+    });
+    const builtLog = buildSilvanSlicedLogGroup({
+      skeleton,
+      params,
+      barkMat: logBarkMat,
+      style,
+      detail,
+    });
+    return {
+      group: builtLog.group,
+      branchTips: [],
+      branchAnchors: [],
+      foliageClusters: [],
+      handles: [],
+      guideCurves: [],
+      skeleton,
+      logStubs: builtLog.branchStubs,
+      trunkTopY: builtLog.logHeight,
+      treeHeight: builtLog.logHeight,
+      rootSinkLocal: 0,
+      stats: {
+        boughs: skeleton.boughs.length,
+        roots: 0,
+        burls: skeleton.burls.length,
+        woodTris: builtLog.woodTris,
+        leafCount: 0,
+      },
+    };
+  }
 
   const builtWood = buildSilvanWoodGeometry(skeleton, params, detail);
 

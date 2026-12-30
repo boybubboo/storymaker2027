@@ -1,7 +1,9 @@
 import type {
   GameLevel,
   GameProject,
+  ScatterItem,
   TerrainData,
+  WaterBodyConfig,
   WorldLandRegion,
   WorldMapData,
 } from '../../types/maker';
@@ -14,7 +16,10 @@ import {
   getTerrainRadius,
   uid,
 } from '../terrain';
-import { buildCanopyConfigFromUserDefaults } from '../vaults/defaultTreeStyles';
+import {
+  buildCanopyConfigFromUserDefaults,
+} from '../vaults/defaultTreeStyles';
+import { createDefaultCanopyConfig } from '../../data/canopyEnginePresets';
 
 export const WORLD_TERRAIN_YELLOW = '#E5C67E';
 export const WORLD_BORDER_GRAY = '#6E7582';
@@ -1035,12 +1040,42 @@ export function buildMovieSetWorldMapAndLevel(levelId?: string): {
     [0, 0]
   );
 
-  // Sculpt a flat central forest clearing (r <= 13m) surrounded by gentle mossy knolls
-  // so characters stand cleanly at origin while the glade feels organic and ready to dress.
+  // Winding woodland brook meandering along the right/east side of the clearing
+  const streamPoints: [number, number][] = [
+    [12.4, -24.5],
+    [10.2, -16.0],
+    [8.8, -8.0],
+    [8.3, -1.0],
+    [8.8, 6.5],
+    [10.4, 14.5],
+    [12.6, 23.5],
+  ];
+  const sampleStreamDist = (px: number, pz: number): number => {
+    let minD = Infinity;
+    for (let i = 0; i < streamPoints.length - 1; i++) {
+      const [ax, az] = streamPoints[i];
+      const [bx, bz] = streamPoints[i + 1];
+      const vx = bx - ax;
+      const vz = bz - az;
+      const lenSq = vx * vx + vz * vz || 1;
+      const t = Math.max(0, Math.min(1, ((px - ax) * vx + (pz - az) * vz) / lenSq));
+      const d = Math.hypot(px - (ax + vx * t), pz - (az + vz * t));
+      if (d < minD) minD = d;
+    }
+    return minD;
+  };
+
+  // Sculpt a flat central forest clearing framed by gentle mossy knolls and an organic stepped-bank brook
   const tSize = terrain.size;
   const tWidth = tSize + 1;
   const tRadius = getTerrainRadius(terrain);
   const tStep = (2 * tRadius) / tSize;
+  const streamWaterSurfaceY = IslandTerrain.baseTop - 0.30; // ~0.85m: exposes a cozy damp dirt shelf below the grass turf
+  const streamWaterOffset = Number((streamWaterSurfaceY - IslandTerrain.waterLevel).toFixed(3));
+  const streamBedHalfW = 1.68;
+  const streamDirtOuterW = 3.15;
+  const streamBankOuterW = 4.65;
+
   for (let row = 0; row <= tSize; row++) {
     const vz = -tRadius + row * tStep;
     if (Math.abs(vz) > MOVIE_SET_GLADE_RADIUS + 10) continue;
@@ -1056,25 +1091,369 @@ export function buildMovieSetWorldMapAndLevel(levelId?: string): {
       const angle = Math.atan2(vz, vx);
       const edgeR = gladeEdgeRadius(angle);
 
+      let h = IslandTerrain.baseTop;
+      let layer = 0;
+
       if (dist <= 13) {
-        terrain.heights[idx] = IslandTerrain.baseTop;
-        terrain.layers[idx] = 0;
+        h = IslandTerrain.baseTop;
+        layer = 0;
       } else if (dist < edgeR - 2.5) {
         const innerT = Math.min(1, Math.max(0, (dist - 13) / 9));
         const outerT = Math.min(1, Math.max(0, (edgeR - 2.5 - dist) / 7));
         const ringEnv = innerT * innerT * (3 - 2 * innerT) * (outerT * outerT * (3 - 2 * outerT));
         const knoll =
           0.32 +
-          0.38 * (0.5 + 0.5 * Math.sin(angle * 2 + 0.4)) +
-          0.24 * (0.5 + 0.5 * Math.cos(angle * 4 - 1.1));
-        terrain.heights[idx] = Number((IslandTerrain.baseTop + ringEnv * knoll).toFixed(3));
-        terrain.layers[idx] = dist > edgeR - 4.5 ? 1 : 0;
+          0.42 * (0.5 + 0.5 * Math.sin(angle * 2 + 0.4)) +
+          0.26 * (0.5 + 0.5 * Math.cos(angle * 4 - 1.1));
+        h = IslandTerrain.baseTop + ringEnv * knoll;
+        layer = dist > edgeR - 4.5 ? 1 : dist > 16.5 && Math.sin(angle * 5 + dist * 0.4) > 0.25 ? 4 : 0;
       } else {
-        terrain.layers[idx] = 1;
+        h = curH;
+        layer = 1;
       }
+
+      // Gently carve the meandering brook with organic noise-broken scalloped banks:
+      // meadow grass (baseTop) -> slight ~0.18m sod-lip drop -> damp earth/mud margin -> pebbled riverbed (layer 5)
+      const bankWobble =
+        Math.sin(vz * 0.38 + vx * 0.23 + Math.cos(vx * 0.27 - vz * 0.19) * 1.15) * 0.46 +
+        Math.cos(vz * 0.82 - vx * 0.46 + Math.sin(vz * 0.44 + vx * 0.37) * 0.9) * 0.26 +
+        Math.sin(vz * 1.78 + vx * 1.34) * 0.14 +
+        Math.cos(vz * 3.1 - vx * 2.4) * 0.07;
+      const shelfPinch = 0.86 + 0.26 * (0.5 + 0.5 * Math.sin(vz * 0.31 + Math.cos(vx * 0.25) * 0.8 + 1.1));
+      const sDist = sampleStreamDist(vx, vz) + bankWobble;
+      const localBedHalfW = streamBedHalfW * shelfPinch;
+      const localDirtOuterW =
+        streamDirtOuterW +
+        Math.max(0, Math.sin(vz * 0.51 + Math.cos(vx * 0.38) * 0.9 - 0.6)) * 0.55;
+      const localBankOuterW = Math.max(localDirtOuterW + 1.1, streamBankOuterW);
+
+      if (sDist < localBankOuterW && dist < edgeR - 1.5) {
+        const bedTargetY = Math.max(IslandTerrain.waterLevel + 0.28, streamWaterSurfaceY - 0.44);
+        const dirtShelfLowY = streamWaterSurfaceY - 0.04; // gently dipped wet edge where pebbles meet dirt
+        const dirtShelfHighY = streamWaterSurfaceY + 0.14; // ~0.99m: lowered ~16cm below meadow grass (1.15m)
+        const bankRimY = h;
+
+        let carvedY = bankRimY;
+        if (sDist <= localBedHalfW * 0.65) {
+          carvedY = bedTargetY;
+        } else if (sDist <= localBedHalfW) {
+          const u = (sDist - localBedHalfW * 0.65) / Math.max(0.1, localBedHalfW * 0.35);
+          const sm = u * u * (3 - 2 * u);
+          carvedY = bedTargetY + (dirtShelfLowY - bedTargetY) * sm;
+        } else if (sDist <= localDirtOuterW) {
+          // Gentle slightly lower dirt shelf before stepping softly up to the grass turf lip
+          const u = (sDist - localBedHalfW) / Math.max(0.1, localDirtOuterW - localBedHalfW);
+          const sm = u * u * (3 - 2 * u);
+          carvedY = dirtShelfLowY + (dirtShelfHighY - dirtShelfLowY) * sm;
+        } else {
+          // Subtle sod-lip rise from the lowered dirt shelf up to meadow grass height
+          const u = (sDist - localDirtOuterW) / Math.max(0.1, localBankOuterW - localDirtOuterW);
+          const lipCurve = 1 - Math.pow(1 - u, 2.2);
+          carvedY = dirtShelfHighY + (bankRimY - dirtShelfHighY) * lipCurve;
+        }
+
+        h = Math.min(h, carvedY);
+        const edgeJitter =
+          Math.sin(vx * 1.15 + vz * 0.92 + Math.cos(vz * 0.7 - vx * 0.55) * 0.9) * 0.24 +
+          Math.cos(vz * 2.15 - vx * 1.48) * 0.14 +
+          Math.sin(vx * 3.6 - vz * 2.9) * 0.07;
+        const dLayer = sDist + edgeJitter;
+        const mudSandMix =
+          Math.sin(vz * 1.42 + vx * 1.18 + Math.cos(vx * 0.9 - vz * 0.7) * 1.1) * 0.45 +
+          Math.cos(vz * 0.65 - vx * 0.95) * 0.35 +
+          Math.sin(vz * 2.75 - vx * 2.15) * 0.2;
+        if (dLayer < localBedHalfW + 0.12) {
+          layer = 5; // organic multi-toned river pebbles & submerged stones
+        } else if (dLayer < localBedHalfW + 0.62) {
+          // Intricately damp wet-margin mosaic: soft dark wet earth, patchy silt, and embedded gravel
+          layer = mudSandMix > 0.42 ? 1 : mudSandMix > -0.22 ? 8 : 6;
+        } else if (dLayer < localDirtOuterW + 0.28) {
+          layer = mudSandMix < -0.18 ? 8 : 6; // dark wet earth & damp riverbank margin meeting grass
+        } else if (dLayer < localBankOuterW - 0.15 && Math.sin(vz * 0.72 + vx * 0.64) > 0.22) {
+          layer = 4; // damp moss pockets along the shaded upper bank
+        }
+      }
+
+      terrain.heights[idx] = Number(h.toFixed(3));
+      terrain.layers[idx] = layer;
     }
   }
+
+  // Register the live meandering woodland stream water body
+  const gladeStream: WaterBodyConfig = {
+    id: `glade-stream-${resolvedLevelId}`,
+    name: 'Glade Brook',
+    kind: 'stream',
+    center: [9.5, 0],
+    points: streamPoints,
+    radiusX: 4.5,
+    radiusZ: 24.5,
+    width: 3.1,
+    waterLevelOffset: streamWaterOffset,
+    waterColor: '#4BA4B0',
+    deepMurkColor: '#255D5B',
+    opacity: 0.8,
+    clarity: 0.93,
+    murkiness: 0.07,
+    foliageReflection: 0.98,
+    surfaceReflection: 0.56,
+    causticStrength: 0.96,
+    fishSpecies: 'mixed',
+    depth: 0.85,
+    foamAmount: 0.22,
+    waveSpeed: 0.62,
+    windRipple: 0.48,
+    flowSpeed: 0.85,
+    flowAngleDeg: 175,
+    bankSlope: 0.68,
+    bankSmoothness: 0.78,
+    shoreNoise: 0.64,
+    swampMist: false,
+  };
+  terrain.waterBodies = [gladeStream];
+  terrain.waterMakerConfig = {
+    presetId: 'naturalBrook',
+    defaultWidth: 3.6,
+    depth: 0.34,
+    lockDepth: true,
+    waterLevelOffset: streamWaterOffset,
+    autoHugGround: true,
+    bankSlope: 0.76,
+    bankBench: 0.6,
+    bedRoughness: 0.45,
+    edgeRoughness: 0.66,
+    topRimSoil: 'grass',
+    bankSoil: 'mud',
+    bedSoil: 'pebbles',
+    topRimAltitude: 0.3,
+    bankTransitionAltitude: -0.14,
+    layerContrast: 0.78,
+    grassOverhangEnabled: true,
+    bankStyle: 'wildDirt',
+    bankTintColor: '#4B3626',
+    bedTintColor: '#8E8472',
+    shoreWetness: 1.15,
+    shoreGravelMix: 0.96,
+    rockMossLichen: 1.12,
+    boulderWaterline: 1.15,
+    surfaceStyle: 'rippling',
+    waterColor: '#4BA4B0',
+    deepColor: '#255D5B',
+    clarity: 0.93,
+    murkiness: 0.07,
+    opacity: 0.8,
+    foliageReflection: 0.98,
+    surfaceReflection: 0.56,
+    causticStrength: 0.96,
+    foamAmount: 0.22,
+    waveSpeed: 0.62,
+    windRipple: 0.48,
+    flowSpeed: 0.85,
+    swampMist: false,
+    fishSpecies: 'mixed',
+    ecosystemProps: [
+      { id: 'wprop-lilypads', kind: 'lilypads', enabled: false, density: 0.3 },
+      { id: 'wprop-duckweed', kind: 'duckweed', enabled: false, density: 0.2 },
+      { id: 'wprop-dragonflies', kind: 'dragonflies', enabled: true, density: 0.72 },
+      { id: 'wprop-reeds', kind: 'reeds', enabled: true, density: 0.9 },
+      { id: 'wprop-cattails', kind: 'cattails', enabled: true, density: 0.62 },
+      { id: 'wprop-largeRocks', kind: 'largeRocks', enabled: true, density: 0.95 },
+      { id: 'wprop-bankWeeds', kind: 'bankWeeds', enabled: true, density: 1.08 },
+      { id: 'wprop-wildflowers', kind: 'wildflowers', enabled: true, density: 1.12 },
+      { id: 'wprop-ferns', kind: 'ferns', enabled: true, density: 0.82 },
+      { id: 'wprop-mossyLogs', kind: 'mossyLogs', enabled: false, density: 0 },
+      { id: 'wprop-pebbles', kind: 'pebbles', enabled: true, density: 1.32 },
+      { id: 'wprop-underwaterWeeds', kind: 'underwaterWeeds', enabled: true, density: 0.82 },
+      { id: 'wprop-fish', kind: 'fish', enabled: true, density: 0.9 },
+      { id: 'wprop-coral', kind: 'coral', enabled: false, density: 0.5 },
+      { id: 'wprop-seaweed', kind: 'seaweed', enabled: false, density: 0.5 },
+      { id: 'wprop-shells', kind: 'shells', enabled: false, density: 0.4 },
+    ],
+    includeOceanLife: false,
+  };
+
+  // Build curated storybook glade staging:
+  // Center: Nigel's mossy cut log (left) + Tiny's flat-topped crossword boulder (right)
+  // Backdrop: rooty Silvan oak semicircle framing the clearing with an open south camera sightline
+  // Side: wet stream boulders, stepping stones, reeds, cattails, ferns & wildflower pockets
+  const scatter: ScatterItem[] = [
+    // --- HERO CENTER STAGE ---
+    // Nigel's fallen mossy Silvan oak log (left-center, angled gently toward Tiny's rock)
+    {
+      id: 'glade-hero-log',
+      kind: 'oak',
+      x: -2.6,
+      z: -0.35,
+      size: 0.92,
+      rotation: 0.36,
+      silvanSeed: 48271,
+      silvanMoss: 0.86,
+      silvanRootFlare: 1.35,
+      silvanLogSlice: {
+        enabled: true,
+        cutStartT: 0.08,
+        cutEndT: 0.64,
+        layHorizontal: true,
+        rollDeg: 0,
+        hollowness: 0.16,
+        wallThickness: 0.28,
+        endFlare: 0.22,
+        endSplits: 0.34,
+        stubLength: 0.28,
+        mossAmount: 0.82,
+        splitSeed: 14,
+      },
+    },
+    // Tiny's mossy flat-topped crossword & tea boulder (right-center across the desire-path)
+    {
+      id: 'glade-hero-rock',
+      kind: 'rock',
+      rockClass: 'boulder',
+      rockShape: 'slab',
+      rockPattern: 'mossyCracks',
+      rockPrimaryColor: '#8B8D82',
+      rockSecondaryColor: '#66735B',
+      rockPatternNoise: 0.55,
+      rockShapeVariation: 0.32,
+      x: 2.75,
+      z: 0.25,
+      size: 1.12,
+      rotation: -0.42,
+    },
+
+    // --- ROOTY SILVAN OAK BACKDROP (semicircle behind stage, open south lens) ---
+    { id: 'glade-oak-nw1', kind: 'oak', x: -11.8, z: -6.2, size: 1.18, rotation: 0.72, silvanSeed: 48271, silvanRootFlare: 1.56, silvanMoss: 0.82 },
+    { id: 'glade-oak-nw2', kind: 'oak', x: -7.8, z: -11.2, size: 1.32, rotation: 2.15, silvanSeed: 19374, silvanRootFlare: 1.62, silvanMoss: 0.78 },
+    { id: 'glade-oak-n1', kind: 'oak', x: -1.4, z: -13.6, size: 1.38, rotation: 1.24, silvanSeed: 73109, silvanRootFlare: 1.58, silvanMoss: 0.84 },
+    { id: 'glade-oak-ne1', kind: 'oak', x: 5.2, z: -12.4, size: 1.22, rotation: 3.05, silvanSeed: 48271, silvanRootFlare: 1.52, silvanMoss: 0.76 },
+    { id: 'glade-oak-w1', kind: 'oak', x: -14.2, z: 0.8, size: 1.24, rotation: 4.18, silvanSeed: 19374, silvanRootFlare: 1.58, silvanMoss: 0.82 },
+    { id: 'glade-oak-w2', kind: 'oak', x: -16.8, z: -9.8, size: 1.36, rotation: 5.02, silvanSeed: 73109, silvanRootFlare: 1.55, silvanMoss: 0.80 },
+    { id: 'glade-oak-n2', kind: 'oak', x: -4.8, z: -19.2, size: 1.44, rotation: 0.35, silvanSeed: 19374, silvanRootFlare: 1.60, silvanMoss: 0.80 },
+    { id: 'glade-oak-n3', kind: 'oak', x: 2.6, z: -20.5, size: 1.40, rotation: 2.75, silvanSeed: 48271, silvanRootFlare: 1.58, silvanMoss: 0.82 },
+    // Far bank oaks across the stream on the right side
+    { id: 'glade-oak-e1', kind: 'oak', x: 15.8, z: -9.4, size: 1.28, rotation: 1.88, silvanSeed: 73109, silvanRootFlare: 1.56, silvanMoss: 0.84 },
+    { id: 'glade-oak-e2', kind: 'oak', x: 14.4, z: -0.6, size: 1.22, rotation: 3.92, silvanSeed: 48271, silvanRootFlare: 1.52, silvanMoss: 0.80 },
+    { id: 'glade-oak-e3', kind: 'oak', x: 16.2, z: 8.6, size: 1.18, rotation: 0.94, silvanSeed: 19374, silvanRootFlare: 1.50, silvanMoss: 0.78 },
+    // Outer front-left framing oak (keeps central south camera corridor open)
+    { id: 'glade-oak-sw', kind: 'oak', x: -13.6, z: 8.4, size: 1.12, rotation: 2.42, silvanSeed: 73109, silvanRootFlare: 1.48, silvanMoss: 0.78 },
+
+    // --- STREAM BOULDERS, STEPPING STONES & FIELD STONES ---
+    { id: 'glade-srock-1', kind: 'rock', rockClass: 'rock', rockShape: 'cobble', rockPattern: 'mossyCracks', rockPrimaryColor: '#7C8279', rockSecondaryColor: '#5C6C54', x: 7.1, z: -5.4, size: 0.72, rotation: 0.5 },
+    { id: 'glade-srock-2', kind: 'rock', rockClass: 'rock', rockShape: 'cobble', rockPattern: 'speckled', rockPrimaryColor: '#8A867A', rockSecondaryColor: '#676E5A', x: 10.1, z: -3.2, size: 0.86, rotation: 1.9 },
+    { id: 'glade-srock-3', kind: 'rock', rockClass: 'boulder', rockShape: 'cobble', rockPattern: 'mossyCracks', rockPrimaryColor: '#787E76', rockSecondaryColor: '#5A6B50', x: 10.3, z: 4.1, size: 0.94, rotation: 2.8 },
+    { id: 'glade-srock-4', kind: 'rock', rockClass: 'rock', rockShape: 'cobble', rockPattern: 'speckled', rockPrimaryColor: '#858278', rockSecondaryColor: '#5F6C56', x: 6.9, z: 5.2, size: 0.66, rotation: 0.9 },
+    { id: 'glade-srock-5', kind: 'rock', rockClass: 'rock', rockShape: 'slab', rockPattern: 'mossyCracks', rockPrimaryColor: '#8A8C82', rockSecondaryColor: '#647258', x: 7.4, z: 10.8, size: 0.78, rotation: 1.2 },
+    // Gentle stepping stones across the shallow brook bend
+    { id: 'glade-step-1', kind: 'rock', rockClass: 'rock', rockShape: 'slab', rockPattern: 'speckled', rockPrimaryColor: '#919084', rockSecondaryColor: '#6C7362', x: 7.9, z: 2.1, size: 0.62, rotation: 0.25 },
+    { id: 'glade-step-2', kind: 'rock', rockClass: 'rock', rockShape: 'slab', rockPattern: 'speckled', rockPrimaryColor: '#8E8E82', rockSecondaryColor: '#6A7160', x: 8.85, z: 1.85, size: 0.58, rotation: 1.15 },
+    { id: 'glade-step-3', kind: 'rock', rockClass: 'rock', rockShape: 'slab', rockPattern: 'speckled', rockPrimaryColor: '#8B8B80', rockSecondaryColor: '#656E5D', x: 9.75, z: 2.25, size: 0.60, rotation: 2.4 },
+    // Accent stones grounding Tiny's rock & Nigel's log
+    { id: 'glade-accent-r1', kind: 'rock', rockClass: 'rock', rockShape: 'cobble', rockPattern: 'mossyCracks', x: 3.9, z: -0.7, size: 0.42, rotation: 0.8 },
+    { id: 'glade-accent-r2', kind: 'rock', rockClass: 'rock', rockShape: 'cobble', rockPattern: 'mossyCracks', x: -4.2, z: -1.4, size: 0.46, rotation: 2.1 },
+
+    // --- CATTAILS & REEDS ALONG STREAM EDGES ---
+    { id: 'glade-cattail-1', kind: 'cattail', x: 9.9, z: -8.6, size: 1.05, rotation: 0.4 },
+    { id: 'glade-cattail-2', kind: 'cattail', x: 7.3, z: -2.9, size: 0.96, rotation: 1.6 },
+    { id: 'glade-cattail-3', kind: 'cattail', x: 10.2, z: 6.4, size: 1.10, rotation: 2.5 },
+    { id: 'glade-cattail-4', kind: 'cattail', x: 7.6, z: 8.2, size: 0.94, rotation: 0.8 },
+    { id: 'glade-reed-1', kind: 'reed', x: 7.4, z: -7.1, size: 1.08, rotation: 1.1 },
+    { id: 'glade-reed-2', kind: 'reed', x: 9.8, z: -1.8, size: 0.96, rotation: 2.3 },
+    { id: 'glade-reed-3', kind: 'reed', x: 7.1, z: 3.8, size: 1.02, rotation: 3.1 },
+    { id: 'glade-reed-4', kind: 'reed', x: 10.5, z: 9.4, size: 1.12, rotation: 0.5 },
+  ];
+
+  // Woodland ferns tucked gently around tree roots, log ends, Tiny's rock, and stream banks
+  const fernSpots: [number, number, number][] = [
+    [-4.3, -0.9, 0.92], [-4.1, 0.7, 0.78], [-1.1, -1.7, 0.72],
+    [3.8, -0.4, 0.86], [3.5, 1.3, 0.76], [1.9, -1.6, 0.68],
+    [-10.1, -5.6, 1.18], [-6.8, -9.8, 1.24], [-1.8, -11.9, 1.16],
+    [4.4, -10.8, 1.12], [-12.4, 0.4, 1.22], [-10.8, 6.2, 1.06],
+    [6.6, -4.6, 0.96], [10.9, -3.9, 1.04], [11.2, 3.2, 1.08],
+    [6.4, 6.1, 0.92], [13.2, -1.4, 1.16], [12.9, 7.2, 1.08],
+    [-7.8, -4.2, 0.95], [1.2, -7.8, 0.88], [-3.8, -8.2, 1.02],
+  ];
+  fernSpots.forEach(([x, z, size], i) => {
+    scatter.push({
+      id: `glade-fern-${i}`,
+      kind: 'fern',
+      x,
+      z,
+      size,
+      rotation: (i * 2.39996) % (Math.PI * 2),
+    });
+  });
+
+  // Scattered storybook wildflowers & tiny mushrooms framing the edges (open center stage!)
+  const flowerSpots: [number, number, number][] = [
+    [-5.1, -2.4, 0.9], [-6.2, 1.9, 0.95], [-3.4, -3.8, 0.85],
+    [0.8, -3.9, 0.9], [4.5, -2.8, 0.96], [5.1, 2.8, 0.88],
+    [-0.9, 4.1, 0.82], [-5.2, 4.6, 0.92], [2.4, 4.4, 0.84],
+    [-8.4, -7.5, 1.05], [3.1, -8.9, 1.0], [11.9, -6.2, 1.0],
+    [12.1, 0.9, 0.92], [11.8, 6.5, 0.98], [-9.6, 3.6, 0.94],
+  ];
+  flowerSpots.forEach(([x, z, size], i) => {
+    scatter.push({
+      id: `glade-flower-${i}`,
+      kind: 'flower',
+      x,
+      z,
+      size,
+      rotation: (i * 1.61803 * Math.PI) % (Math.PI * 2),
+    });
+  });
+
+  const mushroomSpots: [number, number, number][] = [
+    [-4.6, -1.2, 0.92], [3.4, -1.3, 0.86], [-10.6, -6.8, 1.04],
+    [-7.1, -10.4, 0.98], [13.5, -0.2, 1.02], [-12.8, 1.4, 0.96],
+  ];
+  mushroomSpots.forEach(([x, z, size], i) => {
+    scatter.push({
+      id: `glade-shroom-${i}`,
+      kind: 'mushroom',
+      mushroomCluster: true,
+      x,
+      z,
+      size,
+      rotation: (i * 1.9) % (Math.PI * 2),
+    });
+  });
+
+  terrain.scatter = scatter;
   terrain.revision = (terrain.revision ?? 1) + 1;
+
+  // Rooty Gruffalo-style Silvan Oak canopy configuration driving every oak & Nigel's cut log
+  const baseCanopy =
+    buildCanopyConfigFromUserDefaults(undefined, { forceEnable: true, ignoreAutoApplyFlag: true }) ??
+    createDefaultCanopyConfig({ treeType: 'oak', seed: 48271 });
+  const gladeCanopyConfig = {
+    ...baseCanopy,
+    enabled: true,
+    targetTrees: 'oak' as const,
+    treeGeneratorMode: 'silvanOak' as const,
+    treeType: 'oak' as const,
+    seed: 48271,
+    treeScale: 1.02,
+    barkColor: '#8F513D',
+    foliageBaseColor: '#486E34',
+    silvanOak: {
+      presetId: 'fangorn' as const,
+      season: 'fangorn' as const,
+      barkStyle: 'gruffalo' as const,
+      barkColor: '#8F513D',
+      age: 1.18,
+      gnarl: 1.06,
+      twist: 1.22,
+      rootFlare: 1.52,
+      spread: 1.22,
+      droop: 0.30,
+      boughCount: 6,
+      deadwood: 0.36,
+      leafDensity: 1.08,
+      leafSize: 1.04,
+      moss: 0.80,
+      wind: 0.55,
+    },
+  };
 
   const level: GameLevel = {
     id: resolvedLevelId,
@@ -1084,16 +1463,16 @@ export function buildMovieSetWorldMapAndLevel(levelId?: string): {
     visualStyle: 'painterlyPBR',
     biome: 'forest',
     sky: 'golden',
-    sunAngle: 42,
-    timeOfDay: 14.8,
+    sunAngle: 38,
+    timeOfDay: 15.6,
     autoCycleTime: false,
     autoCycleSeasons: false,
-    fog: 0.08,
-    cloudDensity: 0.25,
+    fog: 0.11,
+    cloudDensity: 0.28,
     cloudOpacity: 0.45,
     volumetricFogEnabled: false,
     godRaysEnabled: true,
-    atmosphericDust: 0.18,
+    atmosphericDust: 0.22,
     hasStart: true,
     hasPortal: false,
     completeCondition: 'reachPortal',
@@ -1126,11 +1505,11 @@ export function buildMovieSetWorldMapAndLevel(levelId?: string): {
     vistaDensity: 0,
     vistaTreeDensity: 0,
     vistaItems: [],
-    canopyEngine: buildCanopyConfigFromUserDefaults(undefined),
+    canopyEngine: gladeCanopyConfig,
     wind: 0.22,
     canSwim: true,
-    notes: 'Cozy forest glade movie set.',
-    startPoint: { x: 0.5, y: 0.5 },
+    notes: 'Storybook forest glade with Nigel’s mossy log, Tiny’s crossword rock, rooty Silvan oaks, and a winding side brook.',
+    startPoint: { x: 0.5, y: 0.51 },
   };
 
   return { worldMap, level };

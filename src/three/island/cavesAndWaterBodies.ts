@@ -1,6 +1,16 @@
 import type { IslandSceneHandles } from './types';
 import { asIslandFloatUniformNode } from './waterAndMaterials';
 import { createFacetedRockGeometry } from './scatterAndVista';
+import {
+  createStorybookFishGeometries,
+  FISH_MID_PIVOT_Z,
+  FISH_TAIL_PIVOT_Z_LOCAL,
+  FISH_Z_NOSE,
+  FRESHWATER_STORYBOOK_PALETTES,
+  getStorybookFishTextures,
+  MINNOW_STREAM_PALETTES,
+  REEF_STORYBOOK_PALETTES,
+} from './storybookFish';
 import * as THREE from 'three';
 import {
   MeshBasicNodeMaterial,
@@ -79,8 +89,9 @@ import { buildWaterEcosystemPropsGroup } from './waterEcosystemProps';
 import {
   getTerrainTextureAtlas,
 } from '../rendering/proceduralTextures';
-import type { CaveBatRuntimeHandle, CaveDripRuntimeHandle, CaveInteractiveHandles, RiverFishHandle, RiverSwimSpline, RiverSwimSplineSample, TorchLightHandle } from './types';
+import type { CaveBatRuntimeHandle, CaveDripRuntimeHandle, CaveInteractiveHandles, FishFoodPellet, FishHazardPoint, RiverFishHandle, RiverSwimSpline, RiverSwimSplineSample, TorchLightHandle } from './types';
 import { createWaterSurfaceNodes } from './waterAndMaterials';
+import { getLivingSceneControls } from './livingSceneControls';
 import { addWallTorch } from './indoorScenes';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { getSharedBotwUniforms } from '../rendering/botwStyleUtils';
@@ -1708,105 +1719,100 @@ export function buildRiverFishGroup(
 
   if (riverSplines.length === 0) return [];
 
-  // Articulated 3-segment trout/koi silhouette (front head+torso, mid-body, forked caudal tail + sculling pectoral fins)
-  const frontTorsoRaw = new THREE.SphereGeometry(0.15, 10, 8);
-  frontTorsoRaw.scale(0.52, 0.72, 1.48);
-  frontTorsoRaw.translate(0, 0, 0.08);
+  // High-detail sculpted storybook fish geometry (smooth lofted body, open sculpted lips,
+  // raised gill operculum, sweeping dorsal/anal/pelvic/pectoral ribbed fins, firmly-attached
+  // backward-sweeping forked crescent tail, and expressive sclera+pupil+catchlight eyes).
+  const fishGeos = createStorybookFishGeometries();
 
-  const dorsalRaw = new THREE.ConeGeometry(0.055, 0.16, 4);
-  dorsalRaw.scale(0.42, 1.0, 1.35);
-  dorsalRaw.rotateX(-Math.PI * 0.28);
-  dorsalRaw.translate(0, 0.115, -0.02);
+  const eyeScleraMat = new THREE.MeshStandardMaterial({
+    color: '#F4F6F8',
+    emissive: '#E2E8F0',
+    emissiveIntensity: 0.12,
+    roughness: 0.52,
+    metalness: 0.0,
+    envMapIntensity: 0.10,
+  });
+  const eyePupilMat = new THREE.MeshStandardMaterial({
+    color: '#0D1117',
+    roughness: 0.38,
+    metalness: 0.0,
+    envMapIntensity: 0.08,
+  });
+  const eyeCatchlightMat = new THREE.MeshStandardMaterial({
+    color: '#FFFFFF',
+    emissive: '#FFFFFF',
+    emissiveIntensity: 0.72,
+    roughness: 0.45,
+    metalness: 0.0,
+    envMapIntensity: 0.0,
+  });
 
-  const frontParts = [
-    normalizeGeometryForMerge(frontTorsoRaw),
-    normalizeGeometryForMerge(dorsalRaw),
-  ];
-  frontTorsoRaw.dispose();
-  dorsalRaw.dispose();
-  const fishFrontGeo = mergeGeometries(frontParts, false) ?? new THREE.BufferGeometry();
-  frontParts.forEach((p) => p.dispose());
+  const livingSpecies = getLivingSceneControls().fishSpecies;
+  const bodyFishSpecies = waterBodies.find((wb) => wb.fishSpecies)?.fishSpecies;
+  const effectiveSpecies: 'minnows' | 'koi' | 'mixed' =
+    livingSpecies !== 'auto'
+      ? livingSpecies
+      : wmCfg?.fishSpecies ?? bodyFishSpecies ?? 'mixed';
 
-  // Tapered mid-body segment (pivots smoothly behind front torso for traveling S-wave)
-  const midRaw = new THREE.ConeGeometry(0.11, 0.30, 8);
-  midRaw.rotateX(-Math.PI / 2);
-  midRaw.scale(0.54, 0.86, 1.0);
-  midRaw.translate(0, 0, -0.11);
-  const pelvicRaw = new THREE.ConeGeometry(0.036, 0.09, 4);
-  pelvicRaw.scale(0.45, 1.0, 1.1);
-  pelvicRaw.rotateX(Math.PI * 0.72);
-  pelvicRaw.translate(0, -0.068, -0.08);
-  const midParts = [
-    normalizeGeometryForMerge(midRaw),
-    normalizeGeometryForMerge(pelvicRaw),
-  ];
-  midRaw.dispose();
-  pelvicRaw.dispose();
-  const fishMidGeo = mergeGeometries(midParts, false) ?? new THREE.BufferGeometry();
-  midParts.forEach((p) => p.dispose());
+  const isOceanReef = wmCfg?.presetId === 'oceanReef';
+  const fishPalette = isOceanReef
+    ? REEF_STORYBOOK_PALETTES
+    : effectiveSpecies === 'minnows'
+    ? MINNOW_STREAM_PALETTES
+    : effectiveSpecies === 'koi'
+    ? FRESHWATER_STORYBOOK_PALETTES
+    : [
+        MINNOW_STREAM_PALETTES[0],
+        MINNOW_STREAM_PALETTES[1],
+        FRESHWATER_STORYBOOK_PALETTES[0],
+        MINNOW_STREAM_PALETTES[2],
+        FRESHWATER_STORYBOOK_PALETTES[1],
+        MINNOW_STREAM_PALETTES[0],
+      ];
 
-  // Graceful forked crescent caudal tail fin
-  const tailUpperRaw = new THREE.ConeGeometry(0.075, 0.22, 4);
-  tailUpperRaw.scale(0.28, 1.0, 0.85);
-  tailUpperRaw.rotateX(-Math.PI * 0.64);
-  tailUpperRaw.translate(0, 0.055, -0.09);
-  const tailLowerRaw = new THREE.ConeGeometry(0.07, 0.21, 4);
-  tailLowerRaw.scale(0.28, 1.0, 0.85);
-  tailLowerRaw.rotateX(-Math.PI * 0.36);
-  tailLowerRaw.translate(0, -0.05, -0.09);
-  const tailParts = [
-    normalizeGeometryForMerge(tailUpperRaw),
-    normalizeGeometryForMerge(tailLowerRaw),
-  ];
-  tailUpperRaw.dispose();
-  tailLowerRaw.dispose();
-  const fishTailGeo = mergeGeometries(tailParts, false) ?? new THREE.BufferGeometry();
-  tailParts.forEach((p) => p.dispose());
-
-  // Translucent delicate pectoral fins for gentle sculling
-  const pectGeo = new THREE.ConeGeometry(0.048, 0.14, 4);
-  pectGeo.scale(0.32, 1.0, 0.85);
-  pectGeo.rotateZ(Math.PI * 0.45);
-  pectGeo.rotateY(-0.35);
-  pectGeo.translate(-0.05, -0.01, -0.02);
-
-  const eyeGeo = new THREE.SphereGeometry(0.017, 6, 5);
-  const eyeMat = new THREE.MeshStandardMaterial({ color: '#111827', roughness: 0.15, metalness: 0.2 });
-
-  const fishPalette =
-    wmCfg?.presetId === 'oceanReef'
-      ? [
-          { body: '#38BDF8', fin: '#7DD3FC' }, // blue reef tang
-          { body: '#FACC15', fin: '#FEF08A' }, // yellow butterflyfish
-          { body: '#FB7185', fin: '#FDA4AF' }, // coral clownfish
-          { body: '#F97316', fin: '#FDBA74' }, // bright reef anthias
-          { body: '#34D399', fin: '#6EE7B7' }, // emerald wrasse
-        ]
-      : [
-          { body: '#FF8433', fin: '#FFB067' }, // sunset koi orange
-          { body: '#F4C44E', fin: '#FFE08A' }, // golden river carp
-          { body: '#D95B43', fin: '#F08A72' }, // brook trout coral
-          { body: '#E59A4B', fin: '#F7C686' }, // warm amber trout
-          { body: '#6BB8B0', fin: '#9FDAD4' }, // silver-jade river dace
-        ];
-  const fishMats = fishPalette.map((p) => ({
-    body: new THREE.MeshStandardMaterial({
-      color: p.body,
-      emissive: new THREE.Color(p.body),
-      emissiveIntensity: 0.18,
-      roughness: 0.24,
-      metalness: 0.08,
-    }),
-    fin: new THREE.MeshStandardMaterial({
-      color: p.fin,
-      emissive: new THREE.Color(p.fin),
-      emissiveIntensity: 0.12,
-      roughness: 0.32,
-      metalness: 0.04,
-      transparent: true,
-      opacity: 0.88,
-    }),
-  }));
+  const fishMatSets = fishPalette.map((p) => {
+    const tex = getStorybookFishTextures(p);
+    return {
+      body: new THREE.MeshStandardMaterial({
+        map: tex.bodyMap,
+        bumpMap: tex.bodyBumpMap,
+        bumpScale: 0.044,
+        emissive: new THREE.Color('#FFFFFF'),
+        emissiveMap: tex.bodyMap,
+        emissiveIntensity: 0.10,
+        roughness: 0.90,
+        metalness: 0.0,
+        envMapIntensity: 0.08,
+      }),
+      fin: new THREE.MeshStandardMaterial({
+        map: tex.finMap,
+        bumpMap: tex.finBumpMap,
+        bumpScale: 0.026,
+        emissive: new THREE.Color('#FFFFFF'),
+        emissiveMap: tex.finMap,
+        emissiveIntensity: 0.11,
+        roughness: 0.84,
+        metalness: 0.0,
+        envMapIntensity: 0.06,
+        side: THREE.DoubleSide,
+        transparent: true,
+        depthWrite: false,
+        opacity: 1.0,
+      }),
+      mouth: new THREE.MeshStandardMaterial({
+        color: p.mouthInteriorHex,
+        roughness: 0.96,
+        metalness: 0.0,
+        envMapIntensity: 0.0,
+      }),
+      lip: new THREE.MeshStandardMaterial({
+        color: p.lipHex,
+        roughness: 0.88,
+        metalness: 0.0,
+        envMapIntensity: 0.08,
+      }),
+    };
+  });
 
   const totalCount = Math.min(
     48,
@@ -1850,46 +1856,105 @@ export function buildRiverFishGroup(
     const initYaw = Math.atan2(_fishSplineSample.tx * dir, _fishSplineSample.tz * dir);
 
     const grp = new THREE.Group();
-    const palette = fishMats[i % fishMats.length];
+    const basePalette = fishMatSets[i % fishMatSets.length];
+
+    // Subtle organic hue/warmth/brightness shift per fish while keeping pearlescent white bellies crisp
+    const hHash = Math.sin(i * 19.37 + 1.13) * 43758.5453;
+    const hFrac = hHash - Math.floor(hHash);
+    const bHash = Math.sin(i * 37.91 + 4.71) * 29731.1873;
+    const bFrac = bHash - Math.floor(bHash);
+    const wHash = Math.sin(i * 53.19 + 8.37) * 19417.6197;
+    const wFrac = wHash - Math.floor(wHash);
+
+    const tint = new THREE.Color('#FFFFFF');
+    tint.offsetHSL((hFrac - 0.5) * 0.04, 0.02 + hFrac * 0.05, (bFrac - 0.5) * 0.06);
+    const bodyMat = basePalette.body.clone();
+    bodyMat.color.copy(tint);
+    bodyMat.roughness = THREE.MathUtils.clamp(0.89 + (wFrac - 0.5) * 0.08, 0.84, 0.95);
+
+    const finMat = basePalette.fin.clone();
+    finMat.color.copy(tint);
 
     const bodyGroup = new THREE.Group();
-    const frontMesh = new THREE.Mesh(fishFrontGeo, palette.body);
-    bodyGroup.add(frontMesh);
 
-    const eyeL = new THREE.Mesh(eyeGeo, eyeMat);
-    eyeL.position.set(-0.056, 0.022, 0.205);
-    const eyeR = new THREE.Mesh(eyeGeo, eyeMat);
-    eyeR.position.set(0.056, 0.022, 0.205);
-    bodyGroup.add(eyeL, eyeR);
+    const frontMesh = new THREE.Mesh(fishGeos.frontBody, bodyMat);
+    const dorsalMesh = new THREE.Mesh(fishGeos.dorsalFin, finMat);
 
-    const pectoralL = new THREE.Mesh(pectGeo, palette.fin);
-    pectoralL.position.set(-0.068, -0.025, 0.09);
-    const pectoralR = new THREE.Mesh(pectGeo, palette.fin);
-    pectoralR.scale.x = -1;
-    pectoralR.position.set(0.068, -0.025, 0.09);
+    // Articulated puckering mouth assembly nestled right inside the snout lips
+    const mouthPivotZ = FISH_Z_NOSE - 0.022;
+    const mouthPivotY = -0.024;
+    const mouthMesh = new THREE.Mesh(fishGeos.mouthCavity, basePalette.mouth);
+    mouthMesh.position.set(0, mouthPivotY, mouthPivotZ - 0.004);
+    mouthMesh.scale.set(0.82, 0.24, 0.72);
+    const upperLip = new THREE.Mesh(fishGeos.upperLip, basePalette.lip);
+    upperLip.position.set(0, mouthPivotY, mouthPivotZ);
+    const lowerLip = new THREE.Mesh(fishGeos.lowerLip, basePalette.lip);
+    lowerLip.position.set(0, mouthPivotY, mouthPivotZ);
+
+    bodyGroup.add(frontMesh, mouthMesh, upperLip, lowerLip, dorsalMesh);
+
+    // Expressive eyes nestled into both cheeks (white sclera + glossy black pupil + crisp catchlight)
+    const addStorybookEye = (side: -1 | 1) => {
+      const eyeGroup = new THREE.Group();
+      eyeGroup.position.set(side * 0.056, 0.026, 0.168);
+      const sclera = new THREE.Mesh(fishGeos.eyeSclera, eyeScleraMat);
+      const pupil = new THREE.Mesh(fishGeos.eyePupil, eyePupilMat);
+      pupil.position.set(side * 0.013, 0.002, 0.011);
+      const catchlight = new THREE.Mesh(fishGeos.eyeCatchlight, eyeCatchlightMat);
+      catchlight.position.set(side * 0.022, 0.0085, 0.0185);
+      eyeGroup.add(sclera, pupil, catchlight);
+      bodyGroup.add(eyeGroup);
+    };
+    addStorybookEye(-1);
+    addStorybookEye(1);
+
+    // Paired rounded fan pectoral fins mounted snugly behind gill cover
+    const pectoralL = new THREE.Mesh(fishGeos.pectoralLeft, finMat);
+    pectoralL.position.set(-0.076, -0.036, 0.074);
+    const pectoralR = new THREE.Mesh(fishGeos.pectoralRight, finMat);
+    pectoralR.position.set(0.076, -0.036, 0.074);
     bodyGroup.add(pectoralL, pectoralR);
 
+    // Paired pelvic fins tucked beneath rounded chest/belly
+    const pelvicL = new THREE.Mesh(fishGeos.pelvicLeft, finMat);
+    pelvicL.position.set(-0.024, -0.114, 0.010);
+    const pelvicR = new THREE.Mesh(fishGeos.pelvicRight, finMat);
+    pelvicR.position.set(0.024, -0.114, 0.010);
+    bodyGroup.add(pelvicL, pelvicR);
+
+    // Articulated mid-body + anal fin + backward-sweeping forked crescent caudal tail
     const midBodyGroup = new THREE.Group();
-    midBodyGroup.position.set(0, 0, -0.06);
-    const midMesh = new THREE.Mesh(fishMidGeo, palette.body);
-    midBodyGroup.add(midMesh);
+    midBodyGroup.position.set(0, 0, FISH_MID_PIVOT_Z);
+    const midMesh = new THREE.Mesh(fishGeos.midBody, bodyMat);
+    const analMesh = new THREE.Mesh(fishGeos.analFin, finMat);
+    midBodyGroup.add(midMesh, analMesh);
 
     const tailGroup = new THREE.Group();
-    tailGroup.position.set(0, 0, -0.22);
-    const tailMesh = new THREE.Mesh(fishTailGeo, palette.fin);
+    tailGroup.position.set(0, 0, FISH_TAIL_PIVOT_Z_LOCAL);
+    const tailMesh = new THREE.Mesh(fishGeos.caudalFin, finMat);
     tailGroup.add(tailMesh);
 
     midBodyGroup.add(tailGroup);
     bodyGroup.add(midBodyGroup);
     grp.add(bodyGroup);
 
-    const scale = 1.05 + (i % 4) * 0.16;
-    grp.scale.setScalar(scale);
+    // Natural per-fish size & subtle plumpness/proportion ("hug") variation
+    const paletteEntry = fishPalette[i % fishPalette.length];
+    const isMinnow = !isOceanReef && paletteEntry.key.startsWith('fw-minnow');
+    const baseScale = isMinnow
+      ? 0.42 + ((i * 7 + 3) % 10) * 0.024 // sleek native stream minnows (0.42..0.64)
+      : 0.86 + ((i * 7 + 3) % 10) * 0.046; // storybook koi / reef fish
+    const sx = baseScale * (isMinnow ? 0.80 + wFrac * 0.14 : 0.91 + wFrac * 0.20);
+    const sy = baseScale * (isMinnow ? 0.84 + bFrac * 0.16 : 0.90 + bFrac * 0.21);
+    const sz = baseScale * (isMinnow ? 0.98 + hFrac * 0.16 : 0.92 + hFrac * 0.18);
+    grp.scale.set(sx, sy, sz);
     grp.position.set(wx, wy, wz);
     grp.rotation.set(0, initYaw, 0);
     islandGroup.add(grp);
 
-    const cruiseSpeed = 0.78 + (i % 5) * 0.16; // calm natural 0.78–1.42 m/s
+    const cruiseSpeed = isMinnow
+      ? 0.92 + (i % 5) * 0.18 // brisk darting minnows
+      : 0.78 + (i % 5) * 0.16; // calm natural 0.78–1.42 m/s
     handles.push({
       group: grp,
       bodyGroup,
@@ -1897,6 +1962,9 @@ export function buildRiverFishGroup(
       tailGroup,
       pectoralL,
       pectoralR,
+      upperLip,
+      lowerLip,
+      mouthCavity: mouthMesh,
       spline,
       riverPoints: entry.pts,
       baseProgress: baseProg,
@@ -1915,6 +1983,9 @@ export function buildRiverFishGroup(
       roll: 0,
       currentSpeed: cruiseSpeed * 0.8,
       cruiseSpeed,
+      baseScaleX: sx,
+      baseScaleY: sy,
+      baseScaleZ: sz,
       cyclePeriod: 3.1 + (i % 5) * 0.55,
       swimPhase: i * 2.1,
       lat: initLat,
@@ -1923,7 +1994,24 @@ export function buildRiverFishGroup(
       depthOffset: initDepthOffset,
       targetDepthOffset: initDepthOffset,
       lastElapsed: -1,
+      behavior: 'wander',
+      behaviorTimer: 0,
+      puckerCooldown: 3.5 + ((i * 5) % 9) * 1.15,
+      puckerPhase: i * 0.9,
+      mouthOpen: 0,
+      targetFoodId: null,
+      nibbleTimer: 0,
+      lastSpookedElapsed: -10,
     });
+  }
+  // Dispose unattached prototype materials (shared cached CanvasTextures remain alive)
+  for (const ms of fishMatSets) {
+    ms.body.dispose();
+    ms.fin.dispose();
+    if (handles.length === 0) {
+      ms.mouth.dispose();
+      ms.lip.dispose();
+    }
   }
   return handles;
 }
@@ -1951,27 +2039,284 @@ const _fishTargetSample: RiverSwimSplineSample = {
   bedY: -1,
 };
 
+// Shared lightweight food pellet & splash ripple assets (tiny memory footprint, zero extra textures)
+let _fishFoodGeo: THREE.BufferGeometry | null = null;
+let _fishFoodMat: THREE.MeshStandardMaterial | null = null;
+let _fishRippleGeo: THREE.BufferGeometry | null = null;
+let _nextFishFoodId = 1;
+
+function getSharedFishFoodAssets() {
+  if (!_fishFoodGeo) {
+    _fishFoodGeo = new THREE.IcosahedronGeometry(0.044, 0);
+    _fishFoodGeo.scale(1.18, 0.72, 0.96);
+  }
+  if (!_fishFoodMat) {
+    _fishFoodMat = new THREE.MeshStandardMaterial({
+      color: '#D8A35C',
+      emissive: '#8B5A2B',
+      emissiveIntensity: 0.14,
+      roughness: 0.92,
+      metalness: 0.0,
+      envMapIntensity: 0.06,
+    });
+  }
+  if (!_fishRippleGeo) {
+    _fishRippleGeo = new THREE.RingGeometry(0.08, 0.135, 24);
+    _fishRippleGeo.rotateX(-Math.PI / 2);
+  }
+  return {
+    foodGeo: _fishFoodGeo,
+    foodMat: _fishFoodMat,
+    rippleGeo: _fishRippleGeo,
+  };
+}
+
+function removeSingleFishFoodPellet(p: FishFoodPellet) {
+  if (p.mesh.parent) p.mesh.parent.remove(p.mesh);
+  if (p.rippleMesh) {
+    if (p.rippleMesh.parent) p.rippleMesh.parent.remove(p.rippleMesh);
+    (p.rippleMesh.material as THREE.Material).dispose();
+    p.rippleMesh = undefined;
+  }
+}
+
+/**
+ * Tosses a handful of floating toasted crumbs onto the nearest wet brook/pond surface near (targetX, targetZ).
+ * Snaps gently onto the verified swim spline if tossed slightly over the bank.
+ */
+export function spawnFishFoodSplash(
+  parentGroup: THREE.Group,
+  fishList: RiverFishHandle[] | undefined,
+  targetX: number,
+  targetZ: number,
+  pellets: FishFoodPellet[],
+  elapsedTime: number,
+  maxSnapDist = Infinity
+): boolean {
+  if (!fishList || fishList.length === 0) return false;
+
+  // Locate the closest verified wet spline point to (targetX, targetZ)
+  let bestSpline: RiverSwimSpline | null = null;
+  let bestS = 0;
+  let bestDistSq = Infinity;
+  let bestX = targetX;
+  let bestZ = targetZ;
+  let bestTx = 0;
+  let bestTz = 1;
+  let bestLevelY = 0;
+
+  const seenSplines = new Set<RiverSwimSpline>();
+  for (let i = 0; i < fishList.length; i++) {
+    const sp = fishList[i].spline;
+    if (!sp || sp.samples.length < 2 || seenSplines.has(sp)) continue;
+    seenSplines.add(sp);
+    const stepCount = Math.max(8, Math.min(48, Math.round(sp.length / 1.5)));
+    for (let k = 0; k <= stepCount; k++) {
+      const sVal = (k / stepCount) * sp.length;
+      sampleRiverSwimSpline(sp, sVal, _fishTargetSample);
+      const dx = _fishTargetSample.x - targetX;
+      const dz = _fishTargetSample.z - targetZ;
+      const d2 = dx * dx + dz * dz;
+      if (d2 < bestDistSq) {
+        bestDistSq = d2;
+        bestSpline = sp;
+        bestS = sVal;
+        bestX = _fishTargetSample.x;
+        bestZ = _fishTargetSample.z;
+        bestTx = _fishTargetSample.tx;
+        bestTz = _fishTargetSample.tz;
+        bestLevelY = sp.levelY;
+      }
+    }
+  }
+  if (!bestSpline) return false;
+  if (Number.isFinite(maxSnapDist) && bestDistSq > maxSnapDist * maxSnapDist) {
+    return false;
+  }
+
+  // Cap active floating pellets cleanly to avoid unbounded buildup
+  const crumbCount = 4;
+  while (pellets.length + crumbCount > 24) {
+    const oldest = pellets.shift();
+    if (oldest) removeSingleFishFoodPellet(oldest);
+  }
+
+  // If the toss landed close to wet water, scatter right around target; otherwise snap neatly into channel
+  const anchorX = bestDistSq < 2.2 * 2.2 ? targetX : bestX;
+  const anchorZ = bestDistSq < 2.2 * 2.2 ? targetZ : bestZ;
+  const { foodGeo, foodMat, rippleGeo } = getSharedFishFoodAssets();
+
+  for (let k = 0; k < crumbCount; k++) {
+    const ang = (k / crumbCount) * Math.PI * 2 + elapsedTime * 1.7 + bestS * 0.3;
+    const rad = k === 0 ? 0.04 : 0.16 + ((k * 7) % 5) * 0.065;
+    let px = anchorX + Math.cos(ang) * rad;
+    let pz = anchorZ + Math.sin(ang) * rad;
+    // Keep crumbs floating over actual water rather than resting dry on the bank
+    const bedY = sampleTerrainHeight(bestSpline.terrain, px, pz);
+    if (bestLevelY - bedY < 0.18) {
+      px = bestX + Math.cos(ang) * 0.16;
+      pz = bestZ + Math.sin(ang) * 0.16;
+    }
+
+    const mesh = new THREE.Mesh(foodGeo, foodMat);
+    mesh.position.set(px, bestLevelY + 0.015, pz);
+    mesh.rotation.set(k * 0.9, k * 1.6, k * 0.4);
+    const sc = 0.85 + (k % 3) * 0.18;
+    mesh.scale.setScalar(sc);
+    parentGroup.add(mesh);
+
+    // One gentle expanding translucent splash ring on the lead crumb
+    let rippleMesh: THREE.Mesh | undefined;
+    if (k === 0) {
+      const rMat = new THREE.MeshBasicMaterial({
+        color: '#F1F7FA',
+        transparent: true,
+        opacity: 0.58,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      rippleMesh = new THREE.Mesh(rippleGeo, rMat);
+      rippleMesh.position.set(px, bestLevelY + 0.022, pz);
+      parentGroup.add(rippleMesh);
+    }
+
+    pellets.push({
+      id: _nextFishFoodId++,
+      x: px,
+      y: bestLevelY + 0.015,
+      z: pz,
+      levelY: bestLevelY,
+      driftVx: bestTx * 0.085,
+      driftVz: bestTz * 0.085,
+      age: 0,
+      maxAge: 22 + k * 2.5,
+      bitesLeft: 3,
+      maxBites: 3,
+      phase: k * 1.8 + elapsedTime,
+      mesh,
+      rippleMesh,
+    });
+  }
+  return true;
+}
+
+export function updateFishFoodPellets(
+  pellets: FishFoodPellet[],
+  dt: number,
+  elapsedTime: number
+): void {
+  if (pellets.length === 0) return;
+  for (let i = pellets.length - 1; i >= 0; i--) {
+    const p = pellets[i];
+    p.age += dt;
+    if (p.bitesLeft <= 0 || p.age >= p.maxAge) {
+      removeSingleFishFoodPellet(p);
+      pellets.splice(i, 1);
+      continue;
+    }
+
+    // Gentle downstream drift & soft surface bobbing
+    p.x += p.driftVx * dt;
+    p.z += p.driftVz * dt;
+    p.y = p.levelY + 0.014 + Math.sin(elapsedTime * 2.8 + p.phase) * 0.008;
+    p.mesh.position.set(p.x, p.y, p.z);
+    p.mesh.rotation.y += dt * 0.45;
+
+    const biteScale = 0.45 + 0.55 * (p.bitesLeft / p.maxBites);
+    const fadeOut = p.age > p.maxAge - 2.0 ? Math.max(0.05, (p.maxAge - p.age) / 2.0) : 1.0;
+    p.mesh.scale.setScalar(biteScale * fadeOut);
+
+    if (p.rippleMesh) {
+      const rT = Math.min(1, p.age / 1.15);
+      if (rT >= 1) {
+        if (p.rippleMesh.parent) p.rippleMesh.parent.remove(p.rippleMesh);
+        (p.rippleMesh.material as THREE.Material).dispose();
+        p.rippleMesh = undefined;
+      } else {
+        const s = 1 + rT * 8.2;
+        p.rippleMesh.scale.set(s, 1, s);
+        p.rippleMesh.position.set(p.x, p.levelY + 0.022, p.z);
+        (p.rippleMesh.material as THREE.MeshBasicMaterial).opacity = (1 - rT) * 0.52;
+      }
+    }
+  }
+}
+
+export function disposeFishFoodPellets(pellets: FishFoodPellet[]): void {
+  for (let i = 0; i < pellets.length; i++) {
+    removeSingleFishFoodPellet(pellets[i]);
+  }
+  pellets.length = 0;
+}
+
+export interface FishBehaviorTuning {
+  sizeScale?: number;
+  spreadScale?: number;
+  depthOffset?: number;
+  tailBoost?: number;
+  puckerRate?: number;
+  spookRadius?: number;
+  foodRange?: number;
+}
+
 export function updateRiverFishAnimations(
   fishList: RiverFishHandle[] | undefined,
   elapsedTime: number,
   playerX?: number,
-  playerZ?: number
+  playerZ?: number,
+  foodPellets?: FishFoodPellet[],
+  hazards?: FishHazardPoint[],
+  speedScale = 1.0,
+  visible = true,
+  tuning?: FishBehaviorTuning
 ): void {
   if (!fishList || fishList.length === 0) return;
+  if (!visible) {
+    for (let i = 0; i < fishList.length; i++) {
+      const f = fishList[i];
+      f.group.visible = false;
+      f.lastElapsed = elapsedTime;
+    }
+    return;
+  }
+  const clampedSpeedScale = THREE.MathUtils.clamp(speedScale, 0.15, 3.0);
+  const sizeScale = THREE.MathUtils.clamp(tuning?.sizeScale ?? 1.0, 0.25, 2.5);
+  const spreadScale = THREE.MathUtils.clamp(tuning?.spreadScale ?? 1.0, 0.2, 2.0);
+  const preferredDepth = THREE.MathUtils.clamp(tuning?.depthOffset ?? 0.28, 0.08, 0.72);
+  const tailBoost = THREE.MathUtils.clamp(tuning?.tailBoost ?? 1.0, 0.35, 2.5);
+  const puckerRate = THREE.MathUtils.clamp(tuning?.puckerRate ?? 1.0, 0.0, 2.5);
+  const spookRadius = THREE.MathUtils.clamp(tuning?.spookRadius ?? 4.1, 0.0, 9.0);
+  const foodRange = THREE.MathUtils.clamp(tuning?.foodRange ?? 9.5, 2.0, 20.0);
   const checkDist = playerX !== undefined && playerZ !== undefined;
   const maxDistSq = 58 * 58;
+  const hasFood = foodPellets !== undefined && foodPellets.length > 0;
+  const hasHazards = hazards !== undefined && hazards.length > 0;
 
   for (let i = 0; i < fishList.length; i++) {
     const f = fishList[i];
     const spline = f.spline;
     if (!spline || spline.samples.length < 2) continue;
 
-    const dt =
+    if (f.baseScaleX !== undefined && f.baseScaleY !== undefined && f.baseScaleZ !== undefined) {
+      f.group.scale.set(
+        f.baseScaleX * sizeScale,
+        f.baseScaleY * sizeScale,
+        f.baseScaleZ * sizeScale
+      );
+    }
+
+    const rawDt =
       f.lastElapsed < 0
         ? 0.016
         : Math.min(0.05, Math.max(0.0, elapsedTime - f.lastElapsed));
     f.lastElapsed = elapsedTime;
+    const dt = rawDt * clampedSpeedScale;
     if (dt <= 0) continue;
+
+    // Restore visibility cleanly when unhiding (distance culling below may hide distant fish)
+    if (!checkDist) {
+      f.group.visible = true;
+    }
 
     // Distance culling check against current fish position before heavy updates
     if (checkDist) {
@@ -2006,74 +2351,233 @@ export function updateRiverFishAnimations(
       }
     }
 
-    // 1. Burst-and-glide propulsion envelope (2-3 tail strokes, then smooth hydrodynamic coasting)
-    const cyclePos = ((elapsedTime / f.cyclePeriod + f.phase * 0.17) % 1 + 1) % 1;
-    const burstRaw =
-      cyclePos < 0.46 ? Math.sin((cyclePos / 0.46) * Math.PI) : 0;
-    const effort = 0.22 + 0.78 * (burstRaw * burstRaw);
-    const targetSpeed = f.cruiseSpeed * (0.56 + 0.62 * effort);
-    f.currentSpeed = THREE.MathUtils.damp(f.currentSpeed, targetSpeed, 2.8, dt);
-
-    // 2. Leisurely lateral lane & depth meandering strictly inside verified asymmetric wet bank bounds
-    f.latTimer -= dt;
     sampleRiverSwimSpline(spline, f.s, _fishSplineSample);
-    const minSafeLat = -_fishSplineSample.safeLeft * 0.76;
-    const maxSafeLat = _fishSplineSample.safeRight * 0.76;
-    if (f.latTimer <= 0) {
-      f.latTimer = 4.2 + ((Math.sin(elapsedTime * 1.1 + f.phase * 3.1) * 0.5 + 0.5) * 4.5);
+    const minSafeLat = -_fishSplineSample.safeLeft * Math.min(0.92, 0.76 * spreadScale);
+    const maxSafeLat = _fishSplineSample.safeRight * Math.min(0.92, 0.76 * spreadScale);
+
+    // --- A. CHECK FOR CHARACTER WALKING ON/NEAR WATER (HIGHEST PRIORITY: SPOOK & FLEE!) ---
+    let spookedByX = 0;
+    let spookedByZ = 0;
+    let spookDistSq = Infinity;
+
+    if (spookRadius > 0.05) {
+      if (checkDist) {
+        const hx = playerX! - f.wx;
+        const hz = playerZ! - f.wz;
+        const d2 = hx * hx + hz * hz;
+        const pRad = spookRadius * 0.88;
+        if (d2 < pRad * pRad && d2 < spookDistSq) {
+          spookDistSq = d2;
+          spookedByX = playerX!;
+          spookedByZ = playerZ!;
+        }
+      }
+      if (hasHazards) {
+        for (let h = 0; h < hazards!.length; h++) {
+          const hzPt = hazards![h];
+          // Only spook when character is actually wading in or stepping right beside this water level
+          if (Math.abs(hzPt.y - spline.levelY) > 1.45) continue;
+          const r = spookRadius;
+          const dx = hzPt.x - f.wx;
+          const dz = hzPt.z - f.wz;
+          const d2 = dx * dx + dz * dz;
+          if (d2 < r * r && d2 < spookDistSq) {
+            spookDistSq = d2;
+            spookedByX = hzPt.x;
+            spookedByZ = hzPt.z;
+          }
+        }
+      }
+    }
+
+    if (spookDistSq < Infinity) {
+      f.behavior = 'flee';
+      f.behaviorTimer = 1.9 + ((i % 4) * 0.28);
+      f.targetFoodId = null;
+      f.lastSpookedElapsed = elapsedTime;
+      // Pick safe downstream/upstream direction pointing away from the character
+      const awayX = f.wx - spookedByX;
+      const awayZ = f.wz - spookedByZ;
+      const dotAlong = awayX * _fishSplineSample.tx + awayZ * _fishSplineSample.tz;
+      f.dir = dotAlong >= 0 ? 1 : -1;
+      // Also steer laterally to the far bank away from the stepping character
+      const dotLat = awayX * _fishSplineSample.nx + awayZ * _fishSplineSample.nz;
+      f.targetLat = dotLat >= 0 ? maxSafeLat * 0.78 : minSafeLat * 0.78;
+    }
+
+    // --- B. STATE TRANSITIONS (FLEE -> SEEK/NIBBLE FOOD -> RANDOM PUCKER -> WANDER) ---
+    let activeFood: FishFoodPellet | null = null;
+    if (f.behavior !== 'flee' && hasFood) {
+      let bestFoodDistSq = foodRange * foodRange;
+      for (let k = 0; k < foodPellets!.length; k++) {
+        const p = foodPellets![k];
+        if (p.bitesLeft <= 0 || Math.abs(p.levelY - spline.levelY) > 0.85) continue;
+        const dx = p.x - f.wx;
+        const dz = p.z - f.wz;
+        const d2 = dx * dx + dz * dz;
+        if (d2 < bestFoodDistSq) {
+          bestFoodDistSq = d2;
+          activeFood = p;
+        }
+      }
+      if (activeFood) {
+        f.targetFoodId = activeFood.id;
+        f.behavior = bestFoodDistSq < 0.62 * 0.62 ? 'nibble' : 'seekFood';
+      } else if (f.behavior === 'seekFood' || f.behavior === 'nibble') {
+        f.behavior = 'wander';
+        f.targetFoodId = null;
+      }
+    }
+
+    if (f.behavior === 'flee') {
+      f.behaviorTimer -= dt;
+      if (f.behaviorTimer <= 0 && spookDistSq === Infinity) {
+        f.behavior = 'wander';
+        f.puckerCooldown = Math.max(f.puckerCooldown, 2.5);
+      }
+    } else if (f.behavior === 'pucker') {
+      f.behaviorTimer -= dt;
+      if (f.behaviorTimer <= 0 || puckerRate <= 0.02) {
+        f.behavior = 'wander';
+        const baseCd = 6.2 + ((Math.sin(elapsedTime * 1.7 + f.phase * 4.3) * 0.5 + 0.5) * 7.8);
+        f.puckerCooldown = puckerRate > 0.02 ? baseCd / puckerRate : 99;
+      }
+    } else if (f.behavior === 'wander' && puckerRate > 0.02) {
+      f.puckerCooldown -= dt * puckerRate;
+      if (f.puckerCooldown <= 0) {
+        f.behavior = 'pucker';
+        f.behaviorTimer = 2.0 + ((Math.cos(elapsedTime * 0.9 + f.phase * 2.1) * 0.5 + 0.5) * 1.0);
+        f.puckerPhase = 0;
+      }
+    }
+
+    // --- C. PROPULSION & TAIL-COUPLED SWIMMING ENVELOPE ---
+    const cyclePos = ((elapsedTime / f.cyclePeriod + f.phase * 0.17) % 1 + 1) % 1;
+    const burstRaw = cyclePos < 0.46 ? Math.sin((cyclePos / 0.46) * Math.PI) : 0;
+    let effort = 0.22 + 0.78 * (burstRaw * burstRaw);
+    let desiredSpeed = f.cruiseSpeed * (0.56 + 0.62 * effort);
+    let swimFreq = 2.8 + effort * 6.4;
+    let waveAmpMult = 1.0;
+    let maxTurnRate = 2.65;
+    let mouthTarget = 0.0;
+
+    if (f.behavior === 'flee') {
+      effort = 1.0;
+      desiredSpeed = f.cruiseSpeed * 2.35;
+      swimFreq = 16.5;
+      waveAmpMult = 1.48;
+      maxTurnRate = 5.4;
+      f.targetDepthOffset = 0.26;
+      mouthTarget = 0.04;
+    } else if (f.behavior === 'seekFood' && activeFood) {
+      effort = 0.82;
+      desiredSpeed = f.cruiseSpeed * 1.48;
+      swimFreq = 9.8;
+      waveAmpMult = 1.15;
+      maxTurnRate = 4.1;
+      f.targetDepthOffset = 0.13; // surface eagerly to grab crumb
+      mouthTarget = 0.28 + Math.sin(elapsedTime * 5.2 + f.phase) * 0.16;
+    } else if (f.behavior === 'nibble' && activeFood) {
+      effort = 0.20;
+      desiredSpeed = f.cruiseSpeed * 0.18;
+      swimFreq = 3.8;
+      waveAmpMult = 0.62;
+      maxTurnRate = 4.4;
+      f.targetDepthOffset = 0.12;
+      // Rapid eager open-close-open-close mouth puckering while nibbling!
+      f.puckerPhase += dt * 11.5;
+      mouthTarget = 0.22 + 0.78 * Math.pow(Math.sin(f.puckerPhase) * 0.5 + 0.5, 0.75);
+      f.nibbleTimer -= dt;
+      if (f.nibbleTimer <= 0) {
+        f.nibbleTimer = 0.48;
+        activeFood.bitesLeft = Math.max(0, activeFood.bitesLeft - 1);
+      }
+    } else if (f.behavior === 'pucker') {
+      effort = 0.14;
+      desiredSpeed = f.cruiseSpeed * 0.14;
+      swimFreq = 2.4;
+      waveAmpMult = 0.52;
+      maxTurnRate = 2.0;
+      // Cute 3–5 slow deliberate lip puckers before going about its business
+      f.puckerPhase += dt * 7.2;
+      mouthTarget = 0.1 + 0.9 * Math.pow(Math.sin(f.puckerPhase) * 0.5 + 0.5, 1.3);
+    } else {
+      // Gentle occasional breathing lip twitch during normal wandering
+      mouthTarget = Math.max(0, Math.sin(elapsedTime * 2.1 + f.phase * 2.7)) * 0.16;
+    }
+
+    // Couple forward thrust directly to the tail beat peak so tail swishes visibly propel the fish!
+    const tailThrustPulse = Math.pow(Math.abs(Math.sin(f.swimPhase - 1.45)), 1.6);
+    const tailCoupledSpeed = desiredSpeed * (0.86 + 0.28 * tailThrustPulse * effort);
+    f.currentSpeed = THREE.MathUtils.damp(f.currentSpeed, tailCoupledSpeed, f.behavior === 'flee' ? 6.5 : 3.2, dt);
+
+    // --- D. LATERAL LANE & DEPTH MEANDERING ---
+    f.latTimer -= dt;
+    if (f.behavior === 'wander' && f.latTimer <= 0) {
+      f.latTimer = 3.8 + ((Math.sin(elapsedTime * 1.1 + f.phase * 3.1) * 0.5 + 0.5) * 4.2);
       const lanePick = Math.sin(elapsedTime * 0.53 + f.phase * 2.3);
       f.targetLat = lanePick < 0 ? lanePick * (-minSafeLat) : lanePick * maxSafeLat;
-      f.targetDepthOffset = 0.18 + (Math.cos(elapsedTime * 0.41 + f.phase * 1.9) * 0.5 + 0.5) * 0.28;
+      const spreadDepth = (Math.cos(elapsedTime * 0.41 + f.phase * 1.9) - 0.5) * 0.22;
+      f.targetDepthOffset = THREE.MathUtils.clamp(preferredDepth + spreadDepth, 0.08, 0.72);
     }
     f.targetLat = THREE.MathUtils.clamp(f.targetLat, minSafeLat, maxSafeLat);
-    f.lat = THREE.MathUtils.damp(f.lat, f.targetLat, 0.85, dt);
-    f.depthOffset = THREE.MathUtils.damp(f.depthOffset, f.targetDepthOffset, 0.9, dt);
+    f.lat = THREE.MathUtils.damp(f.lat, f.targetLat, f.behavior === 'flee' ? 2.6 : 0.85, dt);
+    f.depthOffset = THREE.MathUtils.damp(f.depthOffset, f.targetDepthOffset, f.behavior === 'seekFood' ? 2.8 : 0.9, dt);
 
-    // 3. Advance spline anchor along current travel direction & gracefully reverse before ends
-    const toAnchorX = _fishSplineSample.x - f.wx;
-    const toAnchorZ = _fishSplineSample.z - f.wz;
-    const alongAnchor =
-      toAnchorX * (_fishSplineSample.tx * f.dir) + toAnchorZ * (_fishSplineSample.tz * f.dir);
-    const anchorAdvance = alongAnchor < 1.2 ? f.currentSpeed * dt : f.currentSpeed * 0.35 * dt;
-    f.s += f.dir * anchorAdvance;
-
-    if (spline.isLoop) {
-      f.s = ((f.s % spline.length) + spline.length) % spline.length;
+    // --- E. ADVANCE SPLINE ANCHOR & PICK GOAL ---
+    let goalX = 0;
+    let goalZ = 0;
+    if ((f.behavior === 'seekFood' || f.behavior === 'nibble') && activeFood) {
+      goalX = activeFood.x;
+      goalZ = activeFood.z;
+      // Gently keep spline anchor close to food zone so post-meal wandering stays seamless
+      const toFoodX = activeFood.x - _fishSplineSample.x;
+      const toFoodZ = activeFood.z - _fishSplineSample.z;
+      const alongFood = toFoodX * _fishSplineSample.tx + toFoodZ * _fishSplineSample.tz;
+      f.s = THREE.MathUtils.clamp(f.s + THREE.MathUtils.clamp(alongFood, -2.5, 2.5) * dt, 0.4, Math.max(0.4, spline.length - 0.4));
     } else {
-      const turnPad = Math.min(3.8, spline.length * 0.18);
-      if (f.dir === 1 && f.s >= spline.length - turnPad) {
-        f.dir = -1;
-        f.targetLat = f.lat >= 0 ? minSafeLat * 0.6 : maxSafeLat * 0.6;
-      } else if (f.dir === -1 && f.s <= turnPad) {
-        f.dir = 1;
-        f.targetLat = f.lat >= 0 ? minSafeLat * 0.6 : maxSafeLat * 0.6;
-      }
-      f.s = THREE.MathUtils.clamp(f.s, 0.4, Math.max(0.4, spline.length - 0.4));
-    }
+      const toAnchorX = _fishSplineSample.x - f.wx;
+      const toAnchorZ = _fishSplineSample.z - f.wz;
+      const alongAnchor =
+        toAnchorX * (_fishSplineSample.tx * f.dir) + toAnchorZ * (_fishSplineSample.tz * f.dir);
+      const anchorAdvance = alongAnchor < 1.2 ? f.currentSpeed * dt : f.currentSpeed * 0.35 * dt;
+      f.s += f.dir * anchorAdvance;
 
-    // 4. Smooth look-ahead steering inside verified water lane
-    const lookAhead = Math.min(2.6, Math.max(1.0, spline.halfWidth * 0.65));
-    sampleRiverSwimSpline(spline, f.s + f.dir * lookAhead, _fishTargetSample);
-    const clampedTargetLat = THREE.MathUtils.clamp(
-      f.lat,
-      -_fishTargetSample.safeLeft * 0.74,
-      _fishTargetSample.safeRight * 0.74
-    );
-    const goalX = _fishTargetSample.x + _fishTargetSample.nx * clampedTargetLat;
-    const goalZ = _fishTargetSample.z + _fishTargetSample.nz * clampedTargetLat;
+      if (spline.isLoop) {
+        f.s = ((f.s % spline.length) + spline.length) % spline.length;
+      } else {
+        const turnPad = Math.min(3.8, spline.length * 0.18);
+        if (f.dir === 1 && f.s >= spline.length - turnPad) {
+          f.dir = -1;
+          f.targetLat = f.lat >= 0 ? minSafeLat * 0.6 : maxSafeLat * 0.6;
+        } else if (f.dir === -1 && f.s <= turnPad) {
+          f.dir = 1;
+          f.targetLat = f.lat >= 0 ? minSafeLat * 0.6 : maxSafeLat * 0.6;
+        }
+        f.s = THREE.MathUtils.clamp(f.s, 0.4, Math.max(0.4, spline.length - 0.4));
+      }
+
+      const lookAhead = Math.min(2.6, Math.max(1.0, spline.halfWidth * 0.65));
+      sampleRiverSwimSpline(spline, f.s + f.dir * lookAhead, _fishTargetSample);
+      const clampedTargetLat = THREE.MathUtils.clamp(
+        f.lat,
+        -_fishTargetSample.safeLeft * 0.74,
+        _fishTargetSample.safeRight * 0.74
+      );
+      goalX = _fishTargetSample.x + _fishTargetSample.nx * clampedTargetLat;
+      goalZ = _fishTargetSample.z + _fishTargetSample.nz * clampedTargetLat;
+    }
 
     const desiredYaw = Math.atan2(goalX - f.wx, goalZ - f.wz);
     const yawErr = Math.atan2(Math.sin(desiredYaw - f.yaw), Math.cos(desiredYaw - f.yaw));
-    const maxTurnRate = 2.65;
-    const desiredYawRate = THREE.MathUtils.clamp(yawErr * 3.1, -maxTurnRate, maxTurnRate);
-    f.yawRate = THREE.MathUtils.damp(f.yawRate, desiredYawRate, 6.0, dt);
+    const desiredYawRate = THREE.MathUtils.clamp(yawErr * (f.behavior === 'flee' ? 4.4 : 3.2), -maxTurnRate, maxTurnRate);
+    f.yawRate = THREE.MathUtils.damp(f.yawRate, desiredYawRate, f.behavior === 'flee' ? 9.5 : 6.0, dt);
     f.yaw += f.yawRate * dt;
 
-    // 5. Move nose-first, then enforce hard channel & live terrain-depth water containment!
+    // --- F. MOVE NOSE-FIRST WITH STRICT WET CHANNEL & BED-DEPTH CONTAINMENT ---
     let nextWx = f.wx + Math.sin(f.yaw) * f.currentSpeed * dt;
     let nextWz = f.wz + Math.cos(f.yaw) * f.currentSpeed * dt;
 
-    // Hard lateral clamp against verified wet bank clearance so turns never cut across dry bends
     const relX = nextWx - _fishSplineSample.x;
     const relZ = nextWz - _fishSplineSample.z;
     const curLat = relX * _fishSplineSample.nx + relZ * _fishSplineSample.nz;
@@ -2084,7 +2588,6 @@ export function updateRiverFishAnimations(
       nextWz -= _fishSplineSample.nz * excess;
     }
 
-    // Direct live terrain height guard at both body & nose-ahead so fish can NEVER enter dry land!
     let bedAtPos = sampleTerrainHeight(spline.terrain, nextWx, nextWz);
     const noseBed = sampleTerrainHeight(
       spline.terrain,
@@ -2095,7 +2598,6 @@ export function updateRiverFishAnimations(
       spline.levelY - bedAtPos < MIN_FISH_WATER_DEPTH - 0.04 ||
       spline.levelY - noseBed < MIN_FISH_WATER_DEPTH - 0.08
     ) {
-      // Pull directly back onto the verified wet spline centerline and re-aim along channel
       const centerBed = sampleTerrainHeight(
         spline.terrain,
         _fishSplineSample.x,
@@ -2107,7 +2609,6 @@ export function updateRiverFishAnimations(
         nextWz = THREE.MathUtils.lerp(nextWz, _fishSplineSample.z, snapT);
         bedAtPos = sampleTerrainHeight(spline.terrain, nextWx, nextWz);
       } else {
-        // Keep previous wet coordinates if spline anchor is somehow shallow
         nextWx = f.wx;
         nextWz = f.wz;
         bedAtPos = sampleTerrainHeight(spline.terrain, nextWx, nextWz);
@@ -2120,15 +2621,14 @@ export function updateRiverFishAnimations(
     f.wx = nextWx;
     f.wz = nextWz;
 
-    // Final safety visibility gate: never render a fish if terrain at its position isn't genuinely submerged
     if (spline.levelY - bedAtPos < 0.24) {
       f.group.visible = false;
       continue;
     }
     f.group.visible = true;
 
-    // 6. Strict submerged vertical depth tracking (always beneath water surface AND above riverbed)
-    const maxWy = spline.levelY - 0.14;
+    // --- G. SUBMERGED VERTICAL DEPTH TRACKING ---
+    const maxWy = spline.levelY - (f.behavior === 'seekFood' || f.behavior === 'nibble' ? 0.095 : 0.14);
     const minWy = Math.min(maxWy, bedAtPos + 0.12);
     const desiredY = THREE.MathUtils.clamp(
       spline.levelY - f.depthOffset + Math.sin(elapsedTime * 1.15 + f.phase) * 0.025,
@@ -2136,36 +2636,57 @@ export function updateRiverFishAnimations(
       maxWy
     );
     const prevY = f.wy;
-    f.wy = THREE.MathUtils.clamp(THREE.MathUtils.damp(f.wy, desiredY, 3.2, dt), minWy, maxWy);
+    f.wy = THREE.MathUtils.clamp(THREE.MathUtils.damp(f.wy, desiredY, 3.6, dt), minWy, maxWy);
     const vy = (f.wy - prevY) / Math.max(0.001, dt);
 
-    const targetPitch = THREE.MathUtils.clamp(-Math.atan2(vy, Math.max(0.45, f.currentSpeed)), -0.24, 0.24);
-    const targetRoll = THREE.MathUtils.clamp(-f.yawRate * 0.22, -0.32, 0.32);
-    f.pitch = THREE.MathUtils.damp(f.pitch, targetPitch, 5.0, dt);
-    f.roll = THREE.MathUtils.damp(f.roll, targetRoll, 5.0, dt);
+    // Subtle nose-up tilt when puckering/nibbling near the surface
+    const surfaceBias = f.behavior === 'nibble' ? -0.16 : f.behavior === 'pucker' ? -0.06 : 0;
+    const targetPitch = THREE.MathUtils.clamp(
+      -Math.atan2(vy, Math.max(0.45, f.currentSpeed)) + surfaceBias,
+      -0.30,
+      0.24
+    );
+    const targetRoll = THREE.MathUtils.clamp(-f.yawRate * 0.22, -0.34, 0.34);
+    f.pitch = THREE.MathUtils.damp(f.pitch, targetPitch, 5.5, dt);
+    f.roll = THREE.MathUtils.damp(f.roll, targetRoll, 5.5, dt);
 
     f.group.position.set(f.wx, f.wy, f.wz);
     f.group.rotation.order = 'YXZ';
     f.group.rotation.set(f.pitch, f.yaw, f.roll);
 
-    // 7. Traveling carangiform S-wave body undulation + turn-body curvature + pectoral sculling
+    // --- H. CARANGIFORM TAIL S-WAVE PROPULSION + PECTORAL SCULLING ---
     const turnIntensity = Math.min(1.0, Math.abs(f.yawRate) / maxTurnRate);
-    f.swimPhase += dt * (2.6 + effort * 6.2 + turnIntensity * 2.8);
-    const waveAmp = 0.24 + 0.76 * effort + turnIntensity * 0.28;
-    const turnBend = THREE.MathUtils.clamp(f.yawRate * 0.24, -0.42, 0.42);
+    f.swimPhase += dt * ((swimFreq * tailBoost) + turnIntensity * 3.0);
+    const waveAmp = (0.24 + 0.76 * effort + turnIntensity * 0.30) * waveAmpMult * tailBoost;
+    const turnBend = THREE.MathUtils.clamp(f.yawRate * 0.24, -0.45, 0.45);
 
-    f.bodyGroup.rotation.y = Math.sin(f.swimPhase) * 0.05 * waveAmp;
+    f.bodyGroup.rotation.y = Math.sin(f.swimPhase) * 0.055 * waveAmp;
     f.midBodyGroup.rotation.y =
-      Math.sin(f.swimPhase - 0.95) * 0.17 * waveAmp - turnBend * 0.55;
+      Math.sin(f.swimPhase - 0.95) * 0.20 * waveAmp - turnBend * 0.55;
     f.tailGroup.rotation.y =
-      Math.sin(f.swimPhase - 1.95) * 0.36 * waveAmp - turnBend * 0.65;
+      Math.sin(f.swimPhase - 1.95) * 0.44 * waveAmp - turnBend * 0.68;
 
     if (f.pectoralL && f.pectoralR) {
-      const glideFeather = 1.0 - effort * 0.52;
-      const scull = Math.sin(f.swimPhase * 0.58 + 0.4) * 0.22 * glideFeather;
-      const tuck = effort * 0.24;
+      const hoverBoost = f.behavior === 'pucker' || f.behavior === 'nibble' ? 1.45 : 1.0;
+      const glideFeather = (1.0 - effort * 0.52) * hoverBoost;
+      const scull = Math.sin(f.swimPhase * 0.62 + 0.4) * 0.24 * glideFeather;
+      const tuck = effort * 0.26;
       f.pectoralL.rotation.y = tuck + scull;
       f.pectoralR.rotation.y = -(tuck - scull);
+    }
+
+    // --- I. ARTICULATED MOUTH PUCKER ANIMATION (OPEN/CLOSE LIPS + CAVITY) ---
+    f.mouthOpen = THREE.MathUtils.damp(f.mouthOpen, mouthTarget, f.behavior === 'nibble' ? 18 : 12, dt);
+    const m = f.mouthOpen;
+    if (f.upperLip && f.lowerLip && f.mouthCavity) {
+      const baseZ = FISH_Z_NOSE - 0.022;
+      const baseY = -0.024;
+      f.upperLip.position.set(0, baseY + m * 0.011, baseZ + m * 0.0085);
+      f.upperLip.rotation.x = -m * 0.30;
+      f.lowerLip.position.set(0, baseY - m * 0.015, baseZ + m * 0.0065);
+      f.lowerLip.rotation.x = m * 0.42;
+      f.mouthCavity.position.set(0, baseY - m * 0.001, baseZ - 0.004 + m * 0.005);
+      f.mouthCavity.scale.set(0.82 + m * 0.22, 0.20 + m * 0.96, 0.72 + m * 0.26);
     }
   }
 }
@@ -2173,9 +2694,13 @@ export function updateRiverFishAnimations(
 export interface WaterBodyUniformBundle {
   uWaterCol: { value: THREE.Color };
   uMurkCol: { value: THREE.Color };
+  uSurfaceY: { value: number };
   uOpacity: { value: number };
   uClarity: { value: number };
   uMurkiness: { value: number };
+  uFoliageRefl: { value: number };
+  uSurfaceRefl: { value: number };
+  uCaustics: { value: number };
   uDepth: { value: number };
   uFoam: { value: number };
   uWaveSpeed: { value: number };
@@ -2184,7 +2709,9 @@ export interface WaterBodyUniformBundle {
   uFlowDirX: { value: number };
   uFlowDirZ: { value: number };
   uSelected: { value: number };
+  mistMeshes?: Array<{ mesh: THREE.Mesh; yOff: number }>;
   mesh: THREE.Mesh;
+  mat: MeshStandardNodeMaterial;
 }
 
 export function buildWaterBodiesGroup(
@@ -2201,112 +2728,332 @@ export function buildWaterBodiesGroup(
   const group = new THREE.Group();
   const bundleMap = new Map<string, WaterBodyUniformBundle>();
 
-  for (const wb of waterBodies) {
-    let geo: THREE.BufferGeometry;
-    if (wb.points && wb.points.length >= 2) {
-      const pts3 = wb.points.map(([px, pz]) => new THREE.Vector3(px, 0, pz));
-      const curve = new THREE.CatmullRomCurve3(pts3);
-      const segs = Math.max(22, pts3.length * 10);
-      const samples = curve.getSpacedPoints(segs);
-      const isBasinRibbon = wb.kind === 'lake' || wb.kind === 'pond';
-      const halfW = Math.max(0.8, wb.width * (isBasinRibbon ? 0.66 : 0.56));
-      const positions: number[] = [];
-      const uvs: number[] = [];
-      const indices: number[] = [];
-      let accumDist = 0;
+  const buildOrganicPondDiscGeometry = (
+    centerX: number,
+    centerZ: number,
+    radiusX: number,
+    radiusZ: number,
+    shoreNoise: number
+  ): THREE.BufferGeometry => {
+    const radialSegs = 64;
+    const rings = 12;
+    const positions: number[] = [];
+    const uvs: number[] = [];
+    const edgeFades: number[] = [];
+    const indices: number[] = [];
 
-      for (let i = 0; i < samples.length; i++) {
-        const cur = samples[i];
-        if (i > 0) accumDist += cur.distanceTo(samples[i - 1]);
-        const prev = samples[Math.max(0, i - 1)];
-        const next = samples[Math.min(samples.length - 1, i + 1)];
-        let tx = next.x - prev.x;
-        let tz = next.z - prev.z;
-        const len = Math.max(0.0001, Math.hypot(tx, tz));
-        tx /= len;
-        tz /= len;
-        const nx = -tz;
-        const nz = tx;
-        const edgeWobble = Math.sin(i * 0.72 + wb.center[0] * 0.3) * (wb.shoreNoise * 0.32 * halfW);
-        const w = halfW + edgeWobble;
-        positions.push(cur.x - nx * w, 0, cur.z - nz * w);
-        positions.push(cur.x + nx * w, 0, cur.z + nz * w);
-        uvs.push(0, accumDist * 0.2);
-        uvs.push(1, accumDist * 0.2);
-        if (i < samples.length - 1) {
-          const base = i * 2;
-          indices.push(base, base + 2, base + 1, base + 1, base + 2, base + 3);
-        }
-      }
+    const edgeJitter = (ang: number) =>
+      1 +
+      (Math.sin(ang * 2.0 + centerX * 0.25 + 0.4) * 0.11 +
+        Math.cos(ang * 5.0 - centerZ * 0.31 - 0.8) * 0.08 +
+        Math.sin(ang * 7.0 + centerX * 0.47 - centerZ * 0.22) * 0.05 +
+        Math.cos(ang * 11.0 + centerZ * 0.53) * 0.03) *
+        shoreNoise;
 
-      // Add organic rounded start & end caps so painted creeks/rivers/lakes never end in blunt square edges
-      const addCap = (center: THREE.Vector3, dirX: number, dirZ: number, capR: number) => {
-        const capCenterIdx = positions.length / 3;
-        positions.push(center.x, 0, center.z);
-        uvs.push(0.5, 0.5);
-        const capSegs = 12;
-        const baseAngle = Math.atan2(dirZ, dirX) - Math.PI * 0.5;
-        for (let ci = 0; ci <= capSegs; ci++) {
-          const a = baseAngle + (ci / capSegs) * Math.PI;
-          positions.push(center.x + Math.cos(a) * capR, 0, center.z + Math.sin(a) * capR);
-          uvs.push(0.5 + Math.cos(a) * 0.5, 0.5 + Math.sin(a) * 0.5);
-          if (ci < capSegs) {
-            indices.push(capCenterIdx, capCenterIdx + 1 + ci, capCenterIdx + 2 + ci);
-          }
-        }
-      };
-      if (samples.length >= 2) {
-        const s0 = samples[0];
-        const s1 = samples[1];
-        const len0 = Math.max(0.0001, Math.hypot(s0.x - s1.x, s0.z - s1.z));
-        addCap(s0, (s0.x - s1.x) / len0, (s0.z - s1.z) / len0, halfW);
-        const e0 = samples[samples.length - 1];
-        const e1 = samples[samples.length - 2];
-        const lenE = Math.max(0.0001, Math.hypot(e0.x - e1.x, e0.z - e1.z));
-        addCap(e0, (e0.x - e1.x) / lenE, (e0.z - e1.z) / lenE, halfW);
-      }
+    const smoothStep01 = (e0: number, e1: number, x: number) => {
+      const t = Math.max(0, Math.min(1, (x - e0) / Math.max(0.0001, e1 - e0)));
+      return t * t * (3 - 2 * t);
+    };
 
-      geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-      geo.setIndex(indices);
-      geo.computeVertexNormals();
-    } else {
-      const radialSegs = 40;
-      const rings = 4;
-      geo = new THREE.CircleGeometry(1, radialSegs);
-      geo.rotateX(-Math.PI / 2);
-      const posAttr = geo.attributes.position as THREE.BufferAttribute;
-      for (let i = 0; i < posAttr.count; i++) {
-        const vx = posAttr.getX(i);
-        const vz = posAttr.getZ(i);
-        const r = Math.hypot(vx, vz);
-        if (r > 0.001) {
-          const ang = Math.atan2(vz, vx);
-          const jitter =
-            1 +
-            (Math.sin(ang * 3 + wb.center[0] * 0.25) * 0.14 +
-              Math.cos(ang * 5 - wb.center[1] * 0.3) * 0.08) *
-              wb.shoreNoise;
-          posAttr.setXYZ(
-            i,
-            vx * wb.radiusX * jitter,
-            0,
-            vz * wb.radiusZ * jitter
-          );
-        }
+    // Tiny center hub so zero long pie-slice triangles ever stretch across the pond
+    positions.push(centerX, 0, centerZ);
+    uvs.push(0.5, 0.5);
+    edgeFades.push(1.0);
+
+    for (let r = 1; r <= rings; r++) {
+      const t = r / rings;
+      const radFrac = t === 1 ? 1 : Math.pow(t, 0.92);
+      const fade = 1 - smoothStep01(0.52, 1.0, t);
+      for (let s = 0; s <= radialSegs; s++) {
+        const ang = ((s === radialSegs ? 0 : s) / radialSegs) * Math.PI * 2;
+        const j = 1 + (edgeJitter(ang) - 1) * t;
+        const px = Math.cos(ang) * radiusX * radFrac * j;
+        const pz = Math.sin(ang) * radiusZ * radFrac * j;
+        positions.push(centerX + px, 0, centerZ + pz);
+        uvs.push(0.5 + (Math.cos(ang) * radFrac) * 0.5, 0.5 + (Math.sin(ang) * radFrac) * 0.5);
+        edgeFades.push(fade);
       }
-      void rings;
-      geo.translate(wb.center[0], 0, wb.center[1]);
-      geo.computeVertexNormals();
     }
+
+    const cols = radialSegs + 1;
+    // Inner hub (+Y-up CCW winding: center, next, cur)
+    for (let s = 0; s < radialSegs; s++) {
+      indices.push(0, 1 + s + 1, 1 + s);
+    }
+    // Concentric quad rings (+Y-up CCW winding)
+    for (let r = 0; r < rings - 1; r++) {
+      const rowA = 1 + r * cols;
+      const rowB = 1 + (r + 1) * cols;
+      for (let s = 0; s < radialSegs; s++) {
+        const i0 = rowA + s;
+        const i1 = rowA + s + 1;
+        const o0 = rowB + s;
+        const o1 = rowB + s + 1;
+        indices.push(i0, i1, o0, i1, o1, o0);
+      }
+    }
+
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    g.setAttribute('aEdgeFade', new THREE.Float32BufferAttribute(edgeFades, 1));
+    g.setIndex(indices);
+    g.computeVertexNormals();
+    return g;
+  };
+
+  const buildSmoothRibbonGeometry = (wb: WaterBodyConfig): THREE.BufferGeometry => {
+    // 1. Deduplicate near-identical painted points so CatmullRomCurve3 never kinks
+    const rawPts = wb.points ?? [];
+    const cleanPts: THREE.Vector3[] = [];
+    for (let i = 0; i < rawPts.length; i++) {
+      const px = rawPts[i][0];
+      const pz = rawPts[i][1];
+      if (
+        cleanPts.length === 0 ||
+        Math.hypot(px - cleanPts[cleanPts.length - 1].x, pz - cleanPts[cleanPts.length - 1].z) >= 0.18
+      ) {
+        cleanPts.push(new THREE.Vector3(px, 0, pz));
+      }
+    }
+    if (cleanPts.length < 2) {
+      return buildOrganicPondDiscGeometry(
+        wb.center[0],
+        wb.center[1],
+        Math.max(1.2, wb.radiusX || wb.width * 0.65),
+        Math.max(1.2, wb.radiusZ || wb.width * 0.65),
+        wb.shoreNoise
+      );
+    }
+
+    const curve = new THREE.CatmullRomCurve3(cleanPts, false, 'centripetal', 0.5);
+    const curveLen = Math.max(1, curve.getLength());
+    const segs = Math.min(200, Math.max(32, Math.round(curveLen * 2.1)));
+    const samples = curve.getSpacedPoints(segs);
+    const nRows = samples.length;
+    const isBasinRibbon = wb.kind === 'lake' || wb.kind === 'pond';
+    const baseHalfW = Math.max(0.8, wb.width * (isBasinRibbon ? 0.66 : 0.56));
+
+    // 2. Compute & lightly smooth unit forward tangents along the stream path
+    const tangents: THREE.Vector2[] = [];
+    for (let i = 0; i < nRows; i++) {
+      const prev = samples[Math.max(0, i - 1)];
+      const next = samples[Math.min(nRows - 1, i + 1)];
+      const tx = next.x - prev.x;
+      const tz = next.z - prev.z;
+      const len = Math.max(0.0001, Math.hypot(tx, tz));
+      tangents.push(new THREE.Vector2(tx / len, tz / len));
+    }
+    for (let pass = 0; pass < 2; pass++) {
+      const copy = tangents.map((t) => t.clone());
+      for (let i = 1; i < nRows - 1; i++) {
+        const sx = copy[i - 1].x * 0.25 + copy[i].x * 0.5 + copy[i + 1].x * 0.25;
+        const sz = copy[i - 1].y * 0.25 + copy[i].y * 0.5 + copy[i + 1].y * 0.25;
+        const sl = Math.max(0.0001, Math.hypot(sx, sz));
+        tangents[i].set(sx / sl, sz / sl);
+      }
+    }
+
+    // 3. Organic non-periodic multi-frequency bank widths (zero repeating sine-wave scallops!)
+    const arcDists: number[] = new Array(nRows);
+    arcDists[0] = 0;
+    for (let i = 1; i < nRows; i++) {
+      arcDists[i] = arcDists[i - 1] + samples[i].distanceTo(samples[i - 1]);
+    }
+    const organicBankJitter = (wx: number, wz: number, s: number, seedOffset: number) =>
+      (Math.sin(s * 0.43 + wx * 0.29 + seedOffset) * 0.46 +
+        Math.cos(s * 0.97 - wz * 0.41 + Math.sin(wx * 0.35 + s * 0.21) * 1.1) * 0.32 +
+        Math.sin(s * 1.87 + wz * 0.67 - wx * 0.52) * 0.15 +
+        Math.cos(s * 3.13 + wx * 1.12) * 0.07);
+
+    const leftW: number[] = new Array(nRows);
+    const rightW: number[] = new Array(nRows);
+    const normals: THREE.Vector2[] = tangents.map((t) => new THREE.Vector2(-t.y, t.x));
+    for (let i = 0; i < nRows; i++) {
+      const pt = samples[i];
+      const wobbleL = organicBankJitter(pt.x, pt.z, arcDists[i], 0.7) * (wb.shoreNoise * 0.26 * baseHalfW);
+      const wobbleR = organicBankJitter(pt.x, pt.z, arcDists[i], 3.9) * (wb.shoreNoise * 0.26 * baseHalfW);
+      let wL = Math.max(0.28, baseHalfW + wobbleL);
+      let wR = Math.max(0.28, baseHalfW + wobbleR);
+
+      if (i > 0 && i < nRows - 1) {
+        const tPrev = tangents[i - 1];
+        const tNext = tangents[i + 1];
+        const dTx = tNext.x - tPrev.x;
+        const dTz = tNext.y - tPrev.y;
+        const dAng = Math.hypot(dTx, dTz);
+        const spanLen =
+          samples[i].distanceTo(samples[i - 1]) + samples[i + 1].distanceTo(samples[i]);
+        if (dAng > 0.015 && spanLen > 0.05) {
+          const turnRadius = spanLen / dAng;
+          const maxInner = Math.max(0.18, turnRadius * 0.72);
+          const n = normals[i];
+          const turnDot = dTx * n.x + dTz * n.y;
+          if (turnDot > 0) wR = Math.min(wR, maxInner);
+          else if (turnDot < 0) wL = Math.min(wL, maxInner);
+        }
+      }
+      leftW[i] = wL;
+      rightW[i] = wR;
+    }
+
+    for (let pass = 0; pass < 2; pass++) {
+      const lCopy = leftW.slice();
+      const rCopy = rightW.slice();
+      for (let i = 1; i < nRows - 1; i++) {
+        leftW[i] = Math.min(lCopy[i], lCopy[i - 1] * 0.3 + lCopy[i] * 0.4 + lCopy[i + 1] * 0.3);
+        rightW[i] = Math.min(rCopy[i], rCopy[i - 1] * 0.3 + rCopy[i] * 0.4 + rCopy[i + 1] * 0.3);
+      }
+    }
+
+    const smoothStep01 = (e0: number, e1: number, x: number) => {
+      const t = Math.max(0, Math.min(1, (x - e0) / Math.max(0.0001, e1 - e0)));
+      return t * t * (3 - 2 * t);
+    };
+
+    // 4. Unified row list with smooth rounded start/end capsules & per-row longitudinal fade
+    interface RibbonRow {
+      cx: number;
+      cz: number;
+      nx: number;
+      nz: number;
+      wL: number;
+      wR: number;
+      dist: number;
+      capFade: number;
+    }
+    const rows: RibbonRow[] = [];
+    const capRings = 14;
+    const totalLen = Math.max(0.5, arcDists[nRows - 1]);
+    const endFeatherLen = Math.min(1.8, totalLen * 0.22);
+
+    const s0 = samples[0];
+    const t0 = tangents[0];
+    const n0 = normals[0];
+    const startAvgW = (leftW[0] + rightW[0]) * 0.5;
+    for (let k = capRings; k >= 1; k--) {
+      const phi = (k / capRings) * (Math.PI * 0.5);
+      const ext = Math.sin(phi) * startAvgW;
+      const lat = Math.max(0.02, Math.cos(phi));
+      const capFade = smoothStep01(0.0, 0.72, lat) * 0.55;
+      rows.push({
+        cx: s0.x - t0.x * ext,
+        cz: s0.z - t0.y * ext,
+        nx: n0.x,
+        nz: n0.y,
+        wL: leftW[0] * lat,
+        wR: rightW[0] * lat,
+        dist: -ext,
+        capFade,
+      });
+    }
+
+    for (let i = 0; i < nRows; i++) {
+      const d = arcDists[i];
+      const fStart = smoothStep01(0.0, endFeatherLen, d) * 0.45 + 0.55;
+      const fEnd = smoothStep01(0.0, endFeatherLen, totalLen - d) * 0.45 + 0.55;
+      rows.push({
+        cx: samples[i].x,
+        cz: samples[i].z,
+        nx: normals[i].x,
+        nz: normals[i].y,
+        wL: leftW[i],
+        wR: rightW[i],
+        dist: d,
+        capFade: Math.min(fStart, fEnd),
+      });
+    }
+
+    const lastIdx = nRows - 1;
+    const sEnd = samples[lastIdx];
+    const tEnd = tangents[lastIdx];
+    const nEnd = normals[lastIdx];
+    const endAvgW = (leftW[lastIdx] + rightW[lastIdx]) * 0.5;
+    for (let k = 1; k <= capRings; k++) {
+      const phi = (k / capRings) * (Math.PI * 0.5);
+      const ext = Math.sin(phi) * endAvgW;
+      const lat = Math.max(0.02, Math.cos(phi));
+      const capFade = smoothStep01(0.0, 0.72, lat) * 0.55;
+      rows.push({
+        cx: sEnd.x + tEnd.x * ext,
+        cz: sEnd.z + tEnd.y * ext,
+        nx: nEnd.x,
+        nz: nEnd.y,
+        wL: leftW[lastIdx] * lat,
+        wR: rightW[lastIdx] * lat,
+        dist: totalLen + ext,
+        capFade,
+      });
+    }
+
+    // 5. Subdivide across width (12 quads) with per-vertex aEdgeFade so sides & caps dissolve smoothly
+    const widthSegs = 12;
+    const cols = widthSegs + 1;
+    const positions: number[] = [];
+    const uvs: number[] = [];
+    const edgeFades: number[] = [];
+    const indices: number[] = [];
+
+    for (let r = 0; r < rows.length; r++) {
+      const row = rows[r];
+      const lx = row.cx - row.nx * row.wL;
+      const lz = row.cz - row.nz * row.wL;
+      const rx = row.cx + row.nx * row.wR;
+      const rz = row.cz + row.nz * row.wR;
+      for (let c = 0; c < cols; c++) {
+        const u = c / widthSegs;
+        const uFade = smoothStep01(0.0, 0.28, u) * (1 - smoothStep01(0.72, 1.0, u));
+        positions.push(lx + (rx - lx) * u, 0, lz + (rz - lz) * u);
+        uvs.push(u, row.dist * 0.2);
+        edgeFades.push(uFade * row.capFade);
+      }
+    }
+
+    for (let r = 0; r < rows.length - 1; r++) {
+      const rowA = r * cols;
+      const rowB = (r + 1) * cols;
+      for (let c = 0; c < widthSegs; c++) {
+        const p00 = rowA + c;
+        const p01 = rowA + c + 1;
+        const p10 = rowB + c;
+        const p11 = rowB + c + 1;
+        // Strict +Y-up CCW winding
+        indices.push(p00, p01, p10, p01, p11, p10);
+      }
+    }
+
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    g.setAttribute('aEdgeFade', new THREE.Float32BufferAttribute(edgeFades, 1));
+    g.setIndex(indices);
+    g.computeVertexNormals();
+    return g;
+  };
+
+  for (const wb of waterBodies) {
+    const geo =
+      wb.points && wb.points.length >= 2
+        ? buildSmoothRibbonGeometry(wb)
+        : buildOrganicPondDiscGeometry(
+            wb.center[0],
+            wb.center[1],
+            Math.max(1.0, wb.radiusX),
+            Math.max(1.0, wb.radiusZ),
+            wb.shoreNoise
+          );
 
     const uWaterCol = uniform(new THREE.Color(wb.waterColor));
     const uMurkCol = uniform(new THREE.Color(wb.deepMurkColor));
-    const uOpacity = uniform(THREE.MathUtils.clamp(wb.opacity, 0.2, 1));
+    const uOpacity = uniform(THREE.MathUtils.clamp(wb.opacity, 0, 1));
     const uClarity = uniform(THREE.MathUtils.clamp(wb.clarity ?? 0.76, 0, 1));
     const uMurkiness = uniform(THREE.MathUtils.clamp(wb.murkiness ?? 0.22, 0, 1));
-    const uDepth = uniform(Math.max(0.25, wb.depth));
+    const uFoliageRefl = uniform(THREE.MathUtils.clamp(wb.foliageReflection ?? 0.85, 0, 1.5));
+    const initSurfaceRefl = THREE.MathUtils.clamp(wb.surfaceReflection ?? 0.72, 0, 1.5);
+    const uSurfaceRefl = uniform(initSurfaceRefl);
+    const uCaustics = uniform(THREE.MathUtils.clamp(wb.causticStrength ?? 0.9, 0, 1.6));
+    const uSurfaceY = uniform(IslandTerrain.waterLevel + (wb.waterLevelOffset ?? 0) + 0.03);
+    const uDepth = uniform(Math.max(0.05, wb.depth));
     const uFoam = uniform(Math.max(0, wb.foamAmount));
     const uWaveSpeed = uniform(Math.max(0, wb.waveSpeed));
     const uWindRipple = uniform(Math.max(0, wb.windRipple));
@@ -2318,19 +3065,20 @@ export function buildWaterBodiesGroup(
 
     const mat = new MeshStandardNodeMaterial({
       color: new THREE.Color(wb.waterColor),
-      roughness: style === 'celToon' ? 0.28 : 0.14,
-      metalness: 0.08,
+      roughness: style === 'celToon' ? 0.28 : 0.16,
+      metalness: 0.02,
       transparent: true,
       depthWrite: false,
-      side: THREE.DoubleSide,
+      side: THREE.FrontSide,
     });
+    mat.envMapIntensity = initSurfaceRefl;
 
     const uTime = asIslandFloatUniformNode(timeUniform, 0);
     const bodyNodes = createWaterSurfaceNodes({
       waterDepthTex,
       waterDepthTexSize,
       terrainWorldRadius,
-      surfaceYNode: float(IslandTerrain.waterLevel + wb.waterLevelOffset + 0.03),
+      surfaceYNode: uSurfaceY,
       timeNode: uTime,
       baseColorNode: uWaterCol,
       deepColorNode: uMurkCol,
@@ -2338,19 +3086,26 @@ export function buildWaterBodiesGroup(
       opacityNode: uOpacity,
       clarityNode: uClarity,
       murkinessNode: uMurkiness,
+      foliageReflectionNode: uFoliageRefl,
+      surfaceReflectionNode: uSurfaceRefl,
+      causticStrengthNode: uCaustics,
       foamAmountNode: uFoam,
       waveSpeedNode: uWaveSpeed,
       windRippleNode: uWindRipple,
       flowVecNode: vec2(uFlowDirX, uFlowDirZ).mul(uFlowSpeed),
       selectedGlowNode: uSelected,
       boundsFade: false,
+      useMeshEdgeFade: true,
     });
     mat.positionNode = bodyNodes.positionNode;
     mat.normalNode = bodyNodes.normalNode;
     mat.colorNode = bodyNodes.colorNode;
+    mat.roughnessNode = bodyNodes.roughnessNode;
 
+    const isBodyVisible = wb.visible !== false;
     const mesh = new THREE.Mesh(geo, mat);
     mesh.position.y = IslandTerrain.waterLevel + wb.waterLevelOffset + 0.03;
+    mesh.visible = isBodyVisible && uOpacity.value > 0.004;
     mesh.receiveShadow = true;
     mesh.userData.waterBodyId = wb.id;
     mesh.userData.skipBotwStyle = true;
@@ -2360,6 +3115,7 @@ export function buildWaterBodiesGroup(
     const showMist =
       wb.swampMist === true ||
       (wb.swampMist !== false && (wb.murkiness ?? 0) >= 0.8 && wb.kind !== 'river');
+    const mistMeshes: Array<{ mesh: THREE.Mesh; yOff: number }> = [];
     if (showMist) {
       const mistLayers: Array<{ yOff: number; alphaMax: number; speed: number; scale: number; tint: THREE.Color }> = [
         { yOff: 0.24, alphaMax: 0.34, speed: 0.14, scale: 0.068, tint: new THREE.Color('#C4D3BE') },
@@ -2418,18 +3174,24 @@ export function buildWaterBodiesGroup(
 
         const mistMesh = new THREE.Mesh(mistGeo, mistMat);
         mistMesh.position.y = IslandTerrain.waterLevel + wb.waterLevelOffset + ml.yOff;
+        mistMesh.visible = isBodyVisible && uOpacity.value > 0.004;
         mistMesh.renderOrder = 3 + li;
         mistMesh.userData.skipBotwStyle = true;
         group.add(mistMesh);
+        mistMeshes.push({ mesh: mistMesh, yOff: ml.yOff });
       }
     }
 
     bundleMap.set(wb.id, {
       uWaterCol,
       uMurkCol,
+      uSurfaceY,
       uOpacity,
       uClarity,
       uMurkiness,
+      uFoliageRefl,
+      uSurfaceRefl,
+      uCaustics,
       uDepth,
       uFoam,
       uWaveSpeed,
@@ -2438,7 +3200,9 @@ export function buildWaterBodiesGroup(
       uFlowDirX,
       uFlowDirZ,
       uSelected,
+      mistMeshes,
       mesh,
+      mat,
     });
   }
 
@@ -2450,10 +3214,15 @@ export function buildWaterBodiesGroup(
         if (!b) continue;
         b.uWaterCol.value.set(wb.waterColor);
         b.uMurkCol.value.set(wb.deepMurkColor);
-        b.uOpacity.value = THREE.MathUtils.clamp(wb.opacity, 0.2, 1);
+        b.uOpacity.value = THREE.MathUtils.clamp(wb.opacity, 0, 1);
         b.uClarity.value = THREE.MathUtils.clamp(wb.clarity ?? 0.76, 0, 1);
         b.uMurkiness.value = THREE.MathUtils.clamp(wb.murkiness ?? 0.22, 0, 1);
-        b.uDepth.value = Math.max(0.25, wb.depth);
+        b.uFoliageRefl.value = THREE.MathUtils.clamp(wb.foliageReflection ?? 0.85, 0, 1.5);
+        const surfRefl = THREE.MathUtils.clamp(wb.surfaceReflection ?? 0.72, 0, 1.5);
+        b.uSurfaceRefl.value = surfRefl;
+        b.mat.envMapIntensity = surfRefl;
+        b.uCaustics.value = THREE.MathUtils.clamp(wb.causticStrength ?? 0.9, 0, 1.6);
+        b.uDepth.value = Math.max(0.05, wb.depth);
         b.uFoam.value = Math.max(0, wb.foamAmount);
         b.uWaveSpeed.value = Math.max(0, wb.waveSpeed);
         b.uWindRipple.value = Math.max(0, wb.windRipple);
@@ -2462,7 +3231,18 @@ export function buildWaterBodiesGroup(
         b.uFlowDirX.value = Math.cos(rad);
         b.uFlowDirZ.value = Math.sin(rad);
         b.uSelected.value = wb.highlighted || selectedWaterBodyId === wb.id ? 1 : 0;
-        b.mesh.position.y = IslandTerrain.waterLevel + wb.waterLevelOffset + 0.03;
+        const surfY = IslandTerrain.waterLevel + (wb.waterLevelOffset ?? 0) + 0.03;
+        const isBodyVisible = wb.visible !== false;
+        const shouldShow = isBodyVisible && b.uOpacity.value > 0.004;
+        b.uSurfaceY.value = surfY;
+        b.mesh.position.y = surfY;
+        b.mesh.visible = shouldShow;
+        if (b.mistMeshes) {
+          for (const mm of b.mistMeshes) {
+            mm.mesh.position.y = IslandTerrain.waterLevel + (wb.waterLevelOffset ?? 0) + mm.yOff;
+            mm.mesh.visible = shouldShow;
+          }
+        }
       }
     },
   };

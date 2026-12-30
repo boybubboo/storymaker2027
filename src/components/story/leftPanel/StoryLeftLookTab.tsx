@@ -1,19 +1,38 @@
-import React, { useEffect, useState } from 'react';
-import { ArrowLeftRight, Camera, CloudSun, Crop, Film, Image as ImageIcon, Mountain, Sparkles, Sun } from 'lucide-react';
+import React from 'react';
+import {
+  Box,
+  Camera,
+  ChevronRight,
+  CloudSun,
+  Film,
+  Globe,
+  Image as ImageIcon,
+  Lightbulb,
+  Map as MapIcon,
+  Mountain,
+  Plus,
+  Route,
+  Sparkles,
+  Sprout,
+  Sun,
+  Trees,
+  Waves,
+} from 'lucide-react';
+import type { MakerStore } from '../../../store/useMakerStore';
+import type {
+  StoryLookSettings,
+  StorySceneState,
+} from '../../../types/maker';
 import {
   COLOR_GRADING_PRESETS,
   resolvePostProcessingConfig,
 } from '../../../data/postProcessingPresets';
-import type { MakerStore } from '../../../store/useMakerStore';
 import {
-  createDefaultStoryCinemaRender,
-  createDefaultStoryPanoramaVista,
-  type StoryLightItem,
-  type StoryLookSettings,
-  type StoryRenderStyle,
-  type StorySceneState,
-} from '../../../types/maker';
-import { STORY_PANORAMA_PRESETS } from '../../../three/story/storyPanoramaVista';
+  STORY_ASPECT_PRESETS,
+  STORY_LOOK_PRESETS,
+  STORY_SKY_MOOD_PRESETS,
+  type StorySceneryDomainId,
+} from '../storyHelpers';
 import {
   EMBOSSED_TAB_BASE,
   EMBOSSED_TAB_DARK,
@@ -21,849 +40,600 @@ import {
   EMBOSSED_TAB_GREEN,
   EMBOSSED_TAB_YELLOW,
 } from '../../world/DrawnWorldIcons';
-import {
-  resolveStoryFrameAspect,
-  STORY_ASPECT_PRESETS,
-  STORY_INSTAGRAM_VARIANTS,
-  STORY_LOOK_PRESETS,
-  STORY_SKY_MOOD_PRESETS,
-  type StoryCameraFramingPreset,
-} from '../storyHelpers';
-import { CompactSliderRow } from './StoryLeftShared';
+
+const LookSectionLabel: React.FC<{ title: string; icon?: React.ReactNode }> = ({ title, icon }) => (
+  <div className="flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-[#9AA39C] px-0.5">
+    {icon}
+    <span>{title}</span>
+  </div>
+);
+
+export type StoryLookSubTab = 'scenery' | 'lighting';
 
 export interface StoryLeftLookTabProps {
-  store?: MakerStore;
+  store: MakerStore;
   sceneState: StorySceneState;
   activeViewportFov: number;
+  lookSubTab: StoryLookSubTab;
+  onChangeLookSubTab: (tab: StoryLookSubTab) => void;
+  activeSceneryDomain: StorySceneryDomainId | null;
+  onSelectSceneryDomain: (domain: StorySceneryDomainId) => void;
+  onToggleWorldSet: (worldImported: boolean) => void;
+  onOpenFullWorldBuilder: () => void;
+  isSunShadowsOpen?: boolean;
+  onOpenSunShadows?: () => void;
   isSkyAtmosphereOpen?: boolean;
   onOpenSkyAtmosphere?: () => void;
   isPanoramaVistaOpen?: boolean;
   onOpenPanoramaVista?: () => void;
   isPostFxOpen?: boolean;
   onOpenPostFx?: () => void;
+  isCameraFramingOpen?: boolean;
+  onOpenCameraFraming?: () => void;
   onApplyLookPreset: (presetId: string) => void;
   onUpdateLook: (patch: Partial<StoryLookSettings>) => void;
-  onUpdateLight?: (id: string, patch: Partial<StoryLightItem>) => void;
-  onApplySunPreset?: (azimuthDeg: number, elevationDeg: number) => void;
-  onSelectLight?: (id: string) => void;
-  onApplyCameraFraming: (preset: StoryCameraFramingPreset) => void;
-  onChangeActiveFov: (fov: number) => void;
 }
+
+const SCENERY_CATEGORIES: Array<{
+  id: StorySceneryDomainId;
+  label: string;
+  hint: string;
+  accent: string;
+  Icon: React.FC<{ size?: number; className?: string }>;
+}> = [
+  {
+    id: 'mountains',
+    label: 'Terrain, Rocks & Caves',
+    hint: 'Sculpt, paint ground, rocks & caves',
+    accent: '#CF8B57',
+    Icon: Mountain,
+  },
+  {
+    id: 'water',
+    label: 'Water',
+    hint: 'Lakes, rivers & shoreline',
+    accent: '#6398B5',
+    Icon: Waves,
+  },
+  {
+    id: 'grass',
+    label: 'Grass & Meadows',
+    hint: 'Lush blades & turf fields',
+    accent: '#5A8770',
+    Icon: Sprout,
+  },
+  {
+    id: 'dirtRoads',
+    label: 'Paths & Roads',
+    hint: 'Dirt trails, stone & bridges',
+    accent: '#B88454',
+    Icon: Route,
+  },
+  {
+    id: 'flora',
+    label: 'Flora & Trees',
+    hint: 'Trees, bushes & wildflowers',
+    accent: '#5A8770',
+    Icon: Trees,
+  },
+  {
+    id: 'buildings',
+    label: 'Buildings',
+    hint: 'Walls, roofs, arches & doors',
+    accent: '#CF8B57',
+    Icon: Box,
+  },
+];
 
 export const StoryLeftLookTab: React.FC<StoryLeftLookTabProps> = ({
   store,
   sceneState,
   activeViewportFov,
+  lookSubTab,
+  onChangeLookSubTab,
+  activeSceneryDomain,
+  onSelectSceneryDomain,
+  onToggleWorldSet,
+  onOpenFullWorldBuilder,
+  isSunShadowsOpen = false,
+  onOpenSunShadows,
   isSkyAtmosphereOpen = false,
   onOpenSkyAtmosphere,
   isPanoramaVistaOpen = false,
   onOpenPanoramaVista,
   isPostFxOpen = false,
   onOpenPostFx,
+  isCameraFramingOpen = false,
+  onOpenCameraFraming,
   onApplyLookPreset,
   onUpdateLook,
-  onUpdateLight,
-  onApplySunPreset,
-  onSelectLight,
-  onApplyCameraFraming,
-  onChangeActiveFov,
 }) => {
+  const { currentProject, currentLevel } = store;
+  const levels = currentProject?.levels ?? [];
+  const look = sceneState.look;
+
   const keyLight =
-    sceneState.lights.find((l) => l.id === 'light_key_sun') ??
+    sceneState.lights.find((l) => l.id === 'light_key_sun' || l.id === 'key_light') ??
     sceneState.lights.find((l) => l.kind === 'directional') ??
     null;
-  const cinema = sceneState.look.cinema ?? createDefaultStoryCinemaRender();
-  const patchCinema = (patch: Partial<typeof cinema>) =>
-    onUpdateLook({ cinema: { ...cinema, ...patch } });
-  const customW = sceneState.look.customAspectWidth ?? 16;
-  const customH = sceneState.look.customAspectHeight ?? 9;
-  const [customWDraft, setCustomWDraft] = useState(String(customW));
-  const [customHDraft, setCustomHDraft] = useState(String(customH));
 
-  useEffect(() => {
-    setCustomWDraft(String(customW));
-  }, [customW]);
+  const soloId = look.soloLightId ?? null;
+  const postFxCfg = resolvePostProcessingConfig(currentProject?.postProcessing);
+  const activePostFxPreset = COLOR_GRADING_PRESETS.find(
+    (p) => p.id === postFxCfg.colorGradingPreset
+  );
+  const activeSkyMood = STORY_SKY_MOOD_PRESETS.find((m) => m.id === (look.skyMoodId ?? 'clearDay'));
+  const activeAspect = STORY_ASPECT_PRESETS.find((a) => a.id === (look.aspectPreset ?? 'free'));
 
-  useEffect(() => {
-    setCustomHDraft(String(customH));
-  }, [customH]);
-
-  const soloLightId = sceneState.look.soloLightId ?? null;
-  const toggleSolo = (id: string) =>
-    onUpdateLook({ soloLightId: soloLightId === id ? null : id });
-  const soloLabel = (() => {
-    if (!soloLightId) return null;
-    if (soloLightId === 'ambient') return 'Ambient Fill';
-    if (soloLightId === 'ibl') return 'Environment Light (IBL)';
-    if (soloLightId === 'rim') return 'Cinema Rim Light';
-    return sceneState.lights.find((l) => l.id === soloLightId)?.name ?? 'Light';
-  })();
+  const weatherKind = look.weatherKind ?? 'none';
+  const weatherLabel =
+    weatherKind === 'none'
+      ? 'Clear'
+      : weatherKind === 'rain'
+      ? 'Rain'
+      : weatherKind === 'snow'
+      ? 'Snow'
+      : weatherKind === 'storm'
+      ? 'Storm'
+      : 'Fireflies';
 
   return (
-  <div className="space-y-3.5">
-    {soloLightId && (
-      <div className="px-3 py-2 rounded-2xl bg-[#DEC37E]/15 border border-[#DEC37E]/70 flex items-center justify-between gap-2">
-        <span className="text-xs font-extrabold text-[#735A1F] dark:text-[#DEC37E] truncate">
-          Solo: {soloLabel}
-        </span>
+    <div className="space-y-3">
+      {/* Two-Tab Contextual Switcher: Scenery | Light & Sky */}
+      <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#D5DDD3] dark:bg-[#111412] border border-[#BAC4BB] dark:border-[#2C352F]">
         <button
           type="button"
-          onClick={() => onUpdateLook({ soloLightId: null })}
-          className={`px-2.5 py-1 rounded-lg text-[10px] font-extrabold shrink-0 ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_YELLOW}`}
+          onClick={() => onChangeLookSubTab('scenery')}
+          className={`py-1.5 px-2 rounded-lg text-[11px] font-bold inline-flex items-center justify-center gap-1.5 transition-all ${EMBOSSED_TAB_BASE} ${
+            lookSubTab === 'scenery' ? EMBOSSED_TAB_YELLOW : EMBOSSED_TAB_DARK
+          }`}
         >
-          Show All
+          <Mountain size={12} />
+          <span>Scenery</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => onChangeLookSubTab('lighting')}
+          className={`py-1.5 px-2 rounded-lg text-[11px] font-bold inline-flex items-center justify-center gap-1.5 transition-all ${EMBOSSED_TAB_BASE} ${
+            lookSubTab === 'lighting' ? EMBOSSED_TAB_YELLOW : EMBOSSED_TAB_DARK
+          }`}
+        >
+          <CloudSun size={12} />
+          <span>Light &amp; Sky</span>
         </button>
       </div>
-    )}
-    {/* Lighting & Atmosphere Presets */}
-    <section className="space-y-2">
-      <div className="flex items-center gap-1.5 text-xs font-display font-extrabold uppercase tracking-wider text-[#856A28] dark:text-[#DEC37E]">
-        <Sun size={14} />
-        <span>Lighting &amp; Atmosphere</span>
-      </div>
-      <div className="grid grid-cols-2 gap-1.5">
-        {STORY_LOOK_PRESETS.map((preset) => {
-          const active = sceneState.look.presetId === preset.id;
-          return (
-            <button
-              key={preset.id}
-              type="button"
-              onClick={() => onApplyLookPreset(preset.id)}
-              className={`p-2 rounded-xl border text-left space-y-1.5 transition-colors ${
-                active
-                  ? 'bg-[#DEC37E]/18 border-[#DEC37E]'
-                  : 'bg-[#E7ECE5]/80 dark:bg-[#161A17] border-[#BAC4BB] dark:border-[#2C352F] hover:border-[#DEC37E]/70'
-              }`}
-            >
-              <div
-                className="h-5 w-full rounded-lg border border-[#BAC4BB] dark:border-[#2C352F]"
-                style={{
-                  background: `linear-gradient(120deg, ${preset.swatchA}, ${preset.swatchB})`,
-                }}
-              />
-              <div>
-                <div className="text-xs font-extrabold leading-tight text-slate-900 dark:text-[#ECEFEA]">
-                  {preset.label}
-                </div>
-                <div className="text-[10px] text-slate-600 dark:text-[#9AA39C] truncate">
-                  {preset.summary}
-                </div>
+
+      {/* TAB 1: SCENERY (World Creation Right Inside Story) */}
+      {lookSubTab === 'scenery' ? (
+        <div className="space-y-3">
+          {/* Set Mode Toggle: Studio Floor vs 3D World Set */}
+          <div className="rounded-xl p-2 bg-[#D8E0D6] dark:bg-[#161A17] border border-[#BAC4BB] dark:border-[#2C352F] space-y-2">
+            <div className="grid grid-cols-2 gap-1">
+              <button
+                type="button"
+                onClick={() => onToggleWorldSet(false)}
+                className={`py-1.5 px-2 rounded-lg text-[10px] font-bold inline-flex items-center justify-center gap-1 ${EMBOSSED_TAB_BASE} ${
+                  !sceneState.worldImported ? EMBOSSED_TAB_GREEN : EMBOSSED_TAB_DARK
+                }`}
+              >
+                <span>Studio Floor</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onToggleWorldSet(true)}
+                className={`py-1.5 px-2 rounded-lg text-[10px] font-bold inline-flex items-center justify-center gap-1 ${EMBOSSED_TAB_BASE} ${
+                  sceneState.worldImported ? EMBOSSED_TAB_GREEN : EMBOSSED_TAB_DARK
+                }`}
+              >
+                <Globe size={11} />
+                <span>3D World Set</span>
+              </button>
+            </div>
+
+            {/* Compact Location / Set Switcher */}
+            {levels.length > 0 && (
+              <div className="flex items-center gap-1.5">
+                <select
+                  value={currentLevel?.id ?? levels[0]?.id ?? ''}
+                  onChange={(e) => {
+                    store.setSelectedLevelID(e.target.value);
+                    if (!sceneState.worldImported) onToggleWorldSet(true);
+                  }}
+                  aria-label="Active location set"
+                  className="flex-1 min-w-0 px-2 py-1.5 rounded-lg bg-[#E7ECE5] dark:bg-[#111412] border border-[#BAC4BB] dark:border-[#2C352F] text-[11px] font-bold text-slate-900 dark:text-[#ECEFEA] focus:outline-none focus:border-[#DEC37E]"
+                >
+                  {levels.map((lvl) => (
+                    <option key={lvl.id} value={lvl.id} className="bg-white dark:bg-[#161A17]">
+                      {lvl.name}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => {
+                    store.addLevel();
+                    if (!sceneState.worldImported) onToggleWorldSet(true);
+                  }}
+                  title="Create a new location set"
+                  className={`px-2 py-1.5 rounded-lg text-[10px] font-bold inline-flex items-center gap-1 shrink-0 ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_DARK}`}
+                >
+                  <Plus size={11} />
+                  <span>New</span>
+                </button>
               </div>
-            </button>
-          );
-        })}
-      </div>
-    </section>
-
-    {/* Sky & Atmosphere Entry Card -> Opens Right Inspector */}
-    {(() => {
-      const look = sceneState.look;
-      const skyMood =
-        STORY_SKY_MOOD_PRESETS.find((m) => m.id === (look.skyMoodId ?? 'studio')) ??
-        STORY_SKY_MOOD_PRESETS[0];
-      const skyOn = Boolean(look.skyDomeEnabled || sceneState.worldImported);
-      const activeParts: string[] = [];
-      activeParts.push(skyOn ? skyMood.label : 'Studio Sky');
-      if (cinema.depthMistEnabled || look.fogDensity > 0.02) activeParts.push('Mist');
-      if (look.weatherKind && look.weatherKind !== 'none') {
-        activeParts.push(
-          look.weatherKind.charAt(0).toUpperCase() + look.weatherKind.slice(1)
-        );
-      }
-      if (look.godRaysEnabled || cinema.volumetricBeamsEnabled) activeParts.push('Beams');
-
-      return (
-        <section
-          className={`p-3 rounded-2xl border space-y-2.5 transition-colors ${
-            isSkyAtmosphereOpen
-              ? 'bg-[#DEC37E]/15 border-[#DEC37E]'
-              : 'bg-[#E7ECE5]/80 dark:bg-[#161A17] border-[#BAC4BB] dark:border-[#2C352F]'
-          }`}
-        >
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 text-xs font-display font-extrabold uppercase tracking-wider text-[#856A28] dark:text-[#DEC37E]">
-              <CloudSun size={14} />
-              <span>Sky &amp; Atmosphere</span>
-            </div>
-            <span className="text-[11px] font-bold text-slate-600 dark:text-[#9AA39C] truncate">
-              {activeParts.join(' · ')}
-            </span>
+            )}
           </div>
 
-          <div
-            className="h-4 w-full rounded-lg border border-[#BAC4BB] dark:border-[#2C352F]"
-            style={{
-              background: skyOn
-                ? `linear-gradient(180deg, ${skyMood.zenithColor} 0%, ${skyMood.midColor} 55%, ${look.skyColor || skyMood.horizonColor} 100%)`
-                : `linear-gradient(120deg, ${look.skyColor || '#0A1F13'}, ${look.fogColor || '#1C3627'})`,
-            }}
-          />
-
-          <button
-            type="button"
-            onClick={() => onOpenSkyAtmosphere?.()}
-            className={`w-full py-1.5 px-2.5 rounded-lg text-[11px] font-extrabold flex items-center justify-between ${EMBOSSED_TAB_BASE} ${
-              isSkyAtmosphereOpen ? EMBOSSED_TAB_YELLOW : EMBOSSED_TAB_GREEN
-            }`}
-          >
-            <span>
-              {isSkyAtmosphereOpen
-                ? 'Editing Sky, Clouds, Mist & Rain'
-                : 'Edit Sky, Clouds, Mist & Rain'}
-            </span>
-            <span>→</span>
-          </button>
-        </section>
-      );
-    })()}
-
-    {/* Distant Panorama Vista Entry Card -> Opens Right Modify Inspector */}
-    {(() => {
-      const pano = createDefaultStoryPanoramaVista(sceneState.look.panorama);
-      const presetMeta =
-        STORY_PANORAMA_PRESETS.find((p) => p.id === pano.presetId) ??
-        STORY_PANORAMA_PRESETS[0];
-      const summaryParts: string[] = [];
-      if (pano.enabled) {
-        summaryParts.push(presetMeta.label);
-        if (pano.snowCapped) summaryParts.push('Snow');
-        if (pano.treeDensity > 0.05) summaryParts.push('Trees');
-        if (pano.horizonFog > 0.1) summaryParts.push('Fog');
-      } else {
-        summaryParts.push('Off');
-      }
-
-      return (
-        <section
-          className={`p-3 rounded-2xl border space-y-2.5 transition-colors ${
-            isPanoramaVistaOpen
-              ? 'bg-[#DEC37E]/15 border-[#DEC37E]'
-              : 'bg-[#E7ECE5]/80 dark:bg-[#161A17] border-[#BAC4BB] dark:border-[#2C352F]'
-          }`}
-        >
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 text-xs font-display font-extrabold uppercase tracking-wider text-[#856A28] dark:text-[#DEC37E]">
-              <Mountain size={14} />
-              <span>Panorama Vista</span>
-            </div>
-            <span className="text-[11px] font-bold text-slate-600 dark:text-[#9AA39C] truncate">
-              {summaryParts.join(' · ')}
-            </span>
-          </div>
-
-          <div
-            className="h-4 w-full rounded-lg border border-[#BAC4BB] dark:border-[#2C352F]"
-            style={{
-              background: pano.enabled
-                ? `linear-gradient(180deg, ${pano.snowCapped ? pano.snowColor : presetMeta.swatchTop} 0%, ${pano.mountainColor} 55%, ${pano.treeColor} 100%)`
-                : 'linear-gradient(120deg, #2C352F, #161A17)',
-              opacity: pano.enabled ? 1 : 0.55,
-            }}
-          />
-
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => onOpenPanoramaVista?.()}
-              className={`flex-1 py-1.5 px-2.5 rounded-lg text-[11px] font-extrabold flex items-center justify-between ${EMBOSSED_TAB_BASE} ${
-                isPanoramaVistaOpen ? EMBOSSED_TAB_YELLOW : EMBOSSED_TAB_GREEN
-              }`}
-            >
-              <span>
-                {isPanoramaVistaOpen
-                  ? 'Editing Panorama Vista'
-                  : 'Edit Mountains, Trees & Fade'}
-              </span>
-              <span>→</span>
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                onUpdateLook({
-                  panorama: { ...pano, enabled: !pano.enabled },
-                })
-              }
-              className={`px-2.5 py-1.5 rounded-lg text-[10px] font-extrabold uppercase ${EMBOSSED_TAB_BASE} ${
-                pano.enabled ? EMBOSSED_TAB_YELLOW : EMBOSSED_TAB_DARK
-              }`}
-            >
-              {pano.enabled ? 'On' : 'Add'}
-            </button>
-          </div>
-        </section>
-      );
-    })()}
-
-    {/* Post-Production FX Entry Card -> Opens Full Post-FX Inspector in Right Modify Panel */}
-    {store?.currentProject && (() => {
-      const postCfg = resolvePostProcessingConfig(store.currentProject.postProcessing);
-      const moodMeta =
-        COLOR_GRADING_PRESETS.find((p) => p.id === postCfg.colorGradingPreset) ??
-        COLOR_GRADING_PRESETS[0];
-      const activeTags: string[] = [];
-      if (postCfg.enabled) {
-        if (postCfg.colorGradingEnabled && moodMeta.id !== 'neutral') {
-          activeTags.push(moodMeta.label);
-        }
-        if (postCfg.bloomEnabled) activeTags.push('Bloom');
-        if (postCfg.dofEnabled) activeTags.push('DOF');
-        if (postCfg.godRaysEnabled) activeTags.push('Rays');
-        if (postCfg.gtaoEnabled) activeTags.push('AO');
-        if (postCfg.vignetteEnabled && postCfg.vignette > 0.01) activeTags.push('Vignette');
-        if (activeTags.length === 0) activeTags.push('Active');
-      } else {
-        activeTags.push('Off');
-      }
-
-      const togglePostFxEnabled = () => {
-        store.updateProject(
-          'toggle global post-processing',
-          (p) => ({
-            ...p,
-            postProcessing: {
-              ...resolvePostProcessingConfig(p.postProcessing),
-              enabled: !postCfg.enabled,
-            },
-          }),
-          true
-        );
-      };
-
-      return (
-        <section
-          className={`p-3 rounded-2xl border space-y-2.5 transition-colors ${
-            isPostFxOpen
-              ? 'bg-[#DEC37E]/15 border-[#DEC37E]'
-              : 'bg-[#E7ECE5]/80 dark:bg-[#161A17] border-[#BAC4BB] dark:border-[#2C352F]'
-          }`}
-        >
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 text-xs font-display font-extrabold uppercase tracking-wider text-[#856A28] dark:text-[#DEC37E]">
-              <Film size={14} />
-              <span>Post-Production FX</span>
-            </div>
-            <span className="text-[11px] font-bold text-slate-600 dark:text-[#9AA39C] truncate">
-              {activeTags.slice(0, 3).join(' · ')}
-            </span>
-          </div>
-
-          <div
-            className="h-4 w-full rounded-lg border border-[#BAC4BB] dark:border-[#2C352F]"
-            style={{
-              background: postCfg.enabled
-                ? `linear-gradient(90deg, ${moodMeta.swatchA} 0%, ${moodMeta.swatchB} 100%)`
-                : 'linear-gradient(120deg, #2C352F, #161A17)',
-              opacity: postCfg.enabled ? 0.92 : 0.55,
-            }}
-          />
-
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => onOpenPostFx?.()}
-              className={`flex-1 py-1.5 px-2.5 rounded-lg text-[11px] font-extrabold flex items-center justify-between ${EMBOSSED_TAB_BASE} ${
-                isPostFxOpen ? EMBOSSED_TAB_YELLOW : EMBOSSED_TAB_GREEN
-              }`}
-            >
-              <span>
-                {isPostFxOpen
-                  ? 'Editing Post-Production FX'
-                  : 'Edit Color, Bloom, AO & FX'}
-              </span>
-              <span>→</span>
-            </button>
-            <button
-              type="button"
-              onClick={togglePostFxEnabled}
-              className={`px-2.5 py-1.5 rounded-lg text-[10px] font-extrabold uppercase ${EMBOSSED_TAB_BASE} ${
-                postCfg.enabled ? EMBOSSED_TAB_YELLOW : EMBOSSED_TAB_DARK
-              }`}
-            >
-              {postCfg.enabled ? 'On' : 'Off'}
-            </button>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => store.setShowingPostFx(true)}
-            className={`w-full py-1.5 px-2.5 rounded-lg text-[10.5px] font-extrabold inline-flex items-center justify-center gap-1.5 ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_DARK}`}
-          >
-            <Film size={12} className="text-[#DEC37E]" />
-            <span>Open Full Post-FX Studio</span>
-          </button>
-        </section>
-      );
-    })()}
-
-    {/* Direct Sunlight & Shadow Controls */}
-    <section className="p-3 rounded-2xl bg-[#E7ECE5]/80 dark:bg-[#161A17] border border-[#BAC4BB] dark:border-[#2C352F] space-y-2.5">
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 text-xs font-display font-extrabold uppercase tracking-wider text-[#856A28] dark:text-[#DEC37E]">
-          <Sun size={14} />
-          <span>Direct Sun &amp; Shadows</span>
-        </div>
-        <div className="flex items-center gap-1.5">
-          {keyLight && (
-            <button
-              type="button"
-              onClick={() => {
-                if (soloLightId !== keyLight.id && !keyLight.visible && onUpdateLight) {
-                  onUpdateLight(keyLight.id, { visible: true });
-                }
-                toggleSolo(keyLight.id);
-              }}
-              className={`px-2 py-0.5 rounded-lg text-[10px] font-extrabold uppercase ${EMBOSSED_TAB_BASE} ${
-                soloLightId === keyLight.id ? EMBOSSED_TAB_YELLOW : EMBOSSED_TAB_DARK
-              }`}
-              title="Solo Direct Sun (turn all other lights off)"
-            >
-              {soloLightId === keyLight.id ? 'Solo On' : 'Solo'}
-            </button>
-          )}
-          {keyLight && onSelectLight && (
-            <button
-              type="button"
-              onClick={() => onSelectLight(keyLight.id)}
-              className="text-[11px] font-extrabold text-[#2D4F3E] dark:text-[#8BB59D] underline underline-offset-2"
-            >
-              Select Sun
-            </button>
-          )}
-        </div>
-      </div>
-
-      {onApplySunPreset && (
-        <div className="grid grid-cols-2 gap-1.5">
-          {[
-            { label: '3/4 Front-Right', az: 38, el: 48 },
-            { label: '3/4 Front-Left', az: 322, el: 48 },
-            { label: 'High Overhead', az: 30, el: 74 },
-            { label: 'Back Rim', az: 160, el: 34 },
-          ].map((preset) => (
-            <button
-              key={preset.label}
-              type="button"
-              onClick={() => onApplySunPreset(preset.az, preset.el)}
-              className={`py-1.5 px-2 rounded-lg text-[10px] font-extrabold ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_DARK}`}
-            >
-              {preset.label}
-            </button>
-          ))}
-        </div>
-      )}
-
-      <CompactSliderRow
-        label="Sun / Key Angle"
-        value={sceneState.look.sunAngleDeg}
-        min={0}
-        max={360}
-        step={2}
-        unit="°"
-        onChange={(sunAngleDeg) => onUpdateLook({ sunAngleDeg })}
-      />
-      <CompactSliderRow
-        label="Sun Height"
-        value={sceneState.look.sunElevationDeg ?? 46}
-        min={8}
-        max={85}
-        step={1}
-        unit="°"
-        onChange={(sunElevationDeg) => onUpdateLook({ sunElevationDeg })}
-      />
-
-      {keyLight && onUpdateLight && (
-        <>
-          <CompactSliderRow
-            label="Sun Strength"
-            value={keyLight.intensity}
-            min={0}
-            max={5}
-            step={0.05}
-            onChange={(intensity) => onUpdateLight(keyLight.id, { intensity })}
-          />
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-bold text-slate-800 dark:text-[#E5E8E4]">
-              Sun Color
-            </span>
-            <input
-              type="color"
-              value={keyLight.color}
-              onChange={(e) => onUpdateLight(keyLight.id, { color: e.target.value })}
-              className="w-7 h-6 rounded-lg cursor-pointer border border-[#BAC4BB] dark:border-[#2C352F] bg-transparent p-0"
+          {/* Scenery Categories (Left = Choose, Right = Tune & Brush) */}
+          <div className="space-y-1.5">
+            <LookSectionLabel
+              title="Build Scenery"
+              icon={<Mountain size={12} className="text-[#856A28] dark:text-[#DEC37E]" />}
             />
-          </div>
-          <button
-            type="button"
-            onClick={() => onUpdateLight(keyLight.id, { castShadow: !keyLight.castShadow })}
-            className={`w-full py-1.5 rounded-lg text-[11px] font-extrabold ${EMBOSSED_TAB_BASE} ${
-              keyLight.castShadow ? EMBOSSED_TAB_GREEN : EMBOSSED_TAB_DARK
-            }`}
-          >
-            Cast Shadows: {keyLight.castShadow ? 'On' : 'Off'}
-          </button>
-          <CompactSliderRow
-            label="Shadow Softness"
-            value={keyLight.softness}
-            min={0}
-            max={1}
-            step={0.05}
-            onChange={(softness) => onUpdateLight(keyLight.id, { softness })}
-          />
-        </>
-      )}
 
-      <CompactSliderRow
-        label="Shadow Area"
-        value={sceneState.look.shadowSpread ?? (sceneState.worldImported ? 22 : 10)}
-        min={6}
-        max={50}
-        step={1}
-        unit="m"
-        onChange={(shadowSpread) => onUpdateLook({ shadowSpread })}
-      />
-      <CompactSliderRow
-        label="Exposure / Brightness"
-        value={sceneState.look.exposure}
-        min={0.4}
-        max={2.2}
-        step={0.05}
-        onChange={(exposure) => onUpdateLook({ exposure })}
-      />
-      <div className="space-y-1">
-        <div className="flex justify-end">
-          <button
-            type="button"
-            onClick={() => toggleSolo('ambient')}
-            className={`px-2 py-0.5 rounded-lg text-[10px] font-extrabold uppercase ${EMBOSSED_TAB_BASE} ${
-              soloLightId === 'ambient' ? EMBOSSED_TAB_YELLOW : EMBOSSED_TAB_DARK
-            }`}
-            title="Solo Ambient Fill (turn all other lights off)"
-          >
-            {soloLightId === 'ambient' ? 'Solo On' : 'Solo Ambient'}
-          </button>
-        </div>
-        <CompactSliderRow
-          label="Ambient Fill"
-          value={sceneState.look.ambientFill}
-          min={0}
-          max={2.0}
-          step={0.05}
-          onChange={(ambientFill) => onUpdateLook({ ambientFill })}
-        />
-      </div>
-      <div className="space-y-1">
-        <div className="flex justify-end">
-          <button
-            type="button"
-            onClick={() => toggleSolo('ibl')}
-            className={`px-2 py-0.5 rounded-lg text-[10px] font-extrabold uppercase ${EMBOSSED_TAB_BASE} ${
-              soloLightId === 'ibl' ? EMBOSSED_TAB_YELLOW : EMBOSSED_TAB_DARK
-            }`}
-            title="Solo Environment Light / IBL (turn all other lights off)"
-          >
-            {soloLightId === 'ibl' ? 'Solo On' : 'Solo IBL'}
-          </button>
-        </div>
-        <CompactSliderRow
-          label="Environment Light (IBL)"
-          value={cinema.iblIntensity}
-          min={0}
-          max={2.2}
-          step={0.05}
-          onChange={(iblIntensity) => patchCinema({ iblIntensity })}
-        />
-      </div>
-      <div className="space-y-1">
-        <div className="flex justify-end">
-          <button
-            type="button"
-            onClick={() => toggleSolo('rim')}
-            className={`px-2 py-0.5 rounded-lg text-[10px] font-extrabold uppercase ${EMBOSSED_TAB_BASE} ${
-              soloLightId === 'rim' ? EMBOSSED_TAB_YELLOW : EMBOSSED_TAB_DARK
-            }`}
-            title="Solo Cinema Rim Light (turn all other lights off)"
-          >
-            {soloLightId === 'rim' ? 'Solo On' : 'Solo Rim'}
-          </button>
-        </div>
-        <CompactSliderRow
-          label="Cinema Rim Light"
-          value={cinema.rimLightIntensity}
-          min={0}
-          max={2.2}
-          step={0.05}
-          onChange={(rimLightIntensity) => patchCinema({ rimLightIntensity })}
-        />
-      </div>
-    </section>
+            {SCENERY_CATEGORIES.map((cat) => {
+              const Icon = cat.Icon;
+              const active = activeSceneryDomain === cat.id;
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => onSelectSceneryDomain(cat.id)}
+                  className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left transition-all ${EMBOSSED_TAB_BASE} ${
+                    active ? EMBOSSED_TAB_YELLOW : EMBOSSED_TAB_DARK
+                  }`}
+                >
+                  <span
+                    className="w-7 h-7 rounded-lg border border-[#BAC4BB] dark:border-[#2C352F] flex items-center justify-center shrink-0"
+                    style={
+                      active
+                        ? { backgroundColor: 'rgba(27,29,25,0.12)', color: '#1B1D19' }
+                        : { backgroundColor: `${cat.accent}22`, color: cat.accent }
+                    }
+                  >
+                    <Icon size={14} />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[11px] font-extrabold leading-tight truncate">
+                      {cat.label}
+                    </div>
+                    <div
+                      className={`text-[10px] font-medium truncate ${
+                        active
+                          ? 'text-[#1B1D19]/75'
+                          : 'text-slate-600 dark:text-[#9AA39C]'
+                      }`}
+                    >
+                      {cat.hint}
+                    </div>
+                  </div>
+                  <ChevronRight
+                    size={13}
+                    className={`shrink-0 ${
+                      active ? 'text-[#1B1D19]' : 'text-slate-500 dark:text-[#7E8981]'
+                    }`}
+                  />
+                </button>
+              );
+            })}
 
-    {/* Lens Vignette (Bloom is controlled in Post-Production FX above) */}
-    <section className="p-3 rounded-2xl bg-[#E7ECE5]/80 dark:bg-[#161A17] border border-[#BAC4BB] dark:border-[#2C352F] space-y-2">
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 text-xs font-display font-extrabold uppercase tracking-wider text-[#856A28] dark:text-[#DEC37E]">
-          <Sparkles size={14} />
-          <span>Lens Vignette</span>
-        </div>
-        <button
-          type="button"
-          onClick={() =>
-            onUpdateLook({ vignetteEnabled: !(sceneState.look.vignetteEnabled ?? true) })
-          }
-          className={`py-1 px-3 rounded-xl text-[11px] font-extrabold ${EMBOSSED_TAB_BASE} ${
-            sceneState.look.vignetteEnabled !== false ? EMBOSSED_TAB_GREEN : EMBOSSED_TAB_DARK
-          }`}
-        >
-          {sceneState.look.vignetteEnabled !== false ? 'On' : 'Off'}
-        </button>
-      </div>
-    </section>
-
-    {/* Camera & Framing */}
-    <section className="p-3 rounded-2xl bg-[#E7ECE5]/80 dark:bg-[#161A17] border border-[#BAC4BB] dark:border-[#2C352F] space-y-2.5">
-      <div className="flex items-center gap-1.5 text-xs font-display font-extrabold uppercase tracking-wider text-[#856A28] dark:text-[#DEC37E]">
-        <Camera size={14} />
-        <span>Camera Framing</span>
-      </div>
-      <div className="grid grid-cols-2 gap-1.5">
-        {(
-          [
-            { id: 'wide', label: 'Wide' },
-            { id: 'medium', label: 'Medium' },
-            { id: 'closeup', label: 'Close-Up' },
-            { id: 'lowAngle', label: 'Low Angle' },
-          ] as const
-        ).map((cam) => (
-          <button
-            key={cam.id}
-            type="button"
-            onClick={() => onApplyCameraFraming(cam.id)}
-            className={`py-1.5 px-2 rounded-xl text-xs font-extrabold ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_DARK}`}
-          >
-            {cam.label}
-          </button>
-        ))}
-      </div>
-      <CompactSliderRow
-        label="Field of View (FOV)"
-        value={activeViewportFov}
-        min={20}
-        max={90}
-        step={1}
-        unit="°"
-        onChange={onChangeActiveFov}
-      />
-
-      {/* Aspect Framing */}
-      {(() => {
-        const activeAspect = sceneState.look.aspectPreset ?? 'free';
-        const activeIgVariant = sceneState.look.instagramVariant ?? '4:5';
-        const resolved = resolveStoryFrameAspect(sceneState.look);
-        const isSolidMatte = (sceneState.look.framingMatteOpacity ?? 0.72) >= 0.95;
-
-        return (
-          <div className="pt-2.5 border-t border-[#BAC4BB]/70 dark:border-[#262E29] space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 text-xs font-display font-extrabold uppercase tracking-wider text-[#856A28] dark:text-[#DEC37E]">
-                <Crop size={13} />
-                <span>Framing</span>
-              </div>
-              <span className="text-[11px] font-mono font-bold text-slate-600 dark:text-[#9AA39C] tabular-nums">
-                {resolved.label}
-              </span>
-            </div>
-
-            <div className="grid grid-cols-3 gap-1">
-              {STORY_ASPECT_PRESETS.map((preset) => {
-                const isSelected = activeAspect === preset.id;
-                return (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    title={preset.hint}
-                    onClick={() => onUpdateLook({ aspectPreset: preset.id })}
-                    className={`py-1.5 px-1 rounded-lg text-[10px] font-extrabold ${EMBOSSED_TAB_BASE} ${
-                      isSelected ? EMBOSSED_TAB_YELLOW : EMBOSSED_TAB_DARKER
+            {/* Panorama Vista (Horizon Backdrop — moved into Scenery) */}
+            {onOpenPanoramaVista && (
+              <button
+                type="button"
+                onClick={onOpenPanoramaVista}
+                className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left transition-all ${EMBOSSED_TAB_BASE} ${
+                  isPanoramaVistaOpen ? EMBOSSED_TAB_YELLOW : EMBOSSED_TAB_DARK
+                }`}
+              >
+                <span
+                  className="w-7 h-7 rounded-lg border border-[#BAC4BB] dark:border-[#2C352F] flex items-center justify-center shrink-0"
+                  style={
+                    isPanoramaVistaOpen
+                      ? { backgroundColor: 'rgba(27,29,25,0.12)', color: '#1B1D19' }
+                      : { backgroundColor: '#5A877022', color: '#5A8770' }
+                  }
+                >
+                  <ImageIcon size={14} />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="text-[11px] font-extrabold leading-tight truncate">
+                    Panorama Vista
+                  </div>
+                  <div
+                    className={`text-[10px] font-medium truncate ${
+                      isPanoramaVistaOpen
+                        ? 'text-[#1B1D19]/75'
+                        : 'text-slate-600 dark:text-[#9AA39C]'
                     }`}
                   >
-                    {preset.label}
+                    {look.panorama?.enabled ? '360° horizon active' : '360° distant backdrop'}
+                  </div>
+                </div>
+                <ChevronRight
+                  size={13}
+                  className={`shrink-0 ${
+                    isPanoramaVistaOpen ? 'text-[#1B1D19]' : 'text-slate-500 dark:text-[#7E8981]'
+                  }`}
+                />
+              </button>
+            )}
+          </div>
+
+          {/* Dedicated Entry to Full World Map Builder (for multi-location worlds) */}
+          <div className="pt-2 border-t border-[#BAC4BB] dark:border-[#2C352F]">
+            <button
+              type="button"
+              onClick={onOpenFullWorldBuilder}
+              className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-left transition-all ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_DARKER}`}
+            >
+              <span className="w-7 h-7 rounded-lg bg-[#5A8770]/15 border border-[#5A8770]/40 flex items-center justify-center text-[#3D6A54] dark:text-[#7FA992] shrink-0">
+                <MapIcon size={14} />
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="text-[11px] font-extrabold leading-tight truncate">
+                  Open Full World Map Builder
+                </div>
+                <div className="text-[10px] font-medium text-slate-600 dark:text-[#9AA39C] truncate">
+                  Build multi-location worlds &amp; regions
+                </div>
+              </div>
+              <ChevronRight size={13} className="text-slate-500 dark:text-[#7E8981] shrink-0" />
+            </button>
+          </div>
+        </div>
+      ) : (
+        /* TAB 2: LIGHT & SKY (Refactored Left = Choose, Right = Tune) */
+        <div className="space-y-3">
+          {soloId && (
+            <div className="rounded-xl px-2.5 py-2 border border-[#DEC37E]/80 bg-[#DEC37E]/15 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <Lightbulb size={12} className="text-[#856A28] dark:text-[#DEC37E] shrink-0" />
+                <span className="text-[11px] font-bold text-[#6E561D] dark:text-[#F4E3B4] truncate">
+                  Solo Light Active
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => onUpdateLook({ soloLightId: null })}
+                className={`px-2 py-0.5 rounded-md text-[10px] shrink-0 ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_YELLOW}`}
+              >
+                Show All
+              </button>
+            </div>
+          )}
+
+          {/* Visual Mood Presets */}
+          <div className="space-y-1.5">
+            <LookSectionLabel
+              title="Lighting & Atmosphere Moods"
+              icon={<Sparkles size={12} className="text-[#856A28] dark:text-[#DEC37E]" />}
+            />
+            <div className="grid grid-cols-2 gap-1.5">
+              {STORY_LOOK_PRESETS.map((p) => {
+                const active = look.presetId === p.id;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => onApplyLookPreset(p.id)}
+                    className={`p-2 rounded-xl border text-left transition-all ${
+                      active
+                        ? 'bg-[#DEC37E]/25 border-[#DEC37E] shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]'
+                        : 'bg-[#DCE3DA] dark:bg-[#191E1B] border-[#BAC4BB] dark:border-[#2C352F] hover:border-[#DEC37E]/65'
+                    }`}
+                  >
+                    <div
+                      className="h-5 rounded-md mb-1.5 border border-black/15"
+                      style={{
+                        background: `linear-gradient(135deg, ${p.swatchA}, ${p.swatchB})`,
+                      }}
+                    />
+                    <div className="text-[11px] font-bold text-slate-900 dark:text-[#ECEFEA] truncate">
+                      {p.label}
+                    </div>
                   </button>
                 );
               })}
             </div>
+          </div>
 
-            {activeAspect === 'instagram' && (
-              <div className="grid grid-cols-3 gap-1">
-                {STORY_INSTAGRAM_VARIANTS.map((variant) => {
-                  const isSelected = activeIgVariant === variant.id;
-                  return (
-                    <button
-                      key={variant.id}
-                      type="button"
-                      onClick={() =>
-                        onUpdateLook({
-                          aspectPreset: 'instagram',
-                          instagramVariant: variant.id,
-                        })
-                      }
-                      className={`py-1 px-1 rounded-lg text-[10px] font-extrabold ${EMBOSSED_TAB_BASE} ${
-                        isSelected ? EMBOSSED_TAB_GREEN : EMBOSSED_TAB_DARK
+          {/* Clickable Lighting & Framing Category Cards (Open Right Inspector) */}
+          <div className="space-y-1.5 pt-2 border-t border-[#BAC4BB] dark:border-[#2C352F]">
+            <LookSectionLabel
+              title="Tune in Inspector"
+              icon={<Sun size={12} className="text-[#856A28] dark:text-[#DEC37E]" />}
+            />
+
+            {/* Direct Sun & Shadows */}
+            {onOpenSunShadows && (
+              <button
+                type="button"
+                onClick={onOpenSunShadows}
+                className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left transition-all ${EMBOSSED_TAB_BASE} ${
+                  isSunShadowsOpen ? EMBOSSED_TAB_YELLOW : EMBOSSED_TAB_DARK
+                }`}
+              >
+                <span
+                  className="w-7 h-7 rounded-lg border border-[#BAC4BB] dark:border-[#2C352F] flex items-center justify-center shrink-0"
+                  style={
+                    isSunShadowsOpen
+                      ? { backgroundColor: 'rgba(27,29,25,0.12)', color: '#1B1D19' }
+                      : { backgroundColor: '#DEC37E22', color: '#B5923A' }
+                  }
+                >
+                  <Sun size={14} />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="text-[11px] font-extrabold leading-tight truncate">
+                    Direct Sun &amp; Shadows
+                  </div>
+                  <div
+                    className={`text-[10px] font-medium truncate ${
+                      isSunShadowsOpen
+                        ? 'text-[#1B1D19]/75'
+                        : 'text-slate-600 dark:text-[#9AA39C]'
+                    }`}
+                  >
+                    {Math.round(look.sunAngleDeg ?? 42)}° ·{' '}
+                    {Math.round((keyLight?.intensity ?? 1.8) * 50)}% ·{' '}
+                    {keyLight?.castShadow !== false ? 'Shadows On' : 'Shadows Off'}
+                  </div>
+                </div>
+                <ChevronRight
+                  size={13}
+                  className={`shrink-0 ${
+                    isSunShadowsOpen ? 'text-[#1B1D19]' : 'text-slate-500 dark:text-[#7E8981]'
+                  }`}
+                />
+              </button>
+            )}
+
+            {/* Sky, Clouds & Weather */}
+            {onOpenSkyAtmosphere && (
+              <button
+                type="button"
+                onClick={onOpenSkyAtmosphere}
+                className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left transition-all ${EMBOSSED_TAB_BASE} ${
+                  isSkyAtmosphereOpen ? EMBOSSED_TAB_YELLOW : EMBOSSED_TAB_DARK
+                }`}
+              >
+                <span
+                  className="w-7 h-7 rounded-lg border border-[#BAC4BB] dark:border-[#2C352F] flex items-center justify-center shrink-0"
+                  style={
+                    isSkyAtmosphereOpen
+                      ? { backgroundColor: 'rgba(27,29,25,0.12)', color: '#1B1D19' }
+                      : { backgroundColor: '#6398B522', color: '#6398B5' }
+                  }
+                >
+                  <CloudSun size={14} />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="text-[11px] font-extrabold leading-tight truncate">
+                    Sky, Clouds &amp; Weather
+                  </div>
+                  <div
+                    className={`text-[10px] font-medium truncate ${
+                      isSkyAtmosphereOpen
+                        ? 'text-[#1B1D19]/75'
+                        : 'text-slate-600 dark:text-[#9AA39C]'
+                    }`}
+                  >
+                    {activeSkyMood?.label ?? 'Clear Day'} · {weatherLabel}
+                  </div>
+                </div>
+                <ChevronRight
+                  size={13}
+                  className={`shrink-0 ${
+                    isSkyAtmosphereOpen ? 'text-[#1B1D19]' : 'text-slate-500 dark:text-[#7E8981]'
+                  }`}
+                />
+              </button>
+            )}
+
+            {/* Post-FX & Color */}
+            {onOpenPostFx && (
+              <div
+                className={`w-full flex items-center gap-2 px-2.5 py-2 rounded-xl transition-all ${EMBOSSED_TAB_BASE} ${
+                  isPostFxOpen ? EMBOSSED_TAB_YELLOW : EMBOSSED_TAB_DARK
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={onOpenPostFx}
+                  className="flex-1 min-w-0 flex items-center gap-2.5 text-left"
+                >
+                  <span
+                    className="w-7 h-7 rounded-lg border border-[#BAC4BB] dark:border-[#2C352F] flex items-center justify-center shrink-0"
+                    style={
+                      isPostFxOpen
+                        ? { backgroundColor: 'rgba(27,29,25,0.12)', color: '#1B1D19' }
+                        : { backgroundColor: '#CF8B5722', color: '#CF8B57' }
+                    }
+                  >
+                    <Film size={14} />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[11px] font-extrabold leading-tight truncate">
+                      Post-FX &amp; Color
+                    </div>
+                    <div
+                      className={`text-[10px] font-medium truncate ${
+                        isPostFxOpen
+                          ? 'text-[#1B1D19]/75'
+                          : 'text-slate-600 dark:text-[#9AA39C]'
                       }`}
                     >
-                      {variant.label}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-
-            {activeAspect === 'custom' && (
-              <div className="flex items-center gap-1.5">
-                <label className="flex-1 flex items-center gap-1 px-2 py-1 rounded-lg bg-[#F3F5F2] dark:bg-[#0E110F] border border-[#BAC4BB] dark:border-[#2C352F]">
-                  <span className="text-[10px] font-extrabold text-slate-500 dark:text-[#9AA39C]">
-                    W
-                  </span>
-                  <input
-                    type="number"
-                    min={0.1}
-                    max={9999}
-                    step="any"
-                    aria-label="Custom frame width ratio"
-                    value={customWDraft}
-                    onChange={(e) => {
-                      const raw = e.target.value;
-                      setCustomWDraft(raw);
-                      const val = parseFloat(raw);
-                      if (Number.isFinite(val) && val > 0) {
-                        onUpdateLook({ customAspectWidth: val });
-                      }
-                    }}
-                    onBlur={() => {
-                      const val = parseFloat(customWDraft);
-                      if (!Number.isFinite(val) || val <= 0) {
-                        setCustomWDraft(String(customW));
-                      }
-                    }}
-                    className="w-full min-w-0 bg-transparent text-xs font-extrabold tabular-nums text-slate-900 dark:text-[#ECEFEA] focus:outline-none"
-                  />
-                </label>
-                <span className="text-xs font-extrabold text-slate-500 dark:text-[#9AA39C]">:</span>
-                <label className="flex-1 flex items-center gap-1 px-2 py-1 rounded-lg bg-[#F3F5F2] dark:bg-[#0E110F] border border-[#BAC4BB] dark:border-[#2C352F]">
-                  <span className="text-[10px] font-extrabold text-slate-500 dark:text-[#9AA39C]">
-                    H
-                  </span>
-                  <input
-                    type="number"
-                    min={0.1}
-                    max={9999}
-                    step="any"
-                    aria-label="Custom frame height ratio"
-                    value={customHDraft}
-                    onChange={(e) => {
-                      const raw = e.target.value;
-                      setCustomHDraft(raw);
-                      const val = parseFloat(raw);
-                      if (Number.isFinite(val) && val > 0) {
-                        onUpdateLook({ customAspectHeight: val });
-                      }
-                    }}
-                    onBlur={() => {
-                      const val = parseFloat(customHDraft);
-                      if (!Number.isFinite(val) || val <= 0) {
-                        setCustomHDraft(String(customH));
-                      }
-                    }}
-                    className="w-full min-w-0 bg-transparent text-xs font-extrabold tabular-nums text-slate-900 dark:text-[#ECEFEA] focus:outline-none"
-                  />
-                </label>
+                      {postFxCfg.enabled
+                        ? activePostFxPreset?.label ?? 'Custom Grade'
+                        : 'Off'}
+                    </div>
+                  </div>
+                </button>
                 <button
                   type="button"
-                  title="Swap width and height"
-                  aria-label="Swap custom framing orientation"
                   onClick={() =>
-                    onUpdateLook({
-                      customAspectWidth: customH,
-                      customAspectHeight: customW,
-                    })
+                    store.updateProject('toggle post processing', (p) => ({
+                      ...p,
+                      postProcessing: {
+                        ...resolvePostProcessingConfig(p.postProcessing),
+                        enabled: !resolvePostProcessingConfig(p.postProcessing).enabled,
+                      },
+                    }))
                   }
-                  className={`p-1.5 rounded-lg ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_DARK}`}
+                  className={`px-2 py-0.5 rounded-md text-[10px] font-bold shrink-0 ${EMBOSSED_TAB_BASE} ${
+                    postFxCfg.enabled ? EMBOSSED_TAB_GREEN : EMBOSSED_TAB_DARKER
+                  }`}
                 >
-                  <ArrowLeftRight size={12} />
+                  {postFxCfg.enabled ? 'On' : 'Off'}
                 </button>
               </div>
             )}
 
-            {activeAspect !== 'free' && (
-              <div className="grid grid-cols-2 gap-1.5">
-                <button
-                  type="button"
-                  onClick={() =>
-                    onUpdateLook({
-                      framingRuleOfThirds: !(sceneState.look.framingRuleOfThirds ?? false),
-                    })
+            {/* Camera & Framing */}
+            {onOpenCameraFraming && (
+              <button
+                type="button"
+                onClick={onOpenCameraFraming}
+                className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left transition-all ${EMBOSSED_TAB_BASE} ${
+                  isCameraFramingOpen ? EMBOSSED_TAB_YELLOW : EMBOSSED_TAB_DARK
+                }`}
+              >
+                <span
+                  className="w-7 h-7 rounded-lg border border-[#BAC4BB] dark:border-[#2C352F] flex items-center justify-center shrink-0"
+                  style={
+                    isCameraFramingOpen
+                      ? { backgroundColor: 'rgba(27,29,25,0.12)', color: '#1B1D19' }
+                      : { backgroundColor: '#5A877022', color: '#5A8770' }
                   }
-                  className={`py-1 px-2 rounded-lg text-[10px] font-extrabold ${EMBOSSED_TAB_BASE} ${
-                    sceneState.look.framingRuleOfThirds ? EMBOSSED_TAB_GREEN : EMBOSSED_TAB_DARK
-                  }`}
                 >
-                  Thirds: {sceneState.look.framingRuleOfThirds ? 'On' : 'Off'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    onUpdateLook({
-                      framingMatteOpacity: isSolidMatte ? 0.72 : 1.0,
-                    })
-                  }
-                  className={`py-1 px-2 rounded-lg text-[10px] font-extrabold ${EMBOSSED_TAB_BASE} ${
-                    isSolidMatte ? EMBOSSED_TAB_GREEN : EMBOSSED_TAB_DARK
+                  <Camera size={14} />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="text-[11px] font-extrabold leading-tight truncate">
+                    Camera &amp; Framing
+                  </div>
+                  <div
+                    className={`text-[10px] font-medium truncate ${
+                      isCameraFramingOpen
+                        ? 'text-[#1B1D19]/75'
+                        : 'text-slate-600 dark:text-[#9AA39C]'
+                    }`}
+                  >
+                    {activeAspect?.label ?? 'Free'} · FOV {Math.round(activeViewportFov)}°
+                  </div>
+                </div>
+                <ChevronRight
+                  size={13}
+                  className={`shrink-0 ${
+                    isCameraFramingOpen ? 'text-[#1B1D19]' : 'text-slate-500 dark:text-[#7E8981]'
                   }`}
-                >
-                  Matte: {isSolidMatte ? 'Solid' : 'Dim'}
-                </button>
-              </div>
+                />
+              </button>
             )}
           </div>
-        );
-      })()}
-    </section>
-
-    {/* Render / Surface Look */}
-    <section className="p-3 rounded-2xl bg-[#E7ECE5]/80 dark:bg-[#161A17] border border-[#BAC4BB] dark:border-[#2C352F] space-y-2.5">
-      <div className="flex items-center gap-1.5 text-xs font-display font-extrabold uppercase tracking-wider text-[#856A28] dark:text-[#DEC37E]">
-        <ImageIcon size={14} />
-        <span>Surface Look</span>
-      </div>
-      <div className="grid grid-cols-3 gap-1">
-        {(
-          [
-            { id: 'pbr', label: 'Standard' },
-            { id: 'matte', label: 'Matte' },
-            { id: 'stylized', label: 'Stylized' },
-          ] as { id: StoryRenderStyle; label: string }[]
-        ).map((style) => (
-          <button
-            key={style.id}
-            type="button"
-            onClick={() => onUpdateLook({ renderStyle: style.id })}
-            className={`py-1.5 px-1.5 rounded-xl text-[11px] font-extrabold ${EMBOSSED_TAB_BASE} ${
-              sceneState.look.renderStyle === style.id
-                ? EMBOSSED_TAB_YELLOW
-                : EMBOSSED_TAB_DARKER
-            }`}
-          >
-            {style.label}
-          </button>
-        ))}
-      </div>
-      <CompactSliderRow
-        label="Shadow / Contrast"
-        value={sceneState.look.contrast}
-        min={0.5}
-        max={1.6}
-        step={0.05}
-        onChange={(contrast) => onUpdateLook({ contrast })}
-      />
-    </section>
-  </div>
+        </div>
+      )}
+    </div>
   );
 };

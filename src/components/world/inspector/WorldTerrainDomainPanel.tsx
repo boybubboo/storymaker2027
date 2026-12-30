@@ -28,13 +28,16 @@ import {
 } from '../DrawnWorldIcons';
 import { SkeuoHoverTip } from '../WorldBuilderGuide';
 import type { WorldInspectorPanelContext } from './worldInspectorShared';
+import { WorldCavesDomainPanel } from './WorldCavesDomainPanel';
 import { WorldTerrainMaterialControls } from './WorldTerrainMaterialControls';
 import { WorldTerrainRocksTab } from './WorldTerrainRocksTab';
 
+export type WorldTerrainModeTab = 'sculpt' | 'texture' | 'rocks' | 'caves';
+
 interface WorldTerrainDomainPanelProps {
   ctx: WorldInspectorPanelContext;
-  terrainModeTab: 'sculpt' | 'texture' | 'rocks';
-  setTerrainModeTab: React.Dispatch<React.SetStateAction<'sculpt' | 'texture' | 'rocks'>>;
+  terrainModeTab: WorldTerrainModeTab;
+  setTerrainModeTab: React.Dispatch<React.SetStateAction<WorldTerrainModeTab>>;
 }
 
 export const WorldTerrainDomainPanel: React.FC<WorldTerrainDomainPanelProps> = ({
@@ -456,8 +459,8 @@ export const WorldTerrainDomainPanel: React.FC<WorldTerrainDomainPanelProps> = (
         </button>
       </div>
 
-      {/* THREE EMBOSSED TABS: SCULPT | PAINT | ROCKS */}
-      <div className="grid grid-cols-3 gap-1.5 p-1.5 rounded-2xl bg-[#13261B] border-[3px] border-[#365B43]">
+      {/* FOUR EMBOSSED TABS: SCULPT | PAINT | ROCKS | CAVES */}
+      <div className="grid grid-cols-4 gap-1 p-1.5 rounded-2xl bg-[#13261B] border-[3px] border-[#365B43]">
         <button
           type="button"
           data-testid="terrain-tab-sculpt"
@@ -468,7 +471,7 @@ export const WorldTerrainDomainPanel: React.FC<WorldTerrainDomainPanelProps> = (
               setBrush('raiseGround');
             }
           }}
-          className={`py-2 px-1.5 rounded-xl text-[11px] font-display font-black uppercase tracking-wide transition-all whitespace-nowrap ${
+          className={`py-2 px-1 rounded-xl text-[10px] font-display font-black uppercase tracking-wide transition-all whitespace-nowrap ${
             terrainModeTab === 'sculpt'
               ? EMBOSSED_TAB_YELLOW
               : 'bg-[#1D3526] text-[#DCE8DF] hover:text-white border-2 border-[#365B43]'
@@ -496,7 +499,7 @@ export const WorldTerrainDomainPanel: React.FC<WorldTerrainDomainPanelProps> = (
               selectSingleTickedTexture('grass', true);
             }
           }}
-          className={`py-2 px-1.5 rounded-xl text-[11px] font-display font-black uppercase tracking-wide transition-all whitespace-nowrap ${
+          className={`py-2 px-1 rounded-xl text-[10px] font-display font-black uppercase tracking-wide transition-all whitespace-nowrap ${
             terrainModeTab === 'texture'
               ? EMBOSSED_TAB_YELLOW
               : 'bg-[#1D3526] text-[#DCE8DF] hover:text-white border-2 border-[#365B43]'
@@ -512,13 +515,29 @@ export const WorldTerrainDomainPanel: React.FC<WorldTerrainDomainPanelProps> = (
             setTool('terrain');
             setBrush('scatterRock');
           }}
-          className={`py-2 px-1.5 rounded-xl text-[11px] font-display font-black uppercase tracking-wide transition-all whitespace-nowrap ${
+          className={`py-2 px-1 rounded-xl text-[10px] font-display font-black uppercase tracking-wide transition-all whitespace-nowrap ${
             terrainModeTab === 'rocks'
               ? EMBOSSED_TAB_YELLOW
               : 'bg-[#1D3526] text-[#DCE8DF] hover:text-white border-2 border-[#365B43]'
           }`}
         >
           Rocks
+        </button>
+        <button
+          type="button"
+          data-testid="terrain-tab-caves"
+          onClick={() => {
+            setTerrainModeTab('caves');
+            setTool('terrain');
+            setBrush('carveCave');
+          }}
+          className={`py-2 px-1 rounded-xl text-[10px] font-display font-black uppercase tracking-wide transition-all whitespace-nowrap ${
+            terrainModeTab === 'caves'
+              ? EMBOSSED_TAB_YELLOW
+              : 'bg-[#1D3526] text-[#DCE8DF] hover:text-white border-2 border-[#365B43]'
+          }`}
+        >
+          Caves
         </button>
       </div>
 
@@ -1136,6 +1155,8 @@ export const WorldTerrainDomainPanel: React.FC<WorldTerrainDomainPanelProps> = (
             patchGrassEdge={patchGrassEdge}
           />
         </div>
+      ) : terrainModeTab === 'caves' ? (
+        <WorldCavesDomainPanel {...ctx} embeddedBody />
       ) : (
         <WorldTerrainRocksTab
           activeTool={activeTool}

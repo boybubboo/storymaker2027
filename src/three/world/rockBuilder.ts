@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import type {
   FloraScatterSettings,
   MushroomScatterBrushConfig,
@@ -525,7 +526,7 @@ export function getOrCreateRockPatternTexture(
   const cached = rockTextureCache.get(key);
   if (cached) return cached;
 
-  const size = 128;
+  const size = 256;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
@@ -624,25 +625,64 @@ function applyRockBoxUVs(geo: THREE.BufferGeometry, uvScale = 0.8): void {
   const pos = geo.attributes.position as THREE.BufferAttribute;
   const norm = geo.attributes.normal as THREE.BufferAttribute;
   const uvs = new Float32Array(pos.count * 2);
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i);
-    const y = pos.getY(i);
-    const z = pos.getZ(i);
-    const nx = Math.abs(norm.getX(i));
-    const ny = Math.abs(norm.getY(i));
-    const nz = Math.abs(norm.getZ(i));
-    if (ny >= nx && ny >= nz) {
-      uvs[i * 2] = x * uvScale + 0.5;
-      uvs[i * 2 + 1] = z * uvScale + 0.5;
-    } else if (nx >= nz) {
-      uvs[i * 2] = z * uvScale + 0.5;
-      uvs[i * 2 + 1] = y * uvScale + 0.5;
-    } else {
-      uvs[i * 2] = x * uvScale + 0.5;
-      uvs[i * 2 + 1] = y * uvScale + 0.5;
+
+  if (!geo.index && pos.count >= 3) {
+    // Choose projection axis per triangle so NO triangle stretches across a 45° UV seam
+    for (let i = 0; i < pos.count; i += 3) {
+      const anx =
+        Math.abs(norm.getX(i)) + Math.abs(norm.getX(i + 1)) + Math.abs(norm.getX(i + 2));
+      const any =
+        Math.abs(norm.getY(i)) + Math.abs(norm.getY(i + 1)) + Math.abs(norm.getY(i + 2));
+      const anz =
+        Math.abs(norm.getZ(i)) + Math.abs(norm.getZ(i + 1)) + Math.abs(norm.getZ(i + 2));
+      for (let k = 0; k < 3; k++) {
+        const vi = i + k;
+        const x = pos.getX(vi);
+        const y = pos.getY(vi);
+        const z = pos.getZ(vi);
+        if (any >= anx && any >= anz) {
+          uvs[vi * 2] = x * uvScale + 0.5;
+          uvs[vi * 2 + 1] = z * uvScale + 0.5;
+        } else if (anx >= anz) {
+          uvs[vi * 2] = z * uvScale + 0.5;
+          uvs[vi * 2 + 1] = y * uvScale + 0.5;
+        } else {
+          uvs[vi * 2] = x * uvScale + 0.5;
+          uvs[vi * 2 + 1] = y * uvScale + 0.5;
+        }
+      }
+    }
+  } else {
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const y = pos.getY(i);
+      const z = pos.getZ(i);
+      const nx = Math.abs(norm.getX(i));
+      const ny = Math.abs(norm.getY(i));
+      const nz = Math.abs(norm.getZ(i));
+      if (ny >= nx && ny >= nz) {
+        uvs[i * 2] = x * uvScale + 0.5;
+        uvs[i * 2 + 1] = z * uvScale + 0.5;
+      } else if (nx >= nz) {
+        uvs[i * 2] = z * uvScale + 0.5;
+        uvs[i * 2 + 1] = y * uvScale + 0.5;
+      } else {
+        uvs[i * 2] = x * uvScale + 0.5;
+        uvs[i * 2 + 1] = y * uvScale + 0.5;
+      }
     }
   }
   geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+}
+
+function createWeldedIcosahedron(radius: number, detail: number): THREE.BufferGeometry {
+  const raw = new THREE.IcosahedronGeometry(radius, detail);
+  // Strip flat normals & split seam UVs before welding so EVERY edge shares vertices seamlessly
+  raw.deleteAttribute('normal');
+  raw.deleteAttribute('uv');
+  const welded = mergeVertices(raw, 1e-4);
+  raw.dispose();
+  return welded;
 }
 
 export function buildSculptedRockGeometry(
@@ -650,17 +690,16 @@ export function buildSculptedRockGeometry(
   variation = 0.5,
   seed = 7,
   baseRadius = 0.72,
-  nonIndexed = true
+  nonIndexed = true,
+  detailOverride?: number
 ): THREE.BufferGeometry {
   const v = THREE.MathUtils.clamp(variation, 0, 1);
   const rng = createRockRng(seed);
-  const detail = shape === 'cobble' ? 2 : 2;
-  // Never start from a cube/BoxGeometry — always sculpt organic boulders from subdivided icosahedra
-  const raw = new THREE.IcosahedronGeometry(baseRadius, detail);
-  const geo = nonIndexed && raw.index ? raw.toNonIndexed() : raw;
-  if (geo !== raw) raw.dispose();
+  const detail = detailOverride ?? (shape === 'cobble' ? 4 : 5);
+  // Always weld vertices before displacing & computing normals for zero polygon facet seams
+  const smoothGeo = createWeldedIcosahedron(baseRadius, detail);
 
-  const pos = geo.attributes.position as THREE.BufferAttribute;
+  const pos = smoothGeo.attributes.position as THREE.BufferAttribute;
   const axes: Array<[number, number, number, number, number]> = [];
   const planeCount = shape === 'crag' ? 6 : shape === 'blocky' ? 5 : shape === 'slab' ? 4 : 5;
   for (let k = 0; k < planeCount; k++) {
@@ -732,7 +771,7 @@ export function buildSculptedRockGeometry(
         vy *= 0.64;
       }
     } else {
-      // Natural stratified granite boulder (asymmetrical sheared faces, zero cube corners)
+      // Natural stratified granite boulder (smoothly sculpted faces, zero cube corners)
       for (const [ax, ay, az, amp, ph] of axes) {
         const d = nx * ax + ny * ay + nz * az;
         if (d > 0.42) {
@@ -754,13 +793,19 @@ export function buildSculptedRockGeometry(
     pos.setXYZ(i, vx, vy, vz);
   }
   pos.needsUpdate = true;
-  geo.computeBoundingBox();
-  if (geo.boundingBox) {
+  smoothGeo.computeBoundingBox();
+  if (smoothGeo.boundingBox) {
     // Seat rock firmly with slight buried lip so it never floats above terrain slopes
-    const liftY = -geo.boundingBox.min.y * 0.68;
-    geo.translate(0, liftY, 0);
+    const liftY = -smoothGeo.boundingBox.min.y * 0.68;
+    smoothGeo.translate(0, liftY, 0);
   }
-  geo.computeVertexNormals();
+  // Compute silky smooth vertex normals on the welded indexed mesh FIRST
+  smoothGeo.computeVertexNormals();
+
+  // Optional non-indexed output (for mergeGeometries) preserves those exact smooth normals!
+  const geo = nonIndexed && smoothGeo.index ? smoothGeo.toNonIndexed() : smoothGeo;
+  if (geo !== smoothGeo) smoothGeo.dispose();
+
   applyRockBoxUVs(geo, 0.72);
   geo.computeBoundingSphere();
   return geo;
@@ -776,13 +821,11 @@ export function buildSculptedOverhangChunkGeometry(
   nonIndexed = true
 ): THREE.BufferGeometry {
   const rng = createRockRng(seed);
-  // Sculpt organic cliff overhang from a subdivided icosahedron instead of a rectangular BoxGeometry
-  const raw = new THREE.IcosahedronGeometry(baseRadius * 1.18, 2);
-  raw.scale(1.12, 0.74, 1.04);
-  const geo = nonIndexed && raw.index ? raw.toNonIndexed() : raw;
-  if (geo !== raw) raw.dispose();
+  // Sculpt organic cliff overhang from a vertex-welded high-detail icosahedron
+  const smoothGeo = createWeldedIcosahedron(baseRadius * 1.18, 4);
+  smoothGeo.scale(1.12, 0.74, 1.04);
 
-  const pos = geo.attributes.position as THREE.BufferAttribute;
+  const pos = smoothGeo.attributes.position as THREE.BufferAttribute;
   for (let i = 0; i < pos.count; i++) {
     let vx = pos.getX(i);
     let vy = pos.getY(i);
@@ -825,13 +868,15 @@ export function buildSculptedOverhangChunkGeometry(
   }
 
   pos.needsUpdate = true;
-  geo.computeBoundingBox();
-  if (geo.boundingBox) {
+  smoothGeo.computeBoundingBox();
+  if (smoothGeo.boundingBox) {
     // Anchor slightly embedded at the back (-Z) and base (-Y) so the chunk juts out cleanly from steep slopes
-    const liftY = -geo.boundingBox.min.y * 0.52;
-    geo.translate(0, liftY, baseRadius * 0.24);
+    const liftY = -smoothGeo.boundingBox.min.y * 0.52;
+    smoothGeo.translate(0, liftY, baseRadius * 0.24);
   }
-  geo.computeVertexNormals();
+  smoothGeo.computeVertexNormals();
+  const geo = nonIndexed && smoothGeo.index ? smoothGeo.toNonIndexed() : smoothGeo;
+  if (geo !== smoothGeo) smoothGeo.dispose();
   applyRockBoxUVs(geo, 0.64);
   geo.computeBoundingSphere();
   return geo;

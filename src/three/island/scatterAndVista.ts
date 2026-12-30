@@ -19,9 +19,13 @@ import {
   pow,
   sin,
   smoothstep,
+  texture,
+  vec2,
   vec3,
   vec4,
 } from 'three/tsl';
+import { tFbm2DTsl, tNoise2DTsl } from './waterAndMaterials';
+import { getSharedRiverRockTextures } from './streamPropDetails';
 import {
   applyBotwStyleToObject,
   getSharedBotwUniforms,
@@ -43,7 +47,11 @@ import {
   buildBushByPresetKey,
   buildBushGroupFromRecipe,
 } from '../foliage/bushMakerBuilder';
-import { createOrganicCattailClumpGeometry } from '../world/grassEcosystemProps';
+import {
+  attachGroundAnchoredSway,
+  createOrganicCattailVariantParts,
+  getSharedCattailVelvetTextures,
+} from '../world/grassEcosystemProps';
 import {
   getBiome,
 } from '../../data/registries';
@@ -772,7 +780,14 @@ export function createScatterBuildPlan(
       cfg: StylizedCanopyConfig,
       scatterItem: ScatterItem
     ): StylizedCanopyConfig => {
-      if (scatterItem.treeGnarl === undefined && scatterItem.treeRandomness === undefined) {
+      if (
+        scatterItem.treeGnarl === undefined &&
+        scatterItem.treeRandomness === undefined &&
+        scatterItem.silvanLogSlice === undefined &&
+        scatterItem.silvanMoss === undefined &&
+        scatterItem.silvanRootFlare === undefined &&
+        scatterItem.silvanSeed === undefined
+      ) {
         return cfg;
       }
       const next = { ...cfg };
@@ -799,6 +814,44 @@ export function createScatterBuildPlan(
         next.heightVariation = 0.04 + r * 0.46;
         next.sizeVariation = 0.04 + r * 0.44;
         next.hueVariation = 0.03 + r * 0.36;
+      }
+      if (scatterItem.silvanSeed !== undefined) {
+        next.seed = scatterItem.silvanSeed;
+      }
+      if (
+        scatterItem.silvanLogSlice !== undefined ||
+        scatterItem.silvanMoss !== undefined ||
+        scatterItem.silvanRootFlare !== undefined
+      ) {
+        const baseSilvan = next.silvanOak ?? {
+          presetId: 'fangorn' as const,
+          season: 'fangorn' as const,
+          barkStyle: 'gruffalo' as const,
+          barkColor: '#8F513D',
+          age: 1.15,
+          gnarl: 1.02,
+          twist: 1.25,
+          rootFlare: 1.42,
+          spread: 1.18,
+          droop: 0.28,
+          boughCount: 6,
+          deadwood: 0.38,
+          leafDensity: 1.05,
+          leafSize: 1.02,
+          moss: 0.76,
+          wind: 0.55,
+        };
+        next.treeGeneratorMode = 'silvanOak';
+        next.silvanOak = {
+          ...baseSilvan,
+          ...(scatterItem.silvanMoss !== undefined ? { moss: scatterItem.silvanMoss } : {}),
+          ...(scatterItem.silvanRootFlare !== undefined
+            ? { rootFlare: scatterItem.silvanRootFlare }
+            : {}),
+          ...(scatterItem.silvanLogSlice !== undefined
+            ? { customSkeleton: undefined, logSlice: { ...scatterItem.silvanLogSlice } }
+            : {}),
+        };
       }
       return next;
     };
@@ -1852,38 +1905,80 @@ export function createScatterBuildPlan(
     });
   }
 
-  // 5. RIVERBANK CATTAILS (Organic curved stalks, gritty vignette velvet heads with fine micro-fuzz silhouette & arching leaves)
+  // 5. RIVERBANK CATTAILS (3 natural non-cookie-cutter variants, seam-free velvety heads & base-anchored sway)
   if (cattails.length > 0) {
     batchSteps.push({
       label: 'cattails',
       run: () => {
-        const clumpGeo = createOrganicCattailClumpGeometry();
-        const clumpMat = new THREE.MeshStandardMaterial({
-          color: '#FFFFFF',
-          vertexColors: true,
-          roughness: 0.9,
-          metalness: 0.0,
-          side: THREE.DoubleSide,
-        });
-        const inst = new THREE.InstancedMesh(clumpGeo, clumpMat, cattails.length);
-        inst.castShadow = true;
-        inst.receiveShadow = true;
+        const uTime = getSharedBotwUniforms().uTime;
+        const textures = getSharedCattailVelvetTextures();
+        const variantGroups: ScatterItem[][] = [[], [], []];
+        cattails.forEach((item, idx) => variantGroups[idx % 3].push(item));
+        const stemTints = [0xf7f1e6, 0xffffff, 0xede6d8];
+        const headTints = [0xffffff, 0xf4e7da, 0xe8d8c8, 0xfff5ec, 0xdecbb8];
         const tintCol = new THREE.Color();
-        cattails.forEach((item, idx) => {
-          const { y } = groundAt(item.x, item.z, 0.2);
-          dummy.position.set(item.x, y - 0.02, item.z);
-          dummy.rotation.set(0, item.rotation, 0);
-          const s = item.size * 1.45;
-          dummy.scale.set(s, s, s);
-          dummy.updateMatrix();
-          inst.setMatrixAt(idx, dummy.matrix);
-          tintCol.setHex(idx % 3 === 0 ? 0xf7f1e6 : idx % 3 === 1 ? 0xffffff : 0xede6d8);
-          inst.setColorAt(idx, tintCol);
+
+        variantGroups.forEach((list, vIdx) => {
+          if (list.length === 0) return;
+          const { headGeo, stemLeafGeo } = createOrganicCattailVariantParts(vIdx);
+
+          const stemMat = attachGroundAnchoredSway(
+            new MeshStandardNodeMaterial({
+              color: '#FFFFFF',
+              vertexColors: true,
+              roughness: 0.78,
+              metalness: 0.0,
+              side: THREE.DoubleSide,
+            }),
+            uTime,
+            { swayAmp: 0.085, swayFreq: 1.6, windStr: 1.0, refHeight: 1.15 }
+          );
+          const headMat = attachGroundAnchoredSway(
+            new MeshStandardNodeMaterial({
+              color: textures ? '#FFFFFF' : '#5A3418',
+              map: textures?.map ?? null,
+              bumpMap: textures?.bumpMap ?? null,
+              bumpScale: 0.024,
+              vertexColors: false,
+              roughness: 0.96,
+              metalness: 0.0,
+              side: THREE.FrontSide,
+            }),
+            uTime,
+            { swayAmp: 0.085, swayFreq: 1.6, windStr: 1.0, refHeight: 1.15 }
+          );
+
+          const stemInst = new THREE.InstancedMesh(stemLeafGeo, stemMat, list.length);
+          stemInst.castShadow = true;
+          stemInst.receiveShadow = true;
+
+          const headInst = new THREE.InstancedMesh(headGeo, headMat, list.length);
+          headInst.castShadow = true;
+          headInst.receiveShadow = true;
+
+          list.forEach((item, idx) => {
+            const { y } = groundAt(item.x, item.z, 0.2);
+            dummy.position.set(item.x, y - 0.02, item.z);
+            dummy.rotation.set(0, item.rotation, 0);
+            const s = item.size * 1.45;
+            dummy.scale.set(s, s, s);
+            dummy.updateMatrix();
+            stemInst.setMatrixAt(idx, dummy.matrix);
+            headInst.setMatrixAt(idx, dummy.matrix);
+            stemInst.setColorAt(idx, tintCol.setHex(stemTints[idx % stemTints.length]));
+            headInst.setColorAt(idx, tintCol.setHex(headTints[(idx + vIdx * 2) % headTints.length]));
+          });
+
+          stemInst.instanceMatrix.needsUpdate = true;
+          if (stemInst.instanceColor) stemInst.instanceColor.needsUpdate = true;
+          stemInst.computeBoundingSphere();
+
+          headInst.instanceMatrix.needsUpdate = true;
+          if (headInst.instanceColor) headInst.instanceColor.needsUpdate = true;
+          headInst.computeBoundingSphere();
+
+          addBatchMeshes(stemInst, headInst);
         });
-        inst.instanceMatrix.needsUpdate = true;
-        if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
-        inst.computeBoundingSphere();
-        addBatchMeshes(inst);
       },
     });
   }
@@ -2993,13 +3088,14 @@ export function buildDistantVista(
       label: 'vistaTerrain',
       run: () => {
         // 1. High-Resolution Continuous Polar-Grid Distant Foothills, Stratified Ledges & Alpine Mountain Ring
-        const radialSegs = isIOS ? 22 : 40;
-        const angSegs = isIOS ? 88 : 180;
+        const radialSegs = isIOS ? 24 : 52;
+        const angSegs = isIOS ? 96 : 240;
         const vPos = new Float32Array((radialSegs + 1) * (angSegs + 1) * 3);
         const vCol = new Float32Array((radialSegs + 1) * (angSegs + 1) * 3);
         const vIdx: number[] = [];
 
         const grassC = new THREE.Color(biome.ground).lerp(new THREE.Color('#478242'), 0.38);
+        const meadowWarmC = grassC.clone().offsetHSL(-0.045, 0.08, 0.04);
         const mossC = new THREE.Color(biome.detail).lerp(new THREE.Color('#2E5936'), 0.48);
         const rockC = new THREE.Color(preset === 'volcanicPeaks' ? '#494754' : '#6A717D');
         const capC = new THREE.Color(preset === 'volcanicPeaks' ? '#7D3B2B' : '#EFF5FA');
@@ -3019,12 +3115,16 @@ export function buildDistantVista(
             vPos[vi * 3 + 1] = h;
             vPos[vi * 3 + 2] = vz;
 
+            const patchDrift =
+              Math.sin(vx * 0.021 + vz * 0.017) * 0.5 +
+              Math.cos(vx * 0.043 - vz * 0.039) * 0.5;
+            const grassPatch = tmpC.copy(grassC).lerp(meadowWarmC, patchDrift * 0.5 + 0.5);
             if (h < IslandTerrain.waterLevel + 0.9) {
-              tmpC.copy(rockC).lerp(sandTintC, 0.42);
-            } else if (h < 9) {
-              tmpC.copy(grassC).lerp(mossC, (h - IslandTerrain.waterLevel) / 11);
+              tmpC.copy(rockC).lerp(sandTintC, 0.44 + patchDrift * 0.08);
+            } else if (h < 9.5) {
+              tmpC.copy(grassPatch).lerp(mossC, Math.max(0, (h - IslandTerrain.waterLevel) / 11));
             } else if (h < 23) {
-              tmpC.copy(mossC).lerp(rockC, (h - 9) / 14);
+              tmpC.copy(mossC).lerp(rockC, (h - 9.5) / 13.5);
             } else {
               tmpC.copy(rockC).lerp(capC, Math.min(1, (h - 23) / 19));
             }
@@ -3050,14 +3150,51 @@ export function buildDistantVista(
         landGeo.setIndex(vIdx);
         landGeo.computeVertexNormals();
 
-        // Stratified grey granite cliff shader with horizontal sedimentary bands, white snow ledges & evergreen shelves
+        // Richly textured painterly mountain & foothill shader: atlas rock/moss/grass detail,
+        // FBM-warped strata, geological hue pockets, procedural rock normal relief & organic snow break-up.
         const isVolcanicVista = preset === 'volcanicPeaks';
+        const riverRockTex = getSharedRiverRockTextures();
+        const vistaRockTex = riverRockTex?.mossyStoneMap ?? atlas.rock;
         const landMat = new MeshStandardNodeMaterial({
           vertexColors: true,
-          roughness: 0.92,
+          roughness: 0.9,
           metalness: 0.02,
           flatShading: false,
         });
+
+        landMat.normalNode = Fn(() => {
+          const wp = positionWorld;
+          const wn = normalize(normalWorld);
+          const slope = clamp(float(1.0).sub(abs(wn.y)), 0.0, 1.0);
+          const cliffMask = smoothstep(0.14, 0.55, slope).mul(0.65).add(0.22);
+          const eps = float(0.32);
+
+          const heightDetail = (p: any) => {
+            const fbmCrag = tFbm2DTsl(p.mul(0.085));
+            const strataH = sin(wp.y.mul(0.55).add(fbmCrag.mul(4.2))).mul(0.26);
+            const screeGrain = tNoise2DTsl(p.mul(0.42)).mul(0.28);
+            return fbmCrag.mul(0.65).add(strataH).add(screeGrain);
+          };
+
+          const p0 = wp.xz;
+          const h0 = heightDetail(p0);
+          const hx = heightDetail(p0.add(vec2(eps, 0.0)));
+          const hz = heightDetail(p0.add(vec2(0.0, eps)));
+          const strength = cliffMask.mul(0.95);
+          const dX = hx.sub(h0).div(eps).mul(strength);
+          const dZ = hz.sub(h0).div(eps).mul(strength);
+          return normalize(vec3(wn.x.sub(dX), wn.y, wn.z.sub(dZ)));
+        })();
+
+        landMat.roughnessNode = Fn(() => {
+          const wp = positionWorld;
+          const wn = normalize(normalWorld);
+          const slope = clamp(float(1.0).sub(abs(wn.y)), 0.0, 1.0);
+          const rockMask = clamp(max(smoothstep(0.18, 0.46, slope), smoothstep(11.0, 24.0, wp.y).mul(0.78)), 0.0, 1.0);
+          const grain = tNoise2DTsl(wp.xz.mul(0.26));
+          return clamp(mix(float(0.94), float(0.78), rockMask).add(grain.sub(0.5).mul(0.14)), 0.55, 0.98);
+        })();
+
         landMat.colorNode = Fn(() => {
           const wp = positionWorld;
           const wn = normalize(normalWorld);
@@ -3065,67 +3202,116 @@ export function buildDistantVista(
           const slope = clamp(float(1.0).sub(abs(wn.y)), 0.0, 1.0);
           const elev = wp.y;
 
-          // Multi-frequency tectonic strata + carved vertical/diagonal couloir crevices for rich distance legibility
-          const strataWarp = sin(wp.x.mul(0.018).add(wp.z.mul(0.015)))
-            .mul(2.4)
-            .add(cos(wp.z.mul(0.032).sub(wp.x.mul(0.024))).mul(1.2));
-          const band1 = sin(elev.mul(0.46).add(strataWarp)).mul(0.5).add(0.5);
-          const band2 = sin(elev.mul(1.28).sub(strataWarp.mul(1.4))).mul(0.5).add(0.5);
-          const strataShade = band1.mul(0.65).add(band2.mul(0.35));
+          // Multi-scale organic FBM + grain fields to break up all vector-like contours
+          const macroFbm = tFbm2DTsl(wp.xz.mul(0.014).add(vec2(2.3, 7.1)));
+          const medFbm = tFbm2DTsl(wp.xz.mul(0.064).add(vec2(11.7, 4.9)));
+          const fineGrain = tNoise2DTsl(wp.xz.mul(0.28).add(vec2(5.1, 13.4)));
+          const hueDrift = tFbm2DTsl(wp.xz.mul(0.009).add(vec2(21.4, 8.2)));
 
-          // Sculpted rock crevices & steep erosion gullies (dark slate-indigo fissures cutting down mountain faces)
-          const gully1 = abs(sin(wp.x.mul(0.055).add(wp.z.mul(0.042)).add(sin(elev.mul(0.16)).mul(0.9))));
-          const gully2 = abs(sin(wp.x.mul(0.115).sub(wp.z.mul(0.092)).add(cos(elev.mul(0.28)).mul(0.65))));
+          // World-space procedural rock, moss & grass textures (top-down + cliff side projection)
+          const rockTexTop = texture(vistaRockTex, wp.xz.mul(0.036)).rgb;
+          const rockTexSide = texture(vistaRockTex, vec2(wp.x.add(wp.z).mul(0.042), wp.y.mul(0.068))).rgb;
+          const rockTexFine = texture(atlas.rock, wp.xz.mul(0.11).add(vec2(0.3, 0.7))).rgb;
+          const rockDetail = mix(rockTexTop, rockTexSide, smoothstep(0.18, 0.65, slope))
+            .mul(mix(vec3(0.84), vec3(1.16), rockTexFine));
+
+          const grassTex = texture(atlas.grass, wp.xz.mul(0.055)).rgb;
+          const mossTex = texture(atlas.moss, wp.xz.mul(0.068)).rgb;
+
+          // Domain-warped tectonic strata + organic couloir fissures (non-periodic)
+          const strataWarp = macroFbm
+            .sub(0.5)
+            .mul(9.5)
+            .add(medFbm.sub(0.5).mul(3.4))
+            .add(sin(wp.x.mul(0.015).add(wp.z.mul(0.012))).mul(1.8));
+          const band1 = sin(elev.mul(0.42).add(strataWarp)).mul(0.5).add(0.5);
+          const band2 = sin(elev.mul(1.18).sub(strataWarp.mul(1.25))).mul(0.5).add(0.5);
+          const strataShade = clamp(band1.mul(0.56).add(band2.mul(0.26)).add(medFbm.mul(0.28)).sub(0.08), 0.0, 1.0);
+
+          const gullyWarp = medFbm.sub(0.5).mul(2.1);
+          const gully1 = abs(sin(wp.x.mul(0.052).add(wp.z.mul(0.038)).add(gullyWarp).add(sin(elev.mul(0.15)).mul(0.75))));
+          const gully2 = abs(sin(wp.x.mul(0.105).sub(wp.z.mul(0.084)).sub(gullyWarp.mul(1.3)).add(cos(elev.mul(0.24)).mul(0.55))));
           const creviceMask = float(1.0)
-            .sub(smoothstep(0.04, 0.34, gully1))
-            .mul(0.65)
-            .add(float(1.0).sub(smoothstep(0.05, 0.28, gully2)).mul(0.45));
-          const creviceAO = clamp(creviceMask.mul(smoothstep(0.14, 0.45, slope)), 0.0, 0.85);
+            .sub(smoothstep(0.04, 0.36, gully1))
+            .mul(0.62)
+            .add(float(1.0).sub(smoothstep(0.05, 0.3, gully2)).mul(0.44));
+          const creviceAO = clamp(creviceMask.mul(smoothstep(0.12, 0.44, slope)).mul(float(0.75).add(fineGrain.mul(0.45))), 0.0, 0.88);
 
-          // Rich layered granite & slate palette: deep shadowed crevices, cool granite midtones, warm weathered ribs
-          const abyssCrevice = isVolcanicVista ? vec3(0.11, 0.1, 0.14) : vec3(0.14, 0.18, 0.24);
-          const darkSlate = isVolcanicVista ? vec3(0.18, 0.17, 0.21) : vec3(0.24, 0.28, 0.34);
-          const midGranite = isVolcanicVista ? vec3(0.32, 0.29, 0.33) : vec3(0.43, 0.47, 0.52);
-          const warmRib = isVolcanicVista ? vec3(0.46, 0.32, 0.25) : vec3(0.58, 0.57, 0.54);
+          // Geological multi-hue rock palette: cool slate shadows, mid granite, warm ochre ribs & lichen pockets
+          const abyssCrevice = isVolcanicVista ? vec3(0.1, 0.09, 0.13) : vec3(0.14, 0.17, 0.23);
+          const coolSlate = isVolcanicVista ? vec3(0.19, 0.18, 0.23) : vec3(0.25, 0.3, 0.37);
+          const midGranite = isVolcanicVista ? vec3(0.34, 0.3, 0.34) : vec3(0.44, 0.48, 0.53);
+          const warmSandstone = isVolcanicVista ? vec3(0.52, 0.33, 0.24) : vec3(0.59, 0.54, 0.47);
+          const lichenMossTone = isVolcanicVista ? vec3(0.28, 0.26, 0.22) : vec3(0.33, 0.41, 0.27);
 
-          const rockCol = mix(darkSlate, midGranite, smoothstep(0.18, 0.72, strataShade)).toVar();
-          const ribLayer = smoothstep(0.74, 0.93, band1.mul(0.55).add(band2.mul(0.45)));
-          rockCol.assign(mix(rockCol, warmRib, ribLayer.mul(0.44)));
-          rockCol.assign(mix(rockCol, abyssCrevice, creviceAO.mul(0.68)));
+          const baseRockTint = mix(coolSlate, midGranite, smoothstep(0.16, 0.72, strataShade)).toVar();
+          // Regional warm sandstone vs cool slate shift across mountain ranges
+          baseRockTint.assign(mix(baseRockTint, warmSandstone, smoothstep(0.48, 0.82, hueDrift).mul(0.42)));
+          const ribLayer = smoothstep(0.68, 0.92, band1.mul(0.5).add(band2.mul(0.35)).add(fineGrain.mul(0.2)));
+          baseRockTint.assign(mix(baseRockTint, warmSandstone, ribLayer.mul(0.46)));
+          // Crustose moss & lichen pockets clinging to gentler rocky shoulders
+          const cliffLichenMask = smoothstep(0.52, 0.82, medFbm).mul(float(1.0).sub(smoothstep(0.38, 0.68, slope))).mul(0.52);
+          baseRockTint.assign(mix(baseRockTint, lichenMossTone, cliffLichenMask));
+          // Multiply textured stone grain + darken eroded couloirs
+          const rockCol = baseRockTint
+            .mul(mix(vec3(0.68), vec3(1.32), rockDetail))
+            .mul(float(0.86).add(fineGrain.mul(0.28)))
+            .toVar();
+          rockCol.assign(mix(rockCol, abyssCrevice, creviceAO.mul(0.7)));
 
-          // Expose stratified rock on cliffs (slope > 0.22) and upper mountain flanks (elev > 11m)
-          const cliffRockMask = smoothstep(0.18, 0.46, slope);
-          const elevRockMask = smoothstep(11.0, 24.0, elev).mul(0.78);
+          // Enrich foothill turf with grass/moss textures + sunlit clover & warm meadow hue variation
+          const foothillTurfTint = mix(
+            vColAttr.mul(vec3(0.88, 0.94, 0.96)),
+            vColAttr.mul(vec3(1.12, 1.06, 0.82)),
+            smoothstep(0.25, 0.78, macroFbm)
+          );
+          const turfTextured = foothillTurfTint.mul(
+            mix(vec3(0.74), vec3(1.26), mix(grassTex, mossTex, smoothstep(0.42, 0.76, medFbm)))
+          );
+
+          // Expose stratified rock on cliffs (slope > 0.2) and upper flanks (elev > 10.5m) with organic FBM edge
+          const cliffRockMask = smoothstep(0.16, 0.45, slope.add(medFbm.sub(0.5).mul(0.12)));
+          const elevRockMask = smoothstep(10.5, 24.0, elev.add(macroFbm.sub(0.5).mul(4.5))).mul(0.8);
           const rockMask = clamp(max(cliffRockMask, elevRockMask), 0.0, 1.0);
 
-          const baseCol = mix(vColAttr, rockCol, rockMask).toVar();
+          const baseCol = mix(turfTextured, rockCol, rockMask).toVar();
 
-          // Lush dark alpine evergreen/pine forest bands tucked along mid-elevation shelves & ridges
+          // Multi-hue evergreen forest belts tucked along mid-elevation shelves & ridges
           const ledgeFlat = float(1.0).sub(smoothstep(0.18, 0.44, slope));
           const midLedgeMask = ledgeFlat
-            .mul(smoothstep(3.5, 11.0, elev))
-            .mul(float(1.0).sub(smoothstep(26.0, 38.0, elev)));
-          const forestTex = sin(wp.x.mul(0.19).add(cos(wp.z.mul(0.17)).mul(1.8))).mul(0.5).add(0.5);
-          const alpinePineTone = mix(vec3(0.11, 0.24, 0.15), vec3(0.2, 0.36, 0.22), forestTex);
-          baseCol.assign(mix(baseCol, alpinePineTone, midLedgeMask.mul(0.72)));
+            .mul(smoothstep(3.2, 10.5, elev.add(macroFbm.sub(0.5).mul(2.5))))
+            .mul(float(1.0).sub(smoothstep(25.0, 38.0, elev.add(medFbm.sub(0.5).mul(3.0)))));
+          const spruceDeep = vec3(0.08, 0.21, 0.16);
+          const pineEmerald = vec3(0.14, 0.3, 0.17);
+          const oliveCanopy = vec3(0.24, 0.37, 0.18);
+          const forestCol = mix(
+            mix(spruceDeep, pineEmerald, smoothstep(0.22, 0.74, medFbm)),
+            oliveCanopy,
+            smoothstep(0.55, 0.88, hueDrift).mul(0.58)
+          ).mul(float(0.82).add(fineGrain.mul(0.36)));
+          baseCol.assign(mix(baseCol, forestCol, midLedgeMask.mul(0.76)));
 
-          // Refined alpine snow: frost-dusted high summits & delicate gully/ledge veins so rock & crevices stay bold
+          // Organic frost & snow breakup on alpine summits and sheltered couloirs
           if (!isVolcanicVista) {
-            const snowNoise = sin(wp.x.mul(0.035).add(wp.z.mul(0.028))).mul(3.4);
-            const highSnow = smoothstep(31.0, 46.0, elev.add(snowNoise));
+            const snowNoise = macroFbm.sub(0.5).mul(8.5).add(medFbm.sub(0.5).mul(4.2)).add(fineGrain.sub(0.5).mul(2.2));
+            const highSnow = smoothstep(30.5, 45.5, elev.add(snowNoise));
             const ledgeSnow = ledgeFlat
-              .mul(smoothstep(23.5, 34.0, elev.add(snowNoise.mul(0.7))))
-              .mul(0.62);
+              .mul(smoothstep(23.0, 33.5, elev.add(snowNoise.mul(0.82))))
+              .mul(0.68);
             const gullySnowVein = creviceAO
-              .mul(smoothstep(21.0, 33.0, elev))
-              .mul(0.36);
-            const sheerShed = float(1.0).sub(smoothstep(0.34, 0.64, slope).mul(0.88));
+              .mul(smoothstep(20.5, 32.5, elev.add(medFbm.mul(2.5))))
+              .mul(0.42);
+            const sheerShed = float(1.0).sub(smoothstep(0.32, 0.64, slope).mul(0.9));
             const snowMask = clamp(
               max(max(highSnow.mul(sheerShed), ledgeSnow), gullySnowVein),
               0.0,
-              0.82
+              0.86
             );
-            const snowTone = mix(vec3(0.74, 0.81, 0.9), vec3(0.92, 0.95, 0.98), smoothstep(0.28, 0.88, wn.y));
+            const snowTone = mix(
+              vec3(0.72, 0.8, 0.9),
+              vec3(0.94, 0.96, 0.99),
+              clamp(smoothstep(0.26, 0.86, wn.y).mul(0.8).add(fineGrain.mul(0.25)), 0.0, 1.0)
+            );
             baseCol.assign(mix(baseCol, snowTone, snowMask));
           }
 
@@ -3317,16 +3503,37 @@ export function buildDistantVista(
         const trunkEntries: BatchInstanceSpec[] = [];
         const crownEntries: BatchInstanceSpec[] = [];
         pinePts.forEach((p, idx) => {
+          const grove =
+            Math.sin(p.x * 0.022 + p.z * 0.017) * 0.55 +
+            Math.cos(p.x * 0.049 - p.z * 0.037) * 0.45;
+          const rnd = Math.abs(Math.sin(idx * 12.9898 + p.x * 0.13) * 43758.5453) % 1;
+          const tiltX = (((idx * 17) % 11) - 5) * 0.009;
+          const tiltZ = (((idx * 23) % 11) - 5) * 0.009;
           dummy.position.set(p.x, p.y, p.z);
-          dummy.rotation.set(0, p.rot, 0);
-          dummy.scale.setScalar(p.s * treeScaleMult);
+          dummy.rotation.set(tiltX, p.rot, tiltZ);
+          dummy.scale.set(
+            p.s * treeScaleMult * (0.9 + rnd * 0.22),
+            p.s * treeScaleMult * (0.88 + ((idx * 7) % 9) * 0.03),
+            p.s * treeScaleMult * (0.9 + ((idx * 13) % 7) * 0.03)
+          );
           dummy.updateMatrix();
           const mat4 = dummy.matrix.clone();
-          trunkEntries.push({ geoIndex: 0, matrix: mat4, color: whiteTint });
+          trunkEntries.push({
+            geoIndex: 0,
+            matrix: mat4,
+            color: tint.setRGB(0.84 + rnd * 0.2, 0.82 + rnd * 0.18, 0.8 + rnd * 0.16).clone(),
+          });
           crownEntries.push({
             geoIndex: 0,
             matrix: mat4,
-            color: tint.copy(pineBase).offsetHSL(0, 0, ((idx % 3) - 1) * 0.04).clone(),
+            color: tint
+              .copy(pineBase)
+              .offsetHSL(
+                grove * 0.034 + (rnd - 0.5) * 0.032,
+                (rnd - 0.45) * 0.14,
+                grove * 0.045 + (rnd - 0.5) * 0.1
+              )
+              .clone(),
           });
         });
         vistaGroup.add(
@@ -3369,16 +3576,37 @@ export function buildDistantVista(
         const trunkEntries: BatchInstanceSpec[] = [];
         const crownEntries: BatchInstanceSpec[] = [];
         oakPts.forEach((p, idx) => {
+          const grove =
+            Math.sin(p.x * 0.021 + p.z * 0.019) * 0.55 +
+            Math.cos(p.x * 0.045 - p.z * 0.036) * 0.45;
+          const rnd = Math.abs(Math.sin(idx * 19.31 + p.z * 0.17) * 43758.5453) % 1;
+          const tiltX = (((idx * 13) % 9) - 4) * 0.01;
+          const tiltZ = (((idx * 29) % 9) - 4) * 0.01;
           dummy.position.set(p.x, p.y, p.z);
-          dummy.rotation.set(0, p.rot, 0);
-          dummy.scale.setScalar(p.s * treeScaleMult);
+          dummy.rotation.set(tiltX, p.rot, tiltZ);
+          dummy.scale.set(
+            p.s * treeScaleMult * (0.9 + rnd * 0.24),
+            p.s * treeScaleMult * (0.88 + ((idx * 11) % 9) * 0.03),
+            p.s * treeScaleMult * (0.9 + ((idx * 17) % 7) * 0.03)
+          );
           dummy.updateMatrix();
           const mat4 = dummy.matrix.clone();
-          trunkEntries.push({ geoIndex: 0, matrix: mat4, color: whiteTint });
+          trunkEntries.push({
+            geoIndex: 0,
+            matrix: mat4,
+            color: tint.setRGB(0.84 + rnd * 0.18, 0.8 + rnd * 0.18, 0.78 + rnd * 0.16).clone(),
+          });
           crownEntries.push({
             geoIndex: 0,
             matrix: mat4,
-            color: tint.copy(oakBase).offsetHSL(0, 0, ((idx % 3) - 1) * 0.045).clone(),
+            color: tint
+              .copy(oakBase)
+              .offsetHSL(
+                grove * 0.042 + (rnd - 0.5) * 0.044,
+                (rnd - 0.45) * 0.16,
+                grove * 0.04 + (rnd - 0.5) * 0.11
+              )
+              .clone(),
           });
         });
         const vistaOakCrownBatch = buildBatchedGeometryInstances({
@@ -3422,16 +3650,37 @@ export function buildDistantVista(
             const trunkEntries: BatchInstanceSpec[] = [];
             const crownEntries: BatchInstanceSpec[] = [];
             birchPts.forEach((p, idx) => {
+              const grove =
+                Math.sin(p.x * 0.024 + p.z * 0.018) * 0.55 +
+                Math.cos(p.x * 0.051 - p.z * 0.034) * 0.45;
+              const rnd = Math.abs(Math.sin(idx * 23.17 + p.x * 0.19) * 43758.5453) % 1;
+              const tiltX = (((idx * 19) % 9) - 4) * 0.011;
+              const tiltZ = (((idx * 31) % 9) - 4) * 0.011;
               dummy.position.set(p.x, p.y, p.z);
-              dummy.rotation.set(0, p.rot, 0);
-              dummy.scale.setScalar(p.s * treeScaleMult);
+              dummy.rotation.set(tiltX, p.rot, tiltZ);
+              dummy.scale.set(
+                p.s * treeScaleMult * (0.9 + rnd * 0.2),
+                p.s * treeScaleMult * (0.89 + ((idx * 13) % 9) * 0.03),
+                p.s * treeScaleMult * (0.9 + ((idx * 7) % 7) * 0.03)
+              );
               dummy.updateMatrix();
               const mat4 = dummy.matrix.clone();
-              trunkEntries.push({ geoIndex: 0, matrix: mat4, color: whiteTint });
+              trunkEntries.push({
+                geoIndex: 0,
+                matrix: mat4,
+                color: tint.setRGB(0.9 + rnd * 0.08, 0.89 + rnd * 0.08, 0.86 + rnd * 0.09).clone(),
+              });
               crownEntries.push({
                 geoIndex: 0,
                 matrix: mat4,
-                color: tint.copy(birchBase).offsetHSL(0, 0, ((idx % 3) - 1) * 0.05).clone(),
+                color: tint
+                  .copy(birchBase)
+                  .offsetHSL(
+                    grove * 0.04 + (rnd - 0.5) * 0.048,
+                    (rnd - 0.42) * 0.15,
+                    grove * 0.045 + (rnd - 0.5) * 0.1
+                  )
+                  .clone(),
               });
             });
             const vistaBirchCrownBatch = buildBatchedGeometryInstances({
@@ -3457,18 +3706,38 @@ export function buildDistantVista(
           const rNonIdx = rGeo.index ? rGeo.toNonIndexed() : rGeo;
           if (rNonIdx !== rGeo) rGeo.dispose();
           rNonIdx.computeVertexNormals();
+          const rockPalette = [
+            new THREE.Color('#7C848F'),
+            new THREE.Color('#8A8275'),
+            new THREE.Color('#6F786D'),
+            new THREE.Color('#928D85'),
+            new THREE.Color('#646D7A'),
+          ];
+          const riverTex = getSharedRiverRockTextures();
           const rockEntries: BatchInstanceSpec[] = rockPts.map((p, idx) => {
+            const rnd = Math.abs(Math.sin(idx * 17.73 + p.x * 0.11) * 43758.5453) % 1;
             dummy.position.set(p.x, p.y, p.z);
-            dummy.rotation.set(0, p.rot, 0);
-            dummy.scale.setScalar(p.s);
+            dummy.rotation.set(((idx % 5) - 2) * 0.06, p.rot, (((idx * 3) % 5) - 2) * 0.06);
+            dummy.scale.set(
+              p.s * (0.86 + (idx % 4) * 0.1),
+              p.s * (0.8 + rnd * 0.38),
+              p.s * (0.88 + ((idx + 2) % 4) * 0.09)
+            );
             dummy.updateMatrix();
-            const t = 0.52 + (idx % 4) * 0.05;
-            return { geoIndex: 0, matrix: dummy.matrix.clone(), color: tint.setRGB(t, t + 0.03, t + 0.08).clone() };
+            const baseCol = rockPalette[idx % rockPalette.length]
+              .clone()
+              .offsetHSL((rnd - 0.5) * 0.04, (rnd - 0.5) * 0.08, (rnd - 0.5) * 0.1);
+            return { geoIndex: 0, matrix: dummy.matrix.clone(), color: baseCol };
           });
           vistaGroup.add(
             buildBatchedGeometryInstances({
               geometries: [normalizeGeometryForBatch(rNonIdx, 0, 0)],
-              material: makeVistaBatchMat('#FFFFFF', undefined, 0.88, 0.92),
+              material: makeVistaBatchMat(
+                '#FFFFFF',
+                riverTex?.mossyStoneMap ?? atlas.rock,
+                0.88,
+                0.92
+              ),
               entries: rockEntries,
             }).batchedMesh
           );
@@ -3481,6 +3750,22 @@ export function buildDistantVista(
     steps.push({
       label: 'vistaLandmarks',
       run: () => {
+        const landmarkRockTex = getSharedRiverRockTextures()?.mossyStoneMap ?? atlas.rock;
+        const makeTexturedVistaMat = (color: string, mapTex: THREE.Texture, roughness = 0.88) => {
+          const key = `tex:${color}:${mapTex.uuid}:${roughness}`;
+          let mat = vistaMatCache.get(key);
+          if (!mat) {
+            mat = new THREE.MeshStandardMaterial({
+              color,
+              map: mapTex,
+              roughness,
+              metalness: 0.02,
+            });
+            vistaMatCache.set(key, mat);
+          }
+          return mat;
+        };
+
         for (const item of items) {
           const rad = (item.angle * Math.PI) / 180;
           const dist = Math.max(effectiveInnerRadius + 8, Math.min(outerRadius - 20, item.distance));
@@ -3496,16 +3781,14 @@ export function buildDistantVista(
           itemGroup.scale.setScalar(item.scale);
 
           if (needsIslet) {
-            const islet = new THREE.Mesh(
-              new THREE.CylinderGeometry(7.5, 11.5, 3.2, 7),
-              makeVistaMat('#778091')
-            );
-            islet.position.y = -1.4;
+            const isletGeo = createFacetedRockGeometry(9.2, 2.2, 8.6, 1.0, 29);
+            const islet = new THREE.Mesh(isletGeo, makeTexturedVistaMat('#8D939E', landmarkRockTex, 0.9));
+            islet.position.y = -1.2;
             const grassTop = new THREE.Mesh(
-              new THREE.CylinderGeometry(7.4, 7.6, 0.45, 7),
-              makeVistaMat(biome.ground)
+              createFacetedRockGeometry(7.2, 0.42, 6.8, 0.95, 31),
+              makeTexturedVistaMat(biome.ground, atlas.grass, 0.92)
             );
-            grassTop.position.y = 0.05;
+            grassTop.position.y = 0.12;
             itemGroup.add(islet, grassTop);
           }
 
@@ -3519,32 +3802,38 @@ export function buildDistantVista(
               itemGroup.add(inst.group);
             }
           } else if (item.kind === 'mountain') {
-            const rockMat = makeVistaMat('#586880');
-            const shoulderMat = makeVistaMat('#44536A');
-            const capMat = makeVistaMat('#DCE9F5');
-            const mainPeak = new THREE.Mesh(new THREE.CylinderGeometry(4.2, 13.5, 34, 6), rockMat);
-            mainPeak.position.y = 15.5;
-            const cap = new THREE.Mesh(new THREE.ConeGeometry(4.5, 8.2, 6), capMat);
-            cap.position.y = 35.5;
-            const sidePeakL = new THREE.Mesh(new THREE.CylinderGeometry(2.8, 9.2, 23, 5), shoulderMat);
-            sidePeakL.position.set(-10.5, 10.2, 2.8);
-            const sidePeakR = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 8.5, 19, 5), shoulderMat);
-            sidePeakR.position.set(9.8, 8.6, -2.4);
-            itemGroup.add(mainPeak, cap, sidePeakL, sidePeakR);
+            const rockMat = makeTexturedVistaMat('#8F9AA8', landmarkRockTex, 0.89);
+            const shoulderMat = makeTexturedVistaMat('#7B8592', landmarkRockTex, 0.91);
+            const mossMat = makeTexturedVistaMat('#526C48', atlas.moss, 0.93);
+            const capMat = makeTexturedVistaMat('#EDF4FA', atlas.rock, 0.72);
+            const mainPeak = new THREE.Mesh(createFacetedRockGeometry(12.2, 34, 11.4, 1.0, 17), rockMat);
+            mainPeak.position.y = 14.5;
+            const cap = new THREE.Mesh(createFacetedRockGeometry(5.6, 9.2, 5.2, 1.05, 41), capMat);
+            cap.position.y = 30.8;
+            const sidePeakL = new THREE.Mesh(createFacetedRockGeometry(8.6, 22, 8.2, 1.0, 23), shoulderMat);
+            sidePeakL.position.set(-10.2, 9.5, 2.8);
+            const sidePeakR = new THREE.Mesh(createFacetedRockGeometry(7.9, 18.5, 7.6, 1.0, 37), shoulderMat);
+            sidePeakR.position.set(9.6, 8.2, -2.4);
+            const foothillSkirt = new THREE.Mesh(createFacetedRockGeometry(15.5, 5.5, 14.2, 1.0, 53), mossMat);
+            foothillSkirt.position.y = 1.8;
+            itemGroup.add(foothillSkirt, mainPeak, cap, sidePeakL, sidePeakR);
           } else if (item.kind === 'boulderRidge') {
-            const mat = makeVistaMat('#7B8494');
-            for (const [bx, bz, w, h, s] of [
-              [-3.2, 0.6, 2.2, 7.2, 6],
-              [-0.4, -0.6, 2.8, 10.5, 6],
-              [2.6, 0.4, 2.4, 8.4, 5],
-              [4.8, -0.8, 1.8, 5.2, 6],
+            const mat = makeTexturedVistaMat('#939AA4', landmarkRockTex, 0.9);
+            for (const [bx, bz, w, h, seedVal] of [
+              [-3.2, 0.6, 2.8, 7.2, 7],
+              [-0.4, -0.6, 3.4, 10.5, 13],
+              [2.6, 0.4, 3.0, 8.4, 19],
+              [4.8, -0.8, 2.2, 5.2, 29],
             ]) {
-              const colRock = new THREE.Mesh(new THREE.CylinderGeometry(w * 0.85, w, h, s), mat);
-              colRock.position.set(bx, h * 0.45, bz);
+              const colRock = new THREE.Mesh(
+                createFacetedRockGeometry(w, h, w * 0.92, 1.05, seedVal),
+                mat
+              );
+              colRock.position.set(bx, h * 0.42, bz);
               itemGroup.add(colRock);
             }
           } else if (item.kind === 'castleRuins') {
-            const stoneM = makeVistaMat('#8D887E');
+            const stoneM = makeTexturedVistaMat('#A49E92', landmarkRockTex, 0.88);
             const roofM = makeVistaMat('#7C3AED');
             const keep = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.8, 13, 6), stoneM);
             keep.position.y = 6.2;
