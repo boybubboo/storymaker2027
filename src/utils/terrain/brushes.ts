@@ -2,6 +2,8 @@ import { evaluateBrushFalloff, organicMossPatch, quinticSmooth } from './core';
 import type {
   CaveGrotto,
   CaveTunnelNode,
+  MushroomScatterBrushConfig,
+  MushroomVarietyId,
   PaintedRoadStroke,
   PaintedWaterStroke,
   RockScatterStyleConfig,
@@ -1947,8 +1949,20 @@ export function applyTerrainBrush(
     for (let i = 0; i < maxPerStroke; i++) {
       if (!isSingle && nextScatter.length >= 3600) break;
       const tier = activeTiers[Math.floor(Math.random() * activeTiers.length)];
+      const range = rockCfg.tierScales[tier];
+      const minS = Math.min(range.minSize, range.maxSize);
+      const maxS = Math.max(range.minSize, range.maxSize);
+      const itemSize = Number((minS + Math.random() * Math.max(0.01, maxS - minS)).toFixed(3));
+      const spacing =
+        tier === 'pebble' ? 0.35 : tier === 'rock' ? 0.72 : tier === 'boulder' ? 1.25 : 2.15;
+      const footprint = Math.min(radius * 0.45, itemSize * 0.55);
+      const maxSpreadR = Math.max(0, radius - footprint);
+      const bullseyeClear =
+        i === 0 &&
+        Boolean(options?.isStrokeStart) &&
+        !nextScatter.some((item) => item.kind === 'rock' && Math.hypot(item.x - x, item.z - z) < spacing * 0.6);
       const angle = Math.random() * Math.PI * 2;
-      const dist = isSingle ? 0 : Math.random() * radius;
+      const dist = isSingle || bullseyeClear ? 0 : Math.sqrt(Math.random()) * maxSpreadR;
       const sx = x + Math.cos(angle) * dist;
       const sz = z + Math.sin(angle) * dist;
       if (
@@ -1958,18 +1972,12 @@ export function applyTerrainBrush(
       ) {
         continue;
       }
-      const spacing =
-        tier === 'pebble' ? 0.35 : tier === 'rock' ? 0.72 : tier === 'boulder' ? 1.25 : 2.15;
-      if (!isSingle) {
+      if (!isSingle && !bullseyeClear) {
         const tooClose = nextScatter.some(
           (item) => Math.hypot(item.x - sx, item.z - sz) < spacing
         );
         if (tooClose) continue;
       }
-      const range = rockCfg.tierScales[tier];
-      const minS = Math.min(range.minSize, range.maxSize);
-      const maxS = Math.max(range.minSize, range.maxSize);
-      const itemSize = Number((minS + Math.random() * Math.max(0.01, maxS - minS)).toFixed(3));
       const pColor = jitterHex(rockCfg.primaryColor, rockCfg.colorVariation);
       const sColor =
         rockCfg.colorMode === 'gradient'
@@ -1991,6 +1999,105 @@ export function applyTerrainBrush(
         rockPatternNoise: rockCfg.patternNoise,
         rockShape: chosenShape,
         rockShapeVariation: rockCfg.shapeVariation,
+        x: sx,
+        z: sz,
+        size: itemSize,
+        rotation: Math.random() * Math.PI * 2,
+      });
+    }
+    return { ...terrain, scatter: nextScatter, revision: terrain.revision + 1 };
+  }
+
+  if (brush === 'scatterMushroom') {
+    const fallbackMushCfg: MushroomScatterBrushConfig = {
+      enabledVarieties: {
+        portobello: true,
+        flyAgaric: true,
+        morel: true,
+        chanterelle: true,
+        amethyst: false,
+        blueFairy: false,
+      },
+      placementMode: 'dot',
+      growthMode: 'individual',
+      minSize: 0.45,
+      maxSize: 1.25,
+      sizeRandomness: 0.55,
+      mutation: 0.45,
+      density: 0.5,
+    };
+    const mushCfg = options?.mushroomConfig ?? terrain.floraScatterSettings?.mushrooms ?? fallbackMushCfg;
+    const allVars: MushroomVarietyId[] = [
+      'portobello',
+      'flyAgaric',
+      'morel',
+      'chanterelle',
+      'amethyst',
+      'blueFairy',
+    ];
+    const activeVarieties = allVars.filter((v) => Boolean(mushCfg.enabledVarieties?.[v]));
+    if (activeVarieties.length === 0) {
+      return terrain;
+    }
+
+    const nextScatter = [...terrain.scatter];
+    const isSingle = Boolean(options?.singleItem);
+    const mDensity = Math.max(0, Math.min(1, mushCfg.density ?? 0.5));
+    const maxPerStroke = isSingle ? 1 : Math.max(1, Math.min(10, Math.round(2 + mDensity * 7)));
+    const minS = Math.min(mushCfg.minSize, mushCfg.maxSize);
+    const maxS = Math.max(mushCfg.minSize, mushCfg.maxSize);
+    const midS = (minS + maxS) * 0.5;
+    const sizeRand = Math.max(0, Math.min(1, mushCfg.sizeRandomness ?? 0.55));
+    const mutationAmt = Math.max(0, Math.min(1, mushCfg.mutation ?? 0.45));
+    const spacing = Math.max(0.28, 1.15 - mDensity * 0.72);
+
+    for (let i = 0; i < maxPerStroke; i++) {
+      if (!isSingle && nextScatter.length >= 3600) break;
+      const variety = activeVarieties[Math.floor(Math.random() * activeVarieties.length)];
+      // Size spread controlled by sizeRandomness (0 = steady midS, 1 = full minS..maxS spread)
+      const halfSpan = (maxS - minS) * 0.5 * sizeRand;
+      const itemSize = Number(
+        Math.max(0.15, midS + (Math.random() * 2 - 1) * halfSpan).toFixed(3)
+      );
+      const footprint = Math.min(radius * 0.35, itemSize * 0.22);
+      const maxSpreadR = Math.max(0, radius - footprint);
+      const bullseyeClear =
+        i === 0 &&
+        Boolean(options?.isStrokeStart) &&
+        !nextScatter.some(
+          (item) => item.kind === 'mushroom' && Math.hypot(item.x - x, item.z - z) < spacing * 0.6
+        );
+      const angle = Math.random() * Math.PI * 2;
+      const dist = isSingle || bullseyeClear ? 0 : Math.sqrt(Math.random()) * maxSpreadR;
+      const sx = x + Math.cos(angle) * dist;
+      const sz = z + Math.sin(angle) * dist;
+      if (
+        terrain.freeformWorld
+          ? Math.abs(sx) >= worldRadius * 0.96 || Math.abs(sz) >= worldRadius * 0.96
+          : Math.hypot(sx, sz) >= worldRadius * 0.94
+      ) {
+        continue;
+      }
+      if (!isSingle && !bullseyeClear) {
+        const tooClose = nextScatter.some(
+          (item) => item.kind === 'mushroom' && Math.hypot(item.x - sx, item.z - sz) < spacing
+        );
+        if (tooClose) continue;
+      }
+      const isCluster =
+        mushCfg.growthMode === 'cluster'
+          ? true
+          : mushCfg.growthMode === 'individual'
+          ? false
+          : Math.random() < 0.45;
+
+      nextScatter.push({
+        id: uid(),
+        kind: 'mushroom',
+        mushroomVariety: variety,
+        mushroomCluster: isCluster,
+        mushroomMutation: mutationAmt,
+        mushroomSeed: Math.floor(Math.random() * 1000000) + 1,
         x: sx,
         z: sz,
         size: itemSize,
@@ -2059,21 +2166,6 @@ export function applyTerrainBrush(
     const itemKind: ScatterItem['kind'] = isTreeBrush
       ? activeTreeSpecies[Math.floor(Math.random() * activeTreeSpecies.length)]
       : fixedKind;
-    const angle = Math.random() * Math.PI * 2;
-    const dist = isSingle
-      ? 0
-      : itemKind === 'custom'
-      ? Math.random() * Math.min(1.5, radius * 0.35)
-      : Math.random() * radius;
-    const sx = x + Math.cos(angle) * dist;
-    const sz = z + Math.sin(angle) * dist;
-    if (
-      terrain.freeformWorld
-        ? Math.abs(sx) >= worldRadius * 0.96 || Math.abs(sz) >= worldRadius * 0.96
-        : Math.hypot(sx, sz) >= worldRadius * 0.94
-    ) {
-      continue;
-    }
     const spacing = isTreeBrush
       ? treeSpacing
       : itemKind === 'flower'
@@ -2083,7 +2175,27 @@ export function applyTerrainBrush(
       : itemKind === 'custom'
       ? 2.0
       : 1.7;
-    if (!isSingle) {
+    const footprint = isTreeBrush ? Math.min(radius * 0.35, 1.1) : Math.min(radius * 0.3, 0.45);
+    const maxSpreadR =
+      itemKind === 'custom'
+        ? Math.min(1.5, radius * 0.35)
+        : Math.max(0, radius - footprint);
+    const bullseyeClear =
+      i === 0 &&
+      Boolean(options?.isStrokeStart) &&
+      !nextScatter.some((item) => Math.hypot(item.x - x, item.z - z) < spacing * 0.65);
+    const angle = Math.random() * Math.PI * 2;
+    const dist = isSingle || bullseyeClear ? 0 : Math.sqrt(Math.random()) * maxSpreadR;
+    const sx = x + Math.cos(angle) * dist;
+    const sz = z + Math.sin(angle) * dist;
+    if (
+      terrain.freeformWorld
+        ? Math.abs(sx) >= worldRadius * 0.96 || Math.abs(sz) >= worldRadius * 0.96
+        : Math.hypot(sx, sz) >= worldRadius * 0.94
+    ) {
+      continue;
+    }
+    if (!isSingle && !bullseyeClear) {
       const tooClose = nextScatter.some((item) => Math.hypot(item.x - sx, item.z - sz) < spacing);
       if (tooClose) continue;
     }

@@ -99,6 +99,11 @@ import {
   inferRockSizeClass,
 } from '../world/rockBuilder';
 import {
+  ALL_MUSHROOM_VARIETIES,
+  computeMushroomMutationTint,
+  getCachedMushroomArchetypes,
+} from '../foliage/mushroomBuilder';
+import {
   buildBotanicalPresetDocByKey,
 } from '../foliage/plantMakerBuilder';
 import {
@@ -746,6 +751,8 @@ export function createScatterBuildPlan(
           ? IslandTerrain.waterLevel - 1.15
           : item.kind === 'reed' || item.kind === 'cattail' || item.kind === 'rock'
           ? IslandTerrain.waterLevel - 1.05
+          : item.kind === 'mushroom' || item.kind === 'flower' || item.kind === 'plant'
+          ? IslandTerrain.waterLevel - 0.05
           : IslandTerrain.waterLevel + 0.15;
       if (y < minY) continue;
     }
@@ -2367,56 +2374,125 @@ export function createScatterBuildPlan(
     });
   }
 
-  // 8e. WOODLAND MUSHROOM CLUSTERS (single BatchedMesh for cream stalks + tinted caps)
+  // 8e. WOODLAND MUSHROOMS (multi-variety Portobello, Fly Agaric, Morel, Chanterelle, Amethyst, Blue Mycena)
   if (mushrooms.length > 0) {
     batchSteps.push({
       label: 'mushrooms',
       run: () => {
-    const { stemGeo, capGeo } = createMushroomClusterGeometries();
-    const mushMat = makeBatchMat({ color: '#FFFFFF', roughness: 0.68, diffuseRoughness: 0.6 });
-    const stemCol = new THREE.Color('#F3EAD8');
-    const capPalette = ['#C85A32', '#D98A3A', '#B8322E', '#E3C082', '#A64D2E'];
-    const entries: BatchInstanceSpec[] = [];
-    const mushHeights: number[] = [];
+        const defaultCycle: Array<'portobello' | 'flyAgaric' | 'morel' | 'chanterelle'> = [
+          'portobello',
+          'flyAgaric',
+          'morel',
+          'chanterelle',
+        ];
+        const mushMat = makeBatchMat({
+          color: '#FFFFFF',
+          roughness: 0.72,
+          diffuseRoughness: 0.78,
+          vertexColors: true,
+          doubleSide: true,
+        });
 
-    mushrooms.forEach((item, i) => {
-      const { y } = groundAt(item.x, item.z, 0.18 * item.size);
-      mushHeights.push(y);
-      dummy.position.set(item.x, y, item.z);
-      dummy.rotation.set(0, item.rotation, 0);
-      dummy.scale.setScalar(item.size);
-      dummy.updateMatrix();
-      const mat4 = dummy.matrix.clone();
-      entries.push(
-        { geoIndex: 0, matrix: mat4, color: stemCol },
-        { geoIndex: 1, matrix: mat4, color: new THREE.Color(capPalette[i % capPalette.length]) }
-      );
-    });
-    const mushBatch = buildBatchedGeometryInstances({
-      geometries: [
-        normalizeGeometryForBatch(stemGeo, 0, 0),
-        normalizeGeometryForBatch(capGeo, 0, 0),
-      ],
-      material: mushMat,
-      entries,
-      receiveShadow: true,
-    });
-    addBatchMeshes(mushBatch.batchedMesh);
-    mushrooms.forEach((item, i) => {
-      harvestableScatter.push({
-        id: item.id,
-        scatterKind: 'mushroom',
-        x: item.x,
-        y: mushHeights[i] ?? 0,
-        z: item.z,
-        size: item.size,
-        collected: false,
-        batchedEntries: [
-          mushBatch.entryRefs[i * 2],
-          mushBatch.entryRefs[i * 2 + 1],
-        ],
-      });
-    });
+        // Build all (variety, cluster) geometries into one unified BatchedMesh so all varieties render in 1 draw call!
+        const slotIndexMap = new Map<string, number>();
+        const geometries: THREE.BufferGeometry[] = [];
+        const ensureVarietySlot = (
+          variety: (typeof ALL_MUSHROOM_VARIETIES)[number],
+          isCluster: boolean,
+          tierIdx: number
+        ): number => {
+          const key = `${variety}|${isCluster ? 'c' : 's'}|${tierIdx}`;
+          const existing = slotIndexMap.get(key);
+          if (existing !== undefined) return existing;
+          const archetypes = getCachedMushroomArchetypes(variety, isCluster);
+          const geo = normalizeGeometryForBatch(archetypes[tierIdx].clone(), 0, 0, true);
+          const idx = geometries.length;
+          geometries.push(geo);
+          slotIndexMap.set(key, idx);
+          return idx;
+        };
+
+        const entries: BatchInstanceSpec[] = [];
+        const mushHeights: number[] = [];
+        const tintColor = new THREE.Color();
+
+        mushrooms.forEach((item, i) => {
+          const variety =
+            item.mushroomVariety && ALL_MUSHROOM_VARIETIES.includes(item.mushroomVariety)
+              ? item.mushroomVariety
+              : defaultCycle[i % defaultCycle.length];
+          // Default island mushrooms (no mushroomCluster flag) stay clusters; painted mushrooms honor explicit flag
+          const isCluster = item.mushroomCluster !== undefined ? item.mushroomCluster : true;
+          const mutation =
+            typeof item.mushroomMutation === 'number'
+              ? THREE.MathUtils.clamp(item.mushroomMutation, 0, 1)
+              : 0.35;
+          const seed = item.mushroomSeed ?? (i * 937 + Math.round(Math.abs(item.x * 31 + item.z * 17)));
+
+          // Pick archetype tier weighted by mutation (low mutation -> tier 0..1, high mutation -> tier 1..3)
+          const h0 = ((Math.sin(seed * 12.9898) * 43758.5453) % 1 + 1) % 1;
+          const h1 = ((Math.sin(seed * 78.233 + 1.3) * 43758.5453) % 1 + 1) % 1;
+          const h2 = ((Math.sin(seed * 37.719 + 4.7) * 43758.5453) % 1 + 1) % 1;
+          const h3 = ((Math.sin(seed * 93.989 + 2.1) * 43758.5453) % 1 + 1) % 1;
+          const maxTier = mutation < 0.2 ? 0 : mutation < 0.5 ? 1 : mutation < 0.8 ? 2 : 3;
+          const minTier = mutation > 0.72 ? 1 : 0;
+          const tierIdx = Math.max(
+            0,
+            Math.min(3, minTier + Math.floor(h0 * (maxTier - minTier + 1)))
+          );
+
+          const geoIndex = ensureVarietySlot(variety, isCluster, tierIdx);
+          // Seat strictly at exact center terrain height so mushrooms never get buried underground on slopes
+          const centerY = sampleTerrainHeight(terrain, item.x, item.z);
+          const { y: footprintMinY } = groundAt(item.x, item.z, isCluster ? 0.14 * item.size : 0);
+          const slopeDrop = Math.max(0, centerY - footprintMinY);
+          const seatY = isCluster
+            ? centerY - Math.min(0.025, slopeDrop * 0.3) - 0.008
+            : centerY - 0.006;
+          mushHeights.push(centerY);
+
+          // Per-instance organic mutation: subtle lean/tilt + girth/height squash-stretch
+          // Visual scale boost (1.45x) keeps woodland mushrooms clearly readable above bare mud & grass
+          const visualScale = item.size * 1.45;
+          const leanX = (h1 - 0.5) * 0.34 * mutation;
+          const leanZ = (h2 - 0.5) * 0.34 * mutation;
+          const sxz = visualScale * (1 + (h3 - 0.5) * 0.34 * mutation);
+          const sy = visualScale * (1 + (h1 - 0.5) * 0.34 * mutation);
+
+          dummy.position.set(item.x, seatY, item.z);
+          dummy.rotation.set(leanX, item.rotation, leanZ);
+          dummy.scale.set(sxz, sy, sxz);
+          dummy.updateMatrix();
+          computeMushroomMutationTint(mutation, seed, tintColor);
+
+          entries.push({
+            geoIndex,
+            matrix: dummy.matrix.clone(),
+            color: tintColor.clone(),
+          });
+        });
+
+        const mushBatch = buildBatchedGeometryInstances({
+          geometries,
+          material: mushMat,
+          entries,
+          castShadow: true,
+          receiveShadow: true,
+          perObjectFrustumCulled: false,
+        });
+        addBatchMeshes(mushBatch.batchedMesh);
+        mushrooms.forEach((item, i) => {
+          harvestableScatter.push({
+            id: item.id,
+            scatterKind: 'mushroom',
+            x: item.x,
+            y: mushHeights[i] ?? 0,
+            z: item.z,
+            size: item.size,
+            collected: false,
+            batchedEntries: [mushBatch.entryRefs[i]],
+          });
+        });
       },
     });
   }
@@ -2458,10 +2534,9 @@ export function createScatterBuildPlan(
 
     flowers.forEach((item, i) => {
       const centerY = sampleTerrainHeight(terrain, item.x, item.z);
-      const { y, maxSlope } = groundAt(item.x, item.z, 0.42 * item.size);
-      let flowerY = y;
+      const { maxSlope } = groundAt(item.x, item.z, 0.32 * item.size);
+      const flowerY = centerY - 0.01;
       if (maxSlope > 0.32) {
-        flowerY = centerY;
         cliffLedgePositions.push({ x: item.x, y: centerY, z: item.z, size: item.size, rot: item.rotation });
       }
       flowerHeights.push(flowerY);
@@ -2604,10 +2679,11 @@ export function createScatterBuildPlan(
             const m = (ch as THREE.Mesh).material;
             if (m && !Array.isArray(m)) sharedBotanicalMats.add(m);
           });
-          const { y } = groundAt(item.x, item.z, 0.18 * item.size);
-          clone.position.set(item.x, y - 0.04 * item.size, item.z);
+          // Seat at exact center ground height so dotted flowers & plants never sink underground on slopes
+          const centerY = sampleTerrainHeight(terrain, item.x, item.z);
+          clone.position.set(item.x, centerY - 0.01, item.z);
           clone.rotation.set(0, item.rotation, 0);
-          clone.scale.setScalar(item.size * 0.45);
+          clone.scale.setScalar(item.size * 0.72);
           _customScatterGroups.add(clone);
 
           harvestableScatter.push({
@@ -2619,7 +2695,7 @@ export function createScatterBuildPlan(
                 ? 'bush'
                 : 'flower',
             x: item.x,
-            y,
+            y: centerY,
             z: item.z,
             size: item.size,
             collected: false,

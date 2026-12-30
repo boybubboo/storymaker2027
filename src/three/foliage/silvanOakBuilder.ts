@@ -29,6 +29,7 @@ import {
 } from 'three/tsl';
 import type { NodeMaterial } from 'three/webgpu';
 import {
+  DEFAULT_GRUFFALO_BARK_HEX,
   SILVAN_OAK_SEASONS,
   resolveSilvanOakParams,
   type SilvanOakSeasonMeta,
@@ -39,8 +40,10 @@ import type {
   SilvanOakSkeletonData,
   StylizedCanopyConfig,
   SurfaceTextureSettings,
+  TreeBarkStyle,
   VisualStyleId,
 } from '../../types/maker';
+import { getProceduralBarkTextures } from './treeBarkTextures';
 import { attachBotwPainterlyShader, getSharedBotwUniforms } from '../rendering/botwStyleUtils';
 import { applySurfaceTextureToMaterial } from '../rendering/customTextureManager';
 import {
@@ -2213,6 +2216,7 @@ interface SilvanLeafTextureSet {
 }
 
 let _cachedBarkTextures: SilvanBarkTextureSet | null = null;
+const _cachedGruffaloBarkMap = new Map<string, SilvanBarkTextureSet>();
 let _cachedLeafTextures: SilvanLeafTextureSet | null = null;
 
 function buildSobelNormalTexture(
@@ -2368,6 +2372,290 @@ export function getSilvanOakBarkTextures(size = 384): SilvanBarkTextureSet {
   return _cachedBarkTextures;
 }
 
+/**
+ * Stylized stop-motion "Gruffalo Bark": warm terra-cotta clay wood with broad hand-carved
+ * vertical ribbons, smooth rounded overlapping drip-tab plates, subtle root creases,
+ * velvety mahogany crevices, and zero noisy micro-grit.
+ */
+export function getSilvanGruffaloBarkTextures(
+  barkHex = DEFAULT_GRUFFALO_BARK_HEX,
+  size = 512
+): SilvanBarkTextureSet {
+  const normHex = /^#[0-9a-f]{6}$/i.test(barkHex) ? barkHex.toLowerCase() : DEFAULT_GRUFFALO_BARK_HEX.toLowerCase();
+  const cached = _cachedGruffaloBarkMap.get(normHex);
+  if (cached) return cached;
+
+  const albedoCanvas = document.createElement('canvas');
+  albedoCanvas.width = size;
+  albedoCanvas.height = size;
+  const albedoCtx = albedoCanvas.getContext('2d')!;
+  const albedoImg = albedoCtx.createImageData(size, size);
+
+  const roughCanvas = document.createElement('canvas');
+  roughCanvas.width = size;
+  roughCanvas.height = size;
+  const roughCtx = roughCanvas.getContext('2d')!;
+  const roughImg = roughCtx.createImageData(size, size);
+
+  const rawHeight = new Float32Array(size * size);
+  const stripTint = new Float32Array(size * size);
+  const tabShadow = new Float32Array(size * size);
+
+  // Build deterministic overlapping hand-carved clay bark strips with smooth rounded "drip/tab" ends
+  const rng = createSilvanRng(841921);
+  interface ClayStrip {
+    u0: number;
+    v0: number;
+    halfW: number;
+    halfH: number;
+    lift: number;
+    tint: number;
+    warpAmp: number;
+    warpPhase: number;
+    warpFreq: number;
+  }
+  const strips: ClayStrip[] = [];
+  const stripCount = 26;
+  for (let i = 0; i < stripCount; i++) {
+    const colBase = (i + 0.5) / stripCount;
+    const u0 = (colBase + (rng() - 0.5) * 0.045 + 1) % 1;
+    const v0 = rng();
+    const halfW = 0.02 + rng() * 0.024;
+    const halfH = 0.1 + rng() * 0.17;
+    const lift = 0.24 + rng() * 0.18;
+    const tint = (rng() - 0.5) * 0.14;
+    strips.push({
+      u0,
+      v0,
+      halfW,
+      halfH,
+      lift,
+      tint,
+      warpAmp: 0.008 + rng() * 0.012,
+      warpPhase: rng() * Math.PI * 2,
+      warpFreq: 1 + Math.floor(rng() * 2),
+    });
+  }
+
+  // Secondary narrow vertical clay grooves carved between broader ribbons
+  interface CarvedGroove {
+    u0: number;
+    v0: number;
+    halfW: number;
+    halfH: number;
+    depth: number;
+    warpAmp: number;
+    warpPhase: number;
+  }
+  const grooves: CarvedGroove[] = [];
+  const grooveCount = 20;
+  for (let i = 0; i < grooveCount; i++) {
+    grooves.push({
+      u0: ((i + 0.25) / grooveCount + (rng() - 0.5) * 0.03 + 1) % 1,
+      v0: rng(),
+      halfW: 0.0075 + rng() * 0.0085,
+      halfH: 0.13 + rng() * 0.22,
+      depth: 0.28 + rng() * 0.16,
+      warpAmp: 0.01 + rng() * 0.012,
+      warpPhase: rng() * Math.PI * 2,
+    });
+  }
+
+  const wrapDelta = (d: number): number => {
+    let x = d - Math.round(d);
+    if (x > 0.5) x -= 1;
+    if (x < -0.5) x += 1;
+    return x;
+  };
+
+  for (let y = 0; y < size; y++) {
+    const v = y / size;
+    const vTau = v * Math.PI * 2;
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+
+      // 1. Broad, smooth organic vertical bark flutes (zero noisy micro-grain)
+      const flowWarpU = tileableFbm2D(u, v, 2, 1, 2, 31) * 0.036;
+      const wu = u + flowWarpU;
+      const ribWave = Math.sin(wu * Math.PI * 2 * 10 + tileableNoise2D(u, v, 2, 2, 71) * 1.15);
+      // Rounded clay ridge profile: broad smooth crowns + distinct clean grooves
+      const ribNorm = ribWave * 0.5 + 0.5;
+      const smoothFlute = Math.pow(smoothstepNum(0.06, 0.88, ribNorm), 0.72);
+      const broadUndulation = tileableFbm2D(wu, v, 4, 2, 2, 113) * 0.5 + 0.5;
+
+      // Very gentle smooth transverse clay-fold creases (like roots & trunk bends in Gruffalo stills)
+      const horizWave = tileableNoise2D(u, v, 3, 18, 173);
+      const softCrease = (smoothstepNum(-0.52, -0.18, horizWave) - 1.0) * 0.075;
+
+      let h = 0.24 + smoothFlute * 0.36 + (broadUndulation - 0.5) * 0.1 + softCrease;
+      let tBias = (broadUndulation - 0.5) * 0.08;
+      let sh = 0;
+
+      // 2. Signature Gruffalo overlapping rounded clay ribbons with rounded drip/tab ends
+      for (let s = 0; s < stripCount; s++) {
+        const st = strips[s];
+        const duRaw = wrapDelta(u - st.u0 + Math.sin(vTau * st.warpFreq + st.warpPhase) * st.warpAmp);
+        const dvRaw = wrapDelta(v - st.v0);
+        if (Math.abs(duRaw) > st.halfW * 2.1 || Math.abs(dvRaw) > st.halfH + st.halfW * 2.1) {
+          continue;
+        }
+        // Vertical capsule SDF with smooth circular rounded top/bottom tab ends
+        const segHalf = Math.max(0.005, st.halfH - st.halfW);
+        const clampedDv = clampNum(dvRaw, -segHalf, segHalf);
+        const dCap = Math.hypot(duRaw, dvRaw - clampedDv);
+        const rCap = st.halfW;
+
+        if (dCap < rCap * 1.48) {
+          if (dCap < rCap) {
+            const normR = dCap / rCap;
+            // Smooth pillowed clay shoulder (rounded, tactile, never sharp)
+            const pillow = Math.pow(1 - normR * normR, 0.58);
+            const raised = 0.44 + pillow * st.lift;
+            if (raised > h) {
+              h = raised;
+              tBias = st.tint + pillow * 0.05;
+            }
+          } else {
+            // Subtle warm shadow groove hugging the rounded tab lip & sides
+            const rimT = 1 - (dCap - rCap) / (rCap * 0.48);
+            const sideBias = duRaw > 0 ? 1.15 : 0.72;
+            const bottomBias = dvRaw > segHalf ? 1.25 : 0.75;
+            sh = Math.max(sh, rimT * rimT * 0.45 * sideBias * bottomBias);
+          }
+        }
+      }
+
+      // 3. Clean carved dark clay channels between bark strips
+      for (let g = 0; g < grooveCount; g++) {
+        const gr = grooves[g];
+        const duRaw = wrapDelta(u - gr.u0 + Math.sin(vTau + gr.warpPhase) * gr.warpAmp);
+        const dvRaw = wrapDelta(v - gr.v0);
+        if (Math.abs(duRaw) > gr.halfW * 1.6 || Math.abs(dvRaw) > gr.halfH + gr.halfW * 1.6) {
+          continue;
+        }
+        const segHalf = Math.max(0.004, gr.halfH - gr.halfW);
+        const clampedDv = clampNum(dvRaw, -segHalf, segHalf);
+        const dCap = Math.hypot(duRaw, dvRaw - clampedDv);
+        if (dCap < gr.halfW) {
+          const t = 1 - dCap / gr.halfW;
+          const carve = t * t * (3 - 2 * t) * gr.depth;
+          h -= carve;
+          sh = Math.max(sh, t * 0.62);
+        }
+      }
+
+      const idx = y * size + x;
+      rawHeight[idx] = clampNum(h - sh * 0.14, 0.02, 1.0);
+      stripTint[idx] = tBias;
+      tabShadow[idx] = clampNum(sh, 0, 1);
+    }
+  }
+
+  // Two smooth 3x3 passes on the heightfield so sculpted clay ribbons & rounded tabs feel
+  // organically hand-carved with zero blocky edges, letting 3D lighting do the shading
+  const heightField = new Float32Array(size * size);
+  const blurPass = (src: Float32Array, dst: Float32Array) => {
+    for (let y = 0; y < size; y++) {
+      const ym = (y - 1 + size) % size;
+      const yp = (y + 1) % size;
+      for (let x = 0; x < size; x++) {
+        const xm = (x - 1 + size) % size;
+        const xp = (x + 1) % size;
+        dst[y * size + x] =
+          (src[ym * size + xm] +
+            src[ym * size + x] * 2 +
+            src[ym * size + xp] +
+            src[y * size + xm] * 2 +
+            src[y * size + x] * 4 +
+            src[y * size + xp] * 2 +
+            src[yp * size + xm] +
+            src[yp * size + x] * 2 +
+            src[yp * size + xp]) /
+          16;
+      }
+    }
+  };
+  const blurTmp = new Float32Array(size * size);
+  blurPass(rawHeight, blurTmp);
+  blurPass(blurTmp, heightField);
+
+  // Consistent single-tone warm terra-cotta clay albedo (barely-noticeable groove AO so
+  // real 3D normal lighting shapes the sculpted ribbons without blocky dual-color banding)
+  const baseCol = new THREE.Color(normHex);
+  const hsl = { h: 0, s: 0, l: 0 };
+  baseCol.getHSL(hsl);
+
+  const subtleGrooveCol = new THREE.Color().setHSL(
+    (hsl.h - 0.005 + 1) % 1,
+    clampNum(hsl.s * 1.04, 0.1, 0.72),
+    clampNum(hsl.l * 0.8, 0.14, 0.56)
+  );
+  const midClayCol = new THREE.Color().setHSL(
+    hsl.h,
+    clampNum(hsl.s, 0.1, 0.76),
+    clampNum(hsl.l * 0.99, 0.2, 0.65)
+  );
+  const gentleCrownCol = new THREE.Color().setHSL(
+    (hsl.h + 0.004) % 1,
+    clampNum(hsl.s * 0.96, 0.1, 0.72),
+    clampNum(hsl.l + 0.045, 0.26, 0.74)
+  );
+  const tmpCol = new THREE.Color();
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const pIdx = y * size + x;
+      const h = heightField[pIdx];
+      const sh = tabShadow[pIdx];
+      const tint = stripTint[pIdx];
+
+      const grooveMix = smoothstepNum(0.08, 0.44, h) * (1 - sh * 0.18);
+      const crownMix = smoothstepNum(0.55, 0.94, h) * (1 - sh * 0.22);
+
+      tmpCol.copy(subtleGrooveCol).lerp(midClayCol, grooveMix).lerp(gentleCrownCol, crownMix);
+      if (Math.abs(tint) > 0.001) {
+        tmpCol.offsetHSL(tint * 0.02, tint * 0.04, tint * 0.09);
+      }
+
+      const idx = pIdx * 4;
+      albedoImg.data[idx] = clampNum(Math.round(tmpCol.r * 255), 0, 255);
+      albedoImg.data[idx + 1] = clampNum(Math.round(tmpCol.g * 255), 0, 255);
+      albedoImg.data[idx + 2] = clampNum(Math.round(tmpCol.b * 255), 0, 255);
+      albedoImg.data[idx + 3] = 255;
+
+      // Soft matte stop-motion clay roughness (smooth crowns ~0.82, matte grooves ~0.93)
+      const roughVal = Math.round(clampNum(0.92 - crownMix * 0.1 + sh * 0.03, 0.78, 0.96) * 255);
+      roughImg.data[idx] = roughVal;
+      roughImg.data[idx + 1] = roughVal;
+      roughImg.data[idx + 2] = roughVal;
+      roughImg.data[idx + 3] = 255;
+    }
+  }
+
+  albedoCtx.putImageData(albedoImg, 0, 0);
+  roughCtx.putImageData(roughImg, 0, 0);
+
+  const map = new THREE.CanvasTexture(albedoCanvas);
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 4;
+  map.needsUpdate = true;
+
+  const roughnessMap = new THREE.CanvasTexture(roughCanvas);
+  roughnessMap.wrapS = THREE.RepeatWrapping;
+  roughnessMap.wrapT = THREE.RepeatWrapping;
+  roughnessMap.anisotropy = 4;
+  roughnessMap.needsUpdate = true;
+
+  // Sculpted smooth clay normals carry the bark relief naturally under real scene lighting
+  const normalMap = buildSobelNormalTexture(heightField, size, size, 3.1, true);
+
+  const result: SilvanBarkTextureSet = { map, normalMap, roughnessMap };
+  _cachedGruffaloBarkMap.set(normHex, result);
+  return result;
+}
+
 export function getSilvanOakLeafTextures(size = 256): SilvanLeafTextureSet {
   if (_cachedLeafTextures) return _cachedLeafTextures;
 
@@ -2513,25 +2801,58 @@ function createSilvanBarkNodeMaterial(options: {
 }): NodeMaterial {
   const { config, params, style, sceneryTextures, timeUniform, weatherWindUniform, treeHeight } =
     options;
-  const barkTex = getSilvanOakBarkTextures();
-  const bumpScale = 1.65 + clampNum(config.barkBumpStrength ?? 0.45, 0, 1) * 1.35;
+  const barkStyle: TreeBarkStyle = params.barkStyle ?? 'gruffalo';
+  const effectiveBarkHex = params.barkColor ?? DEFAULT_GRUFFALO_BARK_HEX;
+  const reliefVal = clampNum(config.barkBumpStrength ?? 0.45, 0, 1);
+
+  let barkMap: THREE.Texture;
+  let barkNormal: THREE.Texture;
+  let barkRoughMap: THREE.Texture | null = null;
+  let normalStrength = 1.65 + reliefVal * 1.35;
+  let baseRoughness = 0.94;
+
+  if (barkStyle === 'gruffalo') {
+    const gruffTex = getSilvanGruffaloBarkTextures(effectiveBarkHex);
+    barkMap = gruffTex.map;
+    barkNormal = gruffTex.normalMap;
+    barkRoughMap = gruffTex.roughnessMap;
+    // Let clean sculpted clay normals drive the bark relief over the uniform terra-cotta tone
+    normalStrength = 1.35 + reliefVal * 1.15;
+    baseRoughness = 0.9;
+  } else if (barkStyle === 'ancientSilvan') {
+    const ancientTex = getSilvanOakBarkTextures();
+    barkMap = ancientTex.map;
+    barkNormal = ancientTex.normalMap;
+    barkRoughMap = ancientTex.roughnessMap;
+  } else {
+    const procTex = getProceduralBarkTextures(
+      barkStyle,
+      effectiveBarkHex,
+      config.barkLineIntensity ?? 0.58,
+      config.barkLineDensity ?? 1.0
+    );
+    barkMap = procTex.map;
+    barkNormal = procTex.normalMap;
+    barkRoughMap = null;
+    normalStrength = 1.2 + reliefVal * 1.2;
+  }
 
   const rawMat =
     style === 'celToon'
       ? new THREE.MeshToonMaterial({
           color: '#ffffff',
-          map: barkTex.map,
-          normalMap: barkTex.normalMap,
-          normalScale: new THREE.Vector2(bumpScale * 0.75, bumpScale * 0.75),
+          map: barkMap,
+          normalMap: barkNormal,
+          normalScale: new THREE.Vector2(normalStrength * 0.75, normalStrength * 0.75),
           gradientMap: getTerrainTextureAtlas().toonGradient,
         })
       : new THREE.MeshStandardMaterial({
           color: '#ffffff',
-          map: barkTex.map,
-          normalMap: barkTex.normalMap,
-          normalScale: new THREE.Vector2(bumpScale, bumpScale),
-          roughnessMap: barkTex.roughnessMap,
-          roughness: 0.94,
+          map: barkMap,
+          normalMap: barkNormal,
+          normalScale: new THREE.Vector2(normalStrength, normalStrength),
+          ...(barkRoughMap ? { roughnessMap: barkRoughMap } : {}),
+          roughness: baseRoughness,
           metalness: 0.02,
           envMapIntensity: 0.35,
         });

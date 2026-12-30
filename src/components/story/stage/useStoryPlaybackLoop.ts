@@ -17,6 +17,8 @@ export interface UseStoryPlaybackLoopArgs {
   sceneState: StorySceneState;
   isPlaying: boolean;
   isRecording: boolean;
+  /** Optional playback speed multiplier (e.g. 0.5 for slow-motion puppet recording) */
+  playbackSpeedScale?: number;
   playhead: number;
   playheadRef: React.MutableRefObject<number>;
   seamLoopWindowRef: React.MutableRefObject<StorySeamLoopWindow | null>;
@@ -38,6 +40,7 @@ export function useStoryPlaybackLoop({
   sceneState,
   isPlaying,
   isRecording,
+  playbackSpeedScale = 1,
   playhead,
   playheadRef,
   seamLoopWindowRef,
@@ -179,7 +182,9 @@ export function useStoryPlaybackLoop({
       const dur = Math.max(0.5, sceneState.duration);
       const prevNorm = curNorm;
       const activeSeam = !isRecording ? seamLoopWindowRef.current : null;
-      const playbackRate = activeSeam ? activeSeam.speed : 1;
+      const playbackRate = activeSeam
+        ? activeSeam.speed
+        : Math.max(0.1, Math.min(4, playbackSpeedScale));
       let nextNorm = curNorm + (dt * playbackRate) / dur;
 
       if (activeSeam) {

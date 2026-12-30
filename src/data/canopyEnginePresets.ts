@@ -45,7 +45,11 @@ export const TREE_SPECIES_OPTIONS: {
   { id: 'custom', label: 'Custom', blurb: 'Renameable custom tree with full GLB, root, hollow & fruit tools' },
 ];
 
+export const DEFAULT_GRUFFALO_BARK_HEX = '#9B5642';
+
 export const TREE_BARK_STYLE_OPTIONS: { id: TreeBarkStyle; label: string }[] = [
+  { id: 'gruffalo', label: 'Gruffalo Bark' },
+  { id: 'ancientSilvan', label: 'Ancient Silvan' },
   { id: 'oak', label: 'Oak' },
   { id: 'plated', label: 'Stylized Plates' },
   { id: 'craggyRidge', label: 'Craggy Furrows' },
@@ -1101,7 +1105,11 @@ export function createDefaultSilvanOakParams(
   presetId: SilvanOakPresetId = 'fangorn'
 ): SilvanOakParams {
   const found = SILVAN_OAK_PRESETS.find((p) => p.id === presetId) ?? SILVAN_OAK_PRESETS[0];
-  return { ...found.silvanOak };
+  return {
+    barkStyle: 'gruffalo',
+    barkColor: DEFAULT_GRUFFALO_BARK_HEX,
+    ...found.silvanOak,
+  };
 }
 
 export function resolveSilvanOakParams(config: Partial<StylizedCanopyConfig>): SilvanOakParams {
@@ -1110,6 +1118,8 @@ export function resolveSilvanOakParams(config: Partial<StylizedCanopyConfig>): S
   return {
     ...base,
     ...config.silvanOak,
+    barkStyle: config.silvanOak.barkStyle ?? 'gruffalo',
+    barkColor: config.silvanOak.barkColor ?? DEFAULT_GRUFFALO_BARK_HEX,
   };
 }
 

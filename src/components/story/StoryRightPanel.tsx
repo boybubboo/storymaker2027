@@ -86,6 +86,14 @@ import {
 import { StoryRightActionDesignerSection } from './rightPanel/StoryRightActionDesignerSection';
 import { StoryRightGestureDesignerSection } from './rightPanel/StoryRightGestureDesignerSection';
 import { StoryRightHeadPuppeteerSection } from './rightPanel/StoryRightHeadPuppeteerSection';
+import {
+  StoryRightLiveDirectorSection,
+  type LiveDirectorHudSnapshot,
+} from './rightPanel/StoryRightLiveDirectorSection';
+import type {
+  LiveDirectorConfig,
+  LiveDirectorContextActionKind,
+} from './storyLiveDirector';
 import type { StoryActionDesignerId } from './storyActionDesigner';
 import type { StoryGestureId } from './storyGestureDesigner';
 import type {
@@ -150,6 +158,21 @@ interface StoryRightPanelProps {
   onChangeHeadPuppet?: (patch: Partial<HeadPuppetSettings>) => void;
   onToggleRecordHeadPuppet?: () => void;
   onClearHeadPuppetLayer?: (charId: string) => void;
+  liveDirector?: LiveDirectorConfig;
+  liveDirectorCountdown?: number | null;
+  liveDirectorHud?: LiveDirectorHudSnapshot | null;
+  liveDirectorLastTakeSummary?: string | null;
+  canUndoLiveTake?: boolean;
+  onChangeLiveDirector?: (patch: Partial<LiveDirectorConfig>) => void;
+  onStartLiveDirectorRehearse?: () => void;
+  onStartLiveDirectorRecord?: () => void;
+  onStopLiveDirector?: () => void;
+  onTriggerLiveDirectorAction?: (
+    action?: LiveDirectorContextActionKind,
+    upperBodyOnly?: boolean
+  ) => void;
+  onUndoLiveTake?: () => void;
+  onCarryLiveEndPoseToNextScene?: (charId: string) => void;
   onSelectFaceRegion?: (region: StoryFaceRegion | null) => void;
   onExitExpressionPresetMode?: () => void;
   onSaveExpressionOverride?: (
@@ -532,6 +555,18 @@ export const StoryRightPanel: React.FC<StoryRightPanelProps> = ({
   onChangeHeadPuppet,
   onToggleRecordHeadPuppet,
   onClearHeadPuppetLayer,
+  liveDirector,
+  liveDirectorCountdown = null,
+  liveDirectorHud = null,
+  liveDirectorLastTakeSummary = null,
+  canUndoLiveTake = false,
+  onChangeLiveDirector,
+  onStartLiveDirectorRehearse,
+  onStartLiveDirectorRecord,
+  onStopLiveDirector,
+  onTriggerLiveDirectorAction,
+  onUndoLiveTake,
+  onCarryLiveEndPoseToNextScene,
   onSelectFaceRegion,
   onExitExpressionPresetMode,
   onSaveExpressionOverride,
@@ -988,6 +1023,8 @@ export const StoryRightPanel: React.FC<StoryRightPanelProps> = ({
         return { name: 'Gesture Designer', type: 'Acting & Hand Gestures' };
       case 'headPuppeteer':
         return { name: 'Head Puppeteer', type: 'Mouse Head Recording' };
+      case 'liveDirector':
+        return { name: 'Live Motion Director', type: 'Real-Time Actor Puppeteering' };
       case 'viseme': {
         const vDef = STORY_VISEME_CHART.find((v) => v.id === resolvedContext.visemeId);
         return { name: vDef?.label ?? 'Mouth Shape', type: 'Phoneme / Viseme' };
@@ -1647,6 +1684,35 @@ export const StoryRightPanel: React.FC<StoryRightPanelProps> = ({
             onUpdateSceneItem={onUpdateSceneItem}
           />
         )}
+
+        {!faceStudioActive &&
+          resolvedContext?.kind === 'liveDirector' &&
+          liveDirector &&
+          onChangeLiveDirector &&
+          onStartLiveDirectorRehearse &&
+          onStartLiveDirectorRecord &&
+          onStopLiveDirector &&
+          onTriggerLiveDirectorAction && (
+            <StoryRightLiveDirectorSection
+              sceneState={sceneState}
+              activeCharacter={activeCharacter}
+              initialCharacterId={resolvedContext.characterId ?? activeCharacter?.id}
+              config={liveDirector}
+              countdown={liveDirectorCountdown}
+              hudSnapshot={liveDirectorHud}
+              lastTakeSummary={liveDirectorLastTakeSummary}
+              canUndoTake={canUndoLiveTake}
+              hasNextScene={true}
+              onSelectCharacter={onSelectCharacterForActionDesigner}
+              onChangeConfig={onChangeLiveDirector}
+              onStartRehearse={onStartLiveDirectorRehearse}
+              onStartRecord={onStartLiveDirectorRecord}
+              onStopLiveDirector={onStopLiveDirector}
+              onTriggerAction={onTriggerLiveDirectorAction}
+              onUndoLastTake={onUndoLiveTake}
+              onCarryEndPoseToNextScene={onCarryLiveEndPoseToNextScene}
+            />
+          )}
 
         {!faceStudioActive && resolvedContext?.kind === 'asset' && (
           resolvedContext.asset.kind === 'animation' ? (

@@ -1058,12 +1058,16 @@ export const WorldStage: React.FC<{ store: MakerStore }> = ({ store }) => {
     } else if (domainId === 'flora') {
       const floraSet = new Set<TerrainBrush>([
         'scatterTree',
+        'eraseTrees',
         'scatterFlower',
         'scatterPlant',
+        'scatterMushroom',
         'scatterCustom',
         'paintVines',
         'paintRoots',
         'eraseVines',
+        'paintMossLichen',
+        'eraseMossLichen',
       ]);
       if (!floraSet.has(brush)) setBrush('scatterTree');
     }
@@ -3733,6 +3737,7 @@ export const WorldStage: React.FC<{ store: MakerStore }> = ({ store }) => {
                   {
                     strength: store.terrainBrushStrength,
                     falloff: store.terrainBrushFalloff,
+                    isStrokeStart: meta?.isStart ?? false,
                     flattenHeight:
                       store.terrainFlattenHeight !== null
                         ? store.terrainFlattenHeight
@@ -3744,8 +3749,11 @@ export const WorldStage: React.FC<{ store: MakerStore }> = ({ store }) => {
                     ...(meta?.waterStrokeId ? { waterStrokeId: meta.waterStrokeId } : {}),
                     ...(brush === 'scatterRock' ? { rockConfig: floraCfg.rocks } : {}),
                     ...(brush === 'scatterTree' ? { treeConfig: floraCfg.trees } : {}),
+                    ...(brush === 'scatterMushroom' ? { mushroomConfig: floraCfg.mushrooms } : {}),
                     ...((brush === 'scatterTree' && floraCfg.treePlacementMode === 'dot') ||
                     (brush === 'scatterRock' && floraCfg.rockPlacementMode === 'dot') ||
+                    (brush === 'scatterMushroom' &&
+                      (floraCfg.mushrooms?.placementMode ?? 'dot') === 'dot') ||
                     ((brush === 'scatterPlant' ||
                       brush === 'scatterFlower' ||
                       brush === 'scatterCustom') &&
@@ -5535,7 +5543,7 @@ export const WorldStage: React.FC<{ store: MakerStore }> = ({ store }) => {
               <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#161A17] border-2 border-[#2C352F]">
                 <SkeuoHoverTip
                   title="Pan Camera"
-                  description="Click **PAN** to slide the camera sideways across your Land with left-click drag (or hold **SHIFT + DRAG** anytime)."
+                  description="Click **PAN** to slide the camera sideways across your Land with left-click drag (or hold **CTRL + DRAG** anytime while keeping your brush active)."
                   placement="top"
                 >
                   <button
@@ -5557,7 +5565,7 @@ export const WorldStage: React.FC<{ store: MakerStore }> = ({ store }) => {
 
                 <SkeuoHoverTip
                   title="Rotate 3D Camera"
-                  description="Click **ROTATE** to orbit and spin around your 3D Land with left-click drag (or use **RIGHT-CLICK + DRAG** anytime)."
+                  description="Click **ROTATE** to orbit and spin around your 3D Land with left-click drag (or hold **SHIFT + DRAG** anytime while keeping your brush active)."
                   placement="top"
                 >
                   <button

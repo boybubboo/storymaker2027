@@ -286,7 +286,99 @@ export function getProceduralBarkTextures(
   };
 
   // Style-specific seamless base pattern (100% wrapped in both X and Y — zero horizontal bands!)
-  if (style === 'pine') {
+  if (style === 'gruffalo') {
+    // Stylized stop-motion "Gruffalo Bark": consistent warm terra-cotta clay tone with
+    // barely-noticeable groove depth so real 3D lighting carves the rounded vertical strips
+    const clayMid = shiftHexLightness(barkColor, 0.0, 0.02, 0.004);
+    const clayRidge = shiftHexLightness(barkColor, 0.04, 0.01, 0.005);
+    const clayHighlight = shiftHexLightness(barkColor, 0.065, -0.01, 0.006);
+    const clayGroove = shiftHexLightness(barkColor, -0.075, 0.03, -0.004);
+    const clayDeep = shiftHexLightness(barkColor, -0.11, 0.04, -0.006);
+
+    ctx.fillStyle = clayMid;
+    ctx.fillRect(0, 0, size, size);
+
+    // 1. Broad gently flowing vertical clay flutes
+    const fluteCols = 10;
+    for (let i = 0; i < fluteCols; i++) {
+      const baseX = ((i + 0.5) / fluteCols) * size;
+      const colW = (size / fluteCols) * 0.64;
+      const phase = i * 1.37 + rand() * 1.2;
+      const wobble = 6 + rand() * 6;
+      for (const ox of [-size, 0, size]) {
+        ctx.strokeStyle = clayGroove;
+        ctx.lineWidth = colW * 0.28;
+        ctx.lineCap = 'round';
+        ctx.globalAlpha = 0.48;
+        ctx.beginPath();
+        for (let y = 0; y <= size; y += 16) {
+          const t = (y / size) * TAU;
+          const x = baseX + ox - colW * 0.42 + Math.sin(t + phase) * wobble;
+          if (y === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+
+        ctx.strokeStyle = clayRidge;
+        ctx.lineWidth = colW * 0.56;
+        ctx.globalAlpha = 0.4;
+        ctx.beginPath();
+        for (let y = 0; y <= size; y += 16) {
+          const t = (y / size) * TAU;
+          const x = baseX + ox + Math.sin(t + phase) * wobble;
+          if (y === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+      }
+    }
+
+    // 2. Subtle overlapping rounded "drip-tab" clay bark strips (uniform clay color)
+    const stripCount = 24;
+    for (let s = 0; s < stripCount; s++) {
+      const cx = ((s + 0.5) / stripCount + (rand() - 0.5) * 0.04) * size;
+      const cy = rand() * size;
+      const w = 18 + rand() * 24;
+      const h = 95 + rand() * 170;
+      const radius = w * 0.5;
+      drawWrapped(size, cx, cy, w + 12, h * 0.5 + 12, (wx, wy) => {
+        ctx.fillStyle = clayDeep;
+        ctx.globalAlpha = 0.34;
+        ctx.beginPath();
+        ctx.roundRect(wx - radius + 3, wy - h * 0.5 + 3.5, w, h, radius);
+        ctx.fill();
+
+        ctx.fillStyle = s % 3 === 0 ? clayRidge : clayMid;
+        ctx.globalAlpha = 0.88;
+        ctx.beginPath();
+        ctx.roundRect(wx - radius, wy - h * 0.5, w, h, radius);
+        ctx.fill();
+
+        ctx.fillStyle = clayHighlight;
+        ctx.globalAlpha = 0.24;
+        ctx.beginPath();
+        ctx.roundRect(wx - radius * 0.52, wy - h * 0.45, w * 0.48, h * 0.88, radius * 0.48);
+        ctx.fill();
+      });
+    }
+
+    // 3. Subtle smooth horizontal clay growth creases (no harsh grit)
+    for (let c = 0; c < 14; c++) {
+      const cy = ((c + 0.4 + rand() * 0.4) / 14) * size;
+      const cx = rand() * size;
+      const span = 28 + rand() * 52;
+      drawWrapped(size, cx, cy, span * 0.6, 8, (wx, wy) => {
+        ctx.strokeStyle = clayGroove;
+        ctx.lineWidth = 2.2;
+        ctx.lineCap = 'round';
+        ctx.globalAlpha = 0.22;
+        ctx.beginPath();
+        ctx.moveTo(wx - span * 0.5, wy);
+        ctx.quadraticCurveTo(wx, wy + 2.2, wx + span * 0.5, wy - 0.5);
+        ctx.stroke();
+      });
+    }
+  } else if (style === 'pine') {
     // Seamless painterly conifer bark guided by the user's stylized vertical bark-slab reference:
     // Non-uniform alternating wide slabs & narrow strips, staggered heights (never aligned rows),
     // hand-carved gently wavy vertical edges, warm sunlit chisel bevels, deep carved crevices,
@@ -1302,7 +1394,7 @@ export function getProceduralBarkTextures(
 
   // --- UNEVEN VERTICAL LIGHTER & DARKER WOOD BARK LINES RUNNING UP & DOWN THE TREE ---
   // (100% periodic in Y and wrapped across X boundaries; skipped on 'pine' so carved crevices stay razor-clean)
-  const effectiveLineIntensity = style === 'pine' ? 0 : qLine;
+  const effectiveLineIntensity = style === 'pine' || style === 'gruffalo' ? 0 : qLine;
   if (effectiveLineIntensity > 0.01) {
     const lineCount = Math.max(8, Math.round(28 * qDens));
     ctx.lineCap = 'round';
@@ -1371,8 +1463,8 @@ export function getProceduralBarkTextures(
 
   const { bumpMap, normalMap } = deriveBumpAndNormalFromCanvas(
     canvas,
-    isHighRelief ? 1.48 : style === 'cartoony' ? 1.25 : 1.35,
-    isHighRelief ? 2.85 : style === 'cartoony' ? 2.1 : 2.45
+    style === 'gruffalo' ? 1.18 : isHighRelief ? 1.48 : style === 'cartoony' ? 1.25 : 1.35,
+    style === 'gruffalo' ? 2.05 : isHighRelief ? 2.85 : style === 'cartoony' ? 2.1 : 2.45
   );
 
   const pair: ProceduralTexturePair = { map, bumpMap, normalMap };

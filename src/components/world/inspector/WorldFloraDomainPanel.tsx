@@ -1,6 +1,11 @@
 import React, { useState } from 'react';
 import { Flower2, Pencil, Sprout, Trees } from 'lucide-react';
-import type { TerrainBrush, TreeScatterSpecies } from '../../../types/maker';
+import type {
+  MushroomScatterBrushConfig,
+  MushroomVarietyId,
+  TerrainBrush,
+  TreeScatterSpecies,
+} from '../../../types/maker';
 import { BUSH_STARTER_RECIPES } from '../../../three/foliage/bushMakerBuilder';
 import {
   FLOWER_STARTER_RECIPES,
@@ -9,7 +14,9 @@ import {
 import { resolveSurfaceVineBrushConfig } from '../../../three/foliage/surfaceVinesBuilder';
 import { WorldMossLichenSection } from './WorldMossLichenSection';
 import {
+  MUSHROOM_VARIETY_META,
   TREE_SCATTER_SPECIES_META,
+  createDefaultMushroomScatterConfig,
   createDefaultTreeScatterConfig,
 } from '../../../three/world/rockBuilder';
 import {
@@ -48,6 +55,7 @@ export const WorldFloraDomainPanel: React.FC<WorldInspectorPanelContext> = ({
     { id: 'eraseTrees', label: 'Erase Trees' },
     { id: 'scatterFlower', label: 'Flowers' },
     { id: 'scatterPlant', label: 'Plants' },
+    { id: 'scatterMushroom', label: 'Mushrooms' },
     { id: 'scatterCustom', label: 'Custom GLB' },
     { id: 'paintVines', label: 'Paint Vines' },
     { id: 'paintRoots', label: 'Paint Roots' },
@@ -134,12 +142,13 @@ export const WorldFloraDomainPanel: React.FC<WorldInspectorPanelContext> = ({
               <div className="grid grid-cols-2 gap-1 p-0.5 rounded-xl bg-[#E6F0E4] dark:bg-[#1B2F23] border border-[#365B43]">
                 <button
                   type="button"
-                  onClick={() =>
+                  onClick={() => {
+                    setTool('terrain');
                     patchFloraSettings((cur) => ({
                       ...cur,
                       ...(isTree ? { treePlacementMode: 'brush' } : { plantPlacementMode: 'brush' }),
-                    }))
-                  }
+                    }));
+                  }}
                   className={`py-1.5 rounded-lg text-[11px] font-extrabold transition-colors ${
                     mode === 'brush'
                       ? 'bg-[#2BB673] text-[#0D1A12]'
@@ -150,12 +159,13 @@ export const WorldFloraDomainPanel: React.FC<WorldInspectorPanelContext> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() =>
+                  onClick={() => {
+                    setTool('terrain');
                     patchFloraSettings((cur) => ({
                       ...cur,
                       ...(isTree ? { treePlacementMode: 'dot' } : { plantPlacementMode: 'dot' }),
-                    }))
-                  }
+                    }));
+                  }}
                   className={`py-1.5 rounded-lg text-[11px] font-extrabold transition-colors ${
                     mode === 'dot'
                       ? 'bg-[#F3C454] text-[#171C18]'
@@ -693,10 +703,16 @@ export const WorldFloraDomainPanel: React.FC<WorldInspectorPanelContext> = ({
       {brush === 'scatterFlower' && (() => {
         const enabledFlowers = floraCfg.flowerEnabledSlots ?? [true, true, true, true];
         const enabledCount = enabledFlowers.filter(Boolean).length;
+        const flowerCount = terrain.scatter.filter((s) => s.kind === 'flower').length;
         return (
           <div className="p-3 rounded-2xl bg-[#D1E2CE] dark:bg-[#0F1C14] border-2 border-[#365B43] space-y-2.5">
             <div className="flex items-center justify-between gap-2">
-              <FieldLabel text="Flower Brush Slots" />
+              <div className="flex items-center gap-1.5 min-w-0">
+                <FieldLabel text="Flower Brush Slots" />
+                <span className="text-[10px] font-bold tabular-nums text-[#3C5C47] dark:text-[#9CB0A3]">
+                  {flowerCount}
+                </span>
+              </div>
               <div className="flex items-center gap-1">
                 <button
                   type="button"
@@ -861,14 +877,326 @@ export const WorldFloraDomainPanel: React.FC<WorldInspectorPanelContext> = ({
         );
       })()}
 
+      {/* MUSHROOMS SUB-CONTROLS */}
+      {brush === 'scatterMushroom' && (() => {
+        const mushCfg = floraCfg.mushrooms ?? createDefaultMushroomScatterConfig();
+        const enabledVars = MUSHROOM_VARIETY_META.filter((m) =>
+          Boolean(mushCfg.enabledVarieties?.[m.id])
+        );
+        const mushCount = terrain.scatter.filter((s) => s.kind === 'mushroom').length;
+        const patchMush = (updater: (cur: MushroomScatterBrushConfig) => MushroomScatterBrushConfig) => {
+          setTool('terrain');
+          setBrush('scatterMushroom');
+          patchFloraSettings((cur) => ({
+            ...cur,
+            mushrooms: updater(cur.mushrooms ?? createDefaultMushroomScatterConfig()),
+          }));
+        };
+        return (
+          <div className="p-3 rounded-2xl bg-[#D1E2CE] dark:bg-[#0F1C14] border-2 border-[#365B43] space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <FieldLabel text="Woodland Mushrooms" />
+              <span className="text-[10px] font-bold tabular-nums text-[#3C5C47] dark:text-[#9CB0A3]">
+                {mushCount} placed
+              </span>
+            </div>
+
+            {/* Placement Mode: Dot 1x1 vs Brush Spray */}
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-[10.5px] font-bold text-[#3C5C47] dark:text-[#9CB0A3]">
+                <span>Placement Mode</span>
+                <span>{mushCfg.placementMode === 'dot' ? 'Click 1 at a time' : 'Drag to paint'}</span>
+              </div>
+              <div className="grid grid-cols-2 gap-1 p-0.5 rounded-xl bg-[#E6F0E4] dark:bg-[#1B2F23] border border-[#365B43]">
+                <button
+                  type="button"
+                  onClick={() => patchMush((c) => ({ ...c, placementMode: 'dot' }))}
+                  className={`py-1.5 rounded-lg text-[11px] font-extrabold transition-colors ${
+                    mushCfg.placementMode === 'dot'
+                      ? 'bg-[#F3C454] text-[#171C18]'
+                      : 'text-[#3C5C47] dark:text-[#9CB0A3] hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  Dot 1×1
+                </button>
+                <button
+                  type="button"
+                  onClick={() => patchMush((c) => ({ ...c, placementMode: 'brush' }))}
+                  className={`py-1.5 rounded-lg text-[11px] font-extrabold transition-colors ${
+                    mushCfg.placementMode === 'brush'
+                      ? 'bg-[#2BB673] text-[#0D1A12]'
+                      : 'text-[#3C5C47] dark:text-[#9CB0A3] hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  Brush Spray
+                </button>
+              </div>
+            </div>
+
+            {/* Individual vs Cluster vs Mixed */}
+            <div className="space-y-1">
+              <div className="text-[10.5px] font-bold text-[#3C5C47] dark:text-[#9CB0A3]">
+                Growth Form
+              </div>
+              <div className="grid grid-cols-3 gap-1 p-0.5 rounded-xl bg-[#E6F0E4] dark:bg-[#1B2F23] border border-[#365B43]">
+                {(
+                  [
+                    { id: 'individual', label: 'Single' },
+                    { id: 'cluster', label: 'Cluster' },
+                    { id: 'mixed', label: 'Mixed' },
+                  ] as const
+                ).map((gm) => (
+                  <button
+                    key={gm.id}
+                    type="button"
+                    onClick={() => patchMush((c) => ({ ...c, growthMode: gm.id }))}
+                    className={`py-1 rounded-lg text-[10.5px] font-extrabold transition-colors ${
+                      mushCfg.growthMode === gm.id
+                        ? 'bg-[#2BB673] text-[#0D1A12]'
+                        : 'text-[#3C5C47] dark:text-[#9CB0A3] hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    {gm.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Mushroom Varieties */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-[#3C5C47] dark:text-[#9CB0A3]">
+                  Varieties ({enabledVars.length})
+                </span>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      patchMush((c) => ({
+                        ...c,
+                        enabledVarieties: {
+                          portobello: true,
+                          flyAgaric: true,
+                          morel: true,
+                          chanterelle: true,
+                          amethyst: true,
+                          blueFairy: true,
+                        },
+                      }))
+                    }
+                    className="px-1.5 py-0.5 rounded-md text-[10px] font-extrabold bg-[#E6F0E4] dark:bg-[#1B2F23] border border-[#365B43] hover:border-[#F3C454]"
+                  >
+                    All
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const solo: MushroomVarietyId = enabledVars[0]?.id ?? 'portobello';
+                      patchMush((c) => ({
+                        ...c,
+                        enabledVarieties: {
+                          portobello: solo === 'portobello',
+                          flyAgaric: solo === 'flyAgaric',
+                          morel: solo === 'morel',
+                          chanterelle: solo === 'chanterelle',
+                          amethyst: solo === 'amethyst',
+                          blueFairy: solo === 'blueFairy',
+                        },
+                      }));
+                    }}
+                    className="px-1.5 py-0.5 rounded-md text-[10px] font-extrabold bg-[#E6F0E4] dark:bg-[#1B2F23] border border-[#365B43] hover:border-[#F3C454]"
+                  >
+                    Solo
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-1.5">
+                {MUSHROOM_VARIETY_META.map((m) => {
+                  const checked = Boolean(mushCfg.enabledVarieties?.[m.id]);
+                  return (
+                    <div
+                      key={m.id}
+                      title={m.shortDesc}
+                      className={`flex items-center gap-1.5 p-1.5 rounded-xl border-2 transition-colors ${
+                        checked
+                          ? 'bg-[#E6F0E4] dark:bg-[#1B2F23] border-[#2BB673]'
+                          : 'bg-[#E6F0E4]/50 dark:bg-[#1B2F23]/40 border-[#365B43]/60 opacity-65'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(e) => {
+                          const nextVal = e.target.checked;
+                          patchMush((c) => {
+                            const nextMap = { ...c.enabledVarieties, [m.id]: nextVal };
+                            if (!Object.values(nextMap).some(Boolean)) {
+                              nextMap[m.id] = true;
+                            }
+                            return { ...c, enabledVarieties: nextMap };
+                          });
+                        }}
+                        className="w-3.5 h-3.5 accent-[#2BB673] shrink-0 cursor-pointer"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          patchMush((c) => ({
+                            ...c,
+                            enabledVarieties: {
+                              portobello: m.id === 'portobello',
+                              flyAgaric: m.id === 'flyAgaric',
+                              morel: m.id === 'morel',
+                              chanterelle: m.id === 'chanterelle',
+                              amethyst: m.id === 'amethyst',
+                              blueFairy: m.id === 'blueFairy',
+                            },
+                          }))
+                        }
+                        title={`Solo ${m.label} (${m.shortDesc})`}
+                        className="flex items-center gap-1.5 min-w-0 flex-1 text-left"
+                      >
+                        <span
+                          className="w-3.5 h-3.5 rounded-full border border-black/25 shrink-0"
+                          style={{
+                            background: `radial-gradient(circle at 35% 30%, ${m.accentHex} 0%, ${m.capHex} 58%, ${m.stemHex} 100%)`,
+                          }}
+                        />
+                        <span className="text-[11px] font-extrabold truncate">{m.label}</span>
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+              <p className="text-[10px] text-[#3C5C47] dark:text-[#9CB0A3] leading-snug">
+                Tick boxes to mix varieties, or click a variety name to paint only that mushroom.
+              </p>
+            </div>
+
+            {/* Size Range, Randomness & Mutation */}
+            <div className="space-y-2 pt-2 border-t border-[#365B43]/50">
+              <div className="grid grid-cols-2 gap-2">
+                <label className="space-y-0.5">
+                  <div className="flex justify-between text-[10px] font-bold">
+                    <span>Min Size</span>
+                    <span className="tabular-nums">{mushCfg.minSize.toFixed(2)}x</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.2}
+                    max={2.2}
+                    step={0.05}
+                    value={mushCfg.minSize}
+                    onChange={(e) => {
+                      const nextMin = Number(e.target.value);
+                      patchMush((c) => ({
+                        ...c,
+                        minSize: nextMin,
+                        maxSize: Math.max(c.maxSize, nextMin),
+                      }));
+                    }}
+                    className="w-full h-1.5 accent-[#2BB673] cursor-pointer"
+                  />
+                </label>
+                <label className="space-y-0.5">
+                  <div className="flex justify-between text-[10px] font-bold">
+                    <span>Max Size</span>
+                    <span className="tabular-nums">{mushCfg.maxSize.toFixed(2)}x</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.3}
+                    max={3.0}
+                    step={0.05}
+                    value={mushCfg.maxSize}
+                    onChange={(e) => {
+                      const nextMax = Number(e.target.value);
+                      patchMush((c) => ({
+                        ...c,
+                        maxSize: nextMax,
+                        minSize: Math.min(c.minSize, nextMax),
+                      }));
+                    }}
+                    className="w-full h-1.5 accent-[#2BB673] cursor-pointer"
+                  />
+                </label>
+              </div>
+
+              <label className="block space-y-0.5">
+                <div className="flex justify-between text-[11px] font-bold">
+                  <span>Size Randomness</span>
+                  <span className="tabular-nums">{Math.round(mushCfg.sizeRandomness * 100)}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={mushCfg.sizeRandomness}
+                  onChange={(e) =>
+                    patchMush((c) => ({ ...c, sizeRandomness: Number(e.target.value) }))
+                  }
+                  className="w-full h-1.5 accent-[#F3C454] cursor-pointer"
+                />
+              </label>
+
+              <label className="block space-y-0.5">
+                <div className="flex justify-between text-[11px] font-bold">
+                  <span>Mutation (Shape, Lean &amp; Warp)</span>
+                  <span className="tabular-nums">{Math.round(mushCfg.mutation * 100)}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={mushCfg.mutation}
+                  onChange={(e) =>
+                    patchMush((c) => ({ ...c, mutation: Number(e.target.value) }))
+                  }
+                  className="w-full h-1.5 accent-[#D97706] cursor-pointer"
+                />
+              </label>
+
+              {mushCfg.placementMode === 'brush' && (
+                <label className="block space-y-0.5">
+                  <div className="flex justify-between text-[11px] font-bold">
+                    <span>Spray Density</span>
+                    <span className="tabular-nums">{Math.round(mushCfg.density * 100)}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.1}
+                    max={1}
+                    step={0.05}
+                    value={mushCfg.density}
+                    onChange={(e) =>
+                      patchMush((c) => ({ ...c, density: Number(e.target.value) }))
+                    }
+                    className="w-full h-1.5 accent-[#2BB673] cursor-pointer"
+                  />
+                </label>
+              )}
+            </div>
+          </div>
+        );
+      })()}
+
       {/* PLANTS SUB-CONTROLS */}
       {brush === 'scatterPlant' && (() => {
         const enabledPlants = floraCfg.plantEnabledSlots ?? [true, true, true, true];
         const enabledCount = enabledPlants.filter(Boolean).length;
+        const plantCount = terrain.scatter.filter((s) => s.kind === 'plant').length;
         return (
           <div className="p-3 rounded-2xl bg-[#D1E2CE] dark:bg-[#0F1C14] border-2 border-[#365B43] space-y-2.5">
             <div className="flex items-center justify-between gap-2">
-              <FieldLabel text="Plant Brush Slots" />
+              <div className="flex items-center gap-1.5 min-w-0">
+                <FieldLabel text="Plant Brush Slots" />
+                <span className="text-[10px] font-bold tabular-nums text-[#3C5C47] dark:text-[#9CB0A3]">
+                  {plantCount}
+                </span>
+              </div>
               <div className="flex items-center gap-1">
                 <button
                   type="button"
@@ -921,6 +1249,16 @@ export const WorldFloraDomainPanel: React.FC<WorldInspectorPanelContext> = ({
             <p className="text-[10.5px] text-[#3C5C47] dark:text-[#9CB0A3] leading-snug">
               Tick one plant or any group below (or click a number to solo it), then paint on the land map.
             </p>
+            <button
+              type="button"
+              onClick={() => {
+                setTool('terrain');
+                setBrush('scatterMushroom');
+              }}
+              className="w-full py-1.5 px-2.5 rounded-xl bg-[#D97706]/15 hover:bg-[#D97706]/25 border border-[#D97706]/45 text-[#9A3412] dark:text-[#FBBF24] text-[11px] font-extrabold inline-flex items-center justify-center gap-1.5"
+            >
+              <span>Switch to Mushroom Brush (6 Varieties · Individual / Cluster)</span>
+            </button>
 
             <div className="space-y-1.5">
               {floraCfg.plantSlots.map((slotKey, idx) => {

@@ -1470,6 +1470,8 @@ export type CanopyCrownSilhouette = 'dome' | 'umbrella' | 'cypress' | 'tiered' |
 export type CanopyTargetTrees = 'matching' | 'broadleaf' | 'oak' | 'all' | 'placedOnly';
 export type TreeSpeciesType = 'oak' | 'conifer' | 'birch' | 'fantasy' | 'custom';
 export type TreeBarkStyle =
+  | 'gruffalo'
+  | 'ancientSilvan'
   | 'oak'
   | 'plated'
   | 'craggyRidge'
@@ -1568,6 +1570,10 @@ export interface SilvanOakSkeletonData {
 export interface SilvanOakParams {
   presetId?: SilvanOakPresetId;
   season: SilvanOakSeasonId;
+  /** Bark material style for Silvan trees (defaults to stylized terra-cotta 'gruffalo' bark) */
+  barkStyle?: TreeBarkStyle;
+  /** Optional bark tint color hex (defaults to warm Gruffalo terra cotta '#9B5642') */
+  barkColor?: string;
   /** Ancient tree age multiplier (0.55..1.5, where 1.0 ≈ 500 yr) */
   age: number;
   /** Crooked sympodial gnarl & bark rib intensity (0.1..1.65) */

@@ -71,6 +71,7 @@ import type { CharacterPinMetrics, TargetPropBounds } from './storyPinPathPlanne
 import type { StoryActionDesignerId } from './storyActionDesigner';
 import type { StoryGestureId } from './storyGestureDesigner';
 import type { HeadPuppetSettings } from './rightPanel/StoryRightFaceStudio';
+import type { LiveDirectorConfig } from './storyLiveDirector';
 import { StoryLeftLookTab } from './leftPanel/StoryLeftLookTab';
 import { StoryLeftStoryboardTab } from './leftPanel/StoryLeftStoryboardTab';
 import type { StageSenseScannedTarget } from './storyStageSense';
@@ -126,6 +127,8 @@ interface StoryLeftPanelProps {
   }) => void;
   onOpenHeadPuppeteer?: (characterId?: string) => void;
   headPuppet?: HeadPuppetSettings;
+  onOpenLiveDirector?: (characterId?: string) => void;
+  liveDirector?: LiveDirectorConfig;
   onOpenWalkDesignerFromPinPath?: (charId: string) => void;
   onOpenActionDesignerFromPinPath?: (
     charId: string,
@@ -301,6 +304,8 @@ export const StoryLeftPanel: React.FC<StoryLeftPanelProps> = ({
   onOpenGestureDesigner,
   onOpenHeadPuppeteer,
   headPuppet,
+  onOpenLiveDirector,
+  liveDirector,
   onOpenWalkDesignerFromPinPath,
   onOpenActionDesignerFromPinPath,
   onReorderMotionChain,
@@ -755,6 +760,8 @@ export const StoryLeftPanel: React.FC<StoryLeftPanelProps> = ({
             onOpenGestureDesigner={onOpenGestureDesigner}
             onOpenHeadPuppeteer={onOpenHeadPuppeteer}
             headPuppet={headPuppet}
+            onOpenLiveDirector={onOpenLiveDirector}
+            liveDirector={liveDirector}
             onOpenWalkDesignerFromPinPath={onOpenWalkDesignerFromPinPath}
             onOpenActionDesignerFromPinPath={onOpenActionDesignerFromPinPath}
             onReorderMotionChain={onReorderMotionChain}

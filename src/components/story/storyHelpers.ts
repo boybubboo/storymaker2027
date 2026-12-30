@@ -150,6 +150,10 @@ export type StoryModifyContext =
       characterId?: string;
     }
   | {
+      kind: 'liveDirector';
+      characterId?: string;
+    }
+  | {
       kind: 'stageSenseTarget';
       targetId: string;
     }

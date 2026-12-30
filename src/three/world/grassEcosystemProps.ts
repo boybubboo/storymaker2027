@@ -36,6 +36,7 @@ import {
   terrainHasMainMountainCave,
 } from '../../utils/terrain';
 import { asIslandFloatUniformNode } from '../island/waterAndMaterials';
+import { buildMushroomVarietyGeometry } from '../foliage/mushroomBuilder';
 
 function prepGeoForColorMerge(
   src: THREE.BufferGeometry,
@@ -1573,12 +1574,38 @@ export function buildGrassEcosystemPropsGroup(
     addInstanced('GrassExtraFerns', createWoodlandFernGeometry(), makeSwayMat(0.07, 1.55, 0.72), buckets.ferns);
   }
   if (buckets.mushrooms.length > 0) {
-    addInstanced(
-      'GrassExtraMushrooms',
-      createMushroomClusterGeometry(),
-      new THREE.MeshStandardMaterial({ color: '#FFFFFF', vertexColors: true, roughness: 0.6 }),
-      buckets.mushrooms
-    );
+    // Mix wild woodland mushroom varieties across grass presets (Portobello, Fly Agaric, Morel, Chanterelle)
+    const wildVarieties: Array<'portobello' | 'flyAgaric' | 'morel' | 'chanterelle'> = [
+      'portobello',
+      'flyAgaric',
+      'morel',
+      'chanterelle',
+    ];
+    const perVariety: Record<string, typeof buckets.mushrooms> = {
+      portobello: [],
+      flyAgaric: [],
+      morel: [],
+      chanterelle: [],
+    };
+    buckets.mushrooms.forEach((m, idx) => {
+      const v = wildVarieties[idx % wildVarieties.length];
+      perVariety[v].push(m);
+    });
+    wildVarieties.forEach((v, vIdx) => {
+      const list = perVariety[v];
+      if (!list || list.length === 0) return;
+      addInstanced(
+        `GrassExtraMushrooms_${v}`,
+        buildMushroomVarietyGeometry(v, { cluster: true, mutation: 0.42, seed: 301 + vIdx * 137 }),
+        new THREE.MeshStandardMaterial({
+          color: '#FFFFFF',
+          vertexColors: true,
+          roughness: 0.72,
+          side: THREE.DoubleSide,
+        }),
+        list
+      );
+    });
   }
   if (buckets.reeds.length > 0) {
     addInstanced('GrassExtraReeds', createTallReedsGeometry(), makeSwayMat(0.12, 1.75), buckets.reeds);

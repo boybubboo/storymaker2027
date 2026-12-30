@@ -207,6 +207,17 @@ import {
 } from './storyWalkGait';
 import type { HeadPuppetSettings } from './rightPanel/StoryRightFaceStudio';
 import {
+  compileLiveDirectorTake,
+  createLiveDirectorRuntime,
+  stepLiveDirectorFrame,
+  triggerLiveDirectorAction,
+  type LiveDirectorConfig,
+  type LiveDirectorContextActionKind,
+  type LiveDirectorProximityCandidate,
+  type LiveDirectorRuntimeState,
+  type LiveDirectorTakeCompileResult,
+} from './storyLiveDirector';
+import {
   StoryLiveFaceCamOverlay,
   type RecordedLiveFaceFrame,
   type RecordedLiveFaceVoice,
@@ -602,6 +613,27 @@ interface StoryViewport3DProps {
   headPuppet?: HeadPuppetSettings;
   headPuppetCharId?: string | null;
   onHeadPuppetViewportClick?: (action: 'start' | 'stop') => void;
+  liveDirector?: LiveDirectorConfig;
+  liveDirectorCharId?: string | null;
+  liveDirectorCountdown?: number | null;
+  liveDirectorActionRequest?: {
+    nonce: number;
+    action?: LiveDirectorContextActionKind;
+    upperBodyOnly?: boolean;
+  } | null;
+  onLiveDirectorStop?: () => void;
+  onLiveDirectorHudUpdate?: (hud: {
+    promptText: string;
+    promptAccent: string;
+    armedCandidate: LiveDirectorProximityCandidate | null;
+    phase: string;
+    isSeated: boolean;
+    sampleCount: number;
+  } | null) => void;
+  onCommitLiveDirectorTake?: (
+    charId: string,
+    result: LiveDirectorTakeCompileResult
+  ) => void;
   previewStoryboardShot?: StoryStoryboardShot | null;
   isPreviewingStoryboardShot?: boolean;
   previewShotProgress?: number;
@@ -2044,6 +2076,13 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
   headPuppet,
   headPuppetCharId = null,
   onHeadPuppetViewportClick,
+  liveDirector,
+  liveDirectorCharId = null,
+  liveDirectorCountdown = null,
+  liveDirectorActionRequest = null,
+  onLiveDirectorStop,
+  onLiveDirectorHudUpdate,
+  onCommitLiveDirectorTake,
   previewStoryboardShot = null,
   isPreviewingStoryboardShot = false,
   previewShotProgress = 0,
@@ -2230,6 +2269,13 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
     headPuppet,
     headPuppetCharId,
     onHeadPuppetViewportClick,
+    liveDirector,
+    liveDirectorCharId,
+    liveDirectorCountdown,
+    liveDirectorActionRequest,
+    onLiveDirectorStop,
+    onLiveDirectorHudUpdate,
+    onCommitLiveDirectorTake,
     previewStoryboardShot,
     isPreviewingStoryboardShot,
     previewShotProgress,
@@ -2322,6 +2368,13 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
     headPuppet,
     headPuppetCharId,
     onHeadPuppetViewportClick,
+    liveDirector,
+    liveDirectorCharId,
+    liveDirectorCountdown,
+    liveDirectorActionRequest,
+    onLiveDirectorStop,
+    onLiveDirectorHudUpdate,
+    onCommitLiveDirectorTake,
     previewStoryboardShot,
     isPreviewingStoryboardShot,
     previewShotProgress,
@@ -2357,6 +2410,158 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
     onSelectStageSenseTarget,
     onStageSenseTargetsChange,
   };
+
+  const [liveDirectorHudState, setLiveDirectorHudState] = useState<{
+    promptText: string;
+    promptAccent: string;
+    phase: string;
+    isSeated: boolean;
+    sampleCount: number;
+  } | null>(null);
+
+  const liveDirectorRuntimeRef = useRef<{
+    state: LiveDirectorRuntimeState | null;
+    lastMode: string;
+    lastActionReqNonce: number;
+    lastHudEmitMs: number;
+    lastHudSig: string;
+    keys: {
+      forward: boolean;
+      backward: boolean;
+      left: boolean;
+      right: boolean;
+      run: boolean;
+      backLock: boolean;
+    };
+    pendingTriggers: Array<{ action?: LiveDirectorContextActionKind; upperBodyOnly?: boolean }>;
+  }>({
+    state: null,
+    lastMode: 'off',
+    lastActionReqNonce: 0,
+    lastHudEmitMs: 0,
+    lastHudSig: '',
+    keys: {
+      forward: false,
+      backward: false,
+      left: false,
+      right: false,
+      run: false,
+      backLock: false,
+    },
+    pendingTriggers: [],
+  });
+
+  // Live Motion Director keyboard driving (Arrows/WASD move, Shift run, Alt back-up lock, Space smart action, 1-5 hotkeys)
+  useEffect(() => {
+    const isActive = Boolean(liveDirector && liveDirector.mode !== 'off' && liveDirectorCharId);
+    if (!isActive) {
+      const rt = liveDirectorRuntimeRef.current;
+      rt.keys = {
+        forward: false,
+        backward: false,
+        left: false,
+        right: false,
+        run: false,
+        backLock: false,
+      };
+      rt.pendingTriggers = [];
+      setLiveDirectorHudState(null);
+      stateRef.current.onLiveDirectorHudUpdate?.(null);
+      return;
+    }
+
+    const isTextTarget = (t: EventTarget | null): boolean => {
+      const el = t as HTMLElement | null;
+      if (!el) return false;
+      const tag = el.tagName;
+      return (
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        el.isContentEditable
+      );
+    };
+
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (isTextTarget(ev.target)) return;
+      const curLd = stateRef.current.liveDirector;
+      if (!curLd || curLd.mode === 'off') return;
+      const rt = liveDirectorRuntimeRef.current;
+      const low = ev.key.toLowerCase();
+
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        stateRef.current.onLiveDirectorStop?.();
+        return;
+      }
+
+      if (ev.key === 'ArrowUp' || low === 'w') {
+        ev.preventDefault();
+        rt.keys.forward = true;
+      } else if (ev.key === 'ArrowDown' || low === 's') {
+        ev.preventDefault();
+        rt.keys.backward = true;
+      } else if (ev.key === 'ArrowLeft' || low === 'a') {
+        ev.preventDefault();
+        rt.keys.left = true;
+      } else if (ev.key === 'ArrowRight' || low === 'd') {
+        ev.preventDefault();
+        rt.keys.right = true;
+      } else if (ev.key === 'Shift') {
+        rt.keys.run = true;
+      } else if (ev.key === 'Alt') {
+        ev.preventDefault();
+        rt.keys.backLock = true;
+      } else if (ev.code === 'Space' && !ev.repeat) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        rt.pendingTriggers.push({});
+      } else if (
+        !ev.repeat &&
+        (ev.key === '1' || ev.key === '2' || ev.key === '3' || ev.key === '4' || ev.key === '5')
+      ) {
+        const slot = curLd.hotkeySlots.find((h) => h.key === ev.key);
+        if (slot) {
+          ev.preventDefault();
+          rt.pendingTriggers.push({
+            action: slot.action,
+            upperBodyOnly: slot.upperBodyOnly,
+          });
+        }
+      }
+    };
+
+    const onKeyUp = (ev: KeyboardEvent) => {
+      const rt = liveDirectorRuntimeRef.current;
+      const low = ev.key.toLowerCase();
+      if (ev.key === 'ArrowUp' || low === 'w') rt.keys.forward = false;
+      else if (ev.key === 'ArrowDown' || low === 's') rt.keys.backward = false;
+      else if (ev.key === 'ArrowLeft' || low === 'a') rt.keys.left = false;
+      else if (ev.key === 'ArrowRight' || low === 'd') rt.keys.right = false;
+      else if (ev.key === 'Shift') rt.keys.run = false;
+      else if (ev.key === 'Alt') rt.keys.backLock = false;
+    };
+
+    const onBlur = () => {
+      liveDirectorRuntimeRef.current.keys = {
+        forward: false,
+        backward: false,
+        left: false,
+        right: false,
+        run: false,
+        backLock: false,
+      };
+    };
+
+    window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, [liveDirector?.mode, liveDirectorCharId]);
 
   const headPuppetRuntimeRef = useRef<{
     cursorNx: number;
@@ -11039,6 +11244,194 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
                   gp.onTimeChange?.(clk.u, frame.phaseLabel);
                 }
               }
+            }
+
+            // Live Motion Director (Real-time Keyboard Driving, Proximity Warping & Multi-Pass Recording)
+            let liveDirPuppetPose: Partial<Record<StoryPuppetPartId, StoryPuppetJointPose>> | null =
+              null;
+            let liveDirFaceHeadPose: StoryFaceHeadPose | null = null;
+            const ldCfg = cur.liveDirector;
+            const ldWrap = liveDirectorRuntimeRef.current;
+            const isLiveDirTarget = Boolean(
+              ldCfg && ldCfg.mode !== 'off' && item.id === cur.liveDirectorCharId
+            );
+
+            // Flush compiled take cleanly whenever exiting 'record' mode
+            if (
+              ldWrap.lastMode === 'record' &&
+              (!ldCfg || ldCfg.mode !== 'record') &&
+              ldWrap.state &&
+              ldWrap.state.recordedSamples.length > 0
+            ) {
+              const flushCharId = ldWrap.state.charId;
+              const flushSamples = [...ldWrap.state.recordedSamples];
+              const flushItem = cur.sceneState.items.find((it) => it.id === flushCharId);
+              const flushCfg = ldCfg ?? {
+                passMask: 'fullBody' as const,
+              };
+              ldWrap.state.recordedSamples = [];
+              ldWrap.state.lastRecordTimeNorm = -1;
+              if (ldCfg) {
+                const compiled = compileLiveDirectorTake({
+                  samples: flushSamples,
+                  passMask: ldCfg.passMask,
+                  config: ldCfg,
+                  existingScale: flushItem?.scale ?? [1, 1, 1],
+                  existingRotXZ: [
+                    flushItem?.rotationDeg[0] ?? 0,
+                    flushItem?.rotationDeg[2] ?? 0,
+                  ],
+                });
+                queueMicrotask(() => cur.onCommitLiveDirectorTake?.(flushCharId, compiled));
+              } else {
+                void flushCfg;
+              }
+            }
+            if (isLiveDirTarget && ldCfg) {
+              if (ldCfg.mode === 'record' && ldWrap.lastMode !== 'record') {
+                if (ldWrap.state) {
+                  ldWrap.state.recordedSamples = [];
+                  ldWrap.state.lastRecordTimeNorm = -1;
+                  ldWrap.state.recordingStartTimeNorm = cur.playhead;
+                }
+              }
+              ldWrap.lastMode = ldCfg.mode;
+            } else if (!ldCfg || ldCfg.mode === 'off') {
+              ldWrap.lastMode = 'off';
+              ldWrap.state = null;
+            }
+
+            let liveDirHandledFullBody = false;
+            if (isLiveDirTarget && ldCfg && !activeDesignerPreview && inst.evaluateDeterministicAtTime) {
+              const sampleLdGroundY = (wx: number, wz: number): number =>
+                resolvePlantedWorldY({
+                  worldImported: Boolean(cur.sceneState.worldImported),
+                  level: cur.currentLevel,
+                  baseX: entry.group.position.x,
+                  baseY: entry.group.position.y,
+                  baseZ: entry.group.position.z,
+                  worldX: wx,
+                  worldZ: wz,
+                  keepFeetPlanted: item.keepFeetPlanted !== false,
+                });
+
+              if (!ldWrap.state || ldWrap.state.charId !== item.id) {
+                const initY = sampleLdGroundY(entry.group.position.x, entry.group.position.z);
+                ldWrap.state = createLiveDirectorRuntime(
+                  item.id,
+                  [entry.group.position.x, initY, entry.group.position.z],
+                  THREE.MathUtils.radToDeg(entry.group.rotation.y),
+                  evalMotion.slot === 'sit'
+                );
+                if (ldCfg.mode === 'record') {
+                  ldWrap.state.recordingStartTimeNorm = cur.playhead;
+                }
+              }
+
+              // Consume any button-triggered action requests from the right panel
+              if (
+                cur.liveDirectorActionRequest &&
+                cur.liveDirectorActionRequest.nonce !== ldWrap.lastActionReqNonce
+              ) {
+                ldWrap.lastActionReqNonce = cur.liveDirectorActionRequest.nonce;
+                ldWrap.pendingTriggers.push({
+                  action: cur.liveDirectorActionRequest.action,
+                  upperBodyOnly: cur.liveDirectorActionRequest.upperBodyOnly,
+                });
+              }
+
+              while (ldWrap.pendingTriggers.length > 0) {
+                const trig = ldWrap.pendingTriggers.shift()!;
+                triggerLiveDirectorAction({
+                  runtime: ldWrap.state,
+                  config: ldCfg,
+                  forcedAction: trig.action,
+                  upperBodyOnly: trig.upperBodyOnly,
+                  sampleGroundY: sampleLdGroundY,
+                });
+              }
+
+              // Compute camera forward XZ for natural screen-relative steering
+              const camDir = new THREE.Vector3();
+              refs.camera.getWorldDirection(camDir);
+              const hpRtCursor = headPuppetRuntimeRef.current;
+
+              // During 0.5x slow-mo recording, slow-step simulation to match playhead rate
+              const effectiveLdDt =
+                ldCfg.mode === 'record' ? dt * Math.max(0.25, ldCfg.recordSpeed) : dt;
+
+              const ldOut = stepLiveDirectorFrame({
+                runtime: ldWrap.state,
+                config: ldCfg,
+                input: {
+                  ...ldWrap.keys,
+                  cameraForwardXZ: [camDir.x, camDir.z],
+                  cursorNx: hpRtCursor.cursorNx,
+                  cursorNy: hpRtCursor.cursorNy,
+                },
+                dt: effectiveLdDt,
+                playheadNorm: cur.playhead,
+                sceneDurationSec: Math.max(0.5, cur.sceneState.duration || 8),
+                isRecordingNow: ldCfg.mode === 'record' && cur.isPlaying,
+                stageSenseTargets: refs.stageSenseTargets,
+                sceneItems: cur.sceneState.items,
+                sampleGroundY: sampleLdGroundY,
+              });
+
+              liveDirFaceHeadPose = ldOut.faceHeadPose;
+
+              if (ldCfg.passMask === 'fullBody') {
+                liveDirHandledFullBody = true;
+                entry.group.position.set(ldOut.position[0], ldOut.position[1], ldOut.position[2]);
+                entry.group.rotation.y = ldOut.yawRad;
+                liveDirPuppetPose = ldOut.puppetPose;
+
+                inst.setWalkGaitOverride?.(ldOut.isLocomotion ? ldCfg.walkGait : null);
+                inst.setTestOverride(null);
+                inst.evaluateDeterministicAtTime(
+                  ldOut.slot,
+                  ldOut.animTimeSec,
+                  ldOut.speedScale,
+                  ldWrap.state.phase === 'seated',
+                  false,
+                  true,
+                  realStepDt,
+                  ldOut.isLocomotion ? ldCfg.walkGait : null,
+                  baseMix
+                );
+                inst.applyStoryPostPoseFaceAndLook?.(realStepDt, {
+                  allowHeadLookAt,
+                  allowFaceOverrides,
+                });
+              }
+
+              // Throttled live HUD update (~12Hz) so viewport & right panel show live armed Spacebar prompt
+              const hudSig = `${ldOut.hudPromptText}|${ldWrap.state.phase}|${ldWrap.state.isSeated}|${Math.floor(
+                ldWrap.state.recordedSamples.length / 4
+              )}`;
+              if (hudSig !== ldWrap.lastHudSig || now - ldWrap.lastHudEmitMs > 120) {
+                ldWrap.lastHudSig = hudSig;
+                ldWrap.lastHudEmitMs = now;
+                setLiveDirectorHudState({
+                  promptText: ldOut.hudPromptText,
+                  promptAccent: ldOut.hudPromptAccent,
+                  phase: ldWrap.state.phase,
+                  isSeated: ldWrap.state.isSeated,
+                  sampleCount: ldWrap.state.recordedSamples.length,
+                });
+                cur.onLiveDirectorHudUpdate?.({
+                  promptText: ldOut.hudPromptText,
+                  promptAccent: ldOut.hudPromptAccent,
+                  armedCandidate: ldOut.armedTrigger,
+                  phase: ldWrap.state.phase,
+                  isSeated: ldWrap.state.isSeated,
+                  sampleCount: ldWrap.state.recordedSamples.length,
+                });
+              }
+            }
+
+            if (activeMixPreview || activeAnimPreview || activeDesignerPreview || liveDirHandledFullBody) {
+              // Motion already evaluated by previewer or Live Motion Director above
             } else if (activeShot && inst.evaluateDeterministicAtTime) {
               // Deterministic live evaluation for BOTH Shot Timeline scrubbing and Preview Shot playback!
               const shotLocalTimeSec =
@@ -11184,9 +11577,13 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
               }
             }
 
-            // Layer manual or keyframed Puppet Pose edits additively on top of live clip motion
+            // Layer manual, keyframed, or Live Director Puppet Pose edits additively on top of live clip motion
             // so untouched joints keep their current pose instead of snapping to A-pose.
-            const activePuppetPose = activeDesignerPreview ? undefined : evalMotion.puppetPose;
+            const activePuppetPose = activeDesignerPreview
+              ? undefined
+              : liveDirPuppetPose
+              ? { ...(evalMotion.puppetPose ?? {}), ...liveDirPuppetPose }
+              : evalMotion.puppetPose;
             const hasPuppetEdits = Object.values(activePuppetPose ?? {}).some((pose) => {
               if (!pose) return false;
               return (
@@ -12657,6 +13054,11 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
               tiltFB += liveCapHead.tiltFBDeg ?? 0;
               turnLR += liveCapHead.turnLRDeg ?? 0;
               tiltLR += liveCapHead.tiltLRDeg ?? 0;
+            }
+            if (liveDirFaceHeadPose) {
+              tiltFB += liveDirFaceHeadPose.tiltFBDeg ?? 0;
+              turnLR += liveDirFaceHeadPose.turnLRDeg ?? 0;
+              tiltLR += liveDirFaceHeadPose.tiltLRDeg ?? 0;
             }
 
             // Apply damped human over-the-shoulder upper-torso twist (spine 35% + chest 65%)
@@ -15126,24 +15528,33 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
           }
         }
         if (!isOffline) {
-          // Keep Stage Sense 3D glow overlays & pins synced cleanly when filter is active
+          // Keep Stage Sense 3D glow overlays & pins synced cleanly when filter is active,
+          // and also keep Stage Sense targets fresh in the background while Live Motion Director is active
+          // so Spacebar proximity triggers (rocks, logs, seats) work out of the box without cluttering the viewport.
           const ssCfg = cur.sceneState.stageSense ?? DEFAULT_STAGE_SENSE_CONFIG;
-          if (cur.isPreviewMode || ssCfg.filterMode === 'off') {
+          const liveDirNeedsScan =
+            !cur.isPreviewMode &&
+            !!cur.liveDirector &&
+            cur.liveDirector.mode !== 'off';
+          if (cur.isPreviewMode || (ssCfg.filterMode === 'off' && !liveDirNeedsScan)) {
             refs.stageSenseVisuals.root.visible = false;
           } else {
             const camKey = `${Math.round(camera.position.x * 2)},${Math.round(camera.position.y * 2)},${Math.round(camera.position.z * 2)}`;
             const ovKeys = ssCfg.overrides ? JSON.stringify(ssCfg.overrides) : '';
-            const ssSig = `${ssCfg.filterMode}|${ssCfg.scanRadiusMeters}|${cur.sceneState.worldImported ? 1 : 0}|${cur.currentLevel?.id ?? ''}|${cur.sceneState.items.length}|${refs.worldHandles?.harvestableScatter?.length ?? 0}|${camKey}|${ovKeys}`;
+            const ssSig = `${ssCfg.filterMode}|${liveDirNeedsScan ? 1 : 0}|${ssCfg.scanRadiusMeters}|${cur.sceneState.worldImported ? 1 : 0}|${cur.currentLevel?.id ?? ''}|${cur.sceneState.items.length}|${refs.worldHandles?.harvestableScatter?.length ?? 0}|${camKey}|${ovKeys}`;
             if (ssSig !== refs.lastStageSenseSig && now - refs.lastStageSenseScanMs > 280) {
               refs.lastStageSenseSig = ssSig;
               refs.runStageSenseScan(false);
-            } else {
+            } else if (ssCfg.filterMode !== 'off') {
               refs.stageSenseVisuals.sync(
                 refs.stageSenseTargets,
                 ssCfg.filterMode,
                 cur.selectedStageSenseTargetId ?? null,
                 false
               );
+            }
+            if (ssCfg.filterMode === 'off') {
+              refs.stageSenseVisuals.root.visible = false;
             }
           }
 
@@ -18048,6 +18459,60 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
             onClose={onCloseLiveFaceCam}
           />
         )}
+      {!isPreviewMode && liveDirector && liveDirector.mode !== 'off' && liveDirectorCharId && (
+        <div
+          aria-label="Live Motion Director HUD"
+          className="pointer-events-none absolute top-14 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-1.5"
+        >
+          <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#0E110F]/92 border border-[#365B43] shadow-[0_10px_28px_rgba(0,0,0,0.48)] text-[#F3F5F2]">
+            <span
+              className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                liveDirector.mode === 'record'
+                  ? 'bg-[#EF4444] animate-pulse'
+                  : liveDirector.mode === 'countdown'
+                  ? 'bg-[#F3C454] animate-pulse'
+                  : 'bg-[#2BB673]'
+              }`}
+            />
+            <span className="text-[11px] font-black uppercase tracking-wider">
+              {liveDirector.mode === 'countdown' && liveDirectorCountdown !== null
+                ? `GET READY · ${liveDirectorCountdown}`
+                : liveDirector.mode === 'record'
+                ? `REC · ${
+                    liveDirector.passMask === 'armsOnly'
+                      ? 'ARMS PASS'
+                      : liveDirector.passMask === 'headFace'
+                      ? 'HEAD & GAZE PASS'
+                      : 'LIVE TAKE'
+                  }${liveDirector.recordSpeed < 1 ? ' · 0.5× SLOW-MO' : ''}`
+                : `REHEARSE · ${
+                    liveDirector.passMask === 'armsOnly'
+                      ? 'ARMS'
+                      : liveDirector.passMask === 'headFace'
+                      ? 'GAZE'
+                      : 'DRIVE ACTOR'
+                  }`}
+            </span>
+            {liveDirectorHudState && (
+              <span
+                className="px-2 py-0.5 rounded-md text-[10.5px] font-extrabold border"
+                style={{
+                  borderColor: `${liveDirectorHudState.promptAccent}88`,
+                  backgroundColor: `${liveDirectorHudState.promptAccent}24`,
+                  color: liveDirectorHudState.promptAccent,
+                }}
+              >
+                {liveDirectorHudState.promptText}
+              </span>
+            )}
+          </div>
+          <div className="px-2.5 py-0.5 rounded-lg bg-[#0E110F]/80 border border-white/10 text-[10px] font-semibold text-[#C6D1C8]">
+            ↑↓←→ / WASD Walk · Shift Run ·{' '}
+            {liveDirector.steeringMode === 'actorFacing' ? '↓ Auto Back-Up' : 'Alt Back-Up'} · Space
+            Action · 1–5 Gestures · Esc Exit
+          </div>
+        </div>
+      )}
       {!isPreviewMode && !liveFaceCamOpen && liveFaceReviewTake && (
         <div
           aria-label="Review Live Face Take"

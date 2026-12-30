@@ -808,6 +808,27 @@ export function sanitizeTreeCanopyResult(
                 ['fangorn', 'summer', 'autumn', 'weathered', 'twilight'],
                 defSil.season
               ),
+              barkStyle: oneOf<TreeBarkStyle>(
+                rs.barkStyle,
+                [
+                  'gruffalo',
+                  'ancientSilvan',
+                  'oak',
+                  'plated',
+                  'craggyRidge',
+                  'timberSplits',
+                  'pine',
+                  'birch',
+                  'rough',
+                  'painterly',
+                  'textural',
+                  'cartoony',
+                  'knotty',
+                  'fantasy',
+                ],
+                defSil.barkStyle ?? 'gruffalo'
+              ),
+              barkColor: hexColor(rs.barkColor, defSil.barkColor ?? '#9B5642'),
               age: num(rs.age, defSil.age, 0.55, 1.5),
               gnarl: num(rs.gnarl, defSil.gnarl, 0.1, 1.65),
               twist: num(rs.twist, defSil.twist, 0, 2.4),
@@ -827,6 +848,8 @@ export function sanitizeTreeCanopyResult(
     barkStyle: oneOf<TreeBarkStyle>(
       raw.barkStyle,
       [
+        'gruffalo',
+        'ancientSilvan',
         'oak',
         'plated',
         'craggyRidge',

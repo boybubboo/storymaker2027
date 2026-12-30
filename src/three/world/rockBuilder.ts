@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import type {
   FloraScatterSettings,
+  MushroomScatterBrushConfig,
+  MushroomVarietyId,
   RockPatternKind,
   RockScatterStyleConfig,
   RockShapeKind,
@@ -150,10 +152,91 @@ export function createDefaultTreeScatterConfig(): TreeScatterBrushConfig {
   };
 }
 
+export interface MushroomVarietyMeta {
+  id: MushroomVarietyId;
+  label: string;
+  shortDesc: string;
+  capHex: string;
+  accentHex: string;
+  stemHex: string;
+}
+
+export const MUSHROOM_VARIETY_META: MushroomVarietyMeta[] = [
+  {
+    id: 'portobello',
+    label: 'Portobello',
+    shortDesc: 'Velvety brown cap, dark radial gills & stout tan stalk',
+    capHex: '#A67A5B',
+    accentHex: '#423832',
+    stemHex: '#E5D3B8',
+  },
+  {
+    id: 'flyAgaric',
+    label: 'Fly Agaric',
+    shortDesc: 'Classic red toadstool with chunky white warts & skirt ring',
+    capHex: '#D82E25',
+    accentHex: '#F9F6EE',
+    stemHex: '#F4F1E8',
+  },
+  {
+    id: 'morel',
+    label: 'Morel',
+    shortDesc: 'Tall conical honeycomb cap with dark recessed cells',
+    capHex: '#3D352B',
+    accentHex: '#DDD1B8',
+    stemHex: '#EAE0C6',
+  },
+  {
+    id: 'chanterelle',
+    label: 'Chanterelle',
+    shortDesc: 'Wavy golden-yellow funnel cap with fluted gills down the stem',
+    capHex: '#F2B824',
+    accentHex: '#D68E1C',
+    stemHex: '#DFAC3E',
+  },
+  {
+    id: 'amethyst',
+    label: 'Amethyst',
+    shortDesc: 'Woodland violet-lilac ruffled cap & fluted lavender stem',
+    capHex: '#8459B8',
+    accentHex: '#C29EEB',
+    stemHex: '#A485C6',
+  },
+  {
+    id: 'blueFairy',
+    label: 'Blue Mycena',
+    shortDesc: 'Slender mossy-grove bell cap in misty forest slate-teal',
+    capHex: '#528794',
+    accentHex: '#9BC8CE',
+    stemHex: '#DCE2DA',
+  },
+];
+
+export function createDefaultMushroomScatterConfig(): MushroomScatterBrushConfig {
+  return {
+    enabledVarieties: {
+      portobello: true,
+      flyAgaric: true,
+      morel: true,
+      chanterelle: true,
+      amethyst: false,
+      blueFairy: false,
+    },
+    placementMode: 'dot',
+    growthMode: 'individual',
+    minSize: 0.55,
+    maxSize: 1.35,
+    sizeRandomness: 0.55,
+    mutation: 0.45,
+    density: 0.5,
+  };
+}
+
 export function createDefaultFloraScatterSettings(): FloraScatterSettings {
   return {
     rocks: createDefaultRockScatterConfig(),
     trees: createDefaultTreeScatterConfig(),
+    mushrooms: createDefaultMushroomScatterConfig(),
     flowerSlots: [
       'flower:meadowBlossom',
       'flower:sunlitDaisy',
@@ -298,9 +381,46 @@ export function resolveFloraScatterSettings(
       }
     : def.trees!;
 
+  const rawMush = raw.mushrooms;
+  const defMush = createDefaultMushroomScatterConfig();
+  const mushrooms: MushroomScatterBrushConfig = rawMush
+    ? {
+        enabledVarieties: {
+          ...defMush.enabledVarieties,
+          ...(rawMush.enabledVarieties ?? {}),
+        },
+        placementMode: rawMush.placementMode === 'brush' ? 'brush' : 'dot',
+        growthMode:
+          rawMush.growthMode === 'cluster' || rawMush.growthMode === 'mixed'
+            ? rawMush.growthMode
+            : 'individual',
+        minSize:
+          typeof rawMush.minSize === 'number'
+            ? Math.max(0.15, Math.min(2.5, rawMush.minSize))
+            : defMush.minSize,
+        maxSize:
+          typeof rawMush.maxSize === 'number'
+            ? Math.max(0.25, Math.min(3.5, rawMush.maxSize))
+            : defMush.maxSize,
+        sizeRandomness:
+          typeof rawMush.sizeRandomness === 'number'
+            ? Math.max(0, Math.min(1, rawMush.sizeRandomness))
+            : defMush.sizeRandomness,
+        mutation:
+          typeof rawMush.mutation === 'number'
+            ? Math.max(0, Math.min(1, rawMush.mutation))
+            : defMush.mutation,
+        density:
+          typeof rawMush.density === 'number'
+            ? Math.max(0, Math.min(1, rawMush.density))
+            : defMush.density,
+      }
+    : defMush;
+
   return {
     rocks,
     trees,
+    mushrooms,
     flowerSlots,
     flowerEnabledSlots,
     flowerPaintAll: flowerEnabledSlots.every(Boolean),

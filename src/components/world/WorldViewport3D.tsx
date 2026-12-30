@@ -298,6 +298,8 @@ function getBrushAccentHex(brush: TerrainBrush): string {
       return '#E2E8F0';
     case 'scatterPlant':
       return '#10B981';
+    case 'scatterMushroom':
+      return '#D97706';
     case 'paintVines':
       return '#22C55E';
     case 'paintRoots':
@@ -508,8 +510,10 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
   const [isDragOver, setIsDragOver] = useState(false);
   const [dragKind, setDragKind] = useState<'fx' | 'asset' | 'platformer' | null>(null);
   const [shiftHeld, setShiftHeld] = useState(false);
+  const [ctrlHeld, setCtrlHeld] = useState(false);
   const [isPanning, setIsPanning] = useState(false);
   const shiftHeldRef = useRef(false);
+  const ctrlHeldRef = useRef(false);
   const isPanDragRef = useRef(false);
   const [showPerfHud, setShowPerfHud] = useState(false);
   const [perfStats, setPerfStats] = useState<{
@@ -569,6 +573,7 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
   });
   immerseRef.current.active = Boolean(immerseActive);
   const lastIslandStructKeyRef = useRef<string>('');
+  const lastScatterSigRef = useRef<string>('');
   const lastCavesSigRef = useRef<string>('');
   const lastSurfaceVinesSigRef = useRef<string>('');
   const lastMossLichenSigRef = useRef<string>('');
@@ -847,20 +852,34 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
     camera.position.set(68, 52, 88);
 
     let controls = new OrbitControls(camera, renderer.domElement);
-    const syncControlsNavState = (ctrl: OrbitControls, shiftNow: boolean) => {
+    const syncControlsNavState = (ctrl: OrbitControls, shiftNow: boolean, ctrlNow = false) => {
       if (immerseRef.current.active) {
         ctrl.enabled = false;
         return;
       }
       const navMode = propsRef.current.cameraNavMode ?? 'brush';
-      const isPanMode = navMode === 'pan' || shiftNow;
-      const isRotateMode = navMode === 'rotate';
       const locked = Boolean(propsRef.current.cameraAngleLocked);
       ctrl.enabled = true;
-      ctrl.mouseButtons.LEFT = isPanMode ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE;
-      ctrl.mouseButtons.RIGHT = isPanMode ? THREE.MOUSE.ROTATE : THREE.MOUSE.PAN;
-      ctrl.enableRotate = isPanMode ? false : isRotateMode ? true : !locked;
-      ctrl.enablePan = isPanMode || isRotateMode || !locked;
+      if (ctrlNow) {
+        // OrbitControls swaps MOUSE.ROTATE -> PAN when event.ctrlKey is held
+        ctrl.mouseButtons.LEFT = THREE.MOUSE.ROTATE;
+        ctrl.mouseButtons.RIGHT = THREE.MOUSE.PAN;
+        ctrl.enablePan = true;
+        ctrl.enableRotate = false;
+      } else if (shiftNow) {
+        // OrbitControls swaps MOUSE.PAN -> ROTATE when event.shiftKey is held
+        ctrl.mouseButtons.LEFT = THREE.MOUSE.PAN;
+        ctrl.mouseButtons.RIGHT = THREE.MOUSE.ROTATE;
+        ctrl.enableRotate = true;
+        ctrl.enablePan = false;
+      } else {
+        const isPanMode = navMode === 'pan';
+        const isRotateMode = navMode === 'rotate';
+        ctrl.mouseButtons.LEFT = isPanMode ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE;
+        ctrl.mouseButtons.RIGHT = isPanMode ? THREE.MOUSE.ROTATE : THREE.MOUSE.PAN;
+        ctrl.enableRotate = isPanMode ? false : isRotateMode ? true : !locked;
+        ctrl.enablePan = isPanMode || isRotateMode || !locked;
+      }
     };
     controls.target.set(0, 1.2, 0);
     controls.enableDamping = !isSoftwareGl;
@@ -868,7 +887,7 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
     controls.minDistance = 2.2;
     controls.maxDistance = propsRef.current.worldEditorScope === 'worldMap' ? 1600 : 360;
     controls.maxPolarAngle = Math.PI * 0.47;
-    syncControlsNavState(controls, shiftHeldRef.current);
+    syncControlsNavState(controls, shiftHeldRef.current, ctrlHeldRef.current);
     const cancelCameraFly = () => {
       if (sceneRefs.current) {
         sceneRefs.current.flyActive = false;
@@ -974,7 +993,7 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
       depthTest: false,
       depthWrite: false,
     });
-    const brushOuterRing = new THREE.Mesh(new THREE.RingGeometry(0.94, 1.0, 48), brushOuterMat);
+    const brushOuterRing = new THREE.Mesh(new THREE.RingGeometry(0.84, 1.0, 48), brushOuterMat);
     brushOuterRing.rotation.x = -Math.PI / 2;
     brushOuterRing.renderOrder = 25;
 
@@ -986,12 +1005,12 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
       depthTest: false,
       depthWrite: false,
     });
-    const brushInnerRing = new THREE.Mesh(new THREE.RingGeometry(0.92, 1.0, 40), brushInnerMat);
+    const brushInnerRing = new THREE.Mesh(new THREE.RingGeometry(0.88, 1.0, 40), brushInnerMat);
     brushInnerRing.rotation.x = -Math.PI / 2;
     brushInnerRing.renderOrder = 25;
 
     const brushCenterDot = new THREE.Mesh(
-      new THREE.CircleGeometry(0.055, 16),
+      new THREE.CircleGeometry(0.16, 20),
       brushOuterMat
     );
     brushCenterDot.rotation.x = -Math.PI / 2;
@@ -1619,8 +1638,11 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
         firstHit?.point && (!isImmersed || firstHit.distance <= maxImmerseReach)
           ? firstHit.point
           : null;
+      const isScatterFloraBrush =
+        !isWm && curState.tool === 'terrain' && curState.brush.startsWith('scatter');
       const allowOceanPlane =
-        isWm || Boolean(curState.level.terrain?.freeformWorld) || curState.brush === 'terrain';
+        !isScatterFloraBrush &&
+        (isWm || Boolean(curState.level.terrain?.freeformWorld) || curState.brush === 'terrain');
       if (meshHit && (!allowOceanPlane || meshHit.y >= IslandTerrain.waterLevel - 0.1)) {
         return meshHit;
       }
@@ -2007,13 +2029,15 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
       pointerDownPos = { x: e.clientX, y: e.clientY };
       movedFar = false;
       shiftHeldRef.current = e.shiftKey;
+      ctrlHeldRef.current = e.ctrlKey;
       setShiftHeld(e.shiftKey);
+      setCtrlHeld(e.ctrlKey);
 
       const navMode = propsRef.current.cameraNavMode ?? 'brush';
 
       if (immerseRef.current.active) {
-        if (e.button === 2 || e.button === 1 || (e.button === 0 && navMode === 'rotate')) {
-          immerseDragMode = 'look';
+        if (e.button === 0 && (navMode === 'pan' || e.ctrlKey)) {
+          immerseDragMode = 'pan';
           immersePrevClient = { x: e.clientX, y: e.clientY };
           activeMode = 'none';
           activeEntityId = null;
@@ -2026,8 +2050,12 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
           }
           return;
         }
-        if (e.button === 0 && navMode === 'pan') {
-          immerseDragMode = 'pan';
+        if (
+          e.button === 2 ||
+          e.button === 1 ||
+          (e.button === 0 && (navMode === 'rotate' || e.shiftKey))
+        ) {
+          immerseDragMode = 'look';
           immersePrevClient = { x: e.clientX, y: e.clientY };
           activeMode = 'none';
           activeEntityId = null;
@@ -2042,13 +2070,17 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
         }
       }
 
-      // Shift+drag or Pan/Rotate bottom bar mode navigates the camera with left-click
-      if (!immerseRef.current.active && (e.shiftKey || navMode === 'pan' || navMode === 'rotate')) {
+      // Ctrl+drag (pan), Shift+drag (rotate), or Pan/Rotate bottom bar mode navigates the camera
+      // with left-click while keeping the active brush selected
+      if (
+        !immerseRef.current.active &&
+        (e.ctrlKey || e.shiftKey || navMode === 'pan' || navMode === 'rotate')
+      ) {
         activeMode = 'none';
         activeEntityId = null;
         isPanDragRef.current = true;
         setIsPanning(true);
-        syncControlsNavState(controls, e.shiftKey);
+        syncControlsNavState(controls, e.shiftKey, e.ctrlKey);
         if (sceneRefs.current) {
           sceneRefs.current.brushGroup.visible = false;
           sceneRefs.current.snapGhostGroup.visible = false;
@@ -2255,6 +2287,9 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
             ? (raycastPaintSurface(e.clientX, e.clientY)?.point ?? raycastGround(e.clientX, e.clientY))
             : raycastGround(e.clientX, e.clientY);
         if (hit) {
+          if (sceneRefs.current) {
+            sceneRefs.current.brushGroup.position.set(hit.x, hit.y + 0.02, hit.z);
+          }
           activeMode = 'brush';
           isSculptDraggingRef.current = true;
           controls.enabled = false;
@@ -2371,6 +2406,10 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
         shiftHeldRef.current = e.shiftKey;
         setShiftHeld(e.shiftKey);
       }
+      if (e.ctrlKey !== ctrlHeldRef.current) {
+        ctrlHeldRef.current = e.ctrlKey;
+        setCtrlHeld(e.ctrlKey);
+      }
       if (Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y) > 5) {
         movedFar = true;
       }
@@ -2421,7 +2460,7 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
 
       const navMode = propsRef.current.cameraNavMode ?? 'brush';
       if (
-        (!immerseRef.current.active && e.shiftKey) ||
+        (!immerseRef.current.active && (e.shiftKey || e.ctrlKey)) ||
         isPanDragRef.current ||
         navMode === 'pan' ||
         navMode === 'rotate'
@@ -2615,6 +2654,8 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
             !isWorldMapEdit &&
             ((curBrush === 'scatterTree' && fsCfg?.treePlacementMode === 'dot') ||
               (curBrush === 'scatterRock' && fsCfg?.rockPlacementMode === 'dot') ||
+              (curBrush === 'scatterMushroom' &&
+                (fsCfg?.mushrooms?.placementMode ?? 'dot') === 'dot') ||
               ((curBrush === 'scatterPlant' ||
                 curBrush === 'scatterFlower' ||
                 curBrush === 'scatterCustom') &&
@@ -2624,11 +2665,17 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
           );
           refs.brushGroup.visible = true;
           refs.brushGroup.quaternion.identity();
-          refs.brushGroup.position.set(hit.x, hit.y + 0.16, hit.z);
-          const displayRadius = isDotScatter
-            ? curBrush === 'scatterTree'
+          // Keep reticle flush to the terrain (eliminates viewing-angle parallax so bullseye matches exact placement point)
+          refs.brushGroup.position.set(hit.x, hit.y + (isDotScatter ? 0.015 : 0.04), hit.z);
+          const dotBaseRadius =
+            curBrush === 'scatterTree'
               ? 0.9
-              : 0.55
+              : curBrush === 'scatterMushroom'
+              ? 0.42
+              : 0.55;
+          const hitCamDist = hit.distanceTo(camera.position);
+          const displayRadius = isDotScatter
+            ? Math.max(dotBaseRadius, Math.min(1.6, hitCamDist * 0.032))
             : !isWorldMapEdit && curBrush === 'paintRoad'
               ? Math.max(1.2, propsRef.current.level.terrain?.dirtAndRoadConfig?.defaultRoadWidth ?? 3.0)
               : !isWorldMapEdit && (curBrush === 'carveRiver' || curBrush === 'paintWaterLake')
@@ -2795,10 +2842,12 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
       isPanDragRef.current = false;
       setIsPanning(false);
       shiftHeldRef.current = e.shiftKey;
+      ctrlHeldRef.current = e.ctrlKey;
       setShiftHeld(e.shiftKey);
+      setCtrlHeld(e.ctrlKey);
       activeMode = 'none';
       activeEntityId = null;
-      syncControlsNavState(controls, e.shiftKey);
+      syncControlsNavState(controls, e.shiftKey, e.ctrlKey);
       if (sceneRefs.current) {
         sceneRefs.current.snapGhostGroup.visible = false;
       }
@@ -2917,7 +2966,7 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
         return;
       }
 
-      if (wasPanDrag || e.shiftKey) {
+      if (wasPanDrag || e.shiftKey || e.ctrlKey) {
         return;
       }
 
@@ -3047,10 +3096,18 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
           immerseRef.current.flyLift = 0;
         }
       }
+      if (!immerseRef.current.active && (e.key === 'Control' || e.ctrlKey)) {
+        ctrlHeldRef.current = true;
+        setCtrlHeld(true);
+        syncControlsNavState(controls, shiftHeldRef.current, true);
+        if (sceneRefs.current) {
+          sceneRefs.current.brushGroup.visible = false;
+        }
+      }
       if (!immerseRef.current.active && (e.key === 'Shift' || e.shiftKey)) {
         shiftHeldRef.current = true;
         setShiftHeld(true);
-        syncControlsNavState(controls, true);
+        syncControlsNavState(controls, true, ctrlHeldRef.current);
         if (sceneRefs.current) {
           sceneRefs.current.brushGroup.visible = false;
         }
@@ -3088,12 +3145,22 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
       else if (e.code === 'Space') immerseRef.current.keys.up = false;
       else if (low === 'c' || e.key === 'Control') immerseRef.current.keys.down = false;
 
+      if (e.key === 'Control' || !e.ctrlKey) {
+        const nextCtrl = e.ctrlKey && e.key !== 'Control';
+        if (nextCtrl !== ctrlHeldRef.current) {
+          ctrlHeldRef.current = nextCtrl;
+          setCtrlHeld(nextCtrl);
+          if (!isPanDragRef.current) {
+            syncControlsNavState(controls, shiftHeldRef.current, nextCtrl);
+          }
+        }
+      }
       if (e.key === 'Shift' || !e.shiftKey) {
         const nextShift = e.shiftKey && e.key !== 'Shift';
         shiftHeldRef.current = nextShift;
         setShiftHeld(nextShift);
         if (!isPanDragRef.current) {
-          syncControlsNavState(controls, nextShift);
+          syncControlsNavState(controls, nextShift, ctrlHeldRef.current);
         }
       }
     };
@@ -3127,10 +3194,12 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
         down: false,
       };
       shiftHeldRef.current = false;
+      ctrlHeldRef.current = false;
       isPanDragRef.current = false;
       setShiftHeld(false);
+      setCtrlHeld(false);
       setIsPanning(false);
-      syncControlsNavState(controls, false);
+      syncControlsNavState(controls, false, false);
     };
 
     const onContextMenu = (e: MouseEvent) => {
@@ -3915,7 +3984,7 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
       controls.minDistance = 2.2;
       controls.maxDistance = propsRef.current.worldEditorScope === 'worldMap' ? 1600 : 360;
       controls.maxPolarAngle = Math.PI * 0.47;
-      syncControlsNavState(controls, shiftHeldRef.current);
+      syncControlsNavState(controls, shiftHeldRef.current, ctrlHeldRef.current);
       attachCursorMagnify(controls, camera, dom, { onMagnifyStart: cancelCameraFly });
       controls.update();
       controls.addEventListener('change', saveCurrentCameraPose);
@@ -4547,9 +4616,10 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
       (sum, st) => sum + st.points.length,
       0
     );
-    const scatterSig = `${scatterArr.length}:${scatterArr[0]?.id ?? ''}:${
+    const scatterItemsSig = `${scatterArr.length}:${scatterArr[0]?.id ?? ''}:${
       scatterArr[scatterArr.length - 1]?.id ?? ''
-    }:${roadsideSig}:${roadStrokePtsTotal}`;
+    }`;
+    const scatterRoadStructSig = `${roadsideSig}:${roadStrokePtsTotal}`;
     const grassFieldKey = `${level.grass?.quality ?? 'ultra'}:${level.grass?.viewDistance ?? 116}:${level.grass?.underlayerOverhang ?? true}:${level.grass?.underlayerThickness ?? 0.88}`;
     const drc = level.terrain?.dirtAndRoadConfig;
     const pebbleSig = drc
@@ -4650,7 +4720,7 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
       level.sideScrollerConfig ?? null,
       level.roguelikeTorchAnchors ?? null,
       level.dungeonStyle ?? level.roguelikeConfig?.dungeonStyle ?? null,
-      scatterSig,
+      scatterRoadStructSig,
       customAssets.length,
       texInvalidationTick,
     ]);
@@ -4725,6 +4795,27 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
         didInPlaceUpdate = true;
       }
 
+      if (
+        lastScatterSigRef.current !== scatterItemsSig &&
+        refs.islandHandles.rebuildScatterOnlyInPlace
+      ) {
+        lastScatterSigRef.current = scatterItemsSig;
+        scatterReseatAbortRef.current?.abort();
+        const scatterAc = new AbortController();
+        scatterReseatAbortRef.current = scatterAc;
+        void refs.islandHandles
+          .rebuildScatterOnlyInPlace(level, customAssets, scatterAc.signal)
+          .then(() => {
+            if (!scatterAc.signal.aborted) {
+              refs.markShadowDirty();
+            }
+          })
+          .catch(() => {
+            // ignore if superseded by another rapid dot/spray click
+          });
+        didInPlaceUpdate = true;
+      }
+
       if (lastSculptAreaRef.current !== null) {
         const updated = updateIslandTerrainGeometryInPlace(
           refs.islandHandles,
@@ -4794,6 +4885,7 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
     }
 
     lastIslandStructKeyRef.current = structKey;
+    lastScatterSigRef.current = scatterItemsSig;
     lastCavesSigRef.current = cavesSig;
     lastSurfaceVinesSigRef.current = surfaceVinesSig;
     lastMossLichenSigRef.current = mossLichenSig;
@@ -4998,30 +5090,48 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
     refs.markShadowDirty();
   }, [grassEcoFinalizeNonce]);
 
-  // Camera angle lock, Shift pan & bottom-bar Pan/Rotate mode sync
+  // Camera angle lock, Ctrl pan, Shift rotate & bottom-bar Pan/Rotate mode sync
   useEffect(() => {
     const refs = sceneRefs.current;
     if (!refs) return;
     if (immerseActive) {
       refs.controls.enabled = false;
-      if (cameraNavMode === 'pan' || cameraNavMode === 'rotate') {
+      if (cameraNavMode === 'pan' || cameraNavMode === 'rotate' || ctrlHeld || shiftHeld) {
         refs.brushGroup.visible = false;
         refs.snapGhostGroup.visible = false;
       }
       return;
     }
-    const isPanMode = cameraNavMode === 'pan' || shiftHeld;
-    const isRotateMode = cameraNavMode === 'rotate';
     refs.controls.enabled = true;
-    refs.controls.mouseButtons.LEFT = isPanMode ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE;
-    refs.controls.mouseButtons.RIGHT = isPanMode ? THREE.MOUSE.ROTATE : THREE.MOUSE.PAN;
-    refs.controls.enableRotate = isPanMode ? false : isRotateMode ? true : !cameraAngleLocked;
-    refs.controls.enablePan = isPanMode || isRotateMode || !cameraAngleLocked;
-    if (isPanMode || isRotateMode) {
+    if (ctrlHeld) {
+      // OrbitControls swaps MOUSE.ROTATE -> PAN when event.ctrlKey is held
+      refs.controls.mouseButtons.LEFT = THREE.MOUSE.ROTATE;
+      refs.controls.mouseButtons.RIGHT = THREE.MOUSE.PAN;
+      refs.controls.enablePan = true;
+      refs.controls.enableRotate = false;
       refs.brushGroup.visible = false;
       refs.snapGhostGroup.visible = false;
+    } else if (shiftHeld) {
+      // OrbitControls swaps MOUSE.PAN -> ROTATE when event.shiftKey is held
+      refs.controls.mouseButtons.LEFT = THREE.MOUSE.PAN;
+      refs.controls.mouseButtons.RIGHT = THREE.MOUSE.ROTATE;
+      refs.controls.enableRotate = true;
+      refs.controls.enablePan = false;
+      refs.brushGroup.visible = false;
+      refs.snapGhostGroup.visible = false;
+    } else {
+      const isPanMode = cameraNavMode === 'pan';
+      const isRotateMode = cameraNavMode === 'rotate';
+      refs.controls.mouseButtons.LEFT = isPanMode ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE;
+      refs.controls.mouseButtons.RIGHT = isPanMode ? THREE.MOUSE.ROTATE : THREE.MOUSE.PAN;
+      refs.controls.enableRotate = isPanMode ? false : isRotateMode ? true : !cameraAngleLocked;
+      refs.controls.enablePan = isPanMode || isRotateMode || !cameraAngleLocked;
+      if (isPanMode || isRotateMode) {
+        refs.brushGroup.visible = false;
+        refs.snapGhostGroup.visible = false;
+      }
     }
-  }, [cameraAngleLocked, shiftHeld, cameraNavMode, immerseActive]);
+  }, [cameraAngleLocked, shiftHeld, ctrlHeld, cameraNavMode, immerseActive]);
 
   // Render promoted village & auto-generated road bridge pieces live in World Builder
   useEffect(() => {
@@ -5230,13 +5340,25 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
         refs.flyActive = true;
         imm.savedMapPose = null;
       }
-      const isPanMode = cameraNavMode === 'pan' || shiftHeld;
-      const isRotateMode = cameraNavMode === 'rotate';
       refs.controls.enabled = true;
-      refs.controls.mouseButtons.LEFT = isPanMode ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE;
-      refs.controls.mouseButtons.RIGHT = isPanMode ? THREE.MOUSE.ROTATE : THREE.MOUSE.PAN;
-      refs.controls.enableRotate = isPanMode ? false : isRotateMode ? true : !cameraAngleLocked;
-      refs.controls.enablePan = isPanMode || isRotateMode || !cameraAngleLocked;
+      if (ctrlHeld) {
+        refs.controls.mouseButtons.LEFT = THREE.MOUSE.ROTATE;
+        refs.controls.mouseButtons.RIGHT = THREE.MOUSE.PAN;
+        refs.controls.enablePan = true;
+        refs.controls.enableRotate = false;
+      } else if (shiftHeld) {
+        refs.controls.mouseButtons.LEFT = THREE.MOUSE.PAN;
+        refs.controls.mouseButtons.RIGHT = THREE.MOUSE.ROTATE;
+        refs.controls.enableRotate = true;
+        refs.controls.enablePan = false;
+      } else {
+        const isPanMode = cameraNavMode === 'pan';
+        const isRotateMode = cameraNavMode === 'rotate';
+        refs.controls.mouseButtons.LEFT = isPanMode ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE;
+        refs.controls.mouseButtons.RIGHT = isPanMode ? THREE.MOUSE.ROTATE : THREE.MOUSE.PAN;
+        refs.controls.enableRotate = isPanMode ? false : isRotateMode ? true : !cameraAngleLocked;
+        refs.controls.enablePan = isPanMode || isRotateMode || !cameraAngleLocked;
+      }
     }
   }, [immerseActive, immerseViewMode]);
 
@@ -5246,13 +5368,15 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
     if (!refs) return;
     const nextCursor = isPanning
       ? 'grabbing'
-      : (!immerseActive && shiftHeld) || cameraNavMode === 'pan' || cameraNavMode === 'rotate'
+      : (!immerseActive && (ctrlHeld || shiftHeld)) ||
+        cameraNavMode === 'pan' ||
+        cameraNavMode === 'rotate'
       ? 'grab'
       : tool === 'terrain' || tool === 'add'
       ? 'crosshair'
       : 'default';
     refs.renderer.domElement.style.cursor = nextCursor;
-  }, [isPanning, shiftHeld, tool, cameraNavMode, immerseActive]);
+  }, [isPanning, shiftHeld, ctrlHeld, tool, cameraNavMode, immerseActive]);
 
   // Smooth fly-to camera focus when clicking items in Left Contents or Inspector
   useEffect(() => {
@@ -6633,14 +6757,17 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
         style={{
           cursor: isPanning
             ? 'grabbing'
-            : (!immerseActive && shiftHeld) || cameraNavMode === 'pan' || cameraNavMode === 'rotate'
+            : (!immerseActive && (ctrlHeld || shiftHeld)) ||
+              cameraNavMode === 'pan' ||
+              cameraNavMode === 'rotate'
             ? 'grab'
             : tool === 'terrain' || tool === 'add'
             ? 'crosshair'
             : 'default',
         }}
       />
-      {!immerseActive && (isPanning || shiftHeld || cameraNavMode === 'pan' || cameraNavMode === 'rotate') && (
+      {!immerseActive &&
+        (isPanning || ctrlHeld || shiftHeld || cameraNavMode === 'pan' || cameraNavMode === 'rotate') && (
         <div
           className="pointer-events-none absolute top-14 left-1/2 -translate-x-1/2 z-20 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-black/82 text-white text-[11px] font-bold border border-white/20 shadow-lg"
           data-testid="pan-hand-indicator"
@@ -6650,7 +6777,15 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
             className={isPanning ? 'text-[#5A8770] scale-95' : 'text-[#DEC37E]'}
           />
           <span>
-            {cameraNavMode === 'pan'
+            {ctrlHeld
+              ? isPanning
+                ? 'PANNING · Brush Stays Active'
+                : 'Ctrl · Drag to Pan (Brush Active)'
+              : shiftHeld
+              ? isPanning
+                ? 'ROTATING · Brush Stays Active'
+                : 'Shift · Drag to Rotate (Brush Active)'
+              : cameraNavMode === 'pan'
               ? isPanning
                 ? 'PANNING LAND · Drag to Move'
                 : 'PAN MODE · Click & Drag to Move Land'
@@ -6658,9 +6793,7 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
               ? isPanning
                 ? 'ROTATING LAND · Drag to Orbit'
                 : 'ROTATE MODE · Click & Drag to Spin Land'
-              : isPanning
-              ? 'Panning'
-              : 'Shift · Drag to Pan'}
+              : 'Navigating'}
           </span>
         </div>
       )}

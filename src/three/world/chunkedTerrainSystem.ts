@@ -715,7 +715,11 @@ export class ChunkedTerrainSystem {
         geometry.setAttribute('aW2', new THREE.BufferAttribute(w2, 3));
         geometry.setAttribute('aWeather0', new THREE.BufferAttribute(weather0, 4));
         geometry.setAttribute('aWeather1', new THREE.BufferAttribute(weather1, 3));
-        geometry.setIndex(new THREE.BufferAttribute(this.sharedIndices.indexAttr.array as Uint16Array, 1));
+        // Clone the shared index array per chunk so MeshBVH computeBoundsTree() never
+        // mutates another chunk's triangle order in place (which breaks raycasting!).
+        geometry.setIndex(
+          new THREE.BufferAttribute((this.sharedIndices.indexAttr.array as Uint16Array).slice(), 1)
+        );
         geometry.setDrawRange(this.sharedIndices.ranges[0].start, this.sharedIndices.ranges[0].count);
 
         const mesh = new THREE.Mesh(geometry, material);
@@ -1246,7 +1250,9 @@ export class ChunkedTerrainSystem {
       chunk.geometry.setDrawRange(rActive.start, rActive.count);
     } else if (chunk.customRanges !== null) {
       chunk.customRanges = null;
-      chunk.geometry.setIndex(new THREE.BufferAttribute(this.sharedIndices.indexAttr.array as Uint16Array, 1));
+      chunk.geometry.setIndex(
+        new THREE.BufferAttribute((this.sharedIndices.indexAttr.array as Uint16Array).slice(), 1)
+      );
       const rActive = this.sharedIndices.ranges[chunk.currentLod];
       chunk.geometry.setDrawRange(rActive.start, rActive.count);
     }

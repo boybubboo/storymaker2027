@@ -1,0 +1,1516 @@
+import type {
+  CustomClipSlot,
+  StoryAnimationLayer,
+  StoryFaceHeadPose,
+  StoryMotionChainStep,
+  StoryPuppetJointPose,
+  StoryPuppetPartId,
+  StorySceneItem,
+  StorySceneKeyframe,
+  StoryStageSenseTag,
+  StoryWalkGaitSettings,
+} from '../../types/maker';
+import { uid } from '../../utils/terrain';
+import { clampNum } from './storyHelpers';
+import {
+  assessObstacleClearance,
+  buildStepOverFootLockFrames,
+  NEUTRAL_STEP_PUPPET_POSE,
+  type ObstacleClearanceAssessment,
+  type TimedPuppetPoseFrame,
+} from './storyLocomotionMotion';
+import { STAGE_SENSE_TAG_META, type StageSenseScannedTarget } from './storyStageSense';
+import { stageSenseTargetToBounds } from './storyStageSenseBridge';
+import { DEFAULT_STORY_WALK_GAIT } from './storyWalkGait';
+
+export type LiveDirectorMode = 'off' | 'rehearse' | 'countdown' | 'record';
+export type LiveDirectorPassMask = 'fullBody' | 'armsOnly' | 'headFace';
+export type LiveDirectorSteeringMode = 'cameraRelative' | 'actorFacing';
+export type LiveDirectorGazeMode = 'pathAhead' | 'activeProp' | 'camera' | 'cursor';
+export type LiveDirectorRecordSpeed = 1.0 | 0.5;
+
+export type LiveDirectorContextActionKind =
+  | 'stepOver'
+  | 'sit'
+  | 'standUp'
+  | 'pickup'
+  | 'climb'
+  | 'jump'
+  | 'wave'
+  | 'talk'
+  | 'dance'
+  | 'attack';
+
+export interface LiveDirectorHotkeySlot {
+  key: '1' | '2' | '3' | '4' | '5';
+  action: Exclude<LiveDirectorContextActionKind, 'stepOver' | 'pickup' | 'climb' | 'standUp'>;
+  label: string;
+  upperBodyOnly: boolean;
+}
+
+export interface LiveDirectorConfig {
+  mode: LiveDirectorMode;
+  passMask: LiveDirectorPassMask;
+  steeringMode: LiveDirectorSteeringMode;
+  walkSpeed: number; // m/s (0.6..3.2)
+  runSpeed: number; // m/s (2.0..6.0)
+  reverseSpeed: number; // m/s (0.4..2.0)
+  inertia: number; // 0..1 (higher = softer, more cinematic damping)
+  recordSpeed: LiveDirectorRecordSpeed;
+  proximityRadius: number; // meters (0.8..4.5)
+  autoAlignWarp: boolean;
+  autoStepHeightFit: boolean;
+  fallbackSpaceAction: Exclude<
+    LiveDirectorContextActionKind,
+    'stepOver' | 'pickup' | 'climb' | 'standUp'
+  >;
+  hotkeySlots: LiveDirectorHotkeySlot[];
+  gazeMode: LiveDirectorGazeMode;
+  autoAnticipationGaze: boolean;
+  glanceBackOnReverse: boolean;
+  microSaccades: boolean;
+  terrainFootIk: boolean;
+  walkGait: StoryWalkGaitSettings;
+}
+
+export const DEFAULT_LIVE_DIRECTOR_HOTKEYS: LiveDirectorHotkeySlot[] = [
+  { key: '1', action: 'wave', label: 'Wave', upperBodyOnly: true },
+  { key: '2', action: 'talk', label: 'Gesture / Talk', upperBodyOnly: true },
+  { key: '3', action: 'jump', label: 'Hop / Jump', upperBodyOnly: false },
+  { key: '4', action: 'sit', label: 'Sit / Stand', upperBodyOnly: false },
+  { key: '5', action: 'dance', label: 'Celebrate', upperBodyOnly: false },
+];
+
+export function createDefaultLiveDirectorConfig(
+  walkGait?: Partial<StoryWalkGaitSettings>
+): LiveDirectorConfig {
+  return {
+    mode: 'off',
+    passMask: 'fullBody',
+    steeringMode: 'cameraRelative',
+    walkSpeed: 1.65,
+    runSpeed: 3.45,
+    reverseSpeed: 1.05,
+    inertia: 0.45,
+    recordSpeed: 1.0,
+    proximityRadius: 2.35,
+    autoAlignWarp: true,
+    autoStepHeightFit: true,
+    fallbackSpaceAction: 'jump',
+    hotkeySlots: DEFAULT_LIVE_DIRECTOR_HOTKEYS.map((h) => ({ ...h })),
+    gazeMode: 'pathAhead',
+    autoAnticipationGaze: true,
+    glanceBackOnReverse: true,
+    microSaccades: true,
+    terrainFootIk: true,
+    walkGait: { ...DEFAULT_STORY_WALK_GAIT, ...(walkGait ?? {}) },
+  };
+}
+
+export interface LiveDirectorInputState {
+  forward: boolean;
+  backward: boolean;
+  left: boolean;
+  right: boolean;
+  run: boolean;
+  /** Forces face-locked reverse/strafe walking even in cameraRelative steering */
+  backLock: boolean;
+  /** Camera forward XZ unit vector (used for cameraRelative steering) */
+  cameraForwardXZ: [number, number];
+  /** Optional cursor normalized screen coordinates (-1..1) for live cursor gaze */
+  cursorNx?: number;
+  cursorNy?: number;
+}
+
+export interface LiveDirectorProximityCandidate {
+  target: StageSenseScannedTarget;
+  actionKind: 'stepOver' | 'sit' | 'pickup' | 'climb';
+  label: string;
+  accentHex: string;
+  distance: number;
+  score: number;
+  entryPosXZ: [number, number];
+  entryYawRad: number;
+  exitPosXZ: [number, number];
+  seatY: number;
+  clearance?: ObstacleClearanceAssessment;
+}
+
+export type LiveDirectorMotionPhase =
+  | 'idle'
+  | 'walk'
+  | 'run'
+  | 'reverse'
+  | 'warpLeadIn'
+  | 'actionActive'
+  | 'seated'
+  | 'standUp';
+
+export interface LiveDirectorActiveAction {
+  id: string;
+  kind: LiveDirectorContextActionKind;
+  label: string;
+  upperBodyOnly: boolean;
+  targetId?: string;
+  targetName?: string;
+  startPos: [number, number, number];
+  entryPos: [number, number, number];
+  endPos: [number, number, number];
+  startYawRad: number;
+  entryYawRad: number;
+  endYawRad: number;
+  warpDurationSec: number;
+  actionDurationSec: number;
+  elapsedSec: number;
+  /** Optional sculpted puppet pose timeline (e.g. obstacle-fitted step-over or sit) */
+  poseFrames?: TimedPuppetPoseFrame[];
+}
+
+export interface LiveDirectorRecordedSample {
+  timeNorm: number;
+  position: [number, number, number];
+  yawDeg: number;
+  phase: LiveDirectorMotionPhase;
+  speed: number;
+  isReversing: boolean;
+  activeSlot: CustomClipSlot;
+  actionKind?: LiveDirectorContextActionKind;
+  targetName?: string;
+  puppetPose?: Partial<Record<StoryPuppetPartId, StoryPuppetJointPose>>;
+  faceHeadPose?: StoryFaceHeadPose;
+  upperGestureAction?: LiveDirectorContextActionKind;
+}
+
+export interface LiveDirectorRuntimeState {
+  charId: string;
+  pos: [number, number, number];
+  velXZ: [number, number];
+  yawRad: number;
+  turnRateRad: number;
+  stridePhaseSec: number;
+  phase: LiveDirectorMotionPhase;
+  isSeated: boolean;
+  seatedPropId?: string;
+  seatedPropName?: string;
+  seatedY?: number;
+  activeAction: LiveDirectorActiveAction | null;
+  upperGesture: {
+    action: LiveDirectorContextActionKind;
+    label: string;
+    elapsedSec: number;
+    durationSec: number;
+  } | null;
+  nearestCandidate: LiveDirectorProximityCandidate | null;
+  /** Smoothly damped head additive pose [tiltFBDeg, turnLRDeg, tiltLRDeg] */
+  headPoseDeg: [number, number, number];
+  /** Smooth eye saccade timer */
+  saccadeClockSec: number;
+  /** Recorded performance samples during active take */
+  recordedSamples: LiveDirectorRecordedSample[];
+  lastRecordTimeNorm: number;
+  recordingStartTimeNorm: number;
+}
+
+export interface LiveDirectorFrameOutput {
+  position: [number, number, number];
+  yawRad: number;
+  yawDeg: number;
+  slot: CustomClipSlot;
+  /** Playback time fed into deterministic rig evaluator */
+  animTimeSec: number;
+  speedScale: number;
+  isLocomotion: boolean;
+  isReversing: boolean;
+  /** Optional sculpted full-body or upper-body puppet pose override (step-over, sit, banking lean) */
+  puppetPose: Partial<Record<StoryPuppetPartId, StoryPuppetJointPose>> | null;
+  /** Optional natural head gaze pose (reverse glance, anticipation glance, cursor aim) */
+  faceHeadPose: StoryFaceHeadPose;
+  /** Currently armed proximity trigger (for the non-recorded viewport HUD prompt) */
+  armedTrigger: LiveDirectorProximityCandidate | null;
+  /** Human-readable HUD prompt text (e.g. "[SPACE] Step Over · Mossy Rock") */
+  hudPromptText: string;
+  hudPromptAccent: string;
+}
+
+function wrapAngleRad(a: number): number {
+  let r = (a + Math.PI) % (Math.PI * 2);
+  if (r < 0) r += Math.PI * 2;
+  return r - Math.PI;
+}
+
+function lerpNum(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
+function smoothstep01(t: number): number {
+  const c = clampNum(t, 0, 1);
+  return c * c * (3 - 2 * c);
+}
+
+export function createLiveDirectorRuntime(
+  charId: string,
+  initialPos: [number, number, number],
+  initialYawDeg: number,
+  initialSeated = false
+): LiveDirectorRuntimeState {
+  return {
+    charId,
+    pos: [initialPos[0], initialPos[1], initialPos[2]],
+    velXZ: [0, 0],
+    yawRad: (initialYawDeg * Math.PI) / 180,
+    turnRateRad: 0,
+    stridePhaseSec: 0,
+    phase: initialSeated ? 'seated' : 'idle',
+    isSeated: initialSeated,
+    activeAction: null,
+    upperGesture: null,
+    nearestCandidate: null,
+    headPoseDeg: [0, 0, 0],
+    saccadeClockSec: 0,
+    recordedSamples: [],
+    lastRecordTimeNorm: -1,
+    recordingStartTimeNorm: 0,
+  };
+}
+
+/**
+ * Evaluates a TimedPuppetPoseFrame[] sequence at normalized u in [0, 1].
+ */
+export function sampleTimedPuppetPoseFrames(
+  frames: TimedPuppetPoseFrame[],
+  u: number
+): Partial<Record<StoryPuppetPartId, StoryPuppetJointPose>> {
+  if (frames.length === 0) return NEUTRAL_STEP_PUPPET_POSE;
+  const clamped = clampNum(u, 0, 1);
+  if (clamped <= frames[0].u) return frames[0].puppetPose;
+  if (clamped >= frames[frames.length - 1].u) return frames[frames.length - 1].puppetPose;
+
+  let a = frames[0];
+  let b = frames[frames.length - 1];
+  for (let i = 0; i < frames.length - 1; i++) {
+    if (clamped >= frames[i].u && clamped <= frames[i + 1].u) {
+      a = frames[i];
+      b = frames[i + 1];
+      break;
+    }
+  }
+  const span = Math.max(1e-4, b.u - a.u);
+  const rawT = clampNum((clamped - a.u) / span, 0, 1);
+  const t = b.curvePreset === 'smooth' ? smoothstep01(rawT) : rawT;
+
+  const partKeys = new Set<StoryPuppetPartId>([
+    ...(Object.keys(a.puppetPose) as StoryPuppetPartId[]),
+    ...(Object.keys(b.puppetPose) as StoryPuppetPartId[]),
+  ]);
+  const out: Partial<Record<StoryPuppetPartId, StoryPuppetJointPose>> = {};
+  for (const part of partKeys) {
+    const pa = a.puppetPose[part] ?? { rxDeg: 0, ryDeg: 0, rzDeg: 0, offsetX: 0, offsetY: 0, offsetZ: 0 };
+    const pb = b.puppetPose[part] ?? { rxDeg: 0, ryDeg: 0, rzDeg: 0, offsetX: 0, offsetY: 0, offsetZ: 0 };
+    out[part] = {
+      rxDeg: lerpNum(pa.rxDeg ?? 0, pb.rxDeg ?? 0, t),
+      ryDeg: lerpNum(pa.ryDeg ?? 0, pb.ryDeg ?? 0, t),
+      rzDeg: lerpNum(pa.rzDeg ?? 0, pb.rzDeg ?? 0, t),
+      offsetX: lerpNum(pa.offsetX ?? 0, pb.offsetX ?? 0, t),
+      offsetY: lerpNum(pa.offsetY ?? 0, pb.offsetY ?? 0, t),
+      offsetZ: lerpNum(pa.offsetZ ?? 0, pb.offsetZ ?? 0, t),
+    };
+  }
+  return out;
+}
+
+function jp(
+  rxDeg: number,
+  ryDeg: number,
+  rzDeg: number,
+  offsetX = 0,
+  offsetY = 0,
+  offsetZ = 0
+): StoryPuppetJointPose {
+  return { rxDeg, ryDeg, rzDeg, offsetX, offsetY, offsetZ };
+}
+
+/**
+ * Builds natural sit-down (or stand-up when reversed) puppet pose frames for smooth clay-like seating.
+ */
+export function buildSitTransitionPoseFrames(
+  mode: 'sitDown' | 'standUp'
+): TimedPuppetPoseFrame[] {
+  const seatedPose: Partial<Record<StoryPuppetPartId, StoryPuppetJointPose>> = {
+    hips: jp(-4, 0, 0, 0, -0.22, -0.04),
+    torso: jp(6, 0, 0),
+    head: jp(-2, 0, 0),
+    leftArm: jp(18, 0, 8),
+    rightArm: jp(18, 0, -8),
+    leftLowerArm: jp(-38, 0, 0),
+    rightLowerArm: jp(-38, 0, 0),
+    leftLeg: jp(-82, -4, -4),
+    leftLowerLeg: jp(82, 0, 0),
+    leftFoot: jp(4, 0, 0),
+    rightLeg: jp(-82, 4, 4),
+    rightLowerLeg: jp(82, 0, 0),
+    rightFoot: jp(4, 0, 0),
+  };
+  const midCrouch: Partial<Record<StoryPuppetPartId, StoryPuppetJointPose>> = {
+    hips: jp(8, 0, 0, 0, -0.14, -0.02),
+    torso: jp(16, 0, 0),
+    head: jp(-8, 0, 0),
+    leftArm: jp(-14, 0, 6),
+    rightArm: jp(-14, 0, -6),
+    leftLowerArm: jp(-24, 0, 0),
+    rightLowerArm: jp(-24, 0, 0),
+    leftLeg: jp(-44, 0, -2),
+    leftLowerLeg: jp(52, 0, 0),
+    leftFoot: jp(-8, 0, 0),
+    rightLeg: jp(-44, 0, 2),
+    rightLowerLeg: jp(52, 0, 0),
+    rightFoot: jp(-8, 0, 0),
+  };
+
+  if (mode === 'sitDown') {
+    return [
+      { u: 0, curvePreset: 'smooth', puppetPose: NEUTRAL_STEP_PUPPET_POSE },
+      { u: 0.45, curvePreset: 'smooth', puppetPose: midCrouch },
+      { u: 1, curvePreset: 'smooth', puppetPose: seatedPose },
+    ];
+  }
+  return [
+    { u: 0, curvePreset: 'smooth', puppetPose: seatedPose },
+    { u: 0.48, curvePreset: 'smooth', puppetPose: midCrouch },
+    { u: 1, curvePreset: 'smooth', puppetPose: NEUTRAL_STEP_PUPPET_POSE },
+  ];
+}
+
+/**
+ * Scores all nearby Stage Sense targets & scene props with object capabilities to pick the
+ * most natural Spacebar interaction right now (e.g. Step Over a rock ahead, Sit On a log behind).
+ */
+export function findBestProximityTrigger(params: {
+  actorPos: [number, number, number];
+  actorYawRad: number;
+  moveDirXZ: [number, number];
+  isReversing: boolean;
+  isSeated: boolean;
+  proximityRadius: number;
+  legLengthMeters?: number;
+  stageSenseTargets: StageSenseScannedTarget[];
+  sceneItems?: StorySceneItem[];
+}): LiveDirectorProximityCandidate | null {
+  const {
+    actorPos,
+    actorYawRad,
+    moveDirXZ,
+    isReversing,
+    isSeated,
+    proximityRadius,
+    legLengthMeters = 0.86,
+    stageSenseTargets,
+    sceneItems = [],
+  } = params;
+
+  if (isSeated || stageSenseTargets.length === 0) return null;
+
+  const fwdX = Math.sin(actorYawRad);
+  const fwdZ = Math.cos(actorYawRad);
+  const moveLen = Math.hypot(moveDirXZ[0], moveDirXZ[1]);
+  const mvX = moveLen > 0.05 ? moveDirXZ[0] / moveLen : fwdX;
+  const mvZ = moveLen > 0.05 ? moveDirXZ[1] / moveLen : fwdZ;
+
+  // Map sceneItem explicit propSetup capability so author-assigned actions always win!
+  const itemCapMap = new Map<string, StoryStageSenseTag[]>();
+  for (const it of sceneItems) {
+    if (it.propSetup?.capabilityActive === false) continue;
+    const cap = it.propSetup?.capability;
+    if (!cap) continue;
+    const mapped: StoryStageSenseTag[] = [];
+    if (
+      cap === 'stepOver' ||
+      cap === 'stepOn' ||
+      cap === 'jumpOverStationary' ||
+      cap === 'jumpOverRunning'
+    ) {
+      mapped.push('stepOver');
+    }
+    if (cap === 'sit') mapped.push('sit');
+    if (cap === 'pickup' || cap === 'throwable') {
+      mapped.push('pickup');
+    }
+    if (
+      cap === 'climbOnto' ||
+      cap === 'climbVertical' ||
+      cap === 'vaultOver' ||
+      cap === 'ladder' ||
+      cap === 'rope' ||
+      cap === 'stairs'
+    ) {
+      mapped.push('climb');
+    }
+    if (mapped.length > 0) itemCapMap.set(it.id, mapped);
+  }
+
+  let best: LiveDirectorProximityCandidate | null = null;
+  const maxDist = Math.max(0.8, proximityRadius);
+
+  for (const target of stageSenseTargets) {
+    const effectiveTags =
+      (target.sourceKind === 'sceneItem' ? itemCapMap.get(target.sourceId) : undefined) ??
+      target.tags;
+    if (!effectiveTags || effectiveTags.length === 0) continue;
+
+    const dx = target.contactPin[0] - actorPos[0];
+    const dz = target.contactPin[2] - actorPos[2];
+    const horizDist = Math.hypot(dx, dz);
+    const radiusPad = Math.max(target.size[0], target.size[2]) * 0.5;
+    const surfaceDist = Math.max(0, horizDist - radiusPad);
+    if (surfaceDist > maxDist) continue;
+
+    const dirX = horizDist > 1e-4 ? dx / horizDist : fwdX;
+    const dirZ = horizDist > 1e-4 ? dz / horizDist : fwdZ;
+    const facingDot = fwdX * dirX + fwdZ * dirZ; // +1 facing prop, -1 facing away (ready to sit!)
+    const moveDot = mvX * dirX + mvZ * dirZ;
+
+    // Score each eligible tag on this target
+    for (const tag of effectiveTags) {
+      let score = (1 - surfaceDist / maxDist) * 1.4;
+      let entryPosXZ: [number, number] = [actorPos[0], actorPos[2]];
+      let exitPosXZ: [number, number] = [actorPos[0], actorPos[2]];
+      let entryYawRad = actorYawRad;
+      let clearance: ObstacleClearanceAssessment | undefined;
+
+      if (tag === 'sit') {
+        // Huge natural bonus when facing AWAY from the log/stump (backed up right in front of it!)
+        const backFacingBonus = facingDot < -0.15 ? 1.45 + (-facingDot) * 0.9 : 0.25;
+        const reverseBonus = isReversing ? 0.85 : 0;
+        if (surfaceDist > Math.min(maxDist, 1.9)) continue;
+        score += backFacingBonus + reverseBonus;
+
+        // Seat dock: sit cleanly on the contactPin facing outward away from the prop center
+        const outwardX = horizDist > 0.05 ? -dirX : fwdX;
+        const outwardZ = horizDist > 0.05 ? -dirZ : fwdZ;
+        const standDist = Math.max(0.32, Math.min(0.65, radiusPad + 0.16));
+        entryPosXZ = [
+          target.contactPin[0] + outwardX * standDist,
+          target.contactPin[2] + outwardZ * standDist,
+        ];
+        exitPosXZ = [target.contactPin[0], target.contactPin[2]];
+        entryYawRad = Math.atan2(outwardX, outwardZ);
+      } else if (tag === 'stepOver') {
+        // Must be generally in front of actor / along movement direction
+        if (facingDot < 0.22 && moveDot < 0.35) continue;
+        score += Math.max(0, facingDot) * 0.95 + Math.max(0, moveDot) * 0.75;
+        const bounds = stageSenseTargetToBounds(target);
+        clearance = assessObstacleClearance({
+          bounds,
+          groundY: actorPos[1],
+          crossingDirXZ: [dirX, dirZ],
+          legLengthMeters,
+          propId: target.sourceId,
+        });
+        const halfDepth = Math.max(0.24, clearance.propDepthMeters * 0.5);
+        entryPosXZ = [
+          target.center[0] - dirX * (halfDepth + 0.34),
+          target.center[2] - dirZ * (halfDepth + 0.34),
+        ];
+        exitPosXZ = [
+          target.center[0] + dirX * (halfDepth + 0.44),
+          target.center[2] + dirZ * (halfDepth + 0.44),
+        ];
+        entryYawRad = Math.atan2(dirX, dirZ);
+      } else if (tag === 'pickup') {
+        if (facingDot < 0.35) continue;
+        score += facingDot * 0.95;
+        const reachDist = Math.max(0.45, radiusPad + 0.35);
+        entryPosXZ = [
+          target.contactPin[0] - dirX * reachDist,
+          target.contactPin[2] - dirZ * reachDist,
+        ];
+        exitPosXZ = [...entryPosXZ];
+        entryYawRad = Math.atan2(dirX, dirZ);
+      } else if (tag === 'climb') {
+        if (facingDot < 0.35) continue;
+        score += facingDot * 0.85;
+        const approachDist = Math.max(0.42, radiusPad + 0.28);
+        entryPosXZ = [
+          target.contactPin[0] - dirX * approachDist,
+          target.contactPin[2] - dirZ * approachDist,
+        ];
+        exitPosXZ = target.ledgePin
+          ? [target.ledgePin[0], target.ledgePin[2]]
+          : [target.center[0], target.center[2]];
+        entryYawRad = Math.atan2(dirX, dirZ);
+      } else {
+        continue;
+      }
+
+      if (!best || score > best.score) {
+        const meta = STAGE_SENSE_TAG_META[tag] ?? {
+          label: tag,
+          colorHex: '#DEC37E',
+        };
+        best = {
+          target,
+          actionKind: tag,
+          label: `${meta.label} · ${target.name}`,
+          accentHex: meta.colorHex,
+          distance: Number(surfaceDist.toFixed(2)),
+          score,
+          entryPosXZ,
+          entryYawRad,
+          exitPosXZ,
+          seatY: target.contactPin[1],
+          clearance,
+        };
+      }
+    }
+  }
+
+  return best;
+}
+
+/**
+ * Triggers the Spacebar (smart context action) or a quick hotkey (1–5) on the live actor.
+ */
+export function triggerLiveDirectorAction(params: {
+  runtime: LiveDirectorRuntimeState;
+  config: LiveDirectorConfig;
+  forcedAction?: LiveDirectorContextActionKind;
+  upperBodyOnly?: boolean;
+  sampleGroundY: (x: number, z: number) => number;
+  legLengthMeters?: number;
+}): boolean {
+  const {
+    runtime,
+    config,
+    forcedAction,
+    upperBodyOnly = false,
+    sampleGroundY,
+    legLengthMeters = 0.86,
+  } = params;
+
+  // Pass 2 (armsOnly) or upper-body hotkey fires a non-blocking upper-body gesture while walking!
+  if (
+    config.passMask === 'armsOnly' ||
+    (upperBodyOnly && forcedAction && (forcedAction === 'wave' || forcedAction === 'talk' || forcedAction === 'dance'))
+  ) {
+    const gestureAct = forcedAction ?? 'wave';
+    runtime.upperGesture = {
+      action: gestureAct,
+      label:
+        gestureAct === 'wave'
+          ? 'Wave'
+          : gestureAct === 'talk'
+          ? 'Gesture / Talk'
+          : gestureAct === 'dance'
+          ? 'Celebrate'
+          : 'Action',
+      elapsedSec: 0,
+      durationSec: gestureAct === 'wave' ? 1.45 : gestureAct === 'talk' ? 1.7 : 1.6,
+    };
+    return true;
+  }
+
+  // Don't double-trigger a full-body action while one is mid-flight
+  if (runtime.activeAction) return false;
+
+  // Standing back up from seated pose
+  if (runtime.isSeated && (!forcedAction || forcedAction === 'sit' || forcedAction === 'standUp')) {
+    const standPos: [number, number, number] = [
+      runtime.pos[0] + Math.sin(runtime.yawRad) * 0.34,
+      sampleGroundY(
+        runtime.pos[0] + Math.sin(runtime.yawRad) * 0.34,
+        runtime.pos[2] + Math.cos(runtime.yawRad) * 0.34
+      ),
+      runtime.pos[2] + Math.cos(runtime.yawRad) * 0.34,
+    ];
+    runtime.activeAction = {
+      id: `act_${uid()}`,
+      kind: 'standUp',
+      label: 'Stand Up',
+      upperBodyOnly: false,
+      startPos: [...runtime.pos],
+      entryPos: [...runtime.pos],
+      endPos: standPos,
+      startYawRad: runtime.yawRad,
+      entryYawRad: runtime.yawRad,
+      endYawRad: runtime.yawRad,
+      warpDurationSec: 0,
+      actionDurationSec: 0.65,
+      elapsedSec: 0,
+      poseFrames: buildSitTransitionPoseFrames('standUp'),
+    };
+    runtime.phase = 'standUp';
+    return true;
+  }
+
+  // Contextual proximity prop action when Spacebar pressed without a forced override
+  const cand = !forcedAction ? runtime.nearestCandidate : null;
+  if (cand) {
+    const warpSec = config.autoAlignWarp ? (cand.actionKind === 'sit' ? 0.28 : 0.18) : 0;
+    const entryY = sampleGroundY(cand.entryPosXZ[0], cand.entryPosXZ[1]);
+    const exitY =
+      cand.actionKind === 'sit'
+        ? cand.seatY
+        : cand.actionKind === 'climb' && cand.target.ledgePin
+        ? cand.target.ledgePin[1]
+        : sampleGroundY(cand.exitPosXZ[0], cand.exitPosXZ[1]);
+
+    let poseFrames: TimedPuppetPoseFrame[] | undefined;
+    let actionDur = 0.85;
+
+    if (cand.actionKind === 'stepOver') {
+      const propH = cand.clearance?.propHeightMeters ?? Math.max(0.2, cand.target.size[1]);
+      const propD = cand.clearance?.propDepthMeters ?? Math.max(0.28, Math.min(cand.target.size[0], cand.target.size[2]));
+      const liftScale = config.autoStepHeightFit
+        ? clampNum((propH / Math.max(0.3, legLengthMeters * 0.55)), 0.72, 1.45)
+        : 1.0;
+      poseFrames = buildStepOverFootLockFrames({
+        propHeightMeters: propH,
+        legLengthMeters,
+        liftScale,
+        leadSide: Math.sin(runtime.stridePhaseSec * Math.PI * 2) >= 0 ? 'left' : 'right',
+      });
+      actionDur = clampNum(0.72 + propD * 0.35, 0.72, 1.25);
+    } else if (cand.actionKind === 'sit') {
+      poseFrames = buildSitTransitionPoseFrames('sitDown');
+      actionDur = 0.74;
+    } else if (cand.actionKind === 'pickup') {
+      actionDur = 0.92;
+    } else if (cand.actionKind === 'climb') {
+      actionDur = 1.05;
+    }
+
+    runtime.activeAction = {
+      id: `act_${uid()}`,
+      kind: cand.actionKind,
+      label: cand.label,
+      upperBodyOnly: false,
+      targetId: cand.target.sourceId,
+      targetName: cand.target.name,
+      startPos: [...runtime.pos],
+      entryPos: [cand.entryPosXZ[0], entryY, cand.entryPosXZ[1]],
+      endPos: [cand.exitPosXZ[0], exitY, cand.exitPosXZ[1]],
+      startYawRad: runtime.yawRad,
+      entryYawRad: cand.entryYawRad,
+      endYawRad: cand.entryYawRad,
+      warpDurationSec: warpSec,
+      actionDurationSec: actionDur,
+      elapsedSec: 0,
+      poseFrames,
+    };
+    runtime.phase = warpSec > 0 ? 'warpLeadIn' : 'actionActive';
+    return true;
+  }
+
+  // Fallback non-prop action (Jump / Wave / Talk / Sit in place / Dance / Attack)
+  const act = forcedAction ?? config.fallbackSpaceAction;
+  if (act === 'sit') {
+    runtime.activeAction = {
+      id: `act_${uid()}`,
+      kind: 'sit',
+      label: 'Sit Down',
+      upperBodyOnly: false,
+      startPos: [...runtime.pos],
+      entryPos: [...runtime.pos],
+      endPos: [...runtime.pos],
+      startYawRad: runtime.yawRad,
+      entryYawRad: runtime.yawRad,
+      endYawRad: runtime.yawRad,
+      warpDurationSec: 0,
+      actionDurationSec: 0.72,
+      elapsedSec: 0,
+      poseFrames: buildSitTransitionPoseFrames('sitDown'),
+    };
+    runtime.phase = 'actionActive';
+    return true;
+  }
+
+  const dur =
+    act === 'jump'
+      ? 0.68
+      : act === 'wave'
+      ? 1.35
+      : act === 'talk'
+      ? 1.5
+      : act === 'dance'
+      ? 1.8
+      : 0.75;
+  const fwdDist = act === 'jump' ? Math.hypot(runtime.velXZ[0], runtime.velXZ[1]) * 0.55 : 0;
+  const endX = runtime.pos[0] + Math.sin(runtime.yawRad) * fwdDist;
+  const endZ = runtime.pos[2] + Math.cos(runtime.yawRad) * fwdDist;
+  const endY = sampleGroundY(endX, endZ);
+
+  runtime.activeAction = {
+    id: `act_${uid()}`,
+    kind: act,
+    label: act.charAt(0).toUpperCase() + act.slice(1),
+    upperBodyOnly: false,
+    startPos: [...runtime.pos],
+    entryPos: [...runtime.pos],
+    endPos: [endX, endY, endZ],
+    startYawRad: runtime.yawRad,
+    entryYawRad: runtime.yawRad,
+    endYawRad: runtime.yawRad,
+    warpDurationSec: 0,
+    actionDurationSec: dur,
+    elapsedSec: 0,
+  };
+  runtime.phase = 'actionActive';
+  return true;
+}
+
+function actionKindToClipSlot(kind: LiveDirectorContextActionKind): CustomClipSlot {
+  switch (kind) {
+    case 'sit':
+      return 'sit';
+    case 'jump':
+    case 'climb':
+      return 'jump';
+    case 'wave':
+      return 'wave';
+    case 'talk':
+      return 'talk';
+    case 'dance':
+      return 'dance';
+    case 'attack':
+    case 'pickup':
+      return 'attack';
+    case 'stepOver':
+    case 'standUp':
+    default:
+      return 'walk';
+  }
+}
+
+/**
+ * Advances the Live Director character controller by `dt` seconds with smooth inertia damping,
+ * stride-locked walk/run/reverse phase, motion-warped proximity actions, and living natural gaze.
+ */
+export function stepLiveDirectorFrame(params: {
+  runtime: LiveDirectorRuntimeState;
+  config: LiveDirectorConfig;
+  input: LiveDirectorInputState;
+  dt: number;
+  playheadNorm: number;
+  sceneDurationSec: number;
+  isRecordingNow: boolean;
+  stageSenseTargets: StageSenseScannedTarget[];
+  sceneItems?: StorySceneItem[];
+  sampleGroundY: (x: number, z: number) => number;
+  legLengthMeters?: number;
+}): LiveDirectorFrameOutput {
+  const {
+    runtime,
+    config,
+    input,
+    dt: rawDt,
+    playheadNorm,
+    sceneDurationSec,
+    isRecordingNow,
+    stageSenseTargets,
+    sceneItems,
+    sampleGroundY,
+    legLengthMeters = 0.86,
+  } = params;
+
+  const dt = clampNum(rawDt, 0.001, 0.08);
+  runtime.saccadeClockSec += dt;
+
+  // Advance upper-body gesture timer (if active)
+  if (runtime.upperGesture) {
+    runtime.upperGesture.elapsedSec += dt;
+    if (runtime.upperGesture.elapsedSec >= runtime.upperGesture.durationSec) {
+      runtime.upperGesture = null;
+    }
+  }
+
+  let outSlot: CustomClipSlot = runtime.isSeated ? 'sit' : 'idle';
+  let outAnimTimeSec = runtime.stridePhaseSec;
+  let outSpeedScale = 1.0;
+  let isLocomotion = false;
+  let isReversing = false;
+  let puppetPose: Partial<Record<StoryPuppetPartId, StoryPuppetJointPose>> | null = null;
+  let moveDirXZ: [number, number] = [Math.sin(runtime.yawRad), Math.cos(runtime.yawRad)];
+
+  // Only drive full-body locomotion/actions in Pass 1 (fullBody)
+  if (config.passMask === 'fullBody') {
+    // 1. Active motion-warped / sculpted action takes precedence
+    if (runtime.activeAction) {
+      const act = runtime.activeAction;
+      act.elapsedSec += dt;
+      const totalDur = act.warpDurationSec + act.actionDurationSec;
+
+      if (act.warpDurationSec > 0 && act.elapsedSec < act.warpDurationSec) {
+        // Micro-warp lead-in: smoothly guide last step into exact contactPin entry pose
+        const wu = smoothstep01(act.elapsedSec / act.warpDurationSec);
+        runtime.pos[0] = lerpNum(act.startPos[0], act.entryPos[0], wu);
+        runtime.pos[2] = lerpNum(act.startPos[2], act.entryPos[2], wu);
+        runtime.pos[1] = sampleGroundY(runtime.pos[0], runtime.pos[2]);
+        const dyaw = wrapAngleRad(act.entryYawRad - act.startYawRad);
+        runtime.yawRad = wrapAngleRad(act.startYawRad + dyaw * wu);
+        runtime.stridePhaseSec += dt * 1.15;
+        runtime.phase = 'warpLeadIn';
+        outSlot = 'walk';
+        outAnimTimeSec = runtime.stridePhaseSec;
+        isLocomotion = true;
+      } else {
+        const au = clampNum(
+          (act.elapsedSec - act.warpDurationSec) / Math.max(0.05, act.actionDurationSec),
+          0,
+          1
+        );
+        const eased = smoothstep01(au);
+        runtime.pos[0] = lerpNum(act.entryPos[0], act.endPos[0], eased);
+        runtime.pos[2] = lerpNum(act.entryPos[2], act.endPos[2], eased);
+
+        if (act.kind === 'jump') {
+          const groundY = sampleGroundY(runtime.pos[0], runtime.pos[2]);
+          const arcY = Math.sin(au * Math.PI) * 0.62;
+          runtime.pos[1] = groundY + arcY;
+        } else if (act.kind === 'sit') {
+          runtime.pos[1] = lerpNum(act.entryPos[1], act.endPos[1], eased);
+        } else if (act.kind === 'standUp') {
+          runtime.pos[1] = lerpNum(act.entryPos[1], act.endPos[1], eased);
+        } else if (act.kind === 'climb') {
+          const groundY = lerpNum(act.entryPos[1], act.endPos[1], eased);
+          runtime.pos[1] = groundY + Math.sin(au * Math.PI) * 0.25;
+        } else {
+          runtime.pos[1] = sampleGroundY(runtime.pos[0], runtime.pos[2]);
+        }
+
+        const dyaw = wrapAngleRad(act.endYawRad - act.entryYawRad);
+        runtime.yawRad = wrapAngleRad(act.entryYawRad + dyaw * eased);
+        runtime.phase = act.kind === 'standUp' ? 'standUp' : 'actionActive';
+        outSlot = actionKindToClipSlot(act.kind);
+        outAnimTimeSec = au * act.actionDurationSec;
+
+        if (act.poseFrames) {
+          puppetPose = sampleTimedPuppetPoseFrames(act.poseFrames, au);
+        }
+
+        if (act.elapsedSec >= totalDur) {
+          if (act.kind === 'sit') {
+            runtime.isSeated = true;
+            runtime.seatedPropId = act.targetId;
+            runtime.seatedPropName = act.targetName;
+            runtime.seatedY = act.endPos[1];
+            runtime.phase = 'seated';
+            runtime.velXZ = [0, 0];
+          } else if (act.kind === 'standUp') {
+            runtime.isSeated = false;
+            runtime.seatedPropId = undefined;
+            runtime.seatedPropName = undefined;
+            runtime.seatedY = undefined;
+            runtime.phase = 'idle';
+          } else if (act.kind === 'stepOver') {
+            // Preserve forward walking momentum cleanly out of step-over!
+            const carrySpd = input.forward || input.left || input.right ? config.walkSpeed * 0.85 : 0;
+            runtime.velXZ = [
+              Math.sin(runtime.yawRad) * carrySpd,
+              Math.cos(runtime.yawRad) * carrySpd,
+            ];
+            runtime.phase = carrySpd > 0.1 ? 'walk' : 'idle';
+          } else {
+            runtime.phase = 'idle';
+          }
+          runtime.activeAction = null;
+        }
+      }
+    } else if (runtime.isSeated) {
+      // Seated idle — pushing forward smoothly stands up!
+      if (input.forward) {
+        triggerLiveDirectorAction({
+          runtime,
+          config,
+          forcedAction: 'standUp',
+          sampleGroundY,
+          legLengthMeters,
+        });
+      }
+      runtime.velXZ = [0, 0];
+      runtime.phase = 'seated';
+      outSlot = 'sit';
+      outAnimTimeSec = runtime.saccadeClockSec;
+      puppetPose = sampleTimedPuppetPoseFrames(buildSitTransitionPoseFrames('sitDown'), 1);
+    } else {
+      // 2. Smooth inertia-damped locomotion (Walk / Run / Automatic Reverse Back-Up)
+      const inFwd = (input.forward ? 1 : 0) - (input.backward ? 1 : 0);
+      const inStrafe = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+      const hasMoveInput = inFwd !== 0 || inStrafe !== 0;
+
+      // Damping factor: inertia 0 = snappy (~0.04s), inertia 1 = silky cinematic (~0.24s)
+      const tau = 0.04 + clampNum(config.inertia, 0, 1) * 0.2;
+      const dampAlpha = 1 - Math.exp(-dt / tau);
+      const prevYaw = runtime.yawRad;
+
+      let desiredVx = 0;
+      let desiredVz = 0;
+
+      if (config.steeringMode === 'actorFacing') {
+        // Puppet / Actor-Facing steering: Left/Right smoothly rotate; Down backs up automatically!
+        const turnSpeedRad = (input.run ? 2.5 : 1.95);
+        if (inStrafe !== 0) {
+          // Left (+1 yaw in +Z forward Right-Handed), Right (-1 yaw)
+          runtime.yawRad = wrapAngleRad(runtime.yawRad - inStrafe * turnSpeedRad * dt);
+        }
+        const fx = Math.sin(runtime.yawRad);
+        const fz = Math.cos(runtime.yawRad);
+        if (inFwd > 0) {
+          const spd = input.run ? config.runSpeed : config.walkSpeed;
+          desiredVx = fx * spd;
+          desiredVz = fz * spd;
+        } else if (inFwd < 0) {
+          isReversing = true;
+          desiredVx = -fx * config.reverseSpeed;
+          desiredVz = -fz * config.reverseSpeed;
+        }
+      } else {
+        // Camera-Relative steering with smart Back-Up Lock (Alt OR backing into a sit prop!)
+        const camLen = Math.hypot(input.cameraForwardXZ[0], input.cameraForwardXZ[1]);
+        const cfx = camLen > 1e-4 ? input.cameraForwardXZ[0] / camLen : 0;
+        const cfz = camLen > 1e-4 ? input.cameraForwardXZ[1] / camLen : -1;
+        // Right vector in Three.js Y-up: cross(camFwd, up) = (-cfz, cfx)
+        const crx = -cfz;
+        const crz = cfx;
+
+        let wishX = cfx * inFwd + crx * inStrafe;
+        let wishZ = cfz * inFwd + crz * inStrafe;
+        const wishLen = Math.hypot(wishX, wishZ);
+        if (wishLen > 1e-4) {
+          wishX /= wishLen;
+          wishZ /= wishLen;
+
+          const fx = Math.sin(runtime.yawRad);
+          const fz = Math.cos(runtime.yawRad);
+          const moveVsFaceDot = wishX * fx + wishZ * fz;
+
+          // Auto reverse when holding BackLock OR backing directly into a nearby sit-tagged prop
+          const backingNearSit =
+            inFwd < 0 &&
+            runtime.nearestCandidate?.actionKind === 'sit' &&
+            runtime.nearestCandidate.distance < 1.6;
+          if ((input.backLock && moveVsFaceDot < -0.25) || backingNearSit) {
+            isReversing = true;
+            desiredVx = wishX * config.reverseSpeed;
+            desiredVz = wishZ * config.reverseSpeed;
+          } else {
+            const spd = input.run ? config.runSpeed : config.walkSpeed;
+            desiredVx = wishX * spd;
+            desiredVz = wishZ * spd;
+            const targetYaw = Math.atan2(wishX, wishZ);
+            const dyaw = wrapAngleRad(targetYaw - runtime.yawRad);
+            const turnAlpha = 1 - Math.exp(-dt / Math.max(0.055, tau * 0.72));
+            runtime.yawRad = wrapAngleRad(runtime.yawRad + dyaw * turnAlpha);
+          }
+        }
+      }
+
+      runtime.velXZ[0] += (desiredVx - runtime.velXZ[0]) * dampAlpha;
+      runtime.velXZ[1] += (desiredVz - runtime.velXZ[1]) * dampAlpha;
+
+      const curSpeed = Math.hypot(runtime.velXZ[0], runtime.velXZ[1]);
+      if (curSpeed < 0.025 && !hasMoveInput) {
+        runtime.velXZ[0] = 0;
+        runtime.velXZ[1] = 0;
+      }
+
+      const finalSpeed = Math.hypot(runtime.velXZ[0], runtime.velXZ[1]);
+      runtime.pos[0] += runtime.velXZ[0] * dt;
+      runtime.pos[2] += runtime.velXZ[1] * dt;
+      runtime.pos[1] = sampleGroundY(runtime.pos[0], runtime.pos[2]);
+
+      const rawTurnRate = wrapAngleRad(runtime.yawRad - prevYaw) / dt;
+      runtime.turnRateRad += (rawTurnRate - runtime.turnRateRad) * (1 - Math.exp(-dt / 0.1));
+
+      // Detect signed forward/backward velocity relative to facing direction
+      const fx = Math.sin(runtime.yawRad);
+      const fz = Math.cos(runtime.yawRad);
+      const signedFwdSpeed = runtime.velXZ[0] * fx + runtime.velXZ[1] * fz;
+      if (signedFwdSpeed < -0.12) isReversing = true;
+
+      if (finalSpeed > 0.08) {
+        moveDirXZ = [runtime.velXZ[0] / finalSpeed, runtime.velXZ[1] / finalSpeed];
+        const isRunningNow = !isReversing && finalSpeed > (config.walkSpeed + config.runSpeed) * 0.48;
+        runtime.phase = isReversing ? 'reverse' : isRunningNow ? 'run' : 'walk';
+        outSlot = isRunningNow ? 'run' : 'walk';
+        isLocomotion = true;
+
+        // Stride-locked phase accumulation: advances strictly with meters traveled (zero foot sliding!)
+        const metersPerCycle = Math.max(
+          0.65,
+          (isRunningNow ? 2.15 : isReversing ? 0.95 : 1.38) *
+            clampNum(config.walkGait.stepLength ?? 1.0, 0.55, 1.55)
+        );
+        const phaseDelta = (finalSpeed / metersPerCycle) * dt;
+        // Reverse walk plays walk phase smoothly backward!
+        runtime.stridePhaseSec += isReversing ? -phaseDelta : phaseDelta;
+        if (runtime.stridePhaseSec < 0) runtime.stridePhaseSec += 1000;
+        outAnimTimeSec = runtime.stridePhaseSec;
+        outSpeedScale = clampNum(finalSpeed / Math.max(0.5, config.walkSpeed), 0.4, 2.2);
+
+        // Subtle banking lean into curves so turns feel alive, never stiff!
+        const bankDeg = clampNum(-runtime.turnRateRad * 4.5, -10, 10);
+        if (Math.abs(bankDeg) > 0.4) {
+          puppetPose = {
+            torso: jp(isReversing ? -4 : 0, 0, Number(bankDeg.toFixed(1))),
+          };
+        }
+      } else {
+        runtime.phase = 'idle';
+        outSlot = 'idle';
+        outAnimTimeSec = runtime.saccadeClockSec;
+      }
+    }
+
+    // Re-evaluate nearby Stage Sense proximity trigger
+    runtime.nearestCandidate = findBestProximityTrigger({
+      actorPos: runtime.pos,
+      actorYawRad: runtime.yawRad,
+      moveDirXZ,
+      isReversing,
+      isSeated: runtime.isSeated,
+      proximityRadius: config.proximityRadius,
+      legLengthMeters,
+      stageSenseTargets,
+      sceneItems,
+    });
+  }
+
+  // 3. Natural Head & Eye Gaze (Anticipation Glance, Reverse Over-the-Shoulder Glance, Cursor Aim, Micro-Saccades)
+  let targetTiltFB = 0;
+  let targetTurnLR = 0;
+  let targetTiltLR = 0;
+
+  if (config.gazeMode === 'cursor' || config.passMask === 'headFace') {
+    const nx = clampNum(input.cursorNx ?? 0, -1, 1);
+    const ny = clampNum(input.cursorNy ?? 0, -1, 1);
+    targetTurnLR = nx * 46;
+    targetTiltFB = ny * 28;
+    targetTiltLR = -nx * 10;
+  } else if (isReversing && config.glanceBackOnReverse) {
+    // Natural human over-the-shoulder glance back toward the log when backing up!
+    targetTurnLR = 44;
+    targetTiltFB = 12;
+    targetTiltLR = -8;
+  } else if (
+    config.autoAnticipationGaze &&
+    runtime.nearestCandidate &&
+    runtime.nearestCandidate.distance < config.proximityRadius * 0.85
+  ) {
+    // Subtle natural anticipation glance toward the rock/log you're about to interact with!
+    const cand = runtime.nearestCandidate;
+    const dx = cand.target.contactPin[0] - runtime.pos[0];
+    const dz = cand.target.contactPin[2] - runtime.pos[2];
+    const worldAngle = Math.atan2(dx, dz);
+    const relYawDeg = (wrapAngleRad(worldAngle - runtime.yawRad) * 180) / Math.PI;
+    targetTurnLR = clampNum(relYawDeg * 0.55, -45, 45);
+    targetTiltFB = cand.actionKind === 'stepOver' || cand.actionKind === 'pickup' ? 16 : 8;
+  } else if (config.gazeMode === 'pathAhead') {
+    // Lead turns slightly with the head (humans look into a turn before the hips finish rotating!)
+    targetTurnLR = clampNum(runtime.turnRateRad * 18, -32, 32);
+    targetTiltLR = clampNum(-runtime.turnRateRad * 4, -8, 8);
+  }
+
+  if (config.microSaccades) {
+    const t = runtime.saccadeClockSec;
+    targetTurnLR += Math.sin(t * 0.83) * 2.4 + Math.sin(t * 2.17) * 1.1;
+    targetTiltFB += Math.cos(t * 0.67) * 1.5;
+  }
+
+  const headAlpha = 1 - Math.exp(-dt / 0.12);
+  runtime.headPoseDeg[0] += (targetTiltFB - runtime.headPoseDeg[0]) * headAlpha;
+  runtime.headPoseDeg[1] += (targetTurnLR - runtime.headPoseDeg[1]) * headAlpha;
+  runtime.headPoseDeg[2] += (targetTiltLR - runtime.headPoseDeg[2]) * headAlpha;
+
+  const faceHeadPose: StoryFaceHeadPose = {
+    tiltFBDeg: Number(runtime.headPoseDeg[0].toFixed(2)),
+    turnLRDeg: Number(runtime.headPoseDeg[1].toFixed(2)),
+    tiltLRDeg: Number(runtime.headPoseDeg[2].toFixed(2)),
+  };
+
+  // Overlay active upper-body gesture slot if running while idle/walking
+  if (runtime.upperGesture && !runtime.activeAction && config.passMask === 'fullBody') {
+    if (runtime.phase === 'idle') {
+      outSlot = actionKindToClipSlot(runtime.upperGesture.action);
+      outAnimTimeSec = runtime.upperGesture.elapsedSec;
+    }
+  }
+
+  // 4. Record performance sample into lightweight buffer when Recording
+  if (isRecordingNow) {
+    const recT = clampNum(playheadNorm, 0, 1);
+    const secSinceLast =
+      runtime.lastRecordTimeNorm < 0
+        ? 999
+        : Math.abs(recT - runtime.lastRecordTimeNorm) * Math.max(1, sceneDurationSec);
+    if (secSinceLast >= 0.05) {
+      runtime.lastRecordTimeNorm = recT;
+      runtime.recordedSamples.push({
+        timeNorm: Number(recT.toFixed(4)),
+        position: [
+          Number(runtime.pos[0].toFixed(3)),
+          Number(runtime.pos[1].toFixed(3)),
+          Number(runtime.pos[2].toFixed(3)),
+        ],
+        yawDeg: Number(((runtime.yawRad * 180) / Math.PI).toFixed(1)),
+        phase: runtime.phase,
+        speed: Number(Math.hypot(runtime.velXZ[0], runtime.velXZ[1]).toFixed(2)),
+        isReversing,
+        activeSlot: outSlot,
+        actionKind: runtime.activeAction?.kind,
+        targetName: runtime.activeAction?.targetName,
+        puppetPose: puppetPose ? JSON.parse(JSON.stringify(puppetPose)) : undefined,
+        faceHeadPose,
+        upperGestureAction: runtime.upperGesture?.action,
+      });
+    }
+  }
+
+  // 5. Build crisp non-recorded HUD trigger prompt
+  let hudPromptText = '';
+  let hudPromptAccent = '#DEC37E';
+  if (runtime.isSeated) {
+    hudPromptText = `[SPACE] Stand Up${runtime.seatedPropName ? ` · ${runtime.seatedPropName}` : ''}`;
+    hudPromptAccent = '#CF8B57';
+  } else if (runtime.nearestCandidate) {
+    hudPromptText = `[SPACE] ${runtime.nearestCandidate.label}`;
+    hudPromptAccent = runtime.nearestCandidate.accentHex;
+  } else {
+    const fb = config.fallbackSpaceAction;
+    hudPromptText = `[SPACE] ${fb.charAt(0).toUpperCase() + fb.slice(1)}`;
+    hudPromptAccent = '#5A8770';
+  }
+
+  return {
+    position: [runtime.pos[0], runtime.pos[1], runtime.pos[2]],
+    yawRad: runtime.yawRad,
+    yawDeg: (runtime.yawRad * 180) / Math.PI,
+    slot: outSlot,
+    animTimeSec: outAnimTimeSec,
+    speedScale: outSpeedScale,
+    isLocomotion,
+    isReversing,
+    puppetPose,
+    faceHeadPose,
+    armedTrigger: runtime.nearestCandidate,
+    hudPromptText,
+    hudPromptAccent,
+  };
+}
+
+/**
+ * Douglas-Peucker (RDP) curve simplification for recorded transform samples so a 10s take
+ * compiles into ~12–20 crisp, editable timeline keyframes instead of 600 jittery frames!
+ */
+export function simplifyRecordedTransformSamples(
+  samples: LiveDirectorRecordedSample[],
+  posToleranceM = 0.08,
+  yawToleranceDeg = 7.5
+): LiveDirectorRecordedSample[] {
+  if (samples.length <= 2) return [...samples];
+
+  // Always preserve exact action/phase boundary frames so transitions stay razor-accurate
+  const pinnedIndices = new Set<number>([0, samples.length - 1]);
+  for (let i = 1; i < samples.length - 1; i++) {
+    const prev = samples[i - 1];
+    const cur = samples[i];
+    if (
+      cur.phase !== prev.phase ||
+      cur.actionKind !== prev.actionKind ||
+      cur.isReversing !== prev.isReversing ||
+      Boolean(cur.puppetPose) !== Boolean(prev.puppetPose)
+    ) {
+      pinnedIndices.add(i);
+    }
+  }
+
+  const keep = new Set<number>(pinnedIndices);
+  const rdp = (startIdx: number, endIdx: number) => {
+    if (endIdx <= startIdx + 1) return;
+    const a = samples[startIdx];
+    const b = samples[endIdx];
+    const dt = Math.max(1e-5, b.timeNorm - a.timeNorm);
+
+    let maxErr = 0;
+    let splitIdx = -1;
+    for (let i = startIdx + 1; i < endIdx; i++) {
+      const s = samples[i];
+      const u = (s.timeNorm - a.timeNorm) / dt;
+      const ix = lerpNum(a.position[0], b.position[0], u);
+      const iy = lerpNum(a.position[1], b.position[1], u);
+      const iz = lerpNum(a.position[2], b.position[2], u);
+      const posErr = Math.hypot(s.position[0] - ix, s.position[1] - iy, s.position[2] - iz);
+
+      const dYaw = ((((b.yawDeg - a.yawDeg) + 540) % 360) - 180);
+      const iYaw = a.yawDeg + dYaw * u;
+      const yawErr = Math.abs((((s.yawDeg - iYaw) + 540) % 360) - 180);
+
+      const normErr = Math.max(posErr / posToleranceM, yawErr / yawToleranceDeg);
+      if (normErr > maxErr) {
+        maxErr = normErr;
+        splitIdx = i;
+      }
+    }
+    if (maxErr > 1.0 && splitIdx > startIdx) {
+      keep.add(splitIdx);
+      rdp(startIdx, splitIdx);
+      rdp(splitIdx, endIdx);
+    }
+  };
+
+  const sortedPins = Array.from(pinnedIndices).sort((x, y) => x - y);
+  for (let p = 0; p < sortedPins.length - 1; p++) {
+    rdp(sortedPins[p], sortedPins[p + 1]);
+  }
+
+  return Array.from(keep)
+    .sort((x, y) => x - y)
+    .map((idx) => samples[idx]);
+}
+
+export interface LiveDirectorTakeCompileResult {
+  passMask: LiveDirectorPassMask;
+  /** Compiled clean keyframes (Pass 1 fullBody base track) */
+  baseKeyframes?: StorySceneKeyframe[];
+  /** Compiled seam-aligned motionChain clips (Pass 1 fullBody) */
+  motionChainSteps?: StoryMotionChainStep[];
+  /** Compiled overlay layer (Pass 2 armsOnly or Pass 3 headFace) */
+  overlayLayer?: StoryAnimationLayer;
+  summary: string;
+}
+
+/**
+ * Compiles a recorded live performance buffer into clean, editable Story timeline keyframes,
+ * seam-aligned motionChain clips, or isolated upper-body / head-gaze overlay layers.
+ */
+export function compileLiveDirectorTake(params: {
+  samples: LiveDirectorRecordedSample[];
+  passMask: LiveDirectorPassMask;
+  config: LiveDirectorConfig;
+  existingScale?: [number, number, number];
+  existingRotXZ?: [number, number];
+}): LiveDirectorTakeCompileResult {
+  const {
+    samples,
+    passMask,
+    config,
+    existingScale = [1, 1, 1],
+    existingRotXZ = [0, 0],
+  } = params;
+
+  if (samples.length === 0) {
+    return { passMask, summary: 'No frames recorded.' };
+  }
+
+  const ordered = [...samples].sort((a, b) => a.timeNorm - b.timeNorm);
+
+  // Pass 3: Isolated Head & Gaze layer
+  if (passMask === 'headFace') {
+    const thinned: LiveDirectorRecordedSample[] = [];
+    for (let i = 0; i < ordered.length; i++) {
+      if (i === 0 || i === ordered.length - 1 || i % 2 === 0) {
+        thinned.push(ordered[i]);
+      }
+    }
+    const keyframes: StorySceneKeyframe[] = thinned.map((s) => ({
+      id: `kf_${uid()}`,
+      time: clampNum(s.timeNorm, 0, 1),
+      kind: 'face',
+      position: [0, 0, 0],
+      rotationDeg: [0, 0, 0],
+      scale: [1, 1, 1],
+      faceHeadPose: s.faceHeadPose,
+    }));
+    return {
+      passMask,
+      overlayLayer: {
+        id: 'layer_live_director_head',
+        name: 'Live Gaze & Head',
+        isBase: false,
+        visible: true,
+        solo: false,
+        weight: 1,
+        blendMode: 'override',
+        mask: 'headFace',
+        fadeIn: 0.12,
+        fadeOut: 0.12,
+        keyframes,
+      },
+      summary: `Compiled ${keyframes.length} smooth Head & Gaze keyframes on isolated Head/Face layer.`,
+    };
+  }
+
+  // Pass 2: Isolated Arms / Upper-Body gesture layer
+  if (passMask === 'armsOnly') {
+    const gestureKfs: StorySceneKeyframe[] = [];
+    let lastAct: LiveDirectorContextActionKind | undefined;
+    for (const s of ordered) {
+      if (s.upperGestureAction !== lastAct) {
+        lastAct = s.upperGestureAction;
+        const armPose: Partial<Record<StoryPuppetPartId, StoryPuppetJointPose>> =
+          s.upperGestureAction === 'wave'
+            ? {
+                rightArm: jp(-125, 0, -22),
+                rightLowerArm: jp(-28, 0, 14),
+              }
+            : s.upperGestureAction === 'talk'
+            ? {
+                leftArm: jp(-32, 8, 14),
+                rightArm: jp(-38, -10, -16),
+                leftLowerArm: jp(-52, 0, 0),
+                rightLowerArm: jp(-58, 0, 0),
+              }
+            : s.upperGestureAction === 'dance'
+            ? {
+                leftArm: jp(-95, 0, 28),
+                rightArm: jp(-95, 0, -28),
+              }
+            : {
+                leftArm: jp(0, 0, 0),
+                rightArm: jp(0, 0, 0),
+                leftLowerArm: jp(0, 0, 0),
+                rightLowerArm: jp(0, 0, 0),
+              };
+        gestureKfs.push({
+          id: `kf_${uid()}`,
+          time: clampNum(s.timeNorm, 0, 1),
+          kind: 'pose',
+          curvePreset: 'smooth',
+          position: [0, 0, 0],
+          rotationDeg: [0, 0, 0],
+          scale: [1, 1, 1],
+          puppetPose: armPose,
+        });
+      }
+    }
+    return {
+      passMask,
+      overlayLayer: {
+        id: 'layer_live_director_arms',
+        name: 'Live Arm Gestures',
+        isBase: false,
+        visible: true,
+        solo: false,
+        weight: 1,
+        blendMode: 'override',
+        mask: 'armsOnly',
+        fadeIn: 0.14,
+        fadeOut: 0.16,
+        keyframes: gestureKfs,
+      },
+      summary: `Compiled ${gestureKfs.length} Arm Gesture beats on isolated Arms layer.`,
+    };
+  }
+
+  // Pass 1 (fullBody): Simplify transform track + build contiguous seam-aligned motionChain clips!
+  const simplified = simplifyRecordedTransformSamples(ordered, 0.08, 7.5);
+  const baseKeyframes: StorySceneKeyframe[] = simplified.map((s) => ({
+    id: `kf_${uid()}`,
+    time: clampNum(s.timeNorm, 0, 1),
+    kind: s.puppetPose ? 'pose' : 'transform',
+    curvePreset: 'smooth',
+    position: [...s.position],
+    rotationDeg: [existingRotXZ[0], s.yawDeg, existingRotXZ[1]],
+    scale: [...existingScale],
+    ...(s.puppetPose ? { puppetPose: s.puppetPose } : {}),
+    ...(s.faceHeadPose ? { faceHeadPose: s.faceHeadPose } : {}),
+  }));
+
+  // Group contiguous motion segments into clean motionChain clips
+  interface RawSeg {
+    slot: CustomClipSlot;
+    label: string;
+    startNorm: number;
+    endNorm: number;
+    speed: number;
+    isReversing: boolean;
+    loop: boolean;
+    holdPose: boolean;
+  }
+  const segs: RawSeg[] = [];
+  const segLabelFor = (s: LiveDirectorRecordedSample): { slot: CustomClipSlot; label: string; loop: boolean; holdPose: boolean } => {
+    if (s.phase === 'seated') return { slot: 'sit', label: s.targetName ? `Sit (${s.targetName})` : 'Seated', loop: true, holdPose: true };
+    if (s.actionKind === 'stepOver') return { slot: 'walk', label: s.targetName ? `Step Over (${s.targetName})` : 'Step Over', loop: false, holdPose: false };
+    if (s.actionKind === 'sit') return { slot: 'sit', label: s.targetName ? `Sit On (${s.targetName})` : 'Sit Down', loop: false, holdPose: true };
+    if (s.actionKind === 'standUp') return { slot: 'idle', label: 'Stand Up', loop: false, holdPose: false };
+    if (s.actionKind === 'pickup') return { slot: 'attack', label: s.targetName ? `Pick Up (${s.targetName})` : 'Pick Up', loop: false, holdPose: false };
+    if (s.actionKind === 'climb') return { slot: 'jump', label: s.targetName ? `Climb (${s.targetName})` : 'Climb', loop: false, holdPose: false };
+    if (s.actionKind) return { slot: s.activeSlot, label: s.actionKind.charAt(0).toUpperCase() + s.actionKind.slice(1), loop: false, holdPose: false };
+    if (s.phase === 'reverse') return { slot: 'walk', label: 'Walk Back', loop: true, holdPose: false };
+    if (s.phase === 'run') return { slot: 'run', label: 'Run', loop: true, holdPose: false };
+    if (s.phase === 'walk' || s.phase === 'warpLeadIn') return { slot: 'walk', label: 'Walk', loop: true, holdPose: false };
+    return { slot: 'idle', label: 'Idle', loop: true, holdPose: false };
+  };
+
+  for (const s of ordered) {
+    const info = segLabelFor(s);
+    const prev = segs[segs.length - 1];
+    if (prev && prev.slot === info.slot && prev.label === info.label && prev.isReversing === s.isReversing) {
+      prev.endNorm = s.timeNorm;
+      prev.speed = (prev.speed + Math.max(0.5, s.speed / Math.max(0.5, config.walkSpeed))) * 0.5;
+    } else {
+      segs.push({
+        slot: info.slot,
+        label: info.label,
+        startNorm: s.timeNorm,
+        endNorm: s.timeNorm,
+        speed: s.isReversing ? 0.85 : clampNum(s.speed / Math.max(0.5, config.walkSpeed), 0.75, 1.8),
+        isReversing: s.isReversing,
+        loop: info.loop,
+        holdPose: info.holdPose,
+      });
+    }
+  }
+
+  const motionChainSteps: StoryMotionChainStep[] = segs
+    .filter((sg, idx) => sg.endNorm - sg.startNorm >= 0.008 || idx === segs.length - 1)
+    .map((sg) => ({
+      id: `step_${uid()}`,
+      presetId: `mot_${sg.slot}`,
+      label: sg.label,
+      slot: sg.slot,
+      startTime: Number(clampNum(sg.startNorm, 0, 0.99).toFixed(4)),
+      durationNorm: Number(Math.max(0.015, sg.endNorm - sg.startNorm).toFixed(4)),
+      speed: Number(clampNum(sg.speed, 0.5, 2.2).toFixed(2)),
+      mirror: false,
+      reverse: sg.isReversing || undefined,
+      loop: sg.loop,
+      holdPose: sg.holdPose,
+      blendIn: 0.22,
+      blendOut: 0.22,
+      ...(sg.slot === 'walk' || sg.slot === 'run'
+        ? { walkGait: { ...config.walkGait } }
+        : {}),
+    }));
+
+  return {
+    passMask,
+    baseKeyframes,
+    motionChainSteps,
+    summary: `Compiled ${baseKeyframes.length} smooth path keyframes & ${motionChainSteps.length} motion clips.`,
+  };
+}
+
+/**
+ * Extracts a character's end-of-scene state so "Continue Cast into Next Scene" starts the
+ * next shot at the exact final position, facing, posture, and gait with zero manual re-blocking.
+ */
+export function extractCharacterEndStateForNextScene(item: StorySceneItem): {
+  position: [number, number, number];
+  rotationDeg: [number, number, number];
+  motionSlot: CustomClipSlot;
+  puppetPose?: Partial<Record<StoryPuppetPartId, StoryPuppetJointPose>>;
+  faceHeadPose?: StoryFaceHeadPose;
+  walkGait?: StoryWalkGaitSettings;
+} {
+  const kfs = [...(item.keyframes ?? [])].sort((a, b) => a.time - b.time);
+  const lastKf = kfs[kfs.length - 1];
+  const chain = item.motionChain ?? [];
+  const lastStep = chain[chain.length - 1];
+  return {
+    position: lastKf ? [...lastKf.position] : [...item.position],
+    rotationDeg: lastKf ? [...lastKf.rotationDeg] : [...item.rotationDeg],
+    motionSlot: lastStep?.slot ?? 'idle',
+    puppetPose: lastKf?.puppetPose ?? item.puppetPose,
+    faceHeadPose: lastKf?.faceHeadPose ?? item.faceHeadPose,
+    walkGait: lastStep?.walkGait,
+  };
+}

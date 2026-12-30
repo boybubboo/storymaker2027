@@ -45,6 +45,14 @@ import type { StoryDesignerPreviewConfig } from '../story/storyDesignerPreview';
 import { cloneSpringBoneChains } from '../story/springBones/SpringBoneManager';
 import type { StoryAnimateSubTab } from '../story/leftPanel/StoryLeftAnimateTab';
 import type { HeadPuppetSettings } from '../story/rightPanel/StoryRightFaceStudio';
+import type { LiveDirectorHudSnapshot } from '../story/rightPanel/StoryRightLiveDirectorSection';
+import {
+  createDefaultLiveDirectorConfig,
+  extractCharacterEndStateForNextScene,
+  type LiveDirectorConfig,
+  type LiveDirectorContextActionKind,
+  type LiveDirectorTakeCompileResult,
+} from '../story/storyLiveDirector';
 import type {
   RecordedLiveFaceFrame,
   RecordedLiveFaceVoice,
@@ -723,6 +731,35 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
     setPlayhead,
   });
 
+  const [liveDirector, setLiveDirector] = useState<LiveDirectorConfig>(() =>
+    createDefaultLiveDirectorConfig()
+  );
+  const [liveDirectorCountdown, setLiveDirectorCountdown] = useState<number | null>(null);
+  const [liveDirectorHud, setLiveDirectorHud] = useState<LiveDirectorHudSnapshot | null>(null);
+  const [liveDirectorActionReq, setLiveDirectorActionReq] = useState<{
+    nonce: number;
+    action?: LiveDirectorContextActionKind;
+    upperBodyOnly?: boolean;
+  } | null>(null);
+  const [lastLiveTakeSummary, setLastLiveTakeSummary] = useState<string | null>(null);
+  const liveDirectorCountdownTimerRef = useRef<number | null>(null);
+
+  const clearLiveDirectorCountdown = useCallback(() => {
+    if (liveDirectorCountdownTimerRef.current !== null) {
+      window.clearInterval(liveDirectorCountdownTimerRef.current);
+      liveDirectorCountdownTimerRef.current = null;
+    }
+    setLiveDirectorCountdown(null);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (liveDirectorCountdownTimerRef.current !== null) {
+        window.clearInterval(liveDirectorCountdownTimerRef.current);
+      }
+    };
+  }, []);
+
   const {
     activeCameraIdRef,
     lastCueSyncPlayheadRef,
@@ -731,6 +768,7 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
     sceneState,
     isPlaying,
     isRecording,
+    playbackSpeedScale: liveDirector.mode === 'record' ? liveDirector.recordSpeed : 1,
     playhead,
     playheadRef,
     seamLoopWindowRef,
@@ -3738,9 +3776,224 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
     updateStoryScene,
   ]);
 
+  const handleOpenLiveDirector = useCallback(
+    (charId?: string) => {
+      const targetId =
+        charId ??
+        activeCharacter?.id ??
+        sceneState.items.find((i) => i.kind === 'character')?.id;
+      if (targetId && !selectedIds.includes(targetId)) {
+        setSelectedIds([targetId]);
+      }
+      setModifyContext({ kind: 'liveDirector', characterId: targetId });
+      const scanned = viewportActionsRef.current?.rescanStageSense?.();
+      if (scanned) setStageSenseTargets(scanned);
+    },
+    [activeCharacter?.id, sceneState.items, selectedIds]
+  );
+
+  const handleStartLiveDirectorRehearse = useCallback(() => {
+    clearLiveDirectorCountdown();
+    const scanned = viewportActionsRef.current?.rescanStageSense?.();
+    if (scanned) setStageSenseTargets(scanned);
+    setLiveDirector((prev) => {
+      const next = { ...prev, mode: 'rehearse' as const };
+      if (next.passMask !== 'fullBody') {
+        setIsPlaying(true);
+      } else {
+        setIsPlaying(false);
+      }
+      setIsRecording(false);
+      return next;
+    });
+  }, [clearLiveDirectorCountdown]);
+
+  const handleStartLiveDirectorRecord = useCallback(() => {
+    clearLiveDirectorCountdown();
+    const scanned = viewportActionsRef.current?.rescanStageSense?.();
+    if (scanned) setStageSenseTargets(scanned);
+    setIsPlaying(false);
+    setIsRecording(false);
+    setLiveDirector((prev) => ({ ...prev, mode: 'countdown' }));
+    let remaining = 3;
+    setLiveDirectorCountdown(remaining);
+    liveDirectorCountdownTimerRef.current = window.setInterval(() => {
+      remaining -= 1;
+      if (remaining <= 0) {
+        if (liveDirectorCountdownTimerRef.current !== null) {
+          window.clearInterval(liveDirectorCountdownTimerRef.current);
+          liveDirectorCountdownTimerRef.current = null;
+        }
+        setLiveDirectorCountdown(null);
+        setLiveDirector((prev) => ({ ...prev, mode: 'record' }));
+        setIsPlaying(true);
+        setIsRecording(true);
+      } else {
+        setLiveDirectorCountdown(remaining);
+      }
+    }, 650);
+  }, [clearLiveDirectorCountdown]);
+
+  useEffect(() => {
+    if (liveDirector.mode === 'record' && !isPlaying && !isRecording) {
+      setLiveDirector((prev) =>
+        prev.mode === 'record' ? { ...prev, mode: 'off' } : prev
+      );
+    }
+  }, [isPlaying, isRecording, liveDirector.mode]);
+
+  const handleStopLiveDirector = useCallback(() => {
+    clearLiveDirectorCountdown();
+    setLiveDirector((prev) => (prev.mode === 'off' ? prev : { ...prev, mode: 'off' }));
+    setIsPlaying(false);
+    setIsRecording(false);
+  }, [clearLiveDirectorCountdown]);
+
+  const handleTriggerLiveDirectorAction = useCallback(
+    (action?: LiveDirectorContextActionKind, upperBodyOnly?: boolean) => {
+      setLiveDirectorActionReq((prev) => ({
+        nonce: (prev?.nonce ?? 0) + 1,
+        action,
+        upperBodyOnly,
+      }));
+    },
+    []
+  );
+
+  const handleCommitLiveDirectorTake = useCallback(
+    (charId: string, result: LiveDirectorTakeCompileResult) => {
+      if (!result) return;
+      if (result.passMask === 'fullBody') {
+        const nextBaseKfs = result.baseKeyframes ?? [];
+        const nextChainSteps = result.motionChainSteps ?? [];
+        if (nextBaseKfs.length === 0 && nextChainSteps.length === 0) return;
+        const takeStartNorm =
+          nextBaseKfs.length > 0
+            ? nextBaseKfs[0].time
+            : nextChainSteps[0]?.startTime ?? 0;
+        const takeEndNorm =
+          nextBaseKfs.length > 0
+            ? nextBaseKfs[nextBaseKfs.length - 1].time
+            : (nextChainSteps[nextChainSteps.length - 1]?.startTime ?? 0) +
+              (nextChainSteps[nextChainSteps.length - 1]?.durationNorm ?? 0.05);
+        updateStoryScene(
+          (prev) => ({
+            ...prev,
+            items: prev.items.map((it) => {
+              if (it.id !== charId) return it;
+              const existingKfs = it.keyframes ?? [];
+              const lo = takeStartNorm - 0.005;
+              const hi = takeEndNorm + 0.005;
+              const keptKfs = existingKfs.filter(
+                (kf) => kf.time < lo || kf.time > hi || kf.kind === 'face'
+              );
+              const mergedKfs = [...keptKfs, ...nextBaseKfs].sort(
+                (a, b) => a.time - b.time
+              );
+              const existingChain = (it.motionChain ?? []).filter((s) => {
+                const sStart = s.startTime ?? 0;
+                const sEnd = sStart + (s.durationNorm ?? 0.1);
+                return sEnd <= lo || sStart >= hi;
+              });
+              const mergedChain = [...existingChain, ...nextChainSteps].sort(
+                (a, b) => (a.startTime ?? 0) - (b.startTime ?? 0)
+              );
+              const lastKf = nextBaseKfs[nextBaseKfs.length - 1];
+              return {
+                ...it,
+                keyframes: mergedKfs,
+                motionChain: mergedChain,
+                motionChainLoop: false,
+                ...(lastKf
+                  ? {
+                      position: lastKf.position,
+                      rotationDeg: lastKf.rotationDeg,
+                    }
+                  : {}),
+              };
+            }),
+          }),
+          { label: 'Record Live Director Take' }
+        );
+        setLastLiveTakeSummary(result.summary);
+        return;
+      }
+
+      if (result.overlayLayer) {
+        const layer = result.overlayLayer;
+        updateStoryScene(
+          (prev) => ({
+            ...prev,
+            items: prev.items.map((it) => {
+              if (it.id !== charId) return it;
+              const layers = getNormalizedItemLayers(it);
+              const hasLayer = layers.some((l) => l.id === layer.id);
+              const updatedLayers = hasLayer
+                ? layers.map((l) => (l.id === layer.id ? { ...l, ...layer, visible: true } : l))
+                : [...layers, layer];
+              const baseSerialized = {
+                ...updatedLayers[0],
+                keyframes: [],
+                puppetPose: undefined,
+                handPoses: undefined,
+                expressionId: undefined,
+                visemeId: undefined,
+                faceParams: undefined,
+                faceHeadPose: undefined,
+              };
+              const upperSerialized = updatedLayers.slice(1);
+              return {
+                ...it,
+                animationLayers: [baseSerialized, ...upperSerialized],
+              };
+            }),
+          }),
+          { label: `Record Live Director ${layer.name}` }
+        );
+        setLastLiveTakeSummary(result.summary);
+      }
+    },
+    [updateStoryScene]
+  );
+
+  const handleCarryLiveEndPoseToNextScene = useCallback(
+    (charId: string) => {
+      const target = sceneState.items.find((i) => i.id === charId);
+      if (!target) return;
+      const carry = extractCharacterEndStateForNextScene(target);
+      updateStoryScene(
+        (prev) => ({
+          ...prev,
+          items: prev.items.map((it) => {
+            if (it.id !== charId) return it;
+            return {
+              ...it,
+              position: carry.position,
+              rotationDeg: carry.rotationDeg,
+              puppetPose: carry.puppetPose,
+              faceHeadPose: carry.faceHeadPose,
+              keyframes: [],
+              motionChain: [],
+              animationLayers: undefined,
+              activeLayerId: undefined,
+            };
+          }),
+        }),
+        { label: 'Carry End Pose to Next Scene' }
+      );
+      playheadRef.current = 0;
+      setPlayhead(0);
+      setIsPlaying(false);
+      setLastLiveTakeSummary(
+        `Carried ${target.name}'s end pose to t = 0.0s — ready for the next beat.`
+      );
+    },
+    [sceneState.items, updateStoryScene]
+  );
+
   // ArrowLeft / ArrowRight step the main timeline frame by frame (Shift + Arrow jumps 10 frames)
   useEffect(() => {
-    if (isRenderingStill || renderProgress) return;
+    if (isRenderingStill || renderProgress || liveDirector.mode !== 'off') return;
     const onFrameStepKeyDown = (ev: KeyboardEvent) => {
       if (ev.defaultPrevented || ev.ctrlKey || ev.metaKey || ev.altKey) return;
       if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight') return;
@@ -3778,6 +4031,7 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
   }, [
     audioScrubEnabled,
     isRenderingStill,
+    liveDirector.mode,
     renderProgress,
     sceneState,
   ]);
@@ -4383,6 +4637,8 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
                 })
               }
               headPuppet={headPuppet}
+              onOpenLiveDirector={handleOpenLiveDirector}
+              liveDirector={liveDirector}
               onOpenWalkDesignerFromPinPath={(charId) => {
                 setSelectedIds([charId]);
                 const walkPreset =
@@ -4783,6 +5039,18 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
             onFinishPinClickMode={() => setPinClickMode('none')}
             headPuppet={headPuppet}
             headPuppetCharId={activeCharacter?.id ?? null}
+            liveDirector={liveDirector}
+            liveDirectorCharId={
+              activeCharacter?.id ??
+              (modifyContext?.kind === 'liveDirector'
+                ? modifyContext.characterId ?? null
+                : null)
+            }
+            liveDirectorCountdown={liveDirectorCountdown}
+            liveDirectorActionRequest={liveDirectorActionReq}
+            onLiveDirectorStop={handleStopLiveDirector}
+            onLiveDirectorHudUpdate={setLiveDirectorHud}
+            onCommitLiveDirectorTake={handleCommitLiveDirectorTake}
             previewStoryboardShot={
               viewportPreviewSource === 'shot' ? activeStoryboardShot : null
             }
@@ -5152,6 +5420,20 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
                   { label: 'Delete Head Puppet Recording' }
                 );
               }}
+              liveDirector={liveDirector}
+              liveDirectorCountdown={liveDirectorCountdown}
+              liveDirectorHud={liveDirectorHud}
+              liveDirectorLastTakeSummary={lastLiveTakeSummary}
+              canUndoLiveTake={store.canUndo}
+              onChangeLiveDirector={(patch) =>
+                setLiveDirector((prev) => ({ ...prev, ...patch }))
+              }
+              onStartLiveDirectorRehearse={handleStartLiveDirectorRehearse}
+              onStartLiveDirectorRecord={handleStartLiveDirectorRecord}
+              onStopLiveDirector={handleStopLiveDirector}
+              onTriggerLiveDirectorAction={handleTriggerLiveDirectorAction}
+              onUndoLiveTake={handleStoryUndo}
+              onCarryLiveEndPoseToNextScene={handleCarryLiveEndPoseToNextScene}
               stageSenseTargets={stageSenseTargets}
               onSelectStageSenseTarget={(targetId) =>
                 setModifyContext({ kind: 'stageSenseTarget', targetId })

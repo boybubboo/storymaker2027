@@ -10,6 +10,7 @@ import {
   EyeOff,
   FlipHorizontal2,
   Footprints,
+  Gamepad2,
   GripVertical,
   Hand,
   Mic,
@@ -77,6 +78,7 @@ import {
   type StoryGestureId,
 } from '../storyGestureDesigner';
 import type { HeadPuppetSettings } from '../rightPanel/StoryRightFaceStudio';
+import type { LiveDirectorConfig } from '../storyLiveDirector';
 import { PlantedFeetIcon, VisemeMouthGlyph } from './StoryLeftShared';
 
 export type StoryAnimateSubTab = 'mannequin' | 'motion' | 'pinPath' | 'face';
@@ -102,6 +104,8 @@ export interface StoryLeftAnimateTabProps {
   }) => void;
   onOpenHeadPuppeteer?: (characterId?: string) => void;
   headPuppet?: HeadPuppetSettings;
+  onOpenLiveDirector?: (characterId?: string) => void;
+  liveDirector?: LiveDirectorConfig;
   onOpenWalkDesignerFromPinPath?: (charId: string) => void;
   onOpenActionDesignerFromPinPath?: (
     charId: string,
@@ -190,6 +194,8 @@ export const StoryLeftAnimateTab: React.FC<StoryLeftAnimateTabProps> = ({
   onOpenGestureDesigner,
   onOpenHeadPuppeteer,
   headPuppet,
+  onOpenLiveDirector,
+  liveDirector,
   onOpenWalkDesignerFromPinPath,
   onOpenActionDesignerFromPinPath,
   onReorderMotionChain,
@@ -523,9 +529,68 @@ export const StoryLeftAnimateTab: React.FC<StoryLeftAnimateTabProps> = ({
         </div>
       )}
 
-      {/* Sub-Tab 2: Motion — 3-Pillar Macro Motion Studio */}
+      {/* Sub-Tab 2: Motion — Live Motion Director + Macro Motion Studio */}
       {animateSubTab === 'motion' && (
         <div className="p-3 rounded-2xl bg-[#E7ECE5]/80 dark:bg-[#161A17] border border-[#BAC4BB] dark:border-[#2C352F] space-y-2.5">
+          {/* Pillar 0: Live Motion Director (Keyboard puppeteer + Space proximity actions + multi-pass takes) */}
+          {(() => {
+            const liveActive = modifyContext?.kind === 'liveDirector';
+            const mode = liveDirector?.mode ?? 'off';
+            const isRec = mode === 'record';
+            const isReh = mode === 'rehearse';
+            const isCount = mode === 'countdown';
+            return (
+              <button
+                type="button"
+                onClick={() => onOpenLiveDirector?.(activeCharacter?.id)}
+                className={`w-full p-2.5 rounded-xl border text-left transition-all flex items-center justify-between gap-2.5 ${
+                  isRec
+                    ? 'bg-[#B4535A]/15 border-[#B4535A]'
+                    : liveActive || isReh || isCount
+                    ? 'bg-[#DEC37E]/15 border-[#DEC37E]'
+                    : 'bg-[#DCE3DA]/60 dark:bg-[#101311] border-[#BAC4BB] dark:border-[#262E29] hover:border-[#DEC37E]/70'
+                }`}
+              >
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <div className="w-8 h-8 rounded-lg bg-[#2D4F3E] text-[#ECEFEB] border border-[#2D4F3E] flex items-center justify-center shrink-0 mt-0.5">
+                    <Gamepad2 size={16} />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-xs font-display font-extrabold text-slate-900 dark:text-[#ECEFEB] leading-tight">
+                        Live Motion Director
+                      </span>
+                      {isRec ? (
+                        <span className="text-[10px] font-bold uppercase text-[#9A3C42] dark:text-[#D9888D]">
+                          REC
+                        </span>
+                      ) : isCount ? (
+                        <span className="text-[10px] font-bold uppercase text-[#856A28] dark:text-[#DEC37E]">
+                          3-2-1
+                        </span>
+                      ) : isReh ? (
+                        <span className="text-[10px] font-bold uppercase text-[#2D4F3E] dark:text-[#8BB59D]">
+                          LIVE
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="text-[10px] font-medium text-slate-600 dark:text-[#96A299] leading-snug mt-0.5">
+                      Drive actor with ↑↓←→, Space context actions &amp; layered takes
+                    </div>
+                  </div>
+                </div>
+                <ArrowRight
+                  size={14}
+                  className={`shrink-0 transition-transform ${
+                    liveActive
+                      ? 'text-[#856A28] dark:text-[#DEC37E] translate-x-0.5'
+                      : 'text-slate-500 dark:text-[#96A299]'
+                  }`}
+                />
+              </button>
+            );
+          })()}
+
           {/* Pillar 1: Walk Designer (A to B locomotion) */}
           {(() => {
             const walkActive =

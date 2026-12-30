@@ -357,7 +357,7 @@ function cloneExportSafeTreeGroup(src: THREE.Object3D): THREE.Group {
   return out instanceof THREE.Group ? out : new THREE.Group().add(out);
 }
 
-const BARK_SWATCHES = ['#72503A', '#5D3F2E', '#8A6345', '#E8E1D5', '#4E4440', '#4A3A63'];
+const BARK_SWATCHES = ['#9B5642', '#B46952', '#7E4332', '#72503A', '#5D3F2E', '#E8E1D5', '#4E4440'];
 const FRUIT_SWATCHES = ['#D93B3B', '#F29F38', '#E6C23E', '#7D4AD1', '#FFE08A'];
 const BIRCH_PALETTES: {
   label: string;
@@ -2311,6 +2311,78 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
                             display={`${Math.round((cfg.barkBumpStrength ?? 0.45) * 100)}%`}
                             onChange={(v) => updateConfig({ barkBumpStrength: v })}
                           />
+                        </div>
+                      </div>
+
+                      {/* Silvan Bark Style (Gruffalo Bark Default + All Stylized & Ancient Barks) */}
+                      <div className="p-3 rounded-xl bg-[#F3F5F2] dark:bg-[#161A17] border border-[#BAC4BB] dark:border-[#2C352F] space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-extrabold uppercase tracking-wider text-[#555F56] dark:text-[#9CA69D]">
+                            Silvan Bark Style
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setBaseOnlyPreview((v) => !v)}
+                            className="text-[11px] font-bold text-[#3E6450] dark:text-[#7FA992] hover:underline"
+                          >
+                            {baseOnlyPreview ? 'Show Canopy' : 'Hide Canopy to Inspect Bark'}
+                          </button>
+                        </div>
+                        <div className="grid grid-cols-3 gap-1.5">
+                          {TREE_BARK_STYLE_OPTIONS.map((b) => {
+                            const activeBark = (silCfg.barkStyle ?? 'gruffalo') === b.id;
+                            return (
+                              <button
+                                key={b.id}
+                                type="button"
+                                onClick={() =>
+                                  updateSilvanOak(
+                                    { barkStyle: b.id as TreeBarkStyle },
+                                    `silvan bark style ${b.label}`,
+                                    true
+                                  )
+                                }
+                                className={`py-1.5 px-2 rounded-lg text-xs font-bold border transition-colors whitespace-nowrap truncate ${
+                                  activeBark
+                                    ? 'bg-[#9B5642]/18 border-[#9B5642] text-[#7E3F2D] dark:text-[#E29A83]'
+                                    : 'bg-[#ECEFE9] dark:bg-[#1E2420] border-[#BAC4BB] dark:border-[#2C352F] text-[#1A201B] dark:text-[#CBD4CC]'
+                                }`}
+                              >
+                                {b.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <div className="flex items-center justify-between gap-2 pt-1">
+                          <span className="text-xs font-bold text-[#555F56] dark:text-[#9CA69D]">
+                            Bark Tone (Terra Cotta Default)
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            {BARK_SWATCHES.map((hex) => (
+                              <button
+                                key={hex}
+                                type="button"
+                                onClick={() =>
+                                  updateSilvanOak({ barkColor: hex }, 'silvan bark color')
+                                }
+                                style={{ backgroundColor: hex }}
+                                className={`w-5 h-5 rounded-md border ${
+                                  (silCfg.barkColor ?? '#9B5642').toLowerCase() === hex.toLowerCase()
+                                    ? 'border-[#5A8770] ring-2 ring-[#5A8770]/40'
+                                    : 'border-black/25'
+                                }`}
+                                aria-label={`Silvan bark color ${hex}`}
+                              />
+                            ))}
+                            <input
+                              type="color"
+                              value={silCfg.barkColor ?? '#9B5642'}
+                              onChange={(e) =>
+                                updateSilvanOak({ barkColor: e.target.value }, 'silvan bark color')
+                              }
+                              className="w-6 h-6 rounded cursor-pointer border-0 bg-transparent"
+                            />
+                          </div>
                         </div>
                       </div>
 

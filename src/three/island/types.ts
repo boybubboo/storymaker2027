@@ -222,6 +222,11 @@ export interface IslandSceneHandles {
     customAssets: CustomAssetMeta[],
     signal?: AbortSignal
   ) => Promise<void>;
+  rebuildScatterOnlyInPlace?: (
+    level: GameLevel,
+    customAssets: CustomAssetMeta[],
+    signal?: AbortSignal
+  ) => Promise<void>;
   setSceneryVisible?: (visible: boolean) => void;
   updateWaterBodiesUniforms?: (bodies?: WaterBodyConfig[], selectedWaterBodyId?: string | null) => void;
   rebuildWaterBodiesInPlace?: (bodies?: WaterBodyConfig[], selectedWaterBodyId?: string | null) => void;

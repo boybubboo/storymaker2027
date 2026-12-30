@@ -630,8 +630,26 @@ export function buildIslandMesh(
   }
 
   const grassContainer = new THREE.Group();
+  let scatterBuildGen = 0;
+  let sceneryVisibleFlag = true;
+  const canopyTreesGroup = new THREE.Group();
   const instancedGroup = new THREE.Group();
   const customScatterGroups = new THREE.Group();
+  const computeTreeScatterSig = (items: TerrainData['scatter']): string => {
+    let count = 0;
+    let firstId = '';
+    let lastId = '';
+    for (let i = 0; i < items.length; i++) {
+      const k = items[i].kind;
+      if (k === 'pine' || k === 'oak' || k === 'birch' || k === 'tree') {
+        count++;
+        if (!firstId) firstId = items[i].id;
+        lastId = items[i].id;
+      }
+    }
+    return `${count}:${firstId}:${lastId}`;
+  };
+  let lastCanopyTreeSig = computeTreeScatterSig(terrain.scatter);
   const surfaceVinesContainer = new THREE.Group();
   surfaceVinesContainer.name = 'SurfaceVinesContainer';
   surfaceVinesContainer.userData.isSurfaceVine = true;
@@ -642,6 +660,7 @@ export function buildIslandMesh(
   const volumetricAtmosphere = new VolumetricAtmosphereSystem(level, isSoftwareGl || isIOS);
   islandGroup.add(
     grassContainer,
+    canopyTreesGroup,
     instancedGroup,
     customScatterGroups,
     surfaceVinesContainer,
@@ -815,12 +834,15 @@ export function buildIslandMesh(
       }
 
       // Dispose and rebuild only scatter trees/rocks/flora without tearing down terrain, water, grass, or vista
+      disposeObject3D(canopyTreesGroup);
+      canopyTreesGroup.clear();
       disposeObject3D(instancedGroup);
       instancedGroup.clear();
       disposeObject3D(customScatterGroups);
       customScatterGroups.clear();
       choppableTrees.length = 0;
       harvestableScatter.length = 0;
+      lastCanopyTreeSig = computeTreeScatterSig(nextTerrain.scatter);
 
       const nextPlan = createScatterBuildPlan(
         nextLevel,
@@ -876,7 +898,7 @@ export function buildIslandMesh(
               { rimStrengthScale: 0.82, shadowLiftScale: 0.85 },
               convertedCache
             );
-            instancedGroup.add(builtForest.group);
+            canopyTreesGroup.add(builtForest.group);
             nextPlan.pushForestRecords(builtForest.records);
           },
         });
@@ -903,8 +925,147 @@ export function buildIslandMesh(
         );
       }
     },
+    rebuildScatterOnlyInPlace: async (
+      nextLevel: GameLevel,
+      nextCustomAssets: CustomAssetMeta[],
+      signal?: AbortSignal
+    ) => {
+      if (signal?.aborted) return;
+      const myGen = ++scatterBuildGen;
+      const nextTerrain = ensureUpgradedTerrain(nextLevel.terrain ?? createInitialTerrain());
+      const nextStyle: VisualStyleId = nextLevel.visualStyle ?? style;
+      const nextTreeSig = computeTreeScatterSig(nextTerrain.scatter);
+      const treesChanged = nextTreeSig !== lastCanopyTreeSig;
+
+      // Build non-tree scatter (mushrooms, flowers, botanical plants, rocks, bushes, ferns) into staging
+      // groups synchronously (~3ms) and swap immediately so dot/spray clicks appear on the very next frame!
+      const stageInst = new THREE.Group();
+      const stageCustom = new THREE.Group();
+      const nextChoppable: ChoppableTreeHandle[] = [];
+      const nextHarvestable: HarvestableScatterHandle[] = [];
+
+      const nextPlan = createScatterBuildPlan(
+        nextLevel,
+        nextTerrain,
+        nextTerrain.scatter,
+        nextStyle,
+        timeUniform,
+        windUniform,
+        nextCustomAssets,
+        stageInst,
+        stageCustom,
+        nextChoppable,
+        nextHarvestable,
+        worldMapContext
+      );
+
+      for (let i = 0; i < nextPlan.batchSteps.length; i++) {
+        if (signal?.aborted || scatterBuildGen !== myGen) {
+          disposeObject3D(stageInst);
+          disposeObject3D(stageCustom);
+          return;
+        }
+        await nextPlan.batchSteps[i].run();
+      }
+      if (signal?.aborted || scatterBuildGen !== myGen) {
+        disposeObject3D(stageInst);
+        disposeObject3D(stageCustom);
+        return;
+      }
+
+      // Immediate atomic swap of non-tree scatter (0ms wait — never blocked by Silvan oak rebuilds!)
+      disposeObject3D(instancedGroup);
+      instancedGroup.clear();
+      while (stageInst.children.length > 0) {
+        instancedGroup.add(stageInst.children[0]);
+      }
+      disposeObject3D(customScatterGroups);
+      customScatterGroups.clear();
+      while (stageCustom.children.length > 0) {
+        customScatterGroups.add(stageCustom.children[0]);
+      }
+      harvestableScatter.length = 0;
+      harvestableScatter.push(...nextHarvestable);
+      instancedGroup.visible = sceneryVisibleFlag;
+      customScatterGroups.visible = sceneryVisibleFlag;
+
+      // Only rebuild procedural/Silvan canopy trees when tree scatter actually changed
+      if (treesChanged) {
+        const stageTrees = new THREE.Group();
+        const convertedCache = new Map<THREE.Material, THREE.Material>();
+        if (nextPlan.stylizedCanopyTrees.length > 0) {
+          const groupedTrees = new Map<string, typeof nextPlan.stylizedCanopyTrees>();
+          for (const entry of nextPlan.stylizedCanopyTrees) {
+            const key = getForestTreeArchetypeKey(entry.config);
+            let bucket = groupedTrees.get(key);
+            if (!bucket) {
+              bucket = [];
+              groupedTrees.set(key, bucket);
+            }
+            bucket.push(entry);
+          }
+          const ok = await runDeferredChunks({
+            items: Array.from(groupedTrees.values()),
+            chunkSize: 1,
+            frameBudgetMs: 12,
+            maxItemsPerFrame: 4,
+            yieldBeforeFirst: false,
+            signal,
+            onChunk: ([groupChunk]) => {
+              if (signal?.aborted || scatterBuildGen !== myGen || !groupChunk || groupChunk.length === 0) return;
+              const builtForest = buildProceduralCanopyForest(
+                groupChunk,
+                nextStyle,
+                timeUniform,
+                nextPlan.fallbackLeafHex,
+                nextLevel.sceneryTextures,
+                windUniform
+              );
+              if (signal?.aborted || scatterBuildGen !== myGen) {
+                disposeObject3D(builtForest.group);
+                return;
+              }
+              applyBotwStyleToObject(
+                builtForest.group,
+                nextStyle,
+                { rimStrengthScale: 0.82, shadowLiftScale: 0.85 },
+                convertedCache
+              );
+              stageTrees.add(builtForest.group);
+              nextPlan.pushForestRecords(builtForest.records);
+            },
+          });
+          if (!ok || signal?.aborted || scatterBuildGen !== myGen) {
+            disposeObject3D(stageTrees);
+            return;
+          }
+        }
+        disposeObject3D(canopyTreesGroup);
+        canopyTreesGroup.clear();
+        while (stageTrees.children.length > 0) {
+          canopyTreesGroup.add(stageTrees.children[0]);
+        }
+        choppableTrees.length = 0;
+        choppableTrees.push(...nextChoppable);
+        lastCanopyTreeSig = nextTreeSig;
+        canopyTreesGroup.visible = sceneryVisibleFlag;
+      }
+
+      if (nextPlan.customItems.length > 0) {
+        await hydrateCustomScatterListAsync(
+          nextPlan.customItems,
+          nextCustomAssets,
+          customScatterGroups,
+          nextStyle,
+          (item) => nextPlan.groundAt(item.x, item.z, 0.3 * item.size).y,
+          signal
+        );
+      }
+    },
     setSceneryVisible: (visible: boolean) => {
+      sceneryVisibleFlag = visible;
       grassContainer.visible = visible;
+      canopyTreesGroup.visible = visible;
       instancedGroup.visible = visible;
       customScatterGroups.visible = visible;
       surfaceVinesContainer.visible = visible;
@@ -1048,7 +1209,7 @@ export function buildIslandMesh(
         windUniform
       );
       applyBotwStyleToObject(builtForest.group, style, { rimStrengthScale: 0.82, shadowLiftScale: 0.85 });
-      instancedGroup.add(builtForest.group);
+      canopyTreesGroup.add(builtForest.group);
       scatterPlan.pushForestRecords(builtForest.records);
     }
 
@@ -1249,12 +1410,14 @@ export function buildIslandMesh(
     }
 
     // 2. Chunked Procedural Canopy Trees (ready immediately without uncached GLBs)
-    if (options?.onDeferredBatchReady) {
+    const initialScatterGen = scatterBuildGen;
+    if (options?.onDeferredBatchReady && scatterBuildGen === initialScatterGen) {
+      canopyTreesGroup.visible = false;
       instancedGroup.visible = false;
     }
     const canopyConvertedCache = new Map<THREE.Material, THREE.Material>();
     const appendCanopyChunk = (chunk: typeof scatterPlan.stylizedCanopyTrees) => {
-      if (deferSignal?.aborted || chunk.length === 0) return;
+      if (deferSignal?.aborted || scatterBuildGen !== initialScatterGen || chunk.length === 0) return;
       const builtForest = buildProceduralCanopyForest(
         chunk,
         style,
@@ -1273,7 +1436,7 @@ export function buildIslandMesh(
         { rimStrengthScale: 0.82, shadowLiftScale: 0.85 },
         canopyConvertedCache
       );
-      instancedGroup.add(builtForest.group);
+      canopyTreesGroup.add(builtForest.group);
       scatterPlan.pushForestRecords(builtForest.records);
     };
 
@@ -1307,7 +1470,7 @@ export function buildIslandMesh(
     }
 
     // 3. Time-sliced Batched Scatter Categories (pines, oaks, birches, bushes, ferns, flowers, etc.)
-    if (scatterPlan.batchSteps.length > 0) {
+    if (scatterPlan.batchSteps.length > 0 && scatterBuildGen === initialScatterGen) {
       const ok = await runDeferredSteps(scatterPlan.batchSteps, {
         frameBudgetMs: 4,
         yieldBeforeFirst: true,
@@ -1317,9 +1480,9 @@ export function buildIslandMesh(
     }
 
     // 4. Hydrate Canopy Trees that waited on async GLB parsing in chunks
-    if (waitingCanopyTrees.length > 0) {
+    if (waitingCanopyTrees.length > 0 && scatterBuildGen === initialScatterGen) {
       await canopyAssetPreloadPromise;
-      if (deferSignal?.aborted) return;
+      if (deferSignal?.aborted || scatterBuildGen !== initialScatterGen) return;
       const ok = await runDeferredChunks({
         items: groupByArchetype(waitingCanopyTrees),
         chunkSize: 1,
@@ -1333,14 +1496,17 @@ export function buildIslandMesh(
       if (!ok || deferSignal?.aborted) return;
     }
 
-    if (options?.onDeferredBatchReady && instancedGroup.children.length > 0) {
-      await options.onDeferredBatchReady(instancedGroup);
-      if (deferSignal?.aborted) return;
+    if (scatterBuildGen === initialScatterGen) {
+      if (options?.onDeferredBatchReady && instancedGroup.children.length > 0) {
+        await options.onDeferredBatchReady(instancedGroup);
+        if (deferSignal?.aborted) return;
+      }
+      canopyTreesGroup.visible = sceneryVisibleFlag;
+      instancedGroup.visible = sceneryVisibleFlag;
     }
-    instancedGroup.visible = true;
 
     // 5. Hydrate Custom GLB Scatter Items asynchronously without blocking UI
-    if (scatterPlan.customItems.length > 0) {
+    if (scatterPlan.customItems.length > 0 && scatterBuildGen === initialScatterGen) {
       if (options?.onDeferredBatchReady) {
         customScatterGroups.visible = false;
       }
@@ -1353,11 +1519,13 @@ export function buildIslandMesh(
         deferSignal
       );
       if (deferSignal?.aborted) return;
-      if (options?.onDeferredBatchReady && customScatterGroups.children.length > 0) {
-        await options.onDeferredBatchReady(customScatterGroups);
-        if (deferSignal?.aborted) return;
+      if (scatterBuildGen === initialScatterGen) {
+        if (options?.onDeferredBatchReady && customScatterGroups.children.length > 0) {
+          await options.onDeferredBatchReady(customScatterGroups);
+          if (deferSignal?.aborted) return;
+        }
+        customScatterGroups.visible = sceneryVisibleFlag;
       }
-      customScatterGroups.visible = true;
     }
 
     // 6. Distant Mountain & Forest Vista (time-sliced across frames to keep frame time <16ms)

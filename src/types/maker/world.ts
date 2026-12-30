@@ -484,6 +484,7 @@ export type TerrainBrush =
   | 'scatterRock'
   | 'scatterFlower'
   | 'scatterPlant'
+  | 'scatterMushroom'
   | 'scatterCustom'
   | 'paintVines'
   | 'paintRoots'
@@ -704,9 +705,34 @@ export interface MossLichenStroke {
   seed: number;
 }
 
+export type MushroomVarietyId =
+  | 'portobello'
+  | 'flyAgaric'
+  | 'morel'
+  | 'chanterelle'
+  | 'amethyst'
+  | 'blueFairy';
+
+export interface MushroomScatterBrushConfig {
+  enabledVarieties: Record<MushroomVarietyId, boolean>;
+  /** 'brush' sprays multiple mushrooms; 'dot' places 1 exact mushroom per click */
+  placementMode: 'brush' | 'dot';
+  /** 'individual' places standalone mushrooms, 'cluster' places trios, 'mixed' mixes both */
+  growthMode: 'individual' | 'cluster' | 'mixed';
+  minSize: number;
+  maxSize: number;
+  /** 0 = consistent mid-size, 1 = wide random spread across minSize..maxSize */
+  sizeRandomness: number;
+  /** 0 = pristine symmetrical mushrooms, 1 = strong cap warp, stem bend, tilt & hue variance */
+  mutation: number;
+  /** Brush spray density (0..1) */
+  density: number;
+}
+
 export interface FloraScatterSettings {
   rocks: RockScatterStyleConfig;
   trees: TreeScatterBrushConfig;
+  mushrooms?: MushroomScatterBrushConfig;
   flowerSlots: [string, string, string, string];
   flowerEnabledSlots?: [boolean, boolean, boolean, boolean];
   flowerPaintAll: boolean;
@@ -728,8 +754,11 @@ export interface TerrainBrushOptions {
   flattenHeight?: number | null;
   rockConfig?: RockScatterStyleConfig;
   treeConfig?: TreeScatterBrushConfig;
+  mushroomConfig?: MushroomScatterBrushConfig;
   /** Place a single item directly at (x, z) with no random offset or scatter cluster */
   singleItem?: boolean;
+  /** True on the initial pointer-down dab of a brush stroke (anchors spray origin at the bullseye) */
+  isStrokeStart?: boolean;
   botanicalVariantKey?: string;
   botanicalVariantKeys?: string[];
   worldRadius?: number;
@@ -787,6 +816,11 @@ export interface ScatterItem {
   treeGnarl?: number;
   /** Per-tree variation level captured at paint time (0 = similar, 1 = random) */
   treeRandomness?: number;
+  /** Mushroom species variety & organic mutation overrides */
+  mushroomVariety?: MushroomVarietyId;
+  mushroomCluster?: boolean;
+  mushroomMutation?: number;
+  mushroomSeed?: number;
   /** Per-tree painted moss override applied via In-Game Tree Moss Painter or Inspector */
   mossOverride?: TreeMossConfig;
   /** True when automatically spawned along a painted road shoulder (updated live when roadside settings change) */
