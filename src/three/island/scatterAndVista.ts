@@ -43,6 +43,7 @@ import {
   buildBushByPresetKey,
   buildBushGroupFromRecipe,
 } from '../foliage/bushMakerBuilder';
+import { createOrganicCattailClumpGeometry } from '../world/grassEcosystemProps';
 import {
   getBiome,
 } from '../../data/registries';
@@ -1851,62 +1852,38 @@ export function createScatterBuildPlan(
     });
   }
 
-  // 5. RIVERBANK CATTAILS (BatchedMesh stalks, capsule heads & arching leaves)
+  // 5. RIVERBANK CATTAILS (Organic curved stalks, gritty vignette velvet heads with fine micro-fuzz silhouette & arching leaves)
   if (cattails.length > 0) {
     batchSteps.push({
       label: 'cattails',
       run: () => {
-    const stalkGeo = new THREE.CylinderGeometry(0.03, 0.046, 1.78, 8);
-    stalkGeo.translate(0, 0.7, 0);
-    const headGeo = new THREE.CapsuleGeometry(0.088, 0.28, 6, 10);
-    headGeo.translate(0, 1.32, 0);
-    const leafGeo = createCurvedReedBladeGeometry(0.095, 1.42, 0.36, 0.35);
-    leafGeo.translate(0.07, 0, 0);
-
-    const catEntries: BatchInstanceSpec[] = [];
-    const stalkCol = new THREE.Color('#4B8C42');
-    const headCol = new THREE.Color('#5A311D');
-    const leafCol = new THREE.Color('#66A652');
-
-    cattails.forEach((item) => {
-      const { y } = groundAt(item.x, item.z, 0.2);
-      dummy.position.set(item.x, y, item.z);
-      dummy.rotation.set(0, item.rotation, 0);
-      dummy.scale.setScalar(item.size);
-      dummy.updateMatrix();
-      const mat4 = dummy.matrix.clone();
-      catEntries.push(
-        { geoIndex: 0, matrix: mat4, color: stalkCol },
-        { geoIndex: 1, matrix: mat4, color: headCol }
-      );
-    });
-
-    const catBatch = buildBatchedGeometryInstances({
-      geometries: [
-        normalizeGeometryForBatch(stalkGeo, 0.16, 0),
-        normalizeGeometryForBatch(headGeo, 0.16, 0),
-      ],
-      material: makeBatchMat({ color: '#FFFFFF', roughness: 0.78, diffuseRoughness: 0.65 }),
-      entries: catEntries,
-    });
-    const leafBatch = buildBatchedGeometryInstances({
-      geometries: [normalizeGeometryForBatch(leafGeo, 0.2, 0)],
-      material: makeBatchMat({
-        color: '#FFFFFF',
-        roughness: 0.76,
-        diffuseRoughness: 0.45,
-        doubleSide: true,
-      }),
-      entries: cattails.map((item) => {
-        const { y } = groundAt(item.x, item.z, 0.2);
-        dummy.position.set(item.x, y, item.z);
-        dummy.rotation.set(0, item.rotation, 0);
-        dummy.scale.setScalar(item.size);
-        dummy.updateMatrix();
-        return { geoIndex: 0, matrix: dummy.matrix.clone(), color: leafCol };
-      }),
-    });
-    addBatchMeshes(catBatch.batchedMesh, leafBatch.batchedMesh);
+        const clumpGeo = createOrganicCattailClumpGeometry();
+        const clumpMat = new THREE.MeshStandardMaterial({
+          color: '#FFFFFF',
+          vertexColors: true,
+          roughness: 0.9,
+          metalness: 0.0,
+          side: THREE.DoubleSide,
+        });
+        const inst = new THREE.InstancedMesh(clumpGeo, clumpMat, cattails.length);
+        inst.castShadow = true;
+        inst.receiveShadow = true;
+        const tintCol = new THREE.Color();
+        cattails.forEach((item, idx) => {
+          const { y } = groundAt(item.x, item.z, 0.2);
+          dummy.position.set(item.x, y - 0.02, item.z);
+          dummy.rotation.set(0, item.rotation, 0);
+          const s = item.size * 1.45;
+          dummy.scale.set(s, s, s);
+          dummy.updateMatrix();
+          inst.setMatrixAt(idx, dummy.matrix);
+          tintCol.setHex(idx % 3 === 0 ? 0xf7f1e6 : idx % 3 === 1 ? 0xffffff : 0xede6d8);
+          inst.setColorAt(idx, tintCol);
+        });
+        inst.instanceMatrix.needsUpdate = true;
+        if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+        inst.computeBoundingSphere();
+        addBatchMeshes(inst);
       },
     });
   }

@@ -24,6 +24,7 @@ import {
   sampleTerrainHeight,
 } from '../../utils/terrain';
 import { asIslandFloatUniformNode } from './waterAndMaterials';
+import { createOrganicCattailClumpGeometry } from '../world/grassEcosystemProps';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 function prepGeoForColorMerge(
@@ -157,46 +158,7 @@ function createDuckweedClusterGeometry(): THREE.BufferGeometry {
 }
 
 function createCattailClumpGeometry(): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [];
-  // 3 tall bulrush stalks with velvety brown cattail heads
-  const stalkSpecs: Array<[number, number, number, number]> = [
-    [0, 0, 1.18, 0.08],
-    [0.12, 0.09, 0.98, -0.1],
-    [-0.11, 0.07, 1.06, 0.11],
-  ];
-  for (const [ox, oz, h, tilt] of stalkSpecs) {
-    const stem = new THREE.CylinderGeometry(0.014, 0.022, h, 5);
-    stem.translate(0, h * 0.5, 0);
-    stem.rotateZ(tilt);
-    stem.translate(ox, 0, oz);
-    parts.push(prepGeoForColorMerge(stem, '#447A38'));
-    stem.dispose();
-
-    const head = new THREE.CapsuleGeometry(0.036, 0.19, 4, 6);
-    head.translate(0, h * 0.84, 0);
-    head.rotateZ(tilt);
-    head.translate(ox, 0, oz);
-    parts.push(prepGeoForColorMerge(head, '#4F2D18'));
-    head.dispose();
-  }
-
-  // 6 long sword-like leaves around the base
-  for (let b = 0; b < 6; b++) {
-    const a = (b / 6) * Math.PI * 2 + 0.3;
-    const leaf = new THREE.ConeGeometry(0.034, 0.92 + (b % 2) * 0.18, 3);
-    leaf.scale(1.0, 1.0, 0.25);
-    leaf.translate(0, 0.45, 0);
-    leaf.rotateZ(0.22 + (b % 3) * 0.08);
-    leaf.rotateY(a);
-    parts.push(prepGeoForColorMerge(leaf, b % 2 === 0 ? '#558B3E' : '#3C6E34'));
-    leaf.dispose();
-  }
-
-  const merged = mergeGeometries(parts, false) ?? parts[0];
-  parts.forEach((p) => {
-    if (p !== merged) p.dispose();
-  });
-  return merged;
+  return createOrganicCattailClumpGeometry();
 }
 
 function createRibbonTuftGeometry(

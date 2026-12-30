@@ -5,7 +5,7 @@ import {
   type StoryPosturePresetId,
 } from '../../three/story/storySmartSnap';
 import type { StoryBodyMapZoneId, StoryContactAnchorId } from '../../types/story';
-import { ArrowLeft, ArrowRight, CircleDot, Hand, SlidersHorizontal, User } from 'lucide-react';
+import { ArrowLeft, ArrowRight, CircleDot, Film, Hand, SlidersHorizontal, User } from 'lucide-react';
 import type { MakerStore } from '../../store/useMakerStore';
 import type { FaceParams, MouthShape } from '../../three/animation/voiceDirector';
 import type {
@@ -107,6 +107,7 @@ import { StoryRightPuppetPartSection } from './rightPanel/StoryRightPuppetPartSe
 import { StoryRightRenderSection } from './rightPanel/StoryRightRenderSection';
 import { StoryRightSkyAtmosphereSection } from './rightPanel/StoryRightSkyAtmosphereSection';
 import { StoryRightPanoramaVistaSection } from './rightPanel/StoryRightPanoramaVistaSection';
+import { PostProcessingPanel } from '../world/PostProcessingPanel';
 import { StoryRightStageSenseSection } from './rightPanel/StoryRightStageSenseSection';
 import type { StageSenseScannedTarget } from './storyStageSense';
 import type { StageSenseDirectActionId } from './storyStageSenseBridge';
@@ -867,6 +868,7 @@ export const StoryRightPanel: React.FC<StoryRightPanelProps> = ({
     resolvedContext?.kind !== 'voiceStudio' &&
     resolvedContext?.kind !== 'skyAtmosphere' &&
     resolvedContext?.kind !== 'panoramaVista' &&
+    resolvedContext?.kind !== 'postFx' &&
     resolvedContext?.kind !== 'renderSettings' &&
     resolvedContext?.kind !== 'stageSenseTarget';
 
@@ -1080,6 +1082,8 @@ export const StoryRightPanel: React.FC<StoryRightPanelProps> = ({
         return { name: 'Sky & Atmosphere', type: 'Environment' };
       case 'panoramaVista':
         return { name: 'Panorama Vista', type: 'Horizon' };
+      case 'postFx':
+        return { name: 'Post-Production FX', type: 'Visual Look & FX' };
       case 'renderSettings':
         return { name: 'Render Studio', type: 'Cinema Render' };
       case 'stageSenseTarget': {
@@ -2002,6 +2006,25 @@ export const StoryRightPanel: React.FC<StoryRightPanelProps> = ({
               onUpdateLook={onUpdateLook}
             />
           )}
+        {!faceStudioActive && resolvedContext?.kind === 'postFx' && (
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between gap-2 px-1">
+              <div className="flex items-center gap-1.5 text-[11px] font-display font-extrabold uppercase tracking-wider text-[#856A28] dark:text-[#DEC37E]">
+                <Film size={13} />
+                <span>Synced with World Post-FX</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => store.setShowingPostFx(true)}
+                className={`px-2.5 py-1 rounded-lg text-[10px] font-extrabold inline-flex items-center gap-1 ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_YELLOW}`}
+              >
+                <Film size={11} />
+                <span>Full FX Studio</span>
+              </button>
+            </div>
+            <PostProcessingPanel store={store} />
+          </div>
+        )}
         {!faceStudioActive &&
           resolvedContext?.kind === 'renderSettings' &&
           onUpdateLook &&

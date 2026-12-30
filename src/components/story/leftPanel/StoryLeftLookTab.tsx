@@ -1,5 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowLeftRight, Camera, CloudSun, Crop, Image as ImageIcon, Mountain, Sparkles, Sun } from 'lucide-react';
+import { ArrowLeftRight, Camera, CloudSun, Crop, Film, Image as ImageIcon, Mountain, Sparkles, Sun } from 'lucide-react';
+import {
+  COLOR_GRADING_PRESETS,
+  resolvePostProcessingConfig,
+} from '../../../data/postProcessingPresets';
+import type { MakerStore } from '../../../store/useMakerStore';
 import {
   createDefaultStoryCinemaRender,
   createDefaultStoryPanoramaVista,
@@ -27,12 +32,15 @@ import {
 import { CompactSliderRow } from './StoryLeftShared';
 
 export interface StoryLeftLookTabProps {
+  store?: MakerStore;
   sceneState: StorySceneState;
   activeViewportFov: number;
   isSkyAtmosphereOpen?: boolean;
   onOpenSkyAtmosphere?: () => void;
   isPanoramaVistaOpen?: boolean;
   onOpenPanoramaVista?: () => void;
+  isPostFxOpen?: boolean;
+  onOpenPostFx?: () => void;
   onApplyLookPreset: (presetId: string) => void;
   onUpdateLook: (patch: Partial<StoryLookSettings>) => void;
   onUpdateLight?: (id: string, patch: Partial<StoryLightItem>) => void;
@@ -43,12 +51,15 @@ export interface StoryLeftLookTabProps {
 }
 
 export const StoryLeftLookTab: React.FC<StoryLeftLookTabProps> = ({
+  store,
   sceneState,
   activeViewportFov,
   isSkyAtmosphereOpen = false,
   onOpenSkyAtmosphere,
   isPanoramaVistaOpen = false,
   onOpenPanoramaVista,
+  isPostFxOpen = false,
+  onOpenPostFx,
   onApplyLookPreset,
   onUpdateLook,
   onUpdateLight,
@@ -283,6 +294,107 @@ export const StoryLeftLookTab: React.FC<StoryLeftLookTabProps> = ({
       );
     })()}
 
+    {/* Post-Production FX Entry Card -> Opens Full Post-FX Inspector in Right Modify Panel */}
+    {store?.currentProject && (() => {
+      const postCfg = resolvePostProcessingConfig(store.currentProject.postProcessing);
+      const moodMeta =
+        COLOR_GRADING_PRESETS.find((p) => p.id === postCfg.colorGradingPreset) ??
+        COLOR_GRADING_PRESETS[0];
+      const activeTags: string[] = [];
+      if (postCfg.enabled) {
+        if (postCfg.colorGradingEnabled && moodMeta.id !== 'neutral') {
+          activeTags.push(moodMeta.label);
+        }
+        if (postCfg.bloomEnabled) activeTags.push('Bloom');
+        if (postCfg.dofEnabled) activeTags.push('DOF');
+        if (postCfg.godRaysEnabled) activeTags.push('Rays');
+        if (postCfg.gtaoEnabled) activeTags.push('AO');
+        if (postCfg.vignetteEnabled && postCfg.vignette > 0.01) activeTags.push('Vignette');
+        if (activeTags.length === 0) activeTags.push('Active');
+      } else {
+        activeTags.push('Off');
+      }
+
+      const togglePostFxEnabled = () => {
+        store.updateProject(
+          'toggle global post-processing',
+          (p) => ({
+            ...p,
+            postProcessing: {
+              ...resolvePostProcessingConfig(p.postProcessing),
+              enabled: !postCfg.enabled,
+            },
+          }),
+          true
+        );
+      };
+
+      return (
+        <section
+          className={`p-3 rounded-2xl border space-y-2.5 transition-colors ${
+            isPostFxOpen
+              ? 'bg-[#DEC37E]/15 border-[#DEC37E]'
+              : 'bg-[#E7ECE5]/80 dark:bg-[#161A17] border-[#BAC4BB] dark:border-[#2C352F]'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-display font-extrabold uppercase tracking-wider text-[#856A28] dark:text-[#DEC37E]">
+              <Film size={14} />
+              <span>Post-Production FX</span>
+            </div>
+            <span className="text-[11px] font-bold text-slate-600 dark:text-[#9AA39C] truncate">
+              {activeTags.slice(0, 3).join(' · ')}
+            </span>
+          </div>
+
+          <div
+            className="h-4 w-full rounded-lg border border-[#BAC4BB] dark:border-[#2C352F]"
+            style={{
+              background: postCfg.enabled
+                ? `linear-gradient(90deg, ${moodMeta.swatchA} 0%, ${moodMeta.swatchB} 100%)`
+                : 'linear-gradient(120deg, #2C352F, #161A17)',
+              opacity: postCfg.enabled ? 0.92 : 0.55,
+            }}
+          />
+
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => onOpenPostFx?.()}
+              className={`flex-1 py-1.5 px-2.5 rounded-lg text-[11px] font-extrabold flex items-center justify-between ${EMBOSSED_TAB_BASE} ${
+                isPostFxOpen ? EMBOSSED_TAB_YELLOW : EMBOSSED_TAB_GREEN
+              }`}
+            >
+              <span>
+                {isPostFxOpen
+                  ? 'Editing Post-Production FX'
+                  : 'Edit Color, Bloom, AO & FX'}
+              </span>
+              <span>→</span>
+            </button>
+            <button
+              type="button"
+              onClick={togglePostFxEnabled}
+              className={`px-2.5 py-1.5 rounded-lg text-[10px] font-extrabold uppercase ${EMBOSSED_TAB_BASE} ${
+                postCfg.enabled ? EMBOSSED_TAB_YELLOW : EMBOSSED_TAB_DARK
+              }`}
+            >
+              {postCfg.enabled ? 'On' : 'Off'}
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => store.setShowingPostFx(true)}
+            className={`w-full py-1.5 px-2.5 rounded-lg text-[10.5px] font-extrabold inline-flex items-center justify-center gap-1.5 ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_DARK}`}
+          >
+            <Film size={12} className="text-[#DEC37E]" />
+            <span>Open Full Post-FX Studio</span>
+          </button>
+        </section>
+      );
+    })()}
+
     {/* Direct Sunlight & Shadow Controls */}
     <section className="p-3 rounded-2xl bg-[#E7ECE5]/80 dark:bg-[#161A17] border border-[#BAC4BB] dark:border-[#2C352F] space-y-2.5">
       <div className="flex items-center justify-between gap-2">
@@ -485,47 +597,25 @@ export const StoryLeftLookTab: React.FC<StoryLeftLookTabProps> = ({
       </div>
     </section>
 
-    {/* Lens Glow & Vignette */}
-    <section className="p-3 rounded-2xl bg-[#E7ECE5]/80 dark:bg-[#161A17] border border-[#BAC4BB] dark:border-[#2C352F] space-y-2.5">
-      <div className="flex items-center gap-1.5 text-xs font-display font-extrabold uppercase tracking-wider text-[#856A28] dark:text-[#DEC37E]">
-        <Sparkles size={14} />
-        <span>Glow &amp; Vignette</span>
-      </div>
-      <div className="grid grid-cols-2 gap-1.5">
-        <button
-          type="button"
-          onClick={() =>
-            onUpdateLook({ bloomEnabled: !(sceneState.look.bloomEnabled ?? false) })
-          }
-          className={`py-1.5 px-2 rounded-xl text-[11px] font-extrabold ${EMBOSSED_TAB_BASE} ${
-            sceneState.look.bloomEnabled ? EMBOSSED_TAB_GREEN : EMBOSSED_TAB_DARK
-          }`}
-        >
-          Bloom: {sceneState.look.bloomEnabled ? 'On' : 'Off'}
-        </button>
+    {/* Lens Vignette (Bloom is controlled in Post-Production FX above) */}
+    <section className="p-3 rounded-2xl bg-[#E7ECE5]/80 dark:bg-[#161A17] border border-[#BAC4BB] dark:border-[#2C352F] space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 text-xs font-display font-extrabold uppercase tracking-wider text-[#856A28] dark:text-[#DEC37E]">
+          <Sparkles size={14} />
+          <span>Lens Vignette</span>
+        </div>
         <button
           type="button"
           onClick={() =>
             onUpdateLook({ vignetteEnabled: !(sceneState.look.vignetteEnabled ?? true) })
           }
-          className={`py-1.5 px-2 rounded-xl text-[11px] font-extrabold ${EMBOSSED_TAB_BASE} ${
+          className={`py-1 px-3 rounded-xl text-[11px] font-extrabold ${EMBOSSED_TAB_BASE} ${
             sceneState.look.vignetteEnabled !== false ? EMBOSSED_TAB_GREEN : EMBOSSED_TAB_DARK
           }`}
         >
-          Vignette: {sceneState.look.vignetteEnabled !== false ? 'On' : 'Off'}
+          {sceneState.look.vignetteEnabled !== false ? 'On' : 'Off'}
         </button>
       </div>
-
-      {sceneState.look.bloomEnabled && (
-        <CompactSliderRow
-          label="Bloom Strength"
-          value={sceneState.look.bloomIntensity ?? 0.35}
-          min={0.05}
-          max={1.2}
-          step={0.05}
-          onChange={(bloomIntensity) => onUpdateLook({ bloomIntensity })}
-        />
-      )}
     </section>
 
     {/* Camera & Framing */}

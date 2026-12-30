@@ -59,6 +59,7 @@ import {
   type CinemaOpticsRenderConfig,
   type VolumetricFogRenderConfig,
 } from '../../three/rendering/postProcessingPipeline';
+import { resolvePostProcessingConfig } from '../../data/postProcessingPresets';
 import { GpuComputeWeatherSystem } from '../../three/rendering/webgpuComputeSystems';
 import { StoryCinemaEnvironmentRig } from '../../three/story/storyCinemaEnvironment';
 import { StoryCanopyGoboRig } from '../../three/story/storyCanopyGobo';
@@ -709,6 +710,7 @@ interface StoryViewport3DProps {
   selectedStageSenseTargetId?: string | null;
   onSelectStageSenseTarget?: (targetId: string) => void;
   onStageSenseTargetsChange?: (targets: StageSenseScannedTarget[]) => void;
+  postProcessing?: import('../../types/maker').PostProcessingConfig;
   isPhoneViewport?: boolean;
   mobileForcePortraitFrame?: boolean;
 }
@@ -2137,6 +2139,7 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
   selectedStageSenseTargetId = null,
   onSelectStageSenseTarget,
   onStageSenseTargetsChange,
+  postProcessing,
   isPhoneViewport = false,
   mobileForcePortraitFrame = false,
 }) => {
@@ -2308,6 +2311,7 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
     storyMixPreview,
     designerPreview,
     selectedStageSenseTargetId,
+    postProcessing,
     onSelectStageSenseTarget,
     onStageSenseTargetsChange,
   });
@@ -2407,6 +2411,7 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
     storyMixPreview,
     designerPreview,
     selectedStageSenseTargetId,
+    postProcessing,
     onSelectStageSenseTarget,
     onStageSenseTargetsChange,
   };
@@ -11386,7 +11391,10 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
                 entry.group.rotation.y = ldOut.yawRad;
                 liveDirPuppetPose = ldOut.puppetPose;
 
-                inst.setWalkGaitOverride?.(ldOut.isLocomotion ? ldCfg.walkGait : null);
+                const activeLiveGait = ldOut.isLocomotion
+                  ? ldOut.gaitOverride ?? ldCfg.walkGait
+                  : null;
+                inst.setWalkGaitOverride?.(activeLiveGait);
                 inst.setTestOverride(null);
                 inst.evaluateDeterministicAtTime(
                   ldOut.slot,
@@ -11396,7 +11404,7 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
                   false,
                   true,
                   realStepDt,
-                  ldOut.isLocomotion ? ldCfg.walkGait : null,
+                  activeLiveGait,
                   baseMix
                 );
                 inst.applyStoryPostPoseFaceAndLook?.(realStepDt, {
@@ -15301,21 +15309,35 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
           );
         }
 
+        const projPost = cur.postProcessing
+          ? resolvePostProcessingConfig(cur.postProcessing)
+          : null;
+        const projPostOn = Boolean(projPost && projPost.enabled);
+
         const activeCamDef =
           cur.sceneState.activeCameraId !== 'studio'
             ? cur.sceneState.cameras.find((c) => c.id === cur.sceneState.activeCameraId)
             : undefined;
         const cameraDofWanted = Boolean(activeCamDef?.dofEnabled);
         const cinemaDofWanted = Boolean(cinema.cinemaDofEnabled);
-        const dofWanted = cameraDofWanted || cinemaDofWanted;
-        const bloomWanted = Boolean(look.bloomEnabled && (look.bloomIntensity ?? 0.35) > 0.02);
-        const vignetteWanted = Boolean(look.vignetteEnabled);
+        const projDofWanted = Boolean(projPostOn && projPost?.dofEnabled);
+        const dofWanted = cameraDofWanted || cinemaDofWanted || projDofWanted;
+        const bloomWanted = Boolean(
+          projPostOn && projPost?.bloomEnabled && (projPost.bloomIntensity ?? 0) > 0.02
+        );
+        const vignetteWanted =
+          Boolean(look.vignetteEnabled) ||
+          Boolean(
+            projPostOn &&
+              (projPost?.vignetteEnabled ?? (projPost?.vignette ?? 0) > 0.01) &&
+              (projPost?.vignette ?? 0) > 0.01
+          );
         const cinemaPostWanted = hasActiveCinemaPostEffects(cinema);
         const usePost =
           !refs.isSoftwareGl &&
           !isOrthoLive &&
           Boolean(refs.postPipeline) &&
-          (dofWanted || raysOn || bloomWanted || vignetteWanted || cinemaPostWanted);
+          (projPostOn || dofWanted || raysOn || bloomWanted || vignetteWanted || cinemaPostWanted);
 
         // Phase 3: Subtle zero-drift handheld Steadicam breathing during Playback / Show Preview / Video Export
         const breathOn =
@@ -15405,9 +15427,13 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
           if (usePost && refs.postPipeline) {
             let focusDist = cameraDofWanted
               ? activeCamDef?.dofFocusDistance ?? 0
-              : cinema.cinemaDofAutoFocus
-              ? 0
-              : cinema.cinemaDofFocusDistance;
+              : cinemaDofWanted
+              ? cinema.cinemaDofAutoFocus
+                ? 0
+                : cinema.cinemaDofFocusDistance
+              : projDofWanted && projPost
+              ? projPost.dofFocusDistance ?? 16
+              : 0;
 
             if (dofWanted && (!focusDist || focusDist <= 0.15)) {
               const focusEntry =
@@ -15428,20 +15454,46 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
               }
             }
 
+            const pp = projPostOn ? projPost : null;
+
+            _storyPostCfg.enabled = true;
             _storyPostCfg.dofEnabled = dofWanted;
+            _storyPostCfg.dofFocusDistance = focusDist || pp?.dofFocusDistance || 16;
             _storyPostCfg.dofFocalLength = cameraDofWanted
               ? THREE.MathUtils.clamp(120 / Math.max(12, activeCamDef?.dofFocalLength ?? 28), 1.2, 12.0)
-              : THREE.MathUtils.clamp(cinema.cinemaDofFocusRange ?? 3.4, 0.8, 12.0);
+              : cinemaDofWanted
+              ? THREE.MathUtils.clamp(cinema.cinemaDofFocusRange ?? 3.4, 0.8, 12.0)
+              : pp?.dofFocalLength ?? 22;
             _storyPostCfg.dofBokehScale = cameraDofWanted
               ? activeCamDef?.dofBokehScale ?? 3.0
-              : THREE.MathUtils.clamp(cinema.cinemaDofAperture ?? 2.4, 0.4, 5.5);
-            _storyPostCfg.godRaysEnabled = raysOn;
-            _storyPostCfg.godRaysIntensity = raysStrength;
+              : cinemaDofWanted
+              ? THREE.MathUtils.clamp(cinema.cinemaDofAperture ?? 2.4, 0.4, 5.5)
+              : pp?.dofBokehScale ?? 2.0;
+
+            _storyPostCfg.godRaysEnabled = raysOn || Boolean(pp?.godRaysEnabled);
+            _storyPostCfg.godRaysIntensity = raysOn
+              ? Math.max(raysStrength, pp?.godRaysEnabled ? pp.godRaysIntensity ?? 0 : 0)
+              : pp?.godRaysIntensity ?? 0.52;
             _storyPostCfg.bloomEnabled = bloomWanted;
-            _storyPostCfg.bloomIntensity = look.bloomIntensity ?? 0.35;
+            _storyPostCfg.bloomIntensity = bloomWanted
+              ? pp?.bloomIntensity ?? 0.35
+              : 0;
+            _storyPostCfg.bloomThreshold = pp?.bloomThreshold ?? 0.78;
+            _storyPostCfg.bloomRadius = pp?.bloomRadius ?? 0.52;
+
+            const ppVigOn = Boolean(pp && (pp.vignetteEnabled ?? (pp.vignette ?? 0) > 0.01));
             _storyPostCfg.vignetteEnabled = vignetteWanted;
             _storyPostCfg.vignette = vignetteWanted
-              ? THREE.MathUtils.clamp(look.vignetteIntensity ?? 0.24, 0, 0.9)
+              ? THREE.MathUtils.clamp(
+                  ppVigOn
+                    ? Math.max(
+                        look.vignetteEnabled ? look.vignetteIntensity ?? 0.24 : 0,
+                        pp?.vignette ?? 0
+                      )
+                    : look.vignetteIntensity ?? 0.24,
+                  0,
+                  0.95
+                )
               : 0;
             _storyPostCfg.vignetteSoftness = THREE.MathUtils.clamp(
               look.vignetteSoftness ?? 0.58,
@@ -15449,39 +15501,110 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
               1.0
             );
 
-            // Phase 1 Cinema Pipeline settings
-            _storyPostCfg.toneMapping = cinema.toneMapping;
-            _storyPostCfg.ssgiEnabled = cinema.ssgiEnabled;
-            _storyPostCfg.ssgiIntensity = cinema.ssgiIntensity;
-            _storyPostCfg.ssgiRadius = cinema.ssgiRadius;
-            _storyPostCfg.gtaoEnabled = cinema.gtaoEnabled;
-            _storyPostCfg.gtaoIntensity = cinema.gtaoIntensity;
-            _storyPostCfg.gtaoRadius = cinema.gtaoRadius;
-            _storyPostCfg.gtaoSpecularOcclusion = cinema.gtaoSpecularOcclusion ?? true;
-            _storyPostCfg.contactShadowsEnabled = cinema.contactShadowsEnabled;
-            _storyPostCfg.contactShadowIntensity = cinema.contactShadowIntensity;
-            _storyPostCfg.ssrEnabled = cinema.ssrEnabled;
-            _storyPostCfg.ssrIntensity = cinema.ssrIntensity;
-            _storyPostCfg.ssrStochastic = cinema.ssrStochastic ?? true;
-            _storyPostCfg.motionBlurEnabled = Boolean(cinema.motionBlurEnabled);
-            _storyPostCfg.motionBlurStrength = cinema.motionBlurStrength ?? 0.45;
-            _storyPostCfg.traaEnabled = cinema.traaEnabled;
-            _storyPostCfg.sharpenEnabled = cinema.sharpenEnabled;
-            _storyPostCfg.sharpenStrength = cinema.sharpenStrength;
-            _storyPostCfg.lutEnabled = cinema.lutEnabled;
-            _storyPostCfg.lutIntensity = cinema.lutIntensity;
-            _storyPostCfg.colorGradingEnabled = cinema.colorGradingEnabled;
-            _storyPostCfg.colorGradingPreset = cinema.colorGradingPreset;
-            _storyPostCfg.exposure = THREE.MathUtils.clamp(look.exposure, 0.5, 1.8);
-            _storyPostCfg.contrast = THREE.MathUtils.clamp((look.contrast - 1.0) * 0.45, -0.4, 0.5);
-            _storyPostCfg.saturation = cinema.saturation;
-            _storyPostCfg.temperature = cinema.temperature;
-            _storyPostCfg.highlightsWarmth = cinema.highlightsWarmth;
-            _storyPostCfg.shadowsCoolness = cinema.shadowsCoolness;
-            _storyPostCfg.lensFlareEnabled = cinema.lensFlareEnabled;
-            _storyPostCfg.lensFlareIntensity = cinema.lensFlareIntensity;
-            _storyPostCfg.chromaticAberrationEnabled = cinema.chromaticAberrationEnabled;
-            _storyPostCfg.chromaticAberrationIntensity = cinema.chromaticAberrationIntensity;
+            // Sync Project Post-Production FX + Story Cinema Pipeline seamlessly
+            _storyPostCfg.toneMapping = pp?.toneMapping ?? cinema.toneMapping;
+            _storyPostCfg.ssgiEnabled = Boolean(cinema.ssgiEnabled || pp?.ssgiEnabled);
+            _storyPostCfg.ssgiIntensity = pp?.ssgiEnabled
+              ? pp.ssgiIntensity ?? cinema.ssgiIntensity
+              : cinema.ssgiIntensity;
+            _storyPostCfg.ssgiRadius = pp?.ssgiEnabled
+              ? pp.ssgiRadius ?? cinema.ssgiRadius
+              : cinema.ssgiRadius;
+            _storyPostCfg.gtaoEnabled = Boolean(cinema.gtaoEnabled || pp?.gtaoEnabled);
+            _storyPostCfg.gtaoIntensity = pp?.gtaoEnabled
+              ? pp.gtaoIntensity ?? cinema.gtaoIntensity
+              : cinema.gtaoIntensity;
+            _storyPostCfg.gtaoRadius = pp?.gtaoEnabled
+              ? pp.gtaoRadius ?? cinema.gtaoRadius
+              : cinema.gtaoRadius;
+            _storyPostCfg.gtaoSpecularOcclusion =
+              pp?.gtaoEnabled
+                ? pp.gtaoSpecularOcclusion ?? true
+                : cinema.gtaoSpecularOcclusion ?? true;
+            _storyPostCfg.contactShadowsEnabled = Boolean(
+              cinema.contactShadowsEnabled || pp?.contactShadowsEnabled
+            );
+            _storyPostCfg.contactShadowIntensity = pp?.contactShadowsEnabled
+              ? pp.contactShadowIntensity ?? cinema.contactShadowIntensity
+              : cinema.contactShadowIntensity;
+            _storyPostCfg.ssrEnabled = Boolean(cinema.ssrEnabled || pp?.ssrEnabled);
+            _storyPostCfg.ssrIntensity = pp?.ssrEnabled
+              ? pp.ssrIntensity ?? cinema.ssrIntensity
+              : cinema.ssrIntensity;
+            _storyPostCfg.ssrStochastic = pp?.ssrEnabled
+              ? pp.ssrStochastic ?? true
+              : cinema.ssrStochastic ?? true;
+            _storyPostCfg.motionBlurEnabled = Boolean(
+              cinema.motionBlurEnabled || pp?.motionBlurEnabled
+            );
+            _storyPostCfg.motionBlurStrength = pp?.motionBlurEnabled
+              ? pp.motionBlurStrength ?? cinema.motionBlurStrength ?? 0.45
+              : cinema.motionBlurStrength ?? 0.45;
+            _storyPostCfg.traaEnabled = Boolean(cinema.traaEnabled || pp?.traaEnabled);
+            _storyPostCfg.sharpenEnabled = Boolean(
+              cinema.sharpenEnabled || pp?.sharpenEnabled
+            );
+            _storyPostCfg.sharpenStrength = pp?.sharpenEnabled
+              ? pp.sharpenStrength ?? cinema.sharpenStrength
+              : cinema.sharpenStrength;
+            _storyPostCfg.lutEnabled = Boolean(cinema.lutEnabled || pp?.lutEnabled);
+            _storyPostCfg.lutIntensity = pp?.lutEnabled
+              ? pp.lutIntensity ?? cinema.lutIntensity
+              : cinema.lutIntensity;
+            _storyPostCfg.colorGradingEnabled = Boolean(
+              cinema.colorGradingEnabled || pp?.colorGradingEnabled
+            );
+            _storyPostCfg.colorGradingPreset = pp?.colorGradingEnabled
+              ? pp.colorGradingPreset
+              : cinema.colorGradingPreset;
+            _storyPostCfg.exposure = THREE.MathUtils.clamp(
+              pp?.colorGradingEnabled ? pp.exposure ?? 1.0 : 1.0,
+              0.45,
+              2.2
+            );
+            _storyPostCfg.contrast = THREE.MathUtils.clamp(
+              (look.contrast - 1.0) * 0.45 +
+                (pp?.colorGradingEnabled ? pp.contrast ?? 0 : 0),
+              -0.5,
+              0.65
+            );
+            _storyPostCfg.saturation = THREE.MathUtils.clamp(
+              cinema.saturation + (pp?.colorGradingEnabled ? pp.saturation ?? 0 : 0),
+              -1,
+              1
+            );
+            _storyPostCfg.temperature = THREE.MathUtils.clamp(
+              cinema.temperature + (pp?.colorGradingEnabled ? pp.temperature ?? 0 : 0),
+              -1,
+              1
+            );
+            _storyPostCfg.tint = pp?.colorGradingEnabled ? pp.tint ?? 0 : 0;
+            _storyPostCfg.highlightsWarmth = THREE.MathUtils.clamp(
+              cinema.highlightsWarmth +
+                (pp?.colorGradingEnabled ? pp.highlightsWarmth ?? 0 : 0),
+              -1,
+              1
+            );
+            _storyPostCfg.shadowsCoolness = THREE.MathUtils.clamp(
+              cinema.shadowsCoolness +
+                (pp?.colorGradingEnabled ? pp.shadowsCoolness ?? 0 : 0),
+              -1,
+              1
+            );
+            _storyPostCfg.lensFlareEnabled = Boolean(
+              cinema.lensFlareEnabled || pp?.lensFlareEnabled
+            );
+            _storyPostCfg.lensFlareIntensity = pp?.lensFlareEnabled
+              ? pp.lensFlareIntensity ?? cinema.lensFlareIntensity
+              : cinema.lensFlareIntensity;
+            _storyPostCfg.lensFlareGhosts = pp?.lensFlareGhosts ?? 0.3;
+            _storyPostCfg.lensFlareHalo = pp?.lensFlareHalo ?? 0.3;
+            _storyPostCfg.chromaticAberrationEnabled = Boolean(
+              cinema.chromaticAberrationEnabled || pp?.chromaticAberrationEnabled
+            );
+            _storyPostCfg.chromaticAberrationIntensity = pp?.chromaticAberrationEnabled
+              ? pp.chromaticAberrationIntensity ?? cinema.chromaticAberrationIntensity
+              : cinema.chromaticAberrationIntensity;
 
             _storyVolFogColor.set(look.fogColor || look.skyColor || '#264430');
             _storyVolInscatter.copy(_storyVolFogColor).lerp(_storySunColor, 0.6);
@@ -18507,9 +18630,9 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
             )}
           </div>
           <div className="px-2.5 py-0.5 rounded-lg bg-[#0E110F]/80 border border-white/10 text-[10px] font-semibold text-[#C6D1C8]">
-            ↑↓←→ / WASD Walk · Shift Run ·{' '}
-            {liveDirector.steeringMode === 'actorFacing' ? '↓ Auto Back-Up' : 'Alt Back-Up'} · Space
-            Action · 1–5 Gestures · Esc Exit
+            {liveDirector.steeringMode === 'actorFacing'
+              ? '↑ Walk · ↓ Back Up · ←/→ Turn · Shift Run · Space Action · 1–5 Gestures · Esc Exit'
+              : '↑↓←→ Move · Shift Run · Alt Back-Up · Space Action · 1–5 Gestures · Esc Exit'}
           </div>
         </div>
       )}

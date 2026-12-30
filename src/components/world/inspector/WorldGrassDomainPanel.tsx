@@ -893,18 +893,64 @@ export const WorldGrassDomainPanel: React.FC<WorldInspectorPanelContext> = ({
                   </label>
 
                   {slot.enabled && (
-                    <div className="mt-1.5 flex items-center gap-2 pl-6">
-                      <span className="text-[9.5px] font-bold text-[#3C5C47] dark:text-[#9CB0A3]">Sparse</span>
-                      <input
-                        type="range"
-                        min={0.15}
-                        max={1.45}
-                        step={0.05}
-                        value={slot.density}
-                        onChange={(e) => updateVariety(meta.kind, { density: Number(e.target.value) })}
-                        className="flex-1 accent-[#2BB673]"
-                      />
-                      <span className="text-[9.5px] font-bold text-[#3C5C47] dark:text-[#9CB0A3]">Dense</span>
+                    <div className="mt-1.5 space-y-1.5 pl-6">
+                      <div className="flex items-center gap-2">
+                        <span className="text-[9.5px] font-bold text-[#3C5C47] dark:text-[#9CB0A3]">Sparse</span>
+                        <input
+                          type="range"
+                          min={0.08}
+                          max={1.45}
+                          step={0.05}
+                          value={slot.density}
+                          onChange={(e) => updateVariety(meta.kind, { density: Number(e.target.value) })}
+                          className="flex-1 accent-[#2BB673]"
+                        />
+                        <span className="text-[9.5px] font-bold text-[#3C5C47] dark:text-[#9CB0A3]">
+                          {meta.kind === 'deadWeed' ? 'Lush' : 'Dense'}
+                        </span>
+                      </div>
+                      {meta.kind === 'deadWeed' && (
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[9.5px] font-bold text-[#3C5C47] dark:text-[#9CB0A3] shrink-0">
+                            Spread:
+                          </span>
+                          <div className="grid grid-cols-2 gap-1 flex-1">
+                            {(
+                              [
+                                { id: 'clumped', label: 'Clumped' },
+                                { id: 'even', label: 'Evenly Dispersed' },
+                              ] as const
+                            ).map((opt) => {
+                              const active = (slot.distribution ?? 'clumped') === opt.id;
+                              return (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  onClick={() =>
+                                    updateVariety(meta.kind, { distribution: opt.id }, true)
+                                  }
+                                  className={`py-1 px-2 rounded-lg text-[9.5px] font-black border transition-colors ${
+                                    active
+                                      ? 'bg-[#F3C454] border-[#254230] text-[#171C18]'
+                                      : 'bg-[#DCE9D9]/80 dark:bg-[#101D15] border-[#365B43]/70 text-[#3C5C47] dark:text-[#9CB0A3]'
+                                  }`}
+                                >
+                                  {opt.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+                      {meta.kind === 'dandelions' && (
+                        <button
+                          type="button"
+                          onClick={() => store.setShowingFxLibrary(true)}
+                          className="w-full py-1 px-2 rounded-lg text-[9.5px] font-black border border-[#365B43]/80 bg-[#DCE9D9]/80 dark:bg-[#101D15] hover:bg-[#F3C454] hover:text-[#171C18] text-[#2D4F3E] dark:text-[#DEC37E] transition-colors text-center"
+                        >
+                          + Open Special FX for Wind-Blown Floating Puffballs
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>

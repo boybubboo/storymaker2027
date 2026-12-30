@@ -243,6 +243,7 @@ interface StoryLeftPanelProps {
   ) => void;
   onOpenSkyAtmosphere?: () => void;
   onOpenPanoramaVista?: () => void;
+  onOpenPostFx?: () => void;
   openPosesInAssetsNonce?: number;
   savedPoseVersion?: number;
   onSaveCharacterPose?: (charId: string, name: string) => SavedPosePreset | null;
@@ -398,6 +399,7 @@ export const StoryLeftPanel: React.FC<StoryLeftPanelProps> = ({
   onPickAnimForMixSlotB,
   onOpenSkyAtmosphere,
   onOpenPanoramaVista,
+  onOpenPostFx,
   stageSenseTargets = [],
   openPosesInAssetsNonce = 0,
   savedPoseVersion = 0,
@@ -842,12 +844,15 @@ export const StoryLeftPanel: React.FC<StoryLeftPanelProps> = ({
 
         {activeTab === 'look' && (
           <StoryLeftLookTab
+            store={store}
             sceneState={sceneState}
             activeViewportFov={activeViewportFov}
             isSkyAtmosphereOpen={modifyContext?.kind === 'skyAtmosphere'}
             onOpenSkyAtmosphere={onOpenSkyAtmosphere}
             isPanoramaVistaOpen={modifyContext?.kind === 'panoramaVista'}
             onOpenPanoramaVista={onOpenPanoramaVista}
+            isPostFxOpen={modifyContext?.kind === 'postFx'}
+            onOpenPostFx={onOpenPostFx}
             onApplyLookPreset={onApplyLookPreset}
             onUpdateLook={onUpdateLook}
             onUpdateLight={onUpdateLight}

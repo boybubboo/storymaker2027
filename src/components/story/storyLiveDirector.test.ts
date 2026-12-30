@@ -370,4 +370,125 @@ describe('Live Motion Director engine', () => {
     const endState = extractCharacterEndStateForNextScene(mockItem);
     assert.ok(endState.position[2] > 1.0, 'End pose should preserve final world Z position');
   });
+
+  it('performs gradual biomechanical turns with slow lazy head follow (no telegraphing), pivot-stepping, and slider response', () => {
+    // 1) Camera-relative sharp 90° turn from standing should ease in gradually (never snap or telegraph head on frame 1)
+    const smoothCfg = createDefaultLiveDirectorConfig();
+    smoothCfg.mode = 'rehearse';
+    smoothCfg.steeringMode = 'cameraRelative';
+    smoothCfg.turnSmoothing = 0.8;
+    smoothCfg.turnSpeed = 1.0;
+    smoothCfg.microSaccades = false;
+
+    const rtSmooth = createLiveDirectorRuntime('char_1', [0, 0, 0], 0);
+    const frame1 = stepLiveDirectorFrame({
+      runtime: rtSmooth,
+      config: smoothCfg,
+      input: makeEmptyInput({ right: true }),
+      dt: 1 / 60,
+      playheadNorm: 0.01,
+      sceneDurationSec: 10,
+      isRecordingNow: false,
+      stageSenseTargets: [],
+      sampleGroundY: () => 0,
+    });
+    // Frame 1 should rotate only a tiny gradual increment and head must NOT telegraph ahead!
+    assert.ok(Math.abs(frame1.yawDeg) < 2.0, `Expected gradual frame-1 ease-in, got ${frame1.yawDeg}°`);
+    assert.ok(
+      Math.abs(frame1.faceHeadPose.turnLRDeg ?? 0) < 0.5,
+      `Expected zero frame-1 head telegraphing, got ${frame1.faceHeadPose.turnLRDeg}°`
+    );
+
+    // After ~0.4s of holding Right, body is mid-turn while head lags gently behind (opposite sign to body yaw delta)
+    let midOut = frame1;
+    for (let i = 0; i < 24; i++) {
+      midOut = stepLiveDirectorFrame({
+        runtime: rtSmooth,
+        config: smoothCfg,
+        input: makeEmptyInput({ right: true }),
+        dt: 1 / 60,
+        playheadNorm: (i + 2) / 300,
+        sceneDurationSec: 10,
+        isRecordingNow: false,
+        stageSenseTargets: [],
+        sampleGroundY: () => 0,
+      });
+    }
+    assert.ok(Math.abs(midOut.yawDeg) > 12 && Math.abs(midOut.yawDeg) < 88, `Expected incremental mid-turn arc, got ${midOut.yawDeg}°`);
+    // Head trails behind body rotation (does NOT jump ahead of the turn)
+    assert.ok(
+      Math.sign(midOut.faceHeadPose.turnLRDeg ?? 0) !== Math.sign(midOut.yawDeg),
+      'Head should lazily lag behind body rotation rather than telegraphing ahead'
+    );
+
+    // After releasing the turn key and waiting ~2.5s, head smoothly catches up to face forward (~0°)
+    let settledOut = midOut;
+    for (let i = 0; i < 160; i++) {
+      settledOut = stepLiveDirectorFrame({
+        runtime: rtSmooth,
+        config: smoothCfg,
+        input: makeEmptyInput(),
+        dt: 1 / 60,
+        playheadNorm: (i + 30) / 300,
+        sceneDurationSec: 10,
+        isRecordingNow: false,
+        stageSenseTargets: [],
+        sampleGroundY: () => 0,
+      });
+    }
+    assert.ok(
+      Math.abs(settledOut.faceHeadPose.turnLRDeg ?? 0) < 2.5,
+      `Expected head to smoothly catch up to forward heading, got ${settledOut.faceHeadPose.turnLRDeg}°`
+    );
+
+    // 2) Actor-facing standing turn-in-place should trigger compact pivot-stepping (no frozen statue spin!)
+    const puppetCfg = createDefaultLiveDirectorConfig();
+    puppetCfg.mode = 'rehearse';
+    puppetCfg.steeringMode = 'actorFacing';
+    puppetCfg.turnSmoothing = 0.65;
+    puppetCfg.turnSpeed = 1.0;
+
+    const rtPivot = createLiveDirectorRuntime('char_1', [0, 0, 0], 0);
+    let pivotOut = null;
+    for (let i = 0; i < 25; i++) {
+      pivotOut = stepLiveDirectorFrame({
+        runtime: rtPivot,
+        config: puppetCfg,
+        input: makeEmptyInput({ left: true }),
+        dt: 1 / 60,
+        playheadNorm: i / 300,
+        sceneDurationSec: 10,
+        isRecordingNow: false,
+        stageSenseTargets: [],
+        sampleGroundY: () => 0,
+      });
+    }
+    assert.ok(pivotOut !== null);
+    assert.equal(pivotOut.isLocomotion, true, 'Standing turn should engage incremental pivot-step locomotion');
+    assert.ok(
+      (pivotOut.gaitOverride?.stepLength ?? 1) < 0.6,
+      'In-place pivot step should use compact stepLength so feet step cleanly on the spot'
+    );
+
+    // 3) Higher turnSpeed slider should turn noticeably farther in the same time window
+    const fastCfg = { ...puppetCfg, turnSpeed: 1.9, turnSmoothing: 0.25 };
+    const rtFast = createLiveDirectorRuntime('char_1', [0, 0, 0], 0);
+    for (let i = 0; i < 25; i++) {
+      stepLiveDirectorFrame({
+        runtime: rtFast,
+        config: fastCfg,
+        input: makeEmptyInput({ left: true }),
+        dt: 1 / 60,
+        playheadNorm: i / 300,
+        sceneDurationSec: 10,
+        isRecordingNow: false,
+        stageSenseTargets: [],
+        sampleGroundY: () => 0,
+      });
+    }
+    assert.ok(
+      Math.abs(rtFast.yawRad) > Math.abs(rtPivot.yawRad) * 1.35,
+      'Higher turnSpeed + lower turnSmoothing should produce a noticeably faster turn'
+    );
+  });
 });

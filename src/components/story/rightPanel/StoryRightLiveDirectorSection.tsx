@@ -470,17 +470,6 @@ export const StoryRightLiveDirectorSection: React.FC<
         <div className="grid grid-cols-2 gap-1">
           <button
             type="button"
-            onClick={() => onChangeConfig({ steeringMode: 'cameraRelative' })}
-            className={`py-1.5 px-2 rounded-lg text-[10.5px] font-extrabold border ${
-              config.steeringMode === 'cameraRelative'
-                ? 'bg-[#2BB673] border-[#208A56] text-[#0D1A12]'
-                : 'bg-[#E6F0E4] dark:bg-[#15251B] border-[#365B43] text-slate-700 dark:text-[#9CB0A3]'
-            }`}
-          >
-            Free (Alt Back-Up)
-          </button>
-          <button
-            type="button"
             onClick={() => onChangeConfig({ steeringMode: 'actorFacing' })}
             className={`py-1.5 px-2 rounded-lg text-[10.5px] font-extrabold border ${
               config.steeringMode === 'actorFacing'
@@ -488,7 +477,18 @@ export const StoryRightLiveDirectorSection: React.FC<
                 : 'bg-[#E6F0E4] dark:bg-[#15251B] border-[#365B43] text-slate-700 dark:text-[#9CB0A3]'
             }`}
           >
-            Puppet (↓ Auto Back)
+            ←→ Turn · ↓ Back
+          </button>
+          <button
+            type="button"
+            onClick={() => onChangeConfig({ steeringMode: 'cameraRelative' })}
+            className={`py-1.5 px-2 rounded-lg text-[10.5px] font-extrabold border ${
+              config.steeringMode === 'cameraRelative'
+                ? 'bg-[#2BB673] border-[#208A56] text-[#0D1A12]'
+                : 'bg-[#E6F0E4] dark:bg-[#15251B] border-[#365B43] text-slate-700 dark:text-[#9CB0A3]'
+            }`}
+          >
+            Camera Dir (Alt Back)
           </button>
         </div>
 
@@ -521,7 +521,25 @@ export const StoryRightLiveDirectorSection: React.FC<
             onChange={(v) => onChangeConfig({ walkSpeed: v })}
           />
           <SliderNumericPair
-            label="Smooth Inertia (Stop/Turn)"
+            label="Turn Speed (Pivot Rate)"
+            value={Number((config.turnSpeed ?? 1.0).toFixed(2))}
+            min={0.35}
+            max={2.2}
+            step={0.05}
+            unit="×"
+            onChange={(v) => onChangeConfig({ turnSpeed: v })}
+          />
+          <SliderNumericPair
+            label="Turn Smoothing (Human Arc)"
+            value={Math.round((config.turnSmoothing ?? 0.62) * 100)}
+            min={0}
+            max={100}
+            step={5}
+            unit="%"
+            onChange={(v) => onChangeConfig({ turnSmoothing: v / 100 })}
+          />
+          <SliderNumericPair
+            label="Start / Stop Inertia"
             value={Math.round(config.inertia * 100)}
             min={0}
             max={100}

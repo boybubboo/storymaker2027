@@ -1617,6 +1617,7 @@ export type GrassPresetId =
 export type GrassVarietyKind =
   | 'normal'
   | 'weedy'
+  | 'deadWeed'
   | 'indianGrass'
   | 'carex'
   | 'clover'
@@ -1628,6 +1629,8 @@ export interface GrassVarietySlot {
   enabled: boolean;
   /** 0.1..1.5 sparse-to-dense multiplier */
   density: number;
+  /** Optional dispersal pattern (e.g. clumped patches vs evenly dispersed across grass) */
+  distribution?: 'clumped' | 'even';
 }
 
 export type GrassExtraPropKind =

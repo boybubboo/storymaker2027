@@ -24,8 +24,14 @@ export const GRASS_VARIETY_CATALOG: GrassVarietyMeta[] = [
   {
     kind: 'weedy',
     label: 'Weedy Wheat Grass',
-    hint: 'Uneven yellow-green clumps — thick, thin, tall & short mixed',
+    hint: 'Organic uneven golden-green stalks with fine seed heads & awns',
     swatch: '#B4D63B',
+  },
+  {
+    kind: 'deadWeed',
+    label: 'Dead Weed',
+    hint: 'Wiry dried brown & ochre-yellow weed blades for realistic imperfection',
+    swatch: '#8B6B3A',
   },
   {
     kind: 'indianGrass',
@@ -98,11 +104,20 @@ export function grassPresetCodeToId(code: number): GrassPresetId | null {
 }
 
 export function createDefaultGrassVarieties(
-  overrides?: Partial<Record<GrassVarietyKind, { enabled: boolean; density: number }>>
+  overrides?: Partial<
+    Record<
+      GrassVarietyKind,
+      { enabled: boolean; density: number; distribution?: 'clumped' | 'even' }
+    >
+  >
 ): GrassVarietySlot[] {
-  const base: Record<GrassVarietyKind, { enabled: boolean; density: number }> = {
+  const base: Record<
+    GrassVarietyKind,
+    { enabled: boolean; density: number; distribution?: 'clumped' | 'even' }
+  > = {
     normal: { enabled: true, density: 1.0 },
     weedy: { enabled: false, density: 0.75 },
+    deadWeed: { enabled: true, density: 0.35, distribution: 'clumped' },
     indianGrass: { enabled: false, density: 0.75 },
     carex: { enabled: false, density: 0.75 },
     clover: { enabled: false, density: 0.85 },
@@ -112,10 +127,12 @@ export function createDefaultGrassVarieties(
   return GRASS_VARIETY_CATALOG.map((item) => {
     const ov = overrides?.[item.kind];
     const def = base[item.kind];
+    const dist = ov?.distribution ?? def.distribution;
     return {
       kind: item.kind,
       enabled: ov ? ov.enabled : def.enabled,
       density: ov ? ov.density : def.density,
+      ...(dist ? { distribution: dist } : {}),
     };
   });
 }
@@ -131,13 +148,25 @@ export function resolveGrassVarieties(
   }
   return GRASS_VARIETY_CATALOG.map((item) => {
     const found = byKind.get(item.kind);
-    return (
-      found ?? {
-        kind: item.kind,
-        enabled: item.kind === 'normal',
-        density: item.kind === 'normal' ? 1.0 : 0.7,
+    if (found) {
+      if (item.kind === 'deadWeed' && !found.distribution) {
+        return { ...found, distribution: 'clumped' };
       }
-    );
+      return found;
+    }
+    if (item.kind === 'deadWeed') {
+      return {
+        kind: 'deadWeed',
+        enabled: true,
+        density: 0.32,
+        distribution: 'clumped',
+      };
+    }
+    return {
+      kind: item.kind,
+      enabled: item.kind === 'normal',
+      density: item.kind === 'normal' ? 1.0 : 0.7,
+    };
   });
 }
 
@@ -177,6 +206,7 @@ export const GRASS_PRESETS: GrassPresetDef[] = [
       secondaryColor: '#6EF256',
       grassVarieties: createDefaultGrassVarieties({
         normal: { enabled: true, density: 1.35 },
+        deadWeed: { enabled: true, density: 0.22, distribution: 'even' },
       }),
       extraProps: [],
     },
@@ -202,6 +232,7 @@ export const GRASS_PRESETS: GrassPresetDef[] = [
       grassVarieties: createDefaultGrassVarieties({
         normal: { enabled: true, density: 1.0 },
         weedy: { enabled: true, density: 1.1 },
+        deadWeed: { enabled: true, density: 0.55, distribution: 'clumped' },
         indianGrass: { enabled: true, density: 0.95 },
         carex: { enabled: true, density: 0.85 },
         clover: { enabled: true, density: 1.05 },
@@ -233,6 +264,7 @@ export const GRASS_PRESETS: GrassPresetDef[] = [
       grassVarieties: createDefaultGrassVarieties({
         normal: { enabled: true, density: 0.62 },
         weedy: { enabled: true, density: 0.72 },
+        deadWeed: { enabled: true, density: 0.62, distribution: 'clumped' },
         moss: { enabled: true, density: 1.35 },
       }),
       extraProps: [
@@ -263,6 +295,7 @@ export const GRASS_PRESETS: GrassPresetDef[] = [
       grassVarieties: createDefaultGrassVarieties({
         normal: { enabled: true, density: 0.95 },
         weedy: { enabled: true, density: 1.25 },
+        deadWeed: { enabled: true, density: 0.88, distribution: 'clumped' },
         indianGrass: { enabled: true, density: 1.35 },
         carex: { enabled: true, density: 0.95 },
         dandelions: { enabled: true, density: 0.45 },
@@ -292,6 +325,7 @@ export const GRASS_PRESETS: GrassPresetDef[] = [
       secondaryColor: '#7AE258',
       grassVarieties: createDefaultGrassVarieties({
         normal: { enabled: true, density: 0.68 },
+        deadWeed: { enabled: true, density: 0.30, distribution: 'even' },
         clover: { enabled: true, density: 1.45 },
         dandelions: { enabled: true, density: 1.2 },
         moss: { enabled: true, density: 0.55 },
@@ -325,6 +359,7 @@ export const GRASS_PRESETS: GrassPresetDef[] = [
         carex: { enabled: true, density: 1.3 },
         moss: { enabled: true, density: 1.1 },
         weedy: { enabled: true, density: 0.65 },
+        deadWeed: { enabled: true, density: 0.52, distribution: 'clumped' },
       }),
       extraProps: [
         { id: 'gx-wet-reeds', kind: 'reeds', enabled: true, density: 1.35 },
@@ -353,6 +388,7 @@ export const GRASS_PRESETS: GrassPresetDef[] = [
       secondaryColor: '#8CD252',
       grassVarieties: createDefaultGrassVarieties({
         normal: { enabled: true, density: 0.95 },
+        deadWeed: { enabled: true, density: 0.25, distribution: 'even' },
       }),
       extraProps: [],
     },

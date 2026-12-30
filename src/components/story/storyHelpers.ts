@@ -159,6 +159,7 @@ export type StoryModifyContext =
     }
   | { kind: 'skyAtmosphere' }
   | { kind: 'panoramaVista' }
+  | { kind: 'postFx' }
   | { kind: 'renderSettings' }
   | null;
 

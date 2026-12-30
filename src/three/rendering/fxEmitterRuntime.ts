@@ -662,78 +662,85 @@ function getDandelionSeedGeometry(): THREE.BufferGeometry {
     uvs.push(au, av, bu, bv, cu, cv);
   };
 
-  // 1. Slender gently curved green stem (crossed double-plane ribbon so it reads from every angle)
+  // 1. Slender warm brown dandelion seed achene + ultra-fine curved gossamer stalk
   const stemSegs = 4;
   const stemPts: Array<[number, number, number]> = [];
   for (let i = 0; i <= stemSegs; i++) {
     const t = i / stemSegs;
-    const x = Math.sin(t * Math.PI * 0.85) * 0.048 - 0.012;
-    const y = -0.44 + t * 0.56;
-    stemPts.push([x, y, 0]);
+    const x = Math.sin(t * Math.PI * 0.9) * 0.044 - 0.01;
+    const y = -0.42 + t * 0.54;
+    stemPts.push([x, y, Math.cos(t * Math.PI * 0.7) * 0.014]);
   }
-  const stemGreen = '#579E40';
+  // Tiny warm-brown tapered seed achene hanging at the base (gives authentic silhouette & weight!)
+  const [sx0, sy0, sz0] = stemPts[0];
+  const acheneHex = '#8A6B3E';
+  const aw = 0.022;
+  const ah = 0.095;
+  pushTri(sx0 - aw, sy0 + ah * 0.4, sz0, sx0 + aw, sy0 + ah * 0.4, sz0, sx0, sy0 - ah, sz0, acheneHex);
+  pushTri(sx0, sy0 + ah * 0.4, sz0 - aw, sx0, sy0 + ah * 0.4, sz0 + aw, sx0, sy0 - ah, sz0, acheneHex);
+
+  const stemBeige = '#D8CEB8';
   for (let i = 0; i < stemSegs; i++) {
     const [x0, y0, z0] = stemPts[i];
     const [x1, y1, z1] = stemPts[i + 1];
-    const w0 = i === 0 ? 0.018 : 0.012;
-    const w1 = 0.011;
+    const w0 = i === 0 ? 0.012 : 0.0075;
+    const w1 = 0.0065;
     const v0 = i / stemSegs;
     const v1 = (i + 1) / stemSegs;
-    // XY plane strip
-    pushTri(x0 - w0, y0, z0, x0 + w0, y0, z0, x1 + w1, y1, z1, stemGreen, 0.4, v0, 0.6, v0, 0.6, v1);
-    pushTri(x0 - w0, y0, z0, x1 + w1, y1, z1, x1 - w1, y1, z1, stemGreen, 0.4, v0, 0.6, v1, 0.4, v1);
-    // ZY plane strip
-    pushTri(x0, y0, z0 - w0, x0, y0, z0 + w0, x1, y1, z1 + w1, stemGreen, 0.4, v0, 0.6, v0, 0.6, v1);
-    pushTri(x0, y0, z0 - w0, x1, y1, z1 + w1, x1, y1, z1 - w1, stemGreen, 0.4, v0, 0.6, v1, 0.4, v1);
+    pushTri(x0 - w0, y0, z0, x0 + w0, y0, z0, x1 + w1, y1, z1, stemBeige, 0.4, v0, 0.6, v0, 0.6, v1);
+    pushTri(x0 - w0, y0, z0, x1 + w1, y1, z1, x1 - w1, y1, z1, stemBeige, 0.4, v0, 0.6, v1, 0.4, v1);
+    pushTri(x0, y0, z0 - w0, x0, y0, z0 + w0, x1, y1, z1 + w1, stemBeige, 0.4, v0, 0.6, v0, 0.6, v1);
+    pushTri(x0, y0, z0 - w0, x1, y1, z1 + w1, x1, y1, z1 - w1, stemBeige, 0.4, v0, 0.6, v1, 0.4, v1);
   }
 
-  // 2. Tiny olive seed hub collar right at the top of the stem
+  // 2. Tiny pale-gold central fluff collar right where all silky strands meet
   const [hx, hy, hz] = stemPts[stemSegs];
-  const hubHex = '#4B6535';
-  const hr = 0.032;
-  pushTri(hx - hr, hy, hz, hx + hr, hy, hz, hx, hy + hr * 1.15, hz, hubHex);
-  pushTri(hx - hr, hy, hz, hx + hr, hy, hz, hx, hy - hr * 0.9, hz, hubHex);
-  pushTri(hx, hy, hz - hr, hx, hy, hz + hr, hx, hy + hr * 1.15, hz, hubHex);
-  pushTri(hx, hy, hz - hr, hx, hy, hz + hr, hx, hy - hr * 0.9, hz, hubHex);
+  const hubHex = '#E5DCC4';
+  const hr = 0.024;
+  pushTri(hx - hr, hy, hz, hx + hr, hy, hz, hx, hy + hr * 1.1, hz, hubHex);
+  pushTri(hx - hr, hy, hz, hx + hr, hy, hz, hx, hy - hr * 0.8, hz, hubHex);
+  pushTri(hx, hy, hz - hr, hx, hy, hz + hr, hx, hy + hr * 1.1, hz, hubHex);
+  pushTri(hx, hy, hz - hr, hx, hy, hz + hr, hx, hy - hr * 0.8, hz, hubHex);
 
-  // 3. 10 ultra-fine curved pure-white pappus spokes with dainty 3-prong cupped crown tips
-  const spokes = 10;
+  // 3. 16 ultra-fine, organically varied gossamer white pappus filaments + soft airy umbrella tufts
+  const spokes = 16;
   for (let i = 0; i < spokes; i++) {
-    const a = (i / spokes) * Math.PI * 2;
+    const a = (i / spokes) * Math.PI * 2 + Math.sin(i * 3.17) * 0.14;
     const ca = Math.cos(a);
     const sa = Math.sin(a);
     const px = -sa;
     const pz = ca;
 
-    const lenScale = 0.9 + 0.18 * (0.5 + 0.5 * Math.sin(i * 2.1));
-    const midR = 0.2 * lenScale;
-    const midY = hy + 0.155 * lenScale;
-    const tipR = 0.36 * lenScale;
-    const tipY = hy + 0.235 * lenScale;
+    const lenScale = 0.82 + 0.34 * (0.5 + 0.5 * Math.sin(i * 2.71 + 0.4));
+    const liftBias = 0.14 + 0.16 * (i % 3) * 0.5;
+    const midR = 0.21 * lenScale;
+    const midY = hy + (0.14 + liftBias * 0.45) * lenScale;
+    const tipR = 0.39 * lenScale;
+    const tipY = hy + (0.21 + liftBias * 0.85) * lenScale;
 
     const mx = hx + ca * midR;
     const mz = hz + sa * midR;
     const tx = hx + ca * tipR;
     const tz = hz + sa * tipR;
 
-    const w0 = 0.011;
-    const w1 = 0.008;
-    const w2 = 0.0065;
+    const w0 = 0.0075;
+    const w1 = 0.0055;
+    const w2 = 0.0042;
 
-    // Lower half of curved spoke
+    // Lower half of gossamer filament
     pushTri(
-      hx - px * w0, hy + 0.008, hz - pz * w0,
-      hx + px * w0, hy + 0.008, hz + pz * w0,
+      hx - px * w0, hy + 0.006, hz - pz * w0,
+      hx + px * w0, hy + 0.006, hz + pz * w0,
       mx + px * w1, midY, mz + pz * w1,
-      '#FFFFFF', 0.5, 0.55, 0.5, 0.55, 0.5 + ca * 0.25, 0.72
+      '#FAF7EE', 0.5, 0.55, 0.5, 0.55, 0.5 + ca * 0.25, 0.72
     );
     pushTri(
-      hx - px * w0, hy + 0.008, hz - pz * w0,
+      hx - px * w0, hy + 0.006, hz - pz * w0,
       mx + px * w1, midY, mz + pz * w1,
       mx - px * w1, midY, mz - pz * w1,
-      '#FFFFFF', 0.5, 0.55, 0.5 + ca * 0.25, 0.72, 0.5 + ca * 0.25, 0.72
+      '#FAF7EE', 0.5, 0.55, 0.5 + ca * 0.25, 0.72, 0.5 + ca * 0.25, 0.72
     );
-    // Upper half of curved spoke
+    // Upper half of gossamer filament
     pushTri(
       mx - px * w1, midY, mz - pz * w1,
       mx + px * w1, midY, mz + pz * w1,
@@ -747,13 +754,13 @@ function getDandelionSeedGeometry(): THREE.BufferGeometry {
       '#FFFFFF', 0.5 + ca * 0.25, 0.72, 0.5 + ca * 0.42, 0.88, 0.5 + ca * 0.42, 0.88
     );
 
-    // Dainty 3-prong forked crown at the tip of every spoke (matching reference sketch)
-    const fLen = 0.088;
-    const fWide = 0.007;
+    // 3 wispy feathery micro-barbules radiating softly at each filament tip
+    const fLen = 0.095 * lenScale;
+    const fWide = 0.0048;
     const forkDirs: Array<[number, number, number]> = [
-      [ca * 0.72, 0.76, sa * 0.72],
-      [ca * 0.88 + px * 0.52, 0.58, sa * 0.88 + pz * 0.52],
-      [ca * 0.88 - px * 0.52, 0.58, sa * 0.88 - pz * 0.52],
+      [ca * 0.74, 0.72, sa * 0.74],
+      [ca * 0.90 + px * 0.55, 0.52, sa * 0.90 + pz * 0.55],
+      [ca * 0.90 - px * 0.55, 0.52, sa * 0.90 - pz * 0.55],
     ];
     for (const [fx, fy, fz] of forkDirs) {
       const inv = 1 / Math.hypot(fx, fy, fz);
@@ -2680,10 +2687,10 @@ export class FxEmitterRuntime {
       map: customMeshTex ?? undefined,
       alphaTest: customMeshTex ? 0.1 : 0,
       vertexColors: isDandelion && !customMeshTex && !cfg.customMeshAssetId,
-      roughness: isIceShard ? 0.15 : 0.68,
-      metalness: isIceShard ? 0.25 : 0.05,
-      emissive: isIceShard ? '#0EA5E9' : '#000000',
-      emissiveIntensity: isIceShard ? 0.45 : 0,
+      roughness: isIceShard ? 0.15 : isDandelion ? 0.92 : 0.68,
+      metalness: isIceShard ? 0.25 : isDandelion ? 0.0 : 0.05,
+      emissive: isIceShard ? '#0EA5E9' : isDandelion ? '#FFFBEF' : '#000000',
+      emissiveIntensity: isIceShard ? 0.45 : isDandelion ? 0.24 : 0,
       transparent: isIceShard || Boolean(customMeshTex) || meshOpacity < 0.99,
       opacity: meshOpacity,
       side: THREE.DoubleSide,
@@ -4052,6 +4059,35 @@ export class FxEmitterRuntime {
           lp.x += Math.cos(ang) * cfg.speed * (1 - lifeT * 0.5) * 0.45 * dt;
           lp.z += Math.sin(ang) * cfg.speed * (1 - lifeT * 0.5) * 0.45 * dt;
           lp.y += (cfg.speed * 0.35 - cfg.fallSpeed * 2.2 * lifeT) * dt;
+        } else if (isDandelion) {
+          // Realistic buoyant wind-blown dandelion puffball physics:
+          // Rolling gusts + curling cross-breeze eddies + gentle thermal updrafts + pendulum tilt into wind
+          const gust =
+            0.52 +
+            0.68 * (0.5 + 0.5 * Math.sin(this.elapsed * 0.62 + lp.seed * 0.7)) +
+            0.25 * Math.sin(this.elapsed * 1.65 + lp.x * 0.35);
+          const eddyX =
+            Math.cos(swayPhase * 0.85) * cfg.swayAmplitude * 0.75 +
+            Math.sin(swayPhase * 1.9 + lp.seed) * cfg.swayAmplitude * 0.32;
+          const eddyZ =
+            Math.sin(swayPhase * 0.72) * cfg.swayAmplitude * 0.68 +
+            Math.cos(swayPhase * 1.55 - lp.seed) * cfg.swayAmplitude * 0.28;
+          const thermalLift =
+            Math.sin(swayPhase * 0.68 + lp.seed * 1.3) * 0.36 +
+            Math.cos(this.elapsed * 0.48 + lp.seed * 2.1) * 0.18;
+          const weightMul = 0.35 + THREE.MathUtils.clamp(cfg.particleWeight ?? 0.35, 0, 1.5) * 0.65;
+
+          lp.x += (windX * gust + eddyX) * dt;
+          lp.z += (windZ * gust + eddyZ) * dt;
+          lp.y += (-cfg.fallSpeed * weightMul + thermalLift) * dt;
+          if (lp.y < floorY + 0.08) lp.y = floorY + 0.08;
+
+          // Keep parachute mostly upright with natural pendulum sway & slow spin in the breeze
+          const targetTiltX = Math.sin(swayPhase * 0.9) * 0.32 + Math.sin(windRad) * 0.18 * gust;
+          const targetTiltZ = Math.cos(swayPhase * 0.82) * 0.32 - Math.cos(windRad) * 0.18 * gust;
+          lp.rx += (targetTiltX - lp.rx) * Math.min(1, dt * 3.0);
+          lp.rz += (targetTiltZ - lp.rz) * Math.min(1, dt * 3.0);
+          lp.ry += lp.vry * 0.55 * dt;
         } else {
           const weightMul = 0.45 + THREE.MathUtils.clamp(cfg.particleWeight ?? 0.55, 0, 1.5) * 0.95;
           lp.x += (windX + swayX) * dt;
@@ -4059,9 +4095,11 @@ export class FxEmitterRuntime {
           lp.y -= cfg.fallSpeed * weightMul * (0.85 + Math.sin(swayPhase * 2) * 0.2) * dt;
           if (lp.y < floorY) lp.y = floorY;
         }
-        lp.rx += lp.vrx * dt;
-        lp.ry += lp.vry * dt;
-        lp.rz += lp.vrz * dt;
+        if (!isDandelion) {
+          lp.rx += lp.vrx * dt;
+          lp.ry += lp.vry * dt;
+          lp.rz += lp.vrz * dt;
+        }
       } else {
         lp.y = floorY;
       }

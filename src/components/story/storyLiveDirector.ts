@@ -55,7 +55,9 @@ export interface LiveDirectorConfig {
   walkSpeed: number; // m/s (0.6..3.2)
   runSpeed: number; // m/s (2.0..6.0)
   reverseSpeed: number; // m/s (0.4..2.0)
-  inertia: number; // 0..1 (higher = softer, more cinematic damping)
+  inertia: number; // 0..1 (higher = softer, more cinematic stop/start damping)
+  turnSpeed: number; // 0.35..2.2 (multiplier on human pivot/arc angular rate)
+  turnSmoothing: number; // 0..1 (gradual spring ease, head/shoulder lead & back-foot pivot feel)
   recordSpeed: LiveDirectorRecordSpeed;
   proximityRadius: number; // meters (0.8..4.5)
   autoAlignWarp: boolean;
@@ -87,11 +89,13 @@ export function createDefaultLiveDirectorConfig(
   return {
     mode: 'off',
     passMask: 'fullBody',
-    steeringMode: 'cameraRelative',
+    steeringMode: 'actorFacing',
     walkSpeed: 1.65,
     runSpeed: 3.45,
     reverseSpeed: 1.05,
     inertia: 0.45,
+    turnSpeed: 1.0,
+    turnSmoothing: 0.62,
     recordSpeed: 1.0,
     proximityRadius: 2.35,
     autoAlignWarp: true,
@@ -186,7 +190,19 @@ export interface LiveDirectorRuntimeState {
   pos: [number, number, number];
   velXZ: [number, number];
   yawRad: number;
+  /** Second-order angular velocity (rad/s) for gradual ease-in / ease-out turning */
+  yawVelRad: number;
   turnRateRad: number;
+  /** Remaining desired heading turn (rad) used for cranio-caudal head/shoulder anticipation */
+  turnIntentRad: number;
+  /** Smoothly damped upper-body torso twist (deg) during turns */
+  torsoTwistDeg: number;
+  /** World-space lazy head heading (rad) so head follows smoothly without telegraphing taps */
+  headWorldYawRad: number;
+  /** Angular velocity (rad/s) for critically-damped lazy head follow */
+  headWorldYawVelRad: number;
+  /** 0..1 blend weight for in-place pivot stepping so feet pick up instead of sliding */
+  pivotStepWeight: number;
   stridePhaseSec: number;
   phase: LiveDirectorMotionPhase;
   isSeated: boolean;
@@ -221,6 +237,8 @@ export interface LiveDirectorFrameOutput {
   speedScale: number;
   isLocomotion: boolean;
   isReversing: boolean;
+  /** Optional temporary gait override (e.g. compact in-place pivot-step stride while turning on the spot) */
+  gaitOverride?: StoryWalkGaitSettings | null;
   /** Optional sculpted full-body or upper-body puppet pose override (step-over, sit, banking lean) */
   puppetPose: Partial<Record<StoryPuppetPartId, StoryPuppetJointPose>> | null;
   /** Optional natural head gaze pose (reverse glance, anticipation glance, cursor aim) */
@@ -258,7 +276,13 @@ export function createLiveDirectorRuntime(
     pos: [initialPos[0], initialPos[1], initialPos[2]],
     velXZ: [0, 0],
     yawRad: (initialYawDeg * Math.PI) / 180,
+    yawVelRad: 0,
     turnRateRad: 0,
+    turnIntentRad: 0,
+    torsoTwistDeg: 0,
+    headWorldYawRad: (initialYawDeg * Math.PI) / 180,
+    headWorldYawVelRad: 0,
+    pivotStepWeight: 0,
     stridePhaseSec: 0,
     phase: initialSeated ? 'seated' : 'idle',
     isSeated: initialSeated,
@@ -827,6 +851,7 @@ export function stepLiveDirectorFrame(params: {
   let outSpeedScale = 1.0;
   let isLocomotion = false;
   let isReversing = false;
+  let gaitOverride: StoryWalkGaitSettings | null = null;
   let puppetPose: Partial<Record<StoryPuppetPartId, StoryPuppetJointPose>> | null = null;
   let moveDirXZ: [number, number] = [Math.sin(runtime.yawRad), Math.cos(runtime.yawRad)];
 
@@ -931,39 +956,86 @@ export function stepLiveDirectorFrame(params: {
       outAnimTimeSec = runtime.saccadeClockSec;
       puppetPose = sampleTimedPuppetPoseFrames(buildSitTransitionPoseFrames('sitDown'), 1);
     } else {
-      // 2. Smooth inertia-damped locomotion (Walk / Run / Automatic Reverse Back-Up)
+      // 2. Biomechanical Human Locomotion & Gradual Pixar-Style Turning
+      // Principles (Hollands, Patla & Vickers human steering kinematics):
+      //  a) Top-down cranio-caudal sequence: Head anticipates first -> Shoulders/Torso twist -> Hips follow.
+      //  b) Second-order angular spring (yawVelRad): never snaps on frame 1; eases in and settles with weight.
+      //  c) Stance-foot ("back-foot") pivot modulation: turning torque pulses subtly during single-leg stance
+      //     instead of gliding at a mechanical constant angular velocity.
+      //  d) Speed-coupled turning arc: running arcs wider with centripetal bank; sharp turns decelerate
+      //     momentarily to pivot on the back foot rather than crab-sliding sideways.
+      //  e) Standing pivot-step: turning in place lifts the feet incrementally instead of rotating like a statue.
       const inFwd = (input.forward ? 1 : 0) - (input.backward ? 1 : 0);
       const inStrafe = (input.right ? 1 : 0) - (input.left ? 1 : 0);
       const hasMoveInput = inFwd !== 0 || inStrafe !== 0;
 
-      // Damping factor: inertia 0 = snappy (~0.04s), inertia 1 = silky cinematic (~0.24s)
-      const tau = 0.04 + clampNum(config.inertia, 0, 1) * 0.2;
+      const linearInertia = clampNum(config.inertia ?? 0.45, 0, 1);
+      const turnSpeedMult = clampNum(config.turnSpeed ?? 1.0, 0.35, 2.2);
+      const turnSmooth = clampNum(config.turnSmoothing ?? 0.62, 0, 1);
+
+      // Linear acceleration/deceleration time constant
+      const tau = 0.04 + linearInertia * 0.2;
       const dampAlpha = 1 - Math.exp(-dt / tau);
       const prevYaw = runtime.yawRad;
+      const curLinSpeed = Math.hypot(runtime.velXZ[0], runtime.velXZ[1]);
 
+      // Back-foot / stance-phase pivot pulse: peaks twice per stride cycle when one foot is planted
+      const stancePulse = Math.abs(Math.cos(runtime.stridePhaseSec * Math.PI * 2));
+      const stancePivotFactor =
+        curLinSpeed > 0.12 || runtime.pivotStepWeight > 0.15
+          ? lerpNum(1.0, 0.7 + 0.5 * stancePulse, turnSmooth * 0.85)
+          : 1.0;
+
+      // Speed-dependent human max turning rate (rad/s):
+      //  - Brisk walk can pivot crisply on the back foot (~2.25 rad/s * turnSpeed)
+      //  - Fast run widens into a sweeping curved arc (centripetal momentum limit)
+      //  - Standing pivot steps incrementally at a comfortable human cadence (~1.85 rad/s * turnSpeed)
+      const baseHumanTurnRad =
+        curLinSpeed < 0.3
+          ? 1.85
+          : curLinSpeed <= config.walkSpeed * 1.15
+          ? 2.25
+          : 2.25 / (1 + Math.max(0, curLinSpeed - config.walkSpeed) * 0.28 * (0.45 + turnSmooth * 0.8));
+      const smoothRateScale = lerpNum(1.35, 0.68, turnSmooth);
+      const maxTurnRateRad = baseHumanTurnRad * turnSpeedMult * smoothRateScale * stancePivotFactor;
+
+      let desiredYawVel = 0;
       let desiredVx = 0;
       let desiredVz = 0;
+      let nextTurnIntentRad = 0;
 
       if (config.steeringMode === 'actorFacing') {
-        // Puppet / Actor-Facing steering: Left/Right smoothly rotate; Down backs up automatically!
-        const turnSpeedRad = (input.run ? 2.5 : 1.95);
+        // Puppet / Actor-Facing steering: Left/Right incrementally rotate with spring ease; Down backs up!
         if (inStrafe !== 0) {
-          // Left (+1 yaw in +Z forward Right-Handed), Right (-1 yaw)
-          runtime.yawRad = wrapAngleRad(runtime.yawRad - inStrafe * turnSpeedRad * dt);
+          // Left (+1 yaw in +Z forward), Right (-1 yaw)
+          desiredYawVel = -inStrafe * maxTurnRateRad;
+          nextTurnIntentRad = -inStrafe * (0.55 + turnSmooth * 0.35);
         }
+        // Second-order angular inertia (gradual ramp-up and settle!)
+        const angTau = 0.032 + turnSmooth * 0.22;
+        const angAlpha = 1 - Math.exp(-dt / angTau);
+        runtime.yawVelRad += (desiredYawVel - runtime.yawVelRad) * angAlpha;
+        if (Math.abs(runtime.yawVelRad) < 0.004 && inStrafe === 0) {
+          runtime.yawVelRad = 0;
+        }
+        runtime.yawRad = wrapAngleRad(runtime.yawRad + runtime.yawVelRad * dt);
+
         const fx = Math.sin(runtime.yawRad);
         const fz = Math.cos(runtime.yawRad);
         if (inFwd > 0) {
           const spd = input.run ? config.runSpeed : config.walkSpeed;
-          desiredVx = fx * spd;
-          desiredVz = fz * spd;
+          // Gentle natural slowdown while executing a hard turning carve
+          const carveFactor =
+            1 - clampNum(Math.abs(runtime.yawVelRad) / 4.2, 0, 0.28) * turnSmooth;
+          desiredVx = fx * spd * carveFactor;
+          desiredVz = fz * spd * carveFactor;
         } else if (inFwd < 0) {
           isReversing = true;
           desiredVx = -fx * config.reverseSpeed;
           desiredVz = -fz * config.reverseSpeed;
         }
       } else {
-        // Camera-Relative steering with smart Back-Up Lock (Alt OR backing into a sit prop!)
+        // Camera-Relative steering with biomechanical curved turns & back-foot pivots
         const camLen = Math.hypot(input.cameraForwardXZ[0], input.cameraForwardXZ[1]);
         const cfx = camLen > 1e-4 ? input.cameraForwardXZ[0] / camLen : 0;
         const cfz = camLen > 1e-4 ? input.cameraForwardXZ[1] / camLen : -1;
@@ -991,17 +1063,68 @@ export function stepLiveDirectorFrame(params: {
             isReversing = true;
             desiredVx = wishX * config.reverseSpeed;
             desiredVz = wishZ * config.reverseSpeed;
+            desiredYawVel = 0;
           } else {
-            const spd = input.run ? config.runSpeed : config.walkSpeed;
-            desiredVx = wishX * spd;
-            desiredVz = wishZ * spd;
             const targetYaw = Math.atan2(wishX, wishZ);
-            const dyaw = wrapAngleRad(targetYaw - runtime.yawRad);
-            const turnAlpha = 1 - Math.exp(-dt / Math.max(0.055, tau * 0.72));
-            runtime.yawRad = wrapAngleRad(runtime.yawRad + dyaw * turnAlpha);
+            const headingErr = wrapAngleRad(targetYaw - runtime.yawRad);
+            nextTurnIntentRad = headingErr;
+
+            // Proportional angular velocity capped by biomechanical maxTurnRateRad
+            const kp = lerpNum(9.5, 2.9, turnSmooth);
+            desiredYawVel = clampNum(headingErr * kp, -maxTurnRateRad, maxTurnRateRad);
+
+            // Second-order angular spring: smooth ease-in (no frame-1 snap!) and weighty settle
+            const angTau = 0.032 + turnSmooth * 0.22;
+            const angAlpha = 1 - Math.exp(-dt / angTau);
+            runtime.yawVelRad += (desiredYawVel - runtime.yawVelRad) * angAlpha;
+            // Prevent overshoot when very close to target heading
+            const stepYaw = runtime.yawVelRad * dt;
+            if (
+              Math.abs(headingErr) < 0.04 &&
+              Math.sign(stepYaw) === Math.sign(headingErr) &&
+              Math.abs(stepYaw) > Math.abs(headingErr)
+            ) {
+              runtime.yawRad = targetYaw;
+              runtime.yawVelRad *= 0.25;
+            } else {
+              runtime.yawRad = wrapAngleRad(runtime.yawRad + stepYaw);
+            }
+
+            // Align travel direction with actual facing during gradual turns (no sideways sliding!)
+            const newFx = Math.sin(runtime.yawRad);
+            const newFz = Math.cos(runtime.yawRad);
+            const spd = input.run ? config.runSpeed : config.walkSpeed;
+            const alignCos = Math.cos(headingErr);
+            // On sharp >45° turnarounds, briefly ease linear speed so the actor pivots cleanly on the back foot
+            const turnSlowdown = lerpNum(
+              1.0,
+              0.24 + 0.76 * clampNum((alignCos + 0.15) / 1.15, 0, 1),
+              turnSmooth
+            );
+            // Blend between pure facing-driven arc (at high turnSmooth) and responsive wish dir (at 0% turnSmooth)
+            const faceFollowBlend = clampNum(turnSmooth * 0.92, 0, 0.92);
+            let steerX = lerpNum(wishX, newFx, faceFollowBlend);
+            let steerZ = lerpNum(wishZ, newFz, faceFollowBlend);
+            const steerLen = Math.hypot(steerX, steerZ);
+            if (steerLen > 1e-4) {
+              steerX /= steerLen;
+              steerZ /= steerLen;
+            }
+            desiredVx = steerX * spd * turnSlowdown;
+            desiredVz = steerZ * spd * turnSlowdown;
           }
+        } else {
+          // Key released: smoothly bleed off angular velocity with natural follow-through
+          const settleTau = 0.035 + turnSmooth * 0.14;
+          runtime.yawVelRad *= Math.exp(-dt / settleTau);
+          if (Math.abs(runtime.yawVelRad) < 0.01) runtime.yawVelRad = 0;
+          runtime.yawRad = wrapAngleRad(runtime.yawRad + runtime.yawVelRad * dt);
         }
       }
+
+      // Smoothly track anticipation intent (decays cleanly once turn finishes)
+      const intentAlpha = 1 - Math.exp(-dt / 0.07);
+      runtime.turnIntentRad += (nextTurnIntentRad - runtime.turnIntentRad) * intentAlpha;
 
       runtime.velXZ[0] += (desiredVx - runtime.velXZ[0]) * dampAlpha;
       runtime.velXZ[1] += (desiredVz - runtime.velXZ[1]) * dampAlpha;
@@ -1018,13 +1141,29 @@ export function stepLiveDirectorFrame(params: {
       runtime.pos[1] = sampleGroundY(runtime.pos[0], runtime.pos[2]);
 
       const rawTurnRate = wrapAngleRad(runtime.yawRad - prevYaw) / dt;
-      runtime.turnRateRad += (rawTurnRate - runtime.turnRateRad) * (1 - Math.exp(-dt / 0.1));
+      runtime.turnRateRad += (rawTurnRate - runtime.turnRateRad) * (1 - Math.exp(-dt / 0.14));
+
+      // Calm follow-through torso twist (driven smoothly by actual rotation, never jerking on key taps)
+      const rawTwistTarget = clampNum(
+        -runtime.turnRateRad * 4.5 * (0.3 + turnSmooth * 0.65),
+        -12,
+        12
+      );
+      const twistAlpha = 1 - Math.exp(-dt / 0.24);
+      runtime.torsoTwistDeg += (rawTwistTarget - runtime.torsoTwistDeg) * twistAlpha;
 
       // Detect signed forward/backward velocity relative to facing direction
       const fx = Math.sin(runtime.yawRad);
       const fz = Math.cos(runtime.yawRad);
       const signedFwdSpeed = runtime.velXZ[0] * fx + runtime.velXZ[1] * fz;
       if (signedFwdSpeed < -0.12) isReversing = true;
+
+      // Detect in-place pivot turning (low linear speed, active angular rotation)
+      const absTurnRate = Math.abs(runtime.turnRateRad);
+      const isPivotStepping = finalSpeed <= 0.14 && absTurnRate > 0.12;
+      const pivotTarget = isPivotStepping ? 1 : 0;
+      runtime.pivotStepWeight +=
+        (pivotTarget - runtime.pivotStepWeight) * (1 - Math.exp(-dt / 0.09));
 
       if (finalSpeed > 0.08) {
         moveDirXZ = [runtime.velXZ[0] / finalSpeed, runtime.velXZ[1] / finalSpeed];
@@ -1033,30 +1172,74 @@ export function stepLiveDirectorFrame(params: {
         outSlot = isRunningNow ? 'run' : 'walk';
         isLocomotion = true;
 
-        // Stride-locked phase accumulation: advances strictly with meters traveled (zero foot sliding!)
+        // Stride-locked phase accumulation: combines linear travel + pivot angular step (zero foot sliding!)
         const metersPerCycle = Math.max(
           0.65,
           (isRunningNow ? 2.15 : isReversing ? 0.95 : 1.38) *
             clampNum(config.walkGait.stepLength ?? 1.0, 0.55, 1.55)
         );
-        const phaseDelta = (finalSpeed / metersPerCycle) * dt;
+        const pivotPhaseAdd = absTurnRate * 0.14 * dt;
+        const phaseDelta = (finalSpeed / metersPerCycle) * dt + pivotPhaseAdd;
         // Reverse walk plays walk phase smoothly backward!
         runtime.stridePhaseSec += isReversing ? -phaseDelta : phaseDelta;
         if (runtime.stridePhaseSec < 0) runtime.stridePhaseSec += 1000;
         outAnimTimeSec = runtime.stridePhaseSec;
         outSpeedScale = clampNum(finalSpeed / Math.max(0.5, config.walkSpeed), 0.4, 2.2);
 
-        // Subtle banking lean into curves so turns feel alive, never stiff!
-        const bankDeg = clampNum(-runtime.turnRateRad * 4.5, -10, 10);
-        if (Math.abs(bankDeg) > 0.4) {
+        // Physically grounded centripetal banking lean (proportional to speed * turnRate!) + torso lead twist
+        const speedNorm = clampNum(finalSpeed / Math.max(0.8, config.walkSpeed), 0.25, 2.1);
+        const bankDeg = clampNum(
+          -runtime.turnRateRad * speedNorm * (3.2 + turnSmooth * 3.8),
+          -12,
+          12
+        );
+        const twistDeg = Number(runtime.torsoTwistDeg.toFixed(1));
+        const hipShiftX = clampNum(
+          -runtime.turnRateRad * 0.018 * (0.4 + turnSmooth * 0.6),
+          -0.04,
+          0.04
+        );
+        if (Math.abs(bankDeg) > 0.3 || Math.abs(twistDeg) > 0.3) {
           puppetPose = {
-            torso: jp(isReversing ? -4 : 0, 0, Number(bankDeg.toFixed(1))),
+            torso: jp(isReversing ? -4 : 1.5, twistDeg, Number(bankDeg.toFixed(1))),
+            hips: jp(0, Number((-twistDeg * 0.25).toFixed(1)), Number((bankDeg * 0.35).toFixed(1)), Number(hipShiftX.toFixed(3)), -0.012 * Math.min(1, absTurnRate), 0),
           };
         }
+      } else if (runtime.pivotStepWeight > 0.12) {
+        // Standing incremental pivot-step: feet visibly pick up & step around instead of sliding on ice!
+        runtime.phase = 'walk';
+        outSlot = 'walk';
+        isLocomotion = true;
+        const pivotStepRate = Math.max(0.45, absTurnRate * 0.48);
+        runtime.stridePhaseSec += pivotStepRate * dt;
+        outAnimTimeSec = runtime.stridePhaseSec;
+        outSpeedScale = clampNum(pivotStepRate, 0.45, 1.15);
+
+        // Compact step-in-place gait so feet pick up neatly without striding forward!
+        gaitOverride = {
+          ...config.walkGait,
+          stepLength: clampNum((config.walkGait.stepLength ?? 1.0) * 0.38, 0.25, 0.55),
+          armSwing: clampNum((config.walkGait.armSwing ?? 1.0) * 0.45, 0.15, 0.7),
+          bob: clampNum((config.walkGait.bob ?? 1.0) * 0.55, 0.2, 0.9),
+        };
+
+        const twistDeg = Number(runtime.torsoTwistDeg.toFixed(1));
+        const shiftDir = Math.sign(runtime.turnRateRad || runtime.turnIntentRad || 1);
+        const pivotHipX = Number((shiftDir * 0.028 * runtime.pivotStepWeight).toFixed(3));
+        const pivotHipY = Number((-0.024 * runtime.pivotStepWeight).toFixed(3));
+        puppetPose = {
+          torso: jp(2.5 * runtime.pivotStepWeight, twistDeg, Number((-runtime.turnRateRad * 1.8).toFixed(1))),
+          hips: jp(0, Number((-twistDeg * 0.3).toFixed(1)), 0, pivotHipX, pivotHipY, 0),
+        };
       } else {
         runtime.phase = 'idle';
         outSlot = 'idle';
         outAnimTimeSec = runtime.saccadeClockSec;
+        if (Math.abs(runtime.torsoTwistDeg) > 0.4) {
+          puppetPose = {
+            torso: jp(0, Number(runtime.torsoTwistDeg.toFixed(1)), 0),
+          };
+        }
       }
     }
 
@@ -1074,10 +1257,32 @@ export function stepLiveDirectorFrame(params: {
     });
   }
 
-  // 3. Natural Head & Eye Gaze (Anticipation Glance, Reverse Over-the-Shoulder Glance, Cursor Aim, Micro-Saccades)
+  // 3. Natural Head & Eye Gaze (Lazy World-Space Follow, Reverse Glance, Cursor Aim, Micro-Saccades)
+  // World-space critically-damped lazy head follow:
+  // Keeps the head calm during single or rapid multi-tap turns (zero key-press telegraphing),
+  // then smoothly glides around in ONE fluid sweep to catch up to the new body heading.
+  const turnSmoothForHead = clampNum(config.turnSmoothing ?? 0.62, 0, 1);
+  const headFollowTau = 0.22 + turnSmoothForHead * 0.30;
+  const headOmega = 1.0 / headFollowTau;
+  const headWorldErr = wrapAngleRad(runtime.yawRad - runtime.headWorldYawRad);
+  const headSpringAcc =
+    headWorldErr * headOmega * headOmega - 2 * headOmega * runtime.headWorldYawVelRad;
+  runtime.headWorldYawVelRad += headSpringAcc * dt;
+  runtime.headWorldYawRad = wrapAngleRad(
+    runtime.headWorldYawRad + runtime.headWorldYawVelRad * dt
+  );
+  // Keep natural anatomical neck limit (±38°) during rapid 180° turns
+  const clampedNeckLagRad = clampNum(
+    wrapAngleRad(runtime.headWorldYawRad - runtime.yawRad),
+    -0.66,
+    0.66
+  );
+  runtime.headWorldYawRad = wrapAngleRad(runtime.yawRad + clampedNeckLagRad);
+
   let targetTiltFB = 0;
   let targetTurnLR = 0;
   let targetTiltLR = 0;
+  let headDampTau = 0.22;
 
   if (config.gazeMode === 'cursor' || config.passMask === 'headFace') {
     const nx = clampNum(input.cursorNx ?? 0, -1, 1);
@@ -1085,17 +1290,19 @@ export function stepLiveDirectorFrame(params: {
     targetTurnLR = nx * 46;
     targetTiltFB = ny * 28;
     targetTiltLR = -nx * 10;
+    headDampTau = 0.1;
   } else if (isReversing && config.glanceBackOnReverse) {
     // Natural human over-the-shoulder glance back toward the log when backing up!
     targetTurnLR = 44;
     targetTiltFB = 12;
     targetTiltLR = -8;
+    headDampTau = 0.16;
   } else if (
     config.autoAnticipationGaze &&
     runtime.nearestCandidate &&
     runtime.nearestCandidate.distance < config.proximityRadius * 0.85
   ) {
-    // Subtle natural anticipation glance toward the rock/log you're about to interact with!
+    // Subtle natural glance toward the rock/log you're about to interact with!
     const cand = runtime.nearestCandidate;
     const dx = cand.target.contactPin[0] - runtime.pos[0];
     const dz = cand.target.contactPin[2] - runtime.pos[2];
@@ -1103,19 +1310,21 @@ export function stepLiveDirectorFrame(params: {
     const relYawDeg = (wrapAngleRad(worldAngle - runtime.yawRad) * 180) / Math.PI;
     targetTurnLR = clampNum(relYawDeg * 0.55, -45, 45);
     targetTiltFB = cand.actionKind === 'stepOver' || cand.actionKind === 'pickup' ? 16 : 8;
+    headDampTau = 0.2;
   } else if (config.gazeMode === 'pathAhead') {
-    // Lead turns slightly with the head (humans look into a turn before the hips finish rotating!)
-    targetTurnLR = clampNum(runtime.turnRateRad * 18, -32, 32);
-    targetTiltLR = clampNum(-runtime.turnRateRad * 4, -8, 8);
+    // Lazy follow: head lags smoothly behind the turning body and catches up in one fluid motion
+    targetTurnLR = (clampedNeckLagRad * 180) / Math.PI;
+    targetTiltLR = clampNum(-runtime.turnRateRad * 2.0, -5, 5);
+    headDampTau = 0.16;
   }
 
   if (config.microSaccades) {
     const t = runtime.saccadeClockSec;
-    targetTurnLR += Math.sin(t * 0.83) * 2.4 + Math.sin(t * 2.17) * 1.1;
-    targetTiltFB += Math.cos(t * 0.67) * 1.5;
+    targetTurnLR += Math.sin(t * 0.83) * 2.0 + Math.sin(t * 2.17) * 0.9;
+    targetTiltFB += Math.cos(t * 0.67) * 1.2;
   }
 
-  const headAlpha = 1 - Math.exp(-dt / 0.12);
+  const headAlpha = 1 - Math.exp(-dt / headDampTau);
   runtime.headPoseDeg[0] += (targetTiltFB - runtime.headPoseDeg[0]) * headAlpha;
   runtime.headPoseDeg[1] += (targetTurnLR - runtime.headPoseDeg[1]) * headAlpha;
   runtime.headPoseDeg[2] += (targetTiltLR - runtime.headPoseDeg[2]) * headAlpha;
@@ -1188,6 +1397,7 @@ export function stepLiveDirectorFrame(params: {
     speedScale: outSpeedScale,
     isLocomotion,
     isReversing,
+    gaitOverride,
     puppetPose,
     faceHeadPose,
     armedTrigger: runtime.nearestCandidate,

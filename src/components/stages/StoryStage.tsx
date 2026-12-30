@@ -4927,6 +4927,7 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
               onPickAnimForMixSlotB={handlePickAnimForMixSlotB}
               onOpenSkyAtmosphere={() => setModifyContext({ kind: 'skyAtmosphere' })}
               onOpenPanoramaVista={() => setModifyContext({ kind: 'panoramaVista' })}
+              onOpenPostFx={() => setModifyContext({ kind: 'postFx' })}
               stageSenseTargets={stageSenseTargets}
             />
             </MaybeMobileDrawer>
@@ -4936,6 +4937,7 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
             isPhoneViewport={isPhone}
             mobileForcePortraitFrame={isPhone && mobileFrameMode === '9:16'}
             project={currentProject}
+            postProcessing={currentProject?.postProcessing}
             currentLevel={currentLevel}
             customAssets={customAssets}
             sceneState={sceneState}
