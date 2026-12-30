@@ -2535,6 +2535,7 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
   const storyLivingMatrixCacheRef = useRef(createLivingScatterMatrixCache());
   const storyLivingVisSigRef = useRef('');
   const storyFishSpeciesRef = useRef(getLivingSceneControls().fishSpecies);
+  const storyFishAmountRef = useRef(getLivingSceneControls().fishAmount);
   const storyFishHazardsScratchRef = useRef<FishHazardPoint[]>([]);
   const liveDirectorRuntimeRef = useRef<{
     state: LiveDirectorRuntimeState | null;
@@ -15670,8 +15671,19 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
 
         const raysOn = Boolean(look.godRaysEnabled);
         const raysStrength = THREE.MathUtils.clamp(look.godRaysIntensity ?? 0.72, 0, 1.5);
+        // Story volumetric canopy rig handles cinema beams focused on hero/target.
+        // If 3D cinema beams are enabled on the cinema rig, suppress the stage & world volumetric atmosphere
+        // to prevent multi-pass beam stacking over the stream and character.
+        const cinemaBeamsActive = Boolean(
+          cinema.volumetricBeamsEnabled &&
+          (cinema.volumetricBeamIntensity ?? 0.55) > 0.02 &&
+          refs.volumetricLightRig &&
+          !refs.isSoftwareGl
+        );
+        const wantGodRaysAtmosphere = raysOn && raysStrength > 0.02 && !cinemaBeamsActive;
+
         if (refs.stageVolAtmo) {
-          refs.stageVolAtmo.group.visible = !cur.sceneState.worldImported && raysOn && raysStrength > 0.02;
+          refs.stageVolAtmo.group.visible = !cur.sceneState.worldImported && wantGodRaysAtmosphere;
           if (refs.stageVolAtmo.group.visible) {
             _storyAtmoState.sunPos.copy(_storySunDir).normalize().multiplyScalar(80);
             _storyAtmoState.sunColor.copy(_storySunColor);
@@ -15679,22 +15691,36 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
             _storyAtmoState.horizonColor.set(look.fogColor || look.skyColor || '#264430');
             _storyAtmoState.fogColor.copy(_storyAtmoState.horizonColor);
             refs.stageVolAtmo.applyConfig({
-              godRaysEnabled: raysOn,
-              godRaysIntensity: raysStrength,
-              godRaysSoftness: cinema.volumetricBeamSoftness ?? 0.62,
+              godRaysEnabled: true,
+              godRaysIntensity: raysStrength * 0.45,
+              godRaysSoftness: cinema.volumetricBeamSoftness ?? 0.65,
               atmosphericDust: !cinema.dustMotesEnabled
                 ? 0
-                : THREE.MathUtils.clamp((cinema.dustMotesDensity ?? 0.65) / 1.15, 0, 1),
+                : THREE.MathUtils.clamp((cinema.dustMotesDensity ?? 0.65) / 1.5, 0, 0.6),
             });
             refs.stageVolAtmo.syncAtmosphere(_storyAtmoState, _storyAtmoStubLevel);
             refs.stageVolAtmo.update(camera, dt, effElapsedSec, _storyAtmoState, refs.controls.target);
           }
         }
         if (cur.sceneState.worldImported && refs.worldHandles?.volumetricAtmosphere) {
-          refs.worldHandles.volumetricAtmosphere.group.visible = raysOn || Boolean(currentLevel?.godRaysEnabled);
+          refs.worldHandles.volumetricAtmosphere.group.visible = wantGodRaysAtmosphere;
           if (refs.worldHandles.volumetricAtmosphere.group.visible) {
             _storyAtmoState.sunPos.copy(_storySunDir).normalize().multiplyScalar(80);
             _storyAtmoState.sunColor.copy(_storySunColor);
+            _storyAtmoState.sunIntensity = keyLightDef?.intensity ?? 1.8;
+            _storyAtmoState.horizonColor.set(look.fogColor || look.skyColor || '#264430');
+            _storyAtmoState.fogColor.copy(_storyAtmoState.horizonColor);
+            refs.worldHandles.volumetricAtmosphere.applyConfig({
+              godRaysEnabled: true,
+              godRaysIntensity: raysStrength * 0.45,
+              godRaysSoftness: cinema.volumetricBeamSoftness ?? 0.65,
+              atmosphericDust: !cinema.dustMotesEnabled
+                ? 0
+                : THREE.MathUtils.clamp((cinema.dustMotesDensity ?? 0.65) / 1.5, 0, 0.6),
+            });
+            if (currentLevel) {
+              refs.worldHandles.volumetricAtmosphere.syncAtmosphere(_storyAtmoState, currentLevel);
+            }
             refs.worldHandles.volumetricAtmosphere.update(
               camera,
               dt,
@@ -15923,8 +15949,13 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
           }
           // Keep Story mode brook fish alive: swimming, tail propulsion, mouth puckers, food seeking, & character spook!
           const storyLivingCtrl = getLivingSceneControls();
-          if (storyLivingCtrl.fishSpecies !== storyFishSpeciesRef.current && cur.currentLevel) {
+          if (
+            (storyLivingCtrl.fishSpecies !== storyFishSpeciesRef.current ||
+              Math.abs(storyLivingCtrl.fishAmount - storyFishAmountRef.current) > 0.005) &&
+            cur.currentLevel
+          ) {
             storyFishSpeciesRef.current = storyLivingCtrl.fishSpecies;
+            storyFishAmountRef.current = storyLivingCtrl.fishAmount;
             wh.refreshRiverFishInPlace?.(cur.currentLevel);
             storyLivingVisSigRef.current = '';
             setLivingSceneSnapshot({
@@ -16204,7 +16235,14 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
               ? THREE.MathUtils.clamp(cinema.cinemaDofAperture ?? 2.4, 0.4, 5.5)
               : pp?.dofBokehScale ?? 2.0;
 
-            _storyPostCfg.godRaysEnabled = raysOn || Boolean(pp?.godRaysEnabled);
+            // Screen-space 2D god rays: only enable if 3D physical beam shafts are not already active,
+            // avoiding double-stacking radial glare over 3D atmospheric rays.
+            const beamsActiveNow = Boolean(
+              cinemaBeamsActive ||
+              refs.worldHandles?.volumetricAtmosphere?.group.visible ||
+              refs.stageVolAtmo?.group.visible
+            );
+            _storyPostCfg.godRaysEnabled = !beamsActiveNow && (raysOn || Boolean(pp?.godRaysEnabled));
             _storyPostCfg.godRaysIntensity = raysOn
               ? Math.max(raysStrength, pp?.godRaysEnabled ? pp.godRaysIntensity ?? 0 : 0)
               : pp?.godRaysIntensity ?? 0.52;
@@ -17352,6 +17390,7 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
     refs.worldContainer.add(handles.group);
     storyLivingVisSigRef.current = '';
     storyFishSpeciesRef.current = getLivingSceneControls().fishSpecies;
+    storyFishAmountRef.current = getLivingSceneControls().fishAmount;
     const publishStoryLiving = () => {
       if (abortController.signal.aborted || refs.worldHandles !== handles) return;
       storyLivingVisSigRef.current = '';

@@ -584,8 +584,9 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
   const livingMatrixCacheRef = useRef(createLivingScatterMatrixCache());
   const livingVisSigRef = useRef('');
   const livingFishSpeciesRef = useRef(getLivingSceneControls().fishSpecies);
+  const livingFishAmountRef = useRef(getLivingSceneControls().fishAmount);
   const lastRockEcoSigRef = useRef('');
-  const lastWaterFishSpeciesRef = useRef<string | undefined>(undefined);
+  const lastWaterFishEcoSigRef = useRef<string>('');
   const tossFishFoodRef = useRef<(x?: number, z?: number) => void>(() => {});
   useEffect(() => {
     tossFishFoodRef.current = (optX?: number, optZ?: number) => {
@@ -3718,8 +3719,12 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
             }
           );
           syncDragonflyLivingUniforms(refs.islandHandles, livingCtrl, dt);
-          if (livingCtrl.fishSpecies !== livingFishSpeciesRef.current) {
+          if (
+            livingCtrl.fishSpecies !== livingFishSpeciesRef.current ||
+            Math.abs(livingCtrl.fishAmount - livingFishAmountRef.current) > 0.005
+          ) {
             livingFishSpeciesRef.current = livingCtrl.fishSpecies;
+            livingFishAmountRef.current = livingCtrl.fishAmount;
             refs.islandHandles.refreshRiverFishInPlace?.(curLevel);
             livingVisSigRef.current = '';
             setLivingSceneSnapshot({
@@ -5067,6 +5072,7 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
           wmc.bedTintColor ?? '',
           wmc.bankTintColor ?? '',
           (wmc.ecosystemProps ?? [])
+            .filter((p) => p.kind !== 'fish')
             .map((p) => `${p.kind}:${p.enabled ? 1 : 0}:${p.density.toFixed(2)}`)
             .join(','),
           waterStrokePtsTotal,
@@ -5380,8 +5386,10 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
     handles.updateWaterBodiesUniforms?.(level.terrain?.waterBodies, propsRef.current.selectedWaterBodyId);
     handles.updateWaterShorelineUniforms?.(liveTerrain.waterMakerConfig);
     lastRockEcoSigRef.current = `${liveTerrain.waterMakerConfig?.rockMossType ?? 'velvetCushion'}`;
-    lastWaterFishSpeciesRef.current = liveTerrain.waterMakerConfig?.fishSpecies;
+    const initFishSlot = liveTerrain.waterMakerConfig?.ecosystemProps?.find((p) => p.kind === 'fish');
+    lastWaterFishEcoSigRef.current = `${liveTerrain.waterMakerConfig?.fishSpecies ?? ''}|${initFishSlot ? `${initFishSlot.enabled ? 1 : 0}:${initFishSlot.density.toFixed(2)}` : 'none'}`;
     livingFishSpeciesRef.current = getLivingSceneControls().fishSpecies;
+    livingFishAmountRef.current = getLivingSceneControls().fishAmount;
     handles.updateMountainUniforms?.(liveTerrain.mountainConfig);
     handles.updateProceduralUniforms?.(liveTerrain.proceduralConfig);
     handles.updateTerrainQualityUniforms?.(propsRef.current.terrainQuality ?? 'balanced');
@@ -5978,9 +5986,15 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
   ]);
 
   useEffect(() => {
-    const nextSpecies = level.terrain?.waterMakerConfig?.fishSpecies;
-    if (nextSpecies === lastWaterFishSpeciesRef.current) return;
-    lastWaterFishSpeciesRef.current = nextSpecies;
+    const fishWmc = level.terrain?.waterMakerConfig;
+    const fishSlot = fishWmc?.ecosystemProps?.find((p) => p.kind === 'fish');
+    const nextFishSig = `${fishWmc?.fishSpecies ?? ''}|${fishSlot ? `${fishSlot.enabled ? 1 : 0}:${fishSlot.density.toFixed(2)}` : 'none'}`;
+    if (!lastWaterFishEcoSigRef.current) {
+      lastWaterFishEcoSigRef.current = nextFishSig;
+      return;
+    }
+    if (nextFishSig === lastWaterFishEcoSigRef.current) return;
+    lastWaterFishEcoSigRef.current = nextFishSig;
     const refs = sceneRefs.current;
     if (!refs?.islandHandles?.refreshRiverFishInPlace) return;
     refs.islandHandles.refreshRiverFishInPlace(propsRef.current.level);
@@ -5991,7 +6005,10 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
       birdCount: refs.wildlifeSystem?.getBirdCount() ?? 0,
       source: 'world',
     });
-  }, [level.terrain?.waterMakerConfig?.fishSpecies]);
+  }, [
+    level.terrain?.waterMakerConfig?.fishSpecies,
+    level.terrain?.waterMakerConfig?.ecosystemProps,
+  ]);
 
   // Rebuild entity meshes & hero start marker (fast Y-reposition only during live terrain sculpting)
   useEffect(() => {

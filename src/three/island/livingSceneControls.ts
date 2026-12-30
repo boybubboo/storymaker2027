@@ -11,6 +11,8 @@ import type { IslandSceneHandles } from './types';
 export interface LivingSceneControlsState {
   // Brook Fish (intelligent river/pond fish)
   fishVisible: boolean;
+  /** Multiplier for how many fish inhabit the river/pond (0.0..2.0). */
+  fishAmount: number;
   /** Multiplier for fish swim speed, tail beat cadence & lip pucker rhythm (0.2..2.5). */
   fishSpeed: number;
   /** Multiplier for sculpted fish body scale (0.45..2.2). */
@@ -88,6 +90,7 @@ export interface DragonflyLivingUniforms {
 
 export const DEFAULT_LIVING_CONTROLS: LivingSceneControlsState = {
   fishVisible: true,
+  fishAmount: 1.0,
   fishSpeed: 1.0,
   fishSize: 1.0,
   fishSpread: 1.0,
@@ -155,6 +158,7 @@ export function updateLivingSceneControls(patch: Partial<LivingSceneControlsStat
   const next: LivingSceneControlsState = {
     ...controlsState,
     ...patch,
+    ...(patch.fishAmount !== undefined ? { fishAmount: clamp(patch.fishAmount, 0.0, 2.0) } : {}),
     ...(patch.fishSpeed !== undefined ? { fishSpeed: clamp(patch.fishSpeed, 0.2, 2.5) } : {}),
     ...(patch.fishSize !== undefined ? { fishSize: clamp(patch.fishSize, 0.25, 2.2) } : {}),
     ...(patch.fishSpread !== undefined ? { fishSpread: clamp(patch.fishSpread, 0.25, 1.8) } : {}),
@@ -210,6 +214,7 @@ export function resetLivingGroup(group: 'fish' | 'dragonflies' | 'birds' | 'wind
   if (group === 'fish') {
     updateLivingSceneControls({
       fishVisible: DEFAULT_LIVING_CONTROLS.fishVisible,
+      fishAmount: DEFAULT_LIVING_CONTROLS.fishAmount,
       fishSpeed: DEFAULT_LIVING_CONTROLS.fishSpeed,
       fishSize: DEFAULT_LIVING_CONTROLS.fishSize,
       fishSpread: DEFAULT_LIVING_CONTROLS.fishSpread,

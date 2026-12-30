@@ -138,6 +138,15 @@ export const StoryRightLivingSection: React.FC<StoryRightLivingSectionProps> = (
             })}
           </div>
           <SliderNumericPair
+            label="Fish Amount"
+            value={ctrl.fishAmount}
+            min={0}
+            max={2.0}
+            step={0.05}
+            unit="×"
+            onChange={(v) => updateLivingSceneControls({ fishAmount: v })}
+          />
+          <SliderNumericPair
             label="Fish Size"
             value={ctrl.fishSize}
             min={0.25}

@@ -224,9 +224,9 @@ export class VolumetricAtmosphereSystem {
           .mul(distFade)
           .mul(float(0.54).add(forwardScatter.mul(0.78)))
           .mul(uDustIntensity)
-          .mul(0.78),
+          .mul(0.65),
         float(0.0),
-        float(1.0)
+        float(0.55)
       );
       alpha.lessThan(0.006).discard();
       return vec4(moteCol, alpha);
@@ -252,7 +252,7 @@ export class VolumetricAtmosphereSystem {
       depthWrite: false,
       side: THREE.FrontSide,
       blending: THREE.AdditiveBlending,
-      toneMapped: false,
+      toneMapped: true,
     });
     mat.userData.skipBotwStyle = true;
 
@@ -264,13 +264,17 @@ export class VolumetricAtmosphereSystem {
 
       const cosTheta = dot(viewDir, uSunDir);
       const mieScatter = pow(max(float(0.0), cosTheta.mul(0.5).add(0.5)), float(3.8))
-        .mul(1.55)
-        .add(0.24);
+        .mul(1.35)
+        .add(0.22);
 
       // True view-space Gaussian Fresnel silhouette dissolution tuned live via uGodRaysSoftness
       const ndotv = clamp(abs(dot(normalView, positionViewDirection)), float(0.0), float(1.0));
       const edgePow = mix(float(1.4), float(4.6), uGodRaysSoftness);
       const edgeFade = pow(smoothstep(float(0.0), float(0.92), ndotv), edgePow);
+
+      // Axial look-through fade: dissolves the shaft when camera points down the cone axis
+      // so top-down and high-angle camera framings never turn into solid overlapping discs.
+      const axialFade = float(1.0).sub(pow(clamp(abs(cosTheta), float(0.0), float(1.0)), float(3.2)).mul(0.62));
 
       // Cubic top & bottom vertical diffusion
       const topFade = pow(smoothstep(float(0.0), mix(float(0.14), float(0.3), uGodRaysSoftness), uv().y), float(1.4));
@@ -286,18 +290,18 @@ export class VolumetricAtmosphereSystem {
       const camFade = smoothstep(float(2.2), float(7.8), distToCam);
       const shaftCol = mix(uHorizonColor, uSunColor, mieScatter.mul(0.68).add(0.32));
 
-      const alpha = clamp(
-        edgeFade
-          .mul(vertFade)
-          .mul(mieScatter)
-          .mul(turbulence)
-          .mul(camFade)
-          .mul(uGodRaysIntensity)
-          .mul(uGodRaysEnabled)
-          .mul(0.36),
-        float(0.0),
-        float(1.0)
-      );
+      // Softened per-shaft alpha multiplier (0.10) with safety cap at 0.20
+      // guarantees that even 8 fully overlapping beams can never exceed 0.50 combined atmospheric opacity.
+      const rawAlpha = edgeFade
+        .mul(vertFade)
+        .mul(axialFade)
+        .mul(mieScatter)
+        .mul(turbulence)
+        .mul(camFade)
+        .mul(uGodRaysIntensity)
+        .mul(uGodRaysEnabled)
+        .mul(0.10);
+      const alpha = clamp(rawAlpha, float(0.0), float(0.20));
 
       return vec4(shaftCol, alpha);
     })();

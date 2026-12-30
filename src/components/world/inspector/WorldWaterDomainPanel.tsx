@@ -1,5 +1,7 @@
 import React, { useMemo } from 'react';
 import {
+  ChevronDown,
+  ChevronRight,
   Eraser,
   Eye,
   EyeOff,
@@ -23,6 +25,7 @@ import { resolveGrassConfig } from '../../../three/world/stylizedGrassSystem';
 import {
   updateLivingSceneControls,
   useLivingSceneControls,
+  useLivingSceneSnapshot,
 } from '../../../three/island/livingSceneControls';
 import {
   IslandTerrain,
@@ -203,6 +206,8 @@ export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
   controlHintBadge,
 }) => {
   const [oceanLayerExpanded, setOceanLayerExpanded] = React.useState(false);
+  const [shorelineEdgeOpen, setShorelineEdgeOpen] = React.useState(true);
+  const [riverRocksOpen, setRiverRocksOpen] = React.useState(true);
   const waterBodies = terrain.waterBodies ?? createDefaultWaterBodies();
   const selectedWb =
     waterBodies.find((wb) => wb.id === store.selectedWaterBodyId) ?? waterBodies[0] ?? null;
@@ -225,6 +230,7 @@ export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
     : baseWmc;
   const ecoProps = resolveWaterEcosystemProps(wmc);
   const livingCtrl = useLivingSceneControls();
+  const livingSnap = useLivingSceneSnapshot();
   const paintedWaterCount = paintedStrokes.length;
   const hasExistingWater = paintedWaterCount > 0 || waterBodies.length > 0;
 
@@ -1316,155 +1322,307 @@ export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
           </div>
         </div>
 
-        <div className="p-2 rounded-xl bg-white dark:bg-[#171A23] space-y-2 border border-slate-200/70 dark:border-white/5">
-          <div className="text-[10px] font-extrabold uppercase tracking-wide text-teal-600 dark:text-teal-300">
-            Shoreline Wetness &amp; Boulder Weathering
+        {/* Quick Stone & Shore Presets */}
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between px-0.5">
+            <span className="text-[10px] font-extrabold uppercase tracking-wide text-slate-600 dark:text-slate-300">
+              Stone &amp; Shore Presets
+            </span>
+            <span className="text-[9.5px] font-semibold text-slate-400">
+              1-click feel
+            </span>
           </div>
-          {(
-            [
-              {
-                key: 'shoreWetness',
-                label: 'Wet Margin & Moisture Sheen',
-                val: wmc.shoreWetness ?? 1.0,
-                min: 0,
-                max: 1.5,
-                step: 0.05,
-                fmt: (v: number) => `${Math.round(v * 100)}%`,
-                accent: 'accent-[#0EA5E9]',
-              },
-              {
-                key: 'shoreGravelMix',
-                label: 'Mud, Silt & Gravel Margin (0 = None)',
-                val: wmc.shoreGravelMix ?? 0.9,
-                min: 0,
-                max: 1.4,
-                step: 0.05,
-                fmt: (v: number) => `${Math.round(v * 100)}%`,
-                accent: 'accent-[#D97706]',
-              },
-              {
-                key: 'shoreMarginDepth',
-                label: 'Mud & Shore Margin Depth (Spread)',
-                val: wmc.shoreMarginDepth ?? 1.0,
-                min: 0,
-                max: 2.0,
-                step: 0.05,
-                fmt: (v: number) => `${Math.round(v * 100)}%`,
-                accent: 'accent-[#B45309]',
-              },
-              {
-                key: 'rockSpecular',
-                label: 'River Rock Specular Shine (0% = Matte)',
-                val: wmc.rockSpecular ?? 0.18,
-                min: 0,
-                max: 1.0,
-                step: 0.02,
-                fmt: (v: number) => `${Math.round(v * 100)}%`,
-                accent: 'accent-[#64748B]',
-              },
-              {
-                key: 'boulderWaterline',
-                label: 'Dark Wet Boulder Waterline',
-                val: wmc.boulderWaterline ?? 1.05,
-                min: 0,
-                max: 1.5,
-                step: 0.05,
-                fmt: (v: number) => `${Math.round(v * 100)}%`,
-                accent: 'accent-[#0284C7]',
-              },
-              {
-                key: 'rockMossLichen',
-                label: 'Boulder Moss Coverage',
-                val: wmc.rockMossLichen ?? 1.0,
-                min: 0,
-                max: 1.5,
-                step: 0.05,
-                fmt: (v: number) => `${Math.round(v * 100)}%`,
-                accent: 'accent-[#22C55E]',
-              },
-              {
-                key: 'rockMossScale',
-                label: 'Moss Paint Detail Scale',
-                val: wmc.rockMossScale ?? 1.65,
-                min: 0.5,
-                max: 3.0,
-                step: 0.05,
-                fmt: (v: number) => `${v.toFixed(2)}x`,
-                accent: 'accent-[#16A34A]',
-              },
-              {
-                key: 'rockMossBump',
-                label: 'Stone & Moss 3D Relief',
-                val: wmc.rockMossBump ?? 1.15,
-                min: 0,
-                max: 1.8,
-                step: 0.05,
-                fmt: (v: number) => `${Math.round(v * 100)}%`,
-                accent: 'accent-[#15803D]',
-              },
-            ] as const
-          ).map((ctrl) => (
-            <label key={ctrl.key} className="block space-y-0.5">
-              <div className="flex justify-between text-[10px] font-semibold">
-                <span>{ctrl.label}</span>
-                <span className="tabular-nums text-slate-500">
-                  {ctrl.fmt(ctrl.val)}
-                </span>
-              </div>
-              <input
-                type="range"
-                min={ctrl.min}
-                max={ctrl.max}
-                step={ctrl.step}
-                value={ctrl.val}
-                onChange={(e) =>
-                  patchWaterMaker(`adjust ${ctrl.label}`, {
-                    [ctrl.key]: Number(e.target.value),
-                  })
-                }
-                className={`w-full ${ctrl.accent}`}
-              />
-            </label>
-          ))}
+          <div className="grid grid-cols-3 gap-1">
+            {(
+              [
+                {
+                  id: 'dryMatte',
+                  label: 'Dry Matte',
+                  hint: 'Velvety matte fieldstones with rich moss & minimal shine',
+                  patch: {
+                    rockSpecular: 0.04,
+                    boulderWaterline: 0.35,
+                    rockMossLichen: 0.85,
+                    rockMossBump: 1.25,
+                    shoreWetness: 0.55,
+                  },
+                },
+                {
+                  id: 'dampWoodland',
+                  label: 'Damp Woodland',
+                  hint: 'Soft woodland brook stones with lush velvet moss cushions',
+                  patch: {
+                    rockSpecular: 0.16,
+                    boulderWaterline: 1.05,
+                    rockMossLichen: 1.05,
+                    rockMossBump: 1.2,
+                    shoreWetness: 1.05,
+                  },
+                },
+                {
+                  id: 'wetRapids',
+                  label: 'Wet Rapids',
+                  hint: 'Splash-slicked river boulders with high wet waterlines',
+                  patch: {
+                    rockSpecular: 0.62,
+                    boulderWaterline: 1.35,
+                    rockMossLichen: 0.55,
+                    rockMossBump: 1.0,
+                    shoreWetness: 1.35,
+                  },
+                },
+              ] as const
+            ).map((preset) => {
+              const isActive =
+                Math.abs((wmc.rockSpecular ?? 0.18) - preset.patch.rockSpecular) <= 0.05 &&
+                Math.abs((wmc.boulderWaterline ?? 1.05) - preset.patch.boulderWaterline) <= 0.12 &&
+                Math.abs((wmc.shoreWetness ?? 1.0) - preset.patch.shoreWetness) <= 0.12;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  title={preset.hint}
+                  onClick={() => patchWaterMaker(`apply ${preset.label} stone preset`, preset.patch, true)}
+                  className={`py-1.5 px-1.5 rounded-lg text-[10px] font-bold border transition-colors ${
+                    isActive
+                      ? 'bg-[#0EA5E9]/15 border-[#0EA5E9] text-sky-900 dark:text-sky-100'
+                      : 'bg-white dark:bg-[#171A23] border-slate-200/80 dark:border-white/10 text-slate-700 dark:text-slate-300 hover:border-sky-400/60'
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
 
-          <div className="pt-1.5 border-t border-slate-200/70 dark:border-white/10 space-y-1">
-            <div className="text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
-              River Rock Moss Paint Style
+        {/* Sub-Card A: Collapsible Shoreline Edge */}
+        <div className="rounded-xl bg-white dark:bg-[#171A23] border border-slate-200/70 dark:border-white/5 overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setShorelineEdgeOpen((v) => !v)}
+            className="w-full px-2.5 py-2 flex items-center justify-between gap-2 text-left hover:bg-slate-50 dark:hover:bg-white/[0.03] transition-colors"
+            aria-expanded={shorelineEdgeOpen}
+          >
+            <div className="flex items-center gap-1.5 min-w-0">
+              {shorelineEdgeOpen ? (
+                <ChevronDown size={13} className="text-teal-600 dark:text-teal-300 shrink-0" />
+              ) : (
+                <ChevronRight size={13} className="text-teal-600 dark:text-teal-300 shrink-0" />
+              )}
+              <span className="text-[10px] font-extrabold uppercase tracking-wide text-teal-600 dark:text-teal-300 truncate">
+                Shoreline Edge
+              </span>
             </div>
-            <div className="grid grid-cols-3 gap-1">
-              {MOSS_LICHEN_TYPE_META.map((m) => {
-                const active = (wmc.rockMossType ?? 'velvetCushion') === m.id;
-                return (
-                  <button
-                    key={m.id}
-                    type="button"
-                    title={m.shortDesc}
-                    onClick={() =>
-                      patchWaterMaker(`set rock moss style ${m.label}`, {
-                        rockMossType: m.id,
+            <span className="tabular-nums text-[9.5px] font-semibold text-slate-500 shrink-0">
+              Wet {Math.round((wmc.shoreWetness ?? 1.0) * 100)}% · Mud{' '}
+              {Math.round((wmc.shoreGravelMix ?? 0.9) * 100)}%
+            </span>
+          </button>
+          {shorelineEdgeOpen && (
+            <div className="px-2.5 pb-2.5 pt-1 space-y-2 border-t border-slate-100 dark:border-white/5">
+              {(
+                [
+                  {
+                    key: 'shoreWetness',
+                    label: 'Wet Margin & Moisture Sheen',
+                    val: wmc.shoreWetness ?? 1.0,
+                    min: 0,
+                    max: 1.5,
+                    step: 0.05,
+                    fmt: (v: number) => `${Math.round(v * 100)}%`,
+                    accent: 'accent-[#0EA5E9]',
+                  },
+                  {
+                    key: 'shoreGravelMix',
+                    label: 'Mud, Silt & Gravel Margin (0 = None)',
+                    val: wmc.shoreGravelMix ?? 0.9,
+                    min: 0,
+                    max: 1.4,
+                    step: 0.05,
+                    fmt: (v: number) => `${Math.round(v * 100)}%`,
+                    accent: 'accent-[#D97706]',
+                  },
+                  {
+                    key: 'shoreMarginDepth',
+                    label: 'Mud & Shore Margin Depth (Spread)',
+                    val: wmc.shoreMarginDepth ?? 1.0,
+                    min: 0,
+                    max: 2.0,
+                    step: 0.05,
+                    fmt: (v: number) => `${Math.round(v * 100)}%`,
+                    accent: 'accent-[#B45309]',
+                  },
+                ] as const
+              ).map((ctrl) => (
+                <label key={ctrl.key} className="block space-y-0.5">
+                  <div className="flex justify-between text-[10px] font-semibold">
+                    <span>{ctrl.label}</span>
+                    <span className="tabular-nums text-slate-500">
+                      {ctrl.fmt(ctrl.val)}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={ctrl.min}
+                    max={ctrl.max}
+                    step={ctrl.step}
+                    value={ctrl.val}
+                    onChange={(e) =>
+                      patchWaterMaker(`adjust ${ctrl.label}`, {
+                        [ctrl.key]: Number(e.target.value),
                       })
                     }
-                    className={`py-1 px-1 rounded-lg border text-[10px] font-bold text-center transition-colors ${
-                      active
-                        ? 'bg-[#22C55E]/20 border-[#22C55E] text-emerald-900 dark:text-emerald-100'
-                        : 'bg-slate-50 dark:bg-[#1E2330] border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-300 hover:border-emerald-400'
-                    }`}
-                  >
-                    <div className="flex justify-center gap-0.5 mb-0.5">
-                      {m.defaultColors.map((hex, i) => (
-                        <span
-                          key={i}
-                          className="w-2 h-2 rounded-full border border-black/20"
-                          style={{ backgroundColor: hex }}
-                        />
-                      ))}
-                    </div>
-                    <span className="block truncate leading-tight">{m.label}</span>
-                  </button>
-                );
-              })}
+                    className={`w-full ${ctrl.accent}`}
+                  />
+                </label>
+              ))}
             </div>
-          </div>
+          )}
+        </div>
+
+        {/* Sub-Card B: Collapsible River Rocks & Moss */}
+        <div className="rounded-xl bg-white dark:bg-[#171A23] border border-slate-200/70 dark:border-white/5 overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setRiverRocksOpen((v) => !v)}
+            className="w-full px-2.5 py-2 flex items-center justify-between gap-2 text-left hover:bg-slate-50 dark:hover:bg-white/[0.03] transition-colors"
+            aria-expanded={riverRocksOpen}
+          >
+            <div className="flex items-center gap-1.5 min-w-0">
+              {riverRocksOpen ? (
+                <ChevronDown size={13} className="text-emerald-600 dark:text-emerald-300 shrink-0" />
+              ) : (
+                <ChevronRight size={13} className="text-emerald-600 dark:text-emerald-300 shrink-0" />
+              )}
+              <span className="text-[10px] font-extrabold uppercase tracking-wide text-emerald-700 dark:text-emerald-300 truncate">
+                River Rocks &amp; Moss
+              </span>
+            </div>
+            <span className="tabular-nums text-[9.5px] font-semibold text-slate-500 shrink-0">
+              Shine {Math.round((wmc.rockSpecular ?? 0.18) * 100)}% · Moss{' '}
+              {Math.round((wmc.rockMossLichen ?? 1.0) * 100)}%
+            </span>
+          </button>
+          {riverRocksOpen && (
+            <div className="px-2.5 pb-2.5 pt-1 space-y-2 border-t border-slate-100 dark:border-white/5">
+              {(
+                [
+                  {
+                    key: 'rockSpecular',
+                    label: 'River Rock Specular Shine (0% = Matte)',
+                    val: wmc.rockSpecular ?? 0.18,
+                    min: 0,
+                    max: 1.0,
+                    step: 0.02,
+                    fmt: (v: number) => `${Math.round(v * 100)}%`,
+                    accent: 'accent-[#64748B]',
+                  },
+                  {
+                    key: 'boulderWaterline',
+                    label: 'Dark Wet Boulder Waterline',
+                    val: wmc.boulderWaterline ?? 1.05,
+                    min: 0,
+                    max: 1.5,
+                    step: 0.05,
+                    fmt: (v: number) => `${Math.round(v * 100)}%`,
+                    accent: 'accent-[#0284C7]',
+                  },
+                  {
+                    key: 'rockMossLichen',
+                    label: 'Boulder Moss Coverage',
+                    val: wmc.rockMossLichen ?? 1.0,
+                    min: 0,
+                    max: 1.5,
+                    step: 0.05,
+                    fmt: (v: number) => `${Math.round(v * 100)}%`,
+                    accent: 'accent-[#22C55E]',
+                  },
+                  {
+                    key: 'rockMossScale',
+                    label: 'Moss Paint Detail Scale',
+                    val: wmc.rockMossScale ?? 1.65,
+                    min: 0.5,
+                    max: 3.0,
+                    step: 0.05,
+                    fmt: (v: number) => `${v.toFixed(2)}x`,
+                    accent: 'accent-[#16A34A]',
+                  },
+                  {
+                    key: 'rockMossBump',
+                    label: 'Stone & Moss 3D Relief',
+                    val: wmc.rockMossBump ?? 1.15,
+                    min: 0,
+                    max: 1.8,
+                    step: 0.05,
+                    fmt: (v: number) => `${Math.round(v * 100)}%`,
+                    accent: 'accent-[#15803D]',
+                  },
+                ] as const
+              ).map((ctrl) => (
+                <label key={ctrl.key} className="block space-y-0.5">
+                  <div className="flex justify-between text-[10px] font-semibold">
+                    <span>{ctrl.label}</span>
+                    <span className="tabular-nums text-slate-500">
+                      {ctrl.fmt(ctrl.val)}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={ctrl.min}
+                    max={ctrl.max}
+                    step={ctrl.step}
+                    value={ctrl.val}
+                    onChange={(e) =>
+                      patchWaterMaker(`adjust ${ctrl.label}`, {
+                        [ctrl.key]: Number(e.target.value),
+                      })
+                    }
+                    className={`w-full ${ctrl.accent}`}
+                  />
+                </label>
+              ))}
+
+              <div className="pt-1.5 border-t border-slate-200/70 dark:border-white/10 space-y-1">
+                <div className="text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                  River Rock Moss Paint Style
+                </div>
+                <div className="grid grid-cols-3 gap-1">
+                  {MOSS_LICHEN_TYPE_META.map((m) => {
+                    const active = (wmc.rockMossType ?? 'velvetCushion') === m.id;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        title={m.shortDesc}
+                        onClick={() =>
+                          patchWaterMaker(`set rock moss style ${m.label}`, {
+                            rockMossType: m.id,
+                          })
+                        }
+                        className={`py-1 px-1 rounded-lg border text-[10px] font-bold text-center transition-colors ${
+                          active
+                            ? 'bg-[#22C55E]/20 border-[#22C55E] text-emerald-900 dark:text-emerald-100'
+                            : 'bg-slate-50 dark:bg-[#1E2330] border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-300 hover:border-emerald-400'
+                        }`}
+                      >
+                        <div className="flex justify-center gap-0.5 mb-0.5">
+                          {m.defaultColors.map((hex, i) => (
+                            <span
+                              key={i}
+                              className="w-2 h-2 rounded-full border border-black/20"
+                              style={{ backgroundColor: hex }}
+                            />
+                          ))}
+                        </div>
+                        <span className="block truncate leading-tight">{m.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Layering Contrast & Overhang */}
@@ -1761,21 +1919,50 @@ export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
                       </div>
                       {slot.enabled && (
                         <div className="space-y-1 pl-5">
-                          <div className="flex items-center gap-2">
-                            <span className="text-[9px] text-slate-400">Sparse</span>
-                            <input
-                              type="range"
-                              min={0.1}
-                              max={1.4}
-                              step={0.05}
-                              value={slot.density}
-                              onChange={(e) =>
-                                updateEcoProp(item.kind, { density: Number(e.target.value) })
-                              }
-                              className="flex-1 accent-[#0EA5E9]"
-                            />
-                            <span className="text-[9px] text-slate-400">Dense</span>
-                          </div>
+                          {item.kind === 'fish' ? (
+                            <label className="block space-y-0.5">
+                              <div className="flex items-center justify-between text-[9.5px] font-semibold">
+                                <span className="text-slate-600 dark:text-slate-300">
+                                  Fish Amount
+                                </span>
+                                <span className="tabular-nums text-slate-500">
+                                  {livingSnap.fishCount} active · {Math.round(slot.density * 100)}%
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <span className="text-[9px] text-slate-400">None</span>
+                                <input
+                                  type="range"
+                                  min={0}
+                                  max={2.0}
+                                  step={0.05}
+                                  value={slot.density}
+                                  onChange={(e) =>
+                                    updateEcoProp(item.kind, { density: Number(e.target.value) })
+                                  }
+                                  aria-label="Fish amount"
+                                  className="flex-1 accent-[#0EA5E9]"
+                                />
+                                <span className="text-[9px] text-slate-400">Many</span>
+                              </div>
+                            </label>
+                          ) : (
+                            <div className="flex items-center gap-2">
+                              <span className="text-[9px] text-slate-400">Sparse</span>
+                              <input
+                                type="range"
+                                min={0.1}
+                                max={1.4}
+                                step={0.05}
+                                value={slot.density}
+                                onChange={(e) =>
+                                  updateEcoProp(item.kind, { density: Number(e.target.value) })
+                                }
+                                className="flex-1 accent-[#0EA5E9]"
+                              />
+                              <span className="text-[9px] text-slate-400">Dense</span>
+                            </div>
+                          )}
                           {item.kind === 'fish' && (
                             <div className="space-y-1 pt-0.5">
                               <div className="grid grid-cols-3 gap-1">

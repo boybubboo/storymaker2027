@@ -1050,7 +1050,8 @@ export class PostProcessingPipeline {
           uDepthMistNearStart.add(fadeSpan),
           mistDist
         );
-        const skySoftCap = select(isSkyPixel, float(0.45), float(0.84));
+        // Never wash out the sky dome with depth mist (sky dome renders its own physical gradients and clouds)
+        const skySoftCap = select(isSkyPixel, float(0.0), float(0.84));
         const mistMix = clamp(mistFactor.mul(nearFade), float(0.0), skySoftCap);
         const warmMistTone = mix(uDepthMistColor, mix(uSunColor, uDepthMistColor, 0.55), 0.22);
         col.assign(mix(col, warmMistTone, mistMix));
@@ -1094,13 +1095,15 @@ export class PostProcessingPipeline {
         const h4 = beautyColorTex.sample(clamp(uvCoord.add(haloStep.mul(vec2(-0.65, -1.0))), vec2(0.002), vec2(0.998))).rgb;
         const avgNbr = h1.add(h2).add(h3).add(h4).mul(0.25);
         const nbrLuma = dot(avgNbr, vec3(0.2126, 0.7152, 0.0722));
-        const brightEdge = max(vec3(0.0), avgNbr.sub(vec3(0.62))).mul(smoothstep(0.52, 1.35, nbrLuma));
-        // Classic Kodak film halation leaks warm amber-red around sunlit edges + soft Pro-Mist silk veil
-        const halationBleed = brightEdge.mul(vec3(1.0, 0.36, 0.14)).mul(0.46);
-        const proMistVeil = avgNbr.mul(smoothstep(0.28, 1.25, nbrLuma)).mul(0.14);
+        const brightEdge = max(vec3(0.0), avgNbr.sub(vec3(0.72))).mul(smoothstep(0.70, 1.45, nbrLuma));
+        // Classic Kodak film halation leaks warm amber-red around sunlit edges + soft Pro-Mist silk veil on specular highlights
+        const halationBleed = brightEdge.mul(vec3(1.0, 0.32, 0.12)).mul(0.35);
+        const proMistVeil = avgNbr.mul(smoothstep(0.74, 1.45, nbrLuma)).mul(0.08);
         col.addAssign(halationBleed.add(proMistVeil).mul(uHalationIntensity));
         if (bloomPass) {
-          col.addAssign(bloomPass.rgb.mul(vec3(0.95, 0.32, 0.12)).mul(uHalationIntensity).mul(0.32));
+          If(uBloomEnabled.greaterThan(0.5), () => {
+            col.addAssign(bloomPass.rgb.mul(vec3(0.95, 0.32, 0.12)).mul(uHalationIntensity).mul(0.15));
+          });
         }
       });
 

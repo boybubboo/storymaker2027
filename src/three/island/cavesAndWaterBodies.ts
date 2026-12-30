@@ -1626,7 +1626,10 @@ export function buildRiverFishGroup(
     return [];
   }
 
-  const fishDensity = rootFishSlot ? rootFishSlot.density : 0.8;
+  const fishAmountMul = Math.max(0, getLivingSceneControls().fishAmount ?? 1.0);
+  if (fishAmountMul <= 0.01) return [];
+  const fishDensity = (rootFishSlot ? rootFishSlot.density : 0.8) * fishAmountMul;
+  if (fishDensity <= 0.01) return [];
   const handles: RiverFishHandle[] = [];
   const riverSplines: { spline: RiverSwimSpline; pts: [number, number][] }[] = [];
 
@@ -1815,8 +1818,8 @@ export function buildRiverFishGroup(
   });
 
   const totalCount = Math.min(
-    48,
-    Math.max(4, Math.round(Math.max(10, riverSplines.length * 10) * fishDensity))
+    64,
+    Math.max(1, Math.round(Math.max(10, riverSplines.length * 10) * fishDensity))
   );
   for (let i = 0; i < totalCount; i++) {
     const entry = riverSplines[i % riverSplines.length];
