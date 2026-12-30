@@ -226,6 +226,7 @@ export function createDefaultWaterMakerConfig(): WaterMakerConfig {
     depth: 2.1,
     lockDepth: true,
     waterLevelOffset: 0.04,
+    autoHugGround: false,
     bankSlope: 0.48,
     bankBench: 0.34,
     bedRoughness: 0.35,
@@ -371,11 +372,12 @@ export const WATER_ECOSYSTEM_PRESETS: WaterEcosystemPresetDef[] = [
     config: {
       presetId: 'creek',
       defaultWidth: 3.1,
-      depth: 1.15,
+      depth: 0.35,
       lockDepth: true,
       waterLevelOffset: 0.04,
-      bankSlope: 0.34,
-      bankBench: 0.22,
+      autoHugGround: true,
+      bankSlope: 0.56,
+      bankBench: 0.42,
       bedRoughness: 0.72,
       edgeRoughness: 0.74,
       topRimSoil: 'moss',
@@ -428,11 +430,12 @@ export const WATER_ECOSYSTEM_PRESETS: WaterEcosystemPresetDef[] = [
     config: {
       presetId: 'stream',
       defaultWidth: 4.0,
-      depth: 1.45,
+      depth: 0.28,
       lockDepth: true,
       waterLevelOffset: 0.04,
-      bankSlope: 0.52,
-      bankBench: 0.36,
+      autoHugGround: true,
+      bankSlope: 0.72,
+      bankBench: 0.54,
       bedRoughness: 0.4,
       edgeRoughness: 0.58,
       topRimSoil: 'grass',
@@ -725,8 +728,8 @@ export function evaluateWaterCrossSectionProfile(
   layer: number;
 } {
   const u = Math.min(1.15, Math.abs(uNorm));
-  const waterY = IslandTerrain.waterLevel + Math.max(0, cfg.waterLevelOffset ?? 0.04);
-  const depth = Math.max(0.3, Math.min(4.8, cfg.depth ?? 2.1));
+  const waterY = IslandTerrain.waterLevel + Math.max(-0.6, cfg.waterLevelOffset ?? 0.04);
+  const depth = Math.max(0.1, Math.min(4.8, cfg.depth ?? 2.1));
   const bedY = waterY - depth;
   const bankSlope = Math.max(0.1, Math.min(1.0, cfg.bankSlope ?? 0.48));
   const bankBench = Math.max(0, Math.min(1.0, cfg.bankBench ?? 0.34));
@@ -735,7 +738,7 @@ export function evaluateWaterCrossSectionProfile(
   // Inner channel half-span shrinks slightly as bankSlope becomes gentler or bench widens
   const channelCore = Math.max(0.28, 0.68 - bankSlope * 0.22 - bankBench * 0.14);
   const shelfOuter = Math.min(0.86, channelCore + 0.08 + bankBench * 0.22);
-  const shelfY = waterY - Math.min(depth * 0.42, 0.22 + (1 - bankBench) * 0.28);
+  const shelfY = waterY - Math.min(depth * 0.42, 0.06 + (1 - bankBench) * 0.22);
 
   let heightY = rimGroundY;
   if (u <= channelCore) {
@@ -904,7 +907,7 @@ function buildWaterBodyFromStroke(
     radiusX: rx,
     radiusZ: rz,
     width: fullW * 1.08,
-    waterLevelOffset: Math.max(0, cfg.waterLevelOffset ?? 0.04),
+    waterLevelOffset: Math.max(-0.6, cfg.waterLevelOffset ?? 0.04),
     waterColor: cfg.waterColor,
     deepMurkColor: cfg.deepColor,
     opacity: cfg.opacity,

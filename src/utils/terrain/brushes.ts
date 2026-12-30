@@ -806,6 +806,18 @@ export function applyTerrainBrush(
         };
       }
     } else {
+      // When autoHugGround is active (e.g. Woodland Stream / Mountain Creek / Shallow Bank-Level),
+      // automatically lift waterLevelOffset so the stream surface sits gently just ~0.12m below the local bank!
+      let strokeWaterOffset = waterCfg.waterLevelOffset ?? 0.04;
+      if (waterCfg.autoHugGround) {
+        const col = Math.max(0, Math.min(size, Math.round(((x + worldRadius) / (2 * worldRadius)) * size)));
+        const row = Math.max(0, Math.min(size, Math.round(((z + worldRadius) / (2 * worldRadius)) * size)));
+        const localGroundH = preH[row * width + col] ?? 0.5;
+        strokeWaterOffset = Math.max(
+          -0.4,
+          Math.min(12.0, Math.round((localGroundH - 0.12 - IslandTerrain.waterLevel) * 20) / 20)
+        );
+      }
       existingStrokes.push({
         id: strokeId ?? uid(),
         mode,
@@ -813,6 +825,7 @@ export function applyTerrainBrush(
         widthScale,
         config: {
           ...waterCfg,
+          waterLevelOffset: strokeWaterOffset,
           ecosystemProps: resolveWaterEcosystemProps(waterCfg).map((p) => ({ ...p })),
         },
       });

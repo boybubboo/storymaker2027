@@ -80,6 +80,7 @@ export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
     'depth',
     'lockDepth',
     'waterLevelOffset',
+    'autoHugGround',
     'bankSlope',
     'bankBench',
     'bedRoughness',
@@ -640,7 +641,58 @@ export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
 
       {/* 2. WATER PROFILE & CROSS-SECTION (LIVE) */}
       <div className="p-3 rounded-2xl bg-slate-100 dark:bg-[#1F2430] space-y-2.5">
-        <FieldLabel text="2. Water Profile &amp; Shape (Live)" />
+        <div className="flex items-center justify-between gap-2">
+          <FieldLabel text="2. Water Profile &amp; Shape (Live)" />
+          <button
+            type="button"
+            onClick={() => {
+              // Compute ground-hugging water surface offset from highlighted stroke or terrain center
+              const basePreH =
+                terrain.waterPreSculptHeights &&
+                terrain.waterPreSculptHeights.length === (terrain.size + 1) * (terrain.size + 1)
+                  ? terrain.waterPreSculptHeights
+                  : terrain.heights;
+              const tSize = terrain.size;
+              const tWidth = tSize + 1;
+              const worldRad = 96;
+              let targetGroundY = 0.5;
+              const hlStroke = paintedStrokes.find((s) => s.highlighted) ?? paintedStrokes[0];
+              if (hlStroke && hlStroke.points.length > 0) {
+                let sumY = 0;
+                for (const [px, pz] of hlStroke.points) {
+                  const col = Math.max(0, Math.min(tSize, Math.round(((px + worldRad) / (2 * worldRad)) * tSize)));
+                  const row = Math.max(0, Math.min(tSize, Math.round(((pz + worldRad) / (2 * worldRad)) * tSize)));
+                  sumY += basePreH[row * tWidth + col] ?? 0.5;
+                }
+                targetGroundY = sumY / hlStroke.points.length;
+              } else {
+                const mid = Math.floor(tSize / 2);
+                targetGroundY = basePreH[mid * tWidth + mid] ?? 0.5;
+              }
+              const bankLevelOffset = Math.max(
+                -0.4,
+                Math.min(8.0, Math.round((targetGroundY - 0.12 - IslandTerrain.waterLevel) * 20) / 20)
+              );
+              patchWaterMaker(
+                'make shallow bank-level stream',
+                {
+                  depth: 0.24,
+                  waterLevelOffset: bankLevelOffset,
+                  autoHugGround: true,
+                  bankSlope: 0.72,
+                  bankBench: 0.54,
+                  topRimAltitude: 0.18,
+                  bankTransitionAltitude: -0.08,
+                },
+                true
+              );
+            }}
+            className="px-2 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400 text-sky-700 dark:text-sky-300 text-[10px] font-extrabold transition shrink-0"
+            title="Make a gentle, shallow stream sitting nearly level with the surrounding banks"
+          >
+            Shallow Bank-Level
+          </button>
+        </div>
         <WaterCrossSectionPreview
           config={wmc}
           onChange={(patch, recordUndo) =>
@@ -696,7 +748,7 @@ export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
           </div>
           <input
             type="range"
-            min={0.4}
+            min={0.1}
             max={4.5}
             step={0.05}
             value={wmc.depth}
@@ -705,18 +757,39 @@ export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
           />
         </div>
 
-        <label className="block space-y-0.5">
-          <div className="flex justify-between text-[11px] font-semibold">
+        <div className="space-y-1">
+          <div className="flex items-center justify-between text-[11px] font-semibold">
             <span>Water Surface Altitude</span>
-            <span className="tabular-nums text-slate-500">
-              +{(wmc.waterLevelOffset ?? 0.04).toFixed(2)}m
-            </span>
+            <div className="flex items-center gap-1.5">
+              <span className="tabular-nums text-slate-500">
+                {(wmc.waterLevelOffset ?? 0.04) >= 0 ? '+' : ''}
+                {(wmc.waterLevelOffset ?? 0.04).toFixed(2)}m
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  patchWaterMaker(
+                    'toggle auto hug ground altitude',
+                    { autoHugGround: !wmc.autoHugGround },
+                    true
+                  )
+                }
+                className={`px-1.5 py-0.5 rounded-md text-[9px] font-extrabold border transition ${
+                  wmc.autoHugGround
+                    ? 'bg-emerald-500/20 border-emerald-400 text-emerald-700 dark:text-emerald-300'
+                    : 'bg-white dark:bg-[#171A23] border-slate-300/60 dark:border-white/15 text-slate-500'
+                }`}
+                title="Automatically match stream surface altitude just below surrounding banks when painting"
+              >
+                {wmc.autoHugGround ? 'Hug Bank' : 'Sea Level'}
+              </button>
+            </div>
           </div>
           <input
             type="range"
-            min={0}
-            max={0.4}
-            step={0.01}
+            min={-0.5}
+            max={8.0}
+            step={0.05}
             value={wmc.waterLevelOffset ?? 0.04}
             onChange={(e) =>
               patchWaterMaker('adjust water surface altitude', {
@@ -725,7 +798,11 @@ export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
             }
             className="w-full accent-[#0EA5E9]"
           />
-        </label>
+          <div className="flex justify-between text-[9px] text-slate-400">
+            <span>Deep Basin</span>
+            <span>Bank-Level / Hillside</span>
+          </div>
+        </div>
 
         <label className="block space-y-0.5">
           <div className="flex justify-between text-[11px] font-semibold">

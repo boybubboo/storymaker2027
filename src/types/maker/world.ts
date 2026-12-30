@@ -995,12 +995,14 @@ export interface WaterMakerConfig {
   presetId: WaterEcosystemPresetId;
   /** Default half-width (in meters) for painted channels & basins (live editable!) */
   defaultWidth: number;
-  /** Channel/basin water depth in meters (0.3..4.8) */
+  /** Channel/basin water depth in meters (0.1..4.8) */
   depth: number;
   /** Lock water carving depth uniformly relative to water level */
   lockDepth: boolean;
-  /** Water surface elevation offset relative to IslandTerrain.waterLevel (-0.6..0.6) */
+  /** Water surface elevation offset relative to IslandTerrain.waterLevel (-0.6..8.0) */
   waterLevelOffset: number;
+  /** Automatically match stream/water surface altitude just below surrounding banks when painting */
+  autoHugGround?: boolean;
   /** 0.1 (sharp undercut drop) .. 1.0 (gentle sloping beach shore) */
   bankSlope: number;
   /** 0 (direct plunge) .. 1 (broad shallow wading shelf for reeds, lilypads & pebbles) */

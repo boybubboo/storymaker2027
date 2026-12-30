@@ -12,7 +12,7 @@ interface WaterCrossSectionPreviewProps {
   onChange: (patch: Partial<WaterMakerConfig>, recordUndo?: boolean) => void;
 }
 
-type DragHandleKind = 'depth' | 'slope' | 'bench' | null;
+type DragHandleKind = 'depth' | 'slope' | 'bench' | 'altitude' | null;
 
 export const WaterCrossSectionPreview: React.FC<WaterCrossSectionPreviewProps> = ({
   config,
@@ -24,11 +24,19 @@ export const WaterCrossSectionPreview: React.FC<WaterCrossSectionPreviewProps> =
   const W = 280;
   const H = 136;
   const rimGroundY = 1.05;
-  // Map elevation [-5.0m .. +1.5m] -> SVG Y [122 .. 22]
-  const elevTop = 1.55;
-  const elevBottom = -5.1;
+  const depth = Math.max(0.1, Math.min(4.8, config.depth ?? 2.1));
+  const bankSlope = Math.max(0.1, Math.min(1.0, config.bankSlope ?? 0.48));
+  const bankBench = Math.max(0, Math.min(1.0, config.bankBench ?? 0.34));
+  const rawWaterY = IslandTerrain.waterLevel + Math.max(-0.6, config.waterLevelOffset ?? 0.04);
+  // Show true relative bank-to-water height in the cross-section while keeping deep water readable
+  const waterY = Math.min(rimGroundY - 0.04, rawWaterY);
+  const bankDropMeters = Math.max(0, rimGroundY - rawWaterY);
+  const isBankLevelShallow = bankDropMeters <= 0.35 && depth <= 0.55;
+
+  const elevTop = Math.max(rimGroundY + 0.45, waterY + 0.65);
+  const elevBottom = Math.min(waterY - depth - 0.45, rimGroundY - 3.6);
   const elevToY = (h: number) => {
-    const t = (elevTop - h) / (elevTop - elevBottom);
+    const t = (elevTop - h) / Math.max(0.5, elevTop - elevBottom);
     return Math.max(14, Math.min(H - 10, 18 + t * (H - 30)));
   };
   const yToElev = (sy: number) => {
@@ -37,10 +45,6 @@ export const WaterCrossSectionPreview: React.FC<WaterCrossSectionPreviewProps> =
   };
   const uToX = (u: number) => W * 0.5 + u * (W * 0.44);
 
-  const depth = Math.max(0.3, Math.min(4.8, config.depth ?? 2.1));
-  const bankSlope = Math.max(0.1, Math.min(1.0, config.bankSlope ?? 0.48));
-  const bankBench = Math.max(0, Math.min(1.0, config.bankBench ?? 0.34));
-  const waterY = IslandTerrain.waterLevel + Math.max(0, config.waterLevelOffset ?? 0.04);
   const waterScreenY = elevToY(waterY);
 
   // Sample exact cross-section using the shared 3D terrain water carver profile
@@ -140,8 +144,15 @@ export const WaterCrossSectionPreview: React.FC<WaterCrossSectionPreviewProps> =
 
     if (dragging === 'depth') {
       const targetElev = yToElev(sy);
-      const nextDepth = Math.max(0.4, Math.min(4.5, waterY - targetElev));
+      const nextDepth = Math.max(0.1, Math.min(4.5, waterY - targetElev));
       onChange({ depth: Math.round(nextDepth * 20) / 20 });
+    } else if (dragging === 'altitude') {
+      const targetElev = Math.max(
+        IslandTerrain.waterLevel - 0.5,
+        Math.min(rimGroundY - 0.04, yToElev(sy))
+      );
+      const nextOffset = Math.max(-0.5, Math.min(8.0, targetElev - IslandTerrain.waterLevel));
+      onChange({ waterLevelOffset: Math.round(nextOffset * 20) / 20 });
     } else if (dragging === 'slope') {
       // Dragging outward toward rim makes steeper cutbank (low bankSlope); dragging inward makes gentle shore
       const uVal = Math.abs(sx - W * 0.5) / (W * 0.44);
@@ -181,10 +192,10 @@ export const WaterCrossSectionPreview: React.FC<WaterCrossSectionPreviewProps> =
     <div className="rounded-xl bg-[#111412] border border-[#2C352F] p-2 space-y-1.5 select-none">
       <div className="flex items-center justify-between text-[10px]">
         <span className="font-extrabold uppercase tracking-wider text-[#78AFC9]">
-          Water &amp; Bank Cross-Section
+          {isBankLevelShallow ? 'Shallow Stream Profile' : 'Water & Bank Cross-Section'}
         </span>
         <span className="tabular-nums font-bold text-[#CBD4CC]">
-          {depth.toFixed(1)}m deep · {config.lockDepth !== false ? 'Locked' : 'Free'}
+          {depth.toFixed(2)}m deep · Bank {bankDropMeters.toFixed(2)}m
         </span>
       </div>
 
@@ -508,17 +519,42 @@ export const WaterCrossSectionPreview: React.FC<WaterCrossSectionPreviewProps> =
             strokeWidth={1.5}
           />
         </g>
+
+        {/* Interactive Drag Handle: Surface Altitude (Waterline up/down toward bank!) */}
+        <g
+          className="cursor-ns-resize"
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            (e.currentTarget as SVGGElement).ownerSVGElement?.setPointerCapture?.(e.pointerId);
+            setDragging('altitude');
+          }}
+        >
+          <rect
+            x={uToX(0.32) - 4.2}
+            y={waterScreenY - 4.2}
+            width={8.4}
+            height={8.4}
+            rx={2}
+            transform={`rotate(45 ${uToX(0.32)} ${waterScreenY})`}
+            fill="#38BDF8"
+            stroke="#EEF0EC"
+            strokeWidth={1.5}
+          />
+        </g>
       </svg>
 
       <div className="flex items-center justify-between text-[9px] text-[#9CA69D] px-0.5">
         <span className="flex items-center gap-1">
-          <span className="w-2 h-2 rounded-full bg-[#5A8770] inline-block" /> Shallow Shelf
+          <span className="w-2 h-2 rounded-full bg-[#5A8770] inline-block" /> Shelf
         </span>
         <span className="flex items-center gap-1">
-          <span className="w-2 h-2 rounded-full bg-[#6398B5] inline-block" /> Water Depth
+          <span className="w-2 h-2 rounded-full bg-[#6398B5] inline-block" /> Depth
         </span>
         <span className="flex items-center gap-1">
-          <span className="w-2 h-2 rotate-45 bg-[#DEC37E] inline-block" /> Bank Slope
+          <span className="w-2 h-2 rotate-45 bg-[#38BDF8] inline-block" /> Surface
+        </span>
+        <span className="flex items-center gap-1">
+          <span className="w-2 h-2 rotate-45 bg-[#DEC37E] inline-block" /> Bank
         </span>
       </div>
     </div>
