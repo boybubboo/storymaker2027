@@ -1,35 +1,208 @@
-import React, { useState } from 'react';
-import { Flower2, Pencil, Scissors, Sprout, Trees } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import {
+  Droplets,
+  Eraser,
+  Flower2,
+  Package,
+  Paintbrush,
+  Pencil,
+  Scissors,
+  Search,
+  Sparkles,
+  Sprout,
+  Trees,
+  Wand2,
+  Waves,
+  X,
+} from 'lucide-react';
 import type {
   MushroomScatterBrushConfig,
   MushroomVarietyId,
   TerrainBrush,
-  TreeScatterSpecies,
 } from '../../../types/maker';
 import { BUSH_STARTER_RECIPES } from '../../../three/foliage/bushMakerBuilder';
 import {
   FLOWER_STARTER_RECIPES,
   PLANT_STARTER_PRESETS,
 } from '../../../three/foliage/plantMakerBuilder';
-import { resolveSurfaceVineBrushConfig } from '../../../three/foliage/surfaceVinesBuilder';
+import {
+  SURFACE_VINE_STYLES,
+  resolveSurfaceVineBrushConfig,
+} from '../../../three/foliage/surfaceVinesBuilder';
+import {
+  EXPANDED_FLORA_CATALOG,
+  EXPANDED_FLORA_CATEGORIES,
+  type ExpandedFloraCategory,
+} from '../../../three/world/expandedFloraCatalog';
+import {
+  PINPOINT_MODE_MAX_RADIUS_M,
+  brushRadiusToSliderPos,
+  formatBrushRadiusLabel,
+  sliderPosToBrushRadius,
+} from '../../../three/world/sceneryStrokePreview';
 import { WorldMossLichenSection } from './WorldMossLichenSection';
 import {
   MUSHROOM_VARIETY_META,
-  TREE_SCATTER_SPECIES_META,
   createDefaultMushroomScatterConfig,
   createDefaultTreeScatterConfig,
+  getActiveFlowerVariantKeys,
+  getActivePlantVariantKeys,
 } from '../../../three/world/rockBuilder';
 import {
-  clearDefaultTreeStyle,
-  getTreeStyleChoiceCatalog,
-  saveDefaultTreeStyle,
-  setAutoApplyDefaultTreeStyles,
-  useDefaultTreeStyles,
-  type SpawnTreeCategory,
+  getDefaultEnabledTreeIds,
+  getUnifiedPaintableTreeCatalog,
 } from '../../../utils/vaults/defaultTreeStyles';
 import { publishGuidanceFromControlEvent } from '../../../utils/storage/editorPrefs';
 import { FieldLabel } from '../../ui/MakerUI';
 import type { WorldInspectorPanelContext } from './worldInspectorShared';
+
+type FloraCategoryId =
+  | 'trees'
+  | 'flowers'
+  | 'plants'
+  | 'mushrooms'
+  | 'moss'
+  | 'vines'
+  | 'roots'
+  | 'custom';
+
+const PLANT_PRESET_SWATCHES: Record<string, string> = {
+  bananaClump: '#7BD453',
+  elephantEar: '#2E8B57',
+  wildflower: '#EC4899',
+  swordAgave: '#5E9E8D',
+  fairyLantern: '#60A5FA',
+  toadstoolFern: '#E11D48',
+  stemmedFern: '#4EA84C',
+};
+
+interface BrushSizeVariationControlsProps {
+  label?: string;
+  sizeValue: number;
+  variationValue: number;
+  accentClass?: string;
+  onChangeSize: (nextSize: number) => void;
+  onChangeVariation: (nextVariation: number) => void;
+}
+
+const BrushSizeVariationControls: React.FC<BrushSizeVariationControlsProps> = ({
+  label = 'Size',
+  sizeValue,
+  variationValue,
+  accentClass = 'accent-[#2BB673]',
+  onChangeSize,
+  onChangeVariation,
+}) => {
+  const varLabel =
+    variationValue <= 0.05
+      ? 'Same'
+      : variationValue >= 0.85
+      ? 'Random'
+      : `${Math.round(variationValue * 100)}%`;
+
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-center gap-2">
+        <span className="text-[10px] font-semibold text-[#3C5C47] dark:text-[#9CB0A3] w-12 shrink-0 truncate">
+          {label}
+        </span>
+        <input
+          type="range"
+          min={0.15}
+          max={2.2}
+          step={0.05}
+          value={sizeValue}
+          onChange={(e) => onChangeSize(Number(e.target.value))}
+          className={`flex-1 h-1.5 ${accentClass} cursor-pointer`}
+        />
+        <span className="text-[10px] font-extrabold tabular-nums text-[#1D8A52] dark:text-[#F3C454] w-10 text-right shrink-0">
+          {sizeValue.toFixed(2)}×
+        </span>
+      </div>
+
+      <div className="flex items-center gap-2">
+        <span className="text-[10px] font-semibold text-[#3C5C47] dark:text-[#9CB0A3] w-12 shrink-0 truncate">
+          Same
+        </span>
+        <input
+          type="range"
+          min={0}
+          max={1}
+          step={0.05}
+          value={variationValue}
+          onChange={(e) => onChangeVariation(Number(e.target.value))}
+          className="flex-1 h-1.5 accent-[#F3C454] cursor-pointer"
+        />
+        <span className="text-[10px] font-extrabold tabular-nums text-[#1D8A52] dark:text-[#F3C454] w-10 text-right shrink-0">
+          {varLabel}
+        </span>
+      </div>
+    </div>
+  );
+};
+
+function categoryFromBrush(b: TerrainBrush): FloraCategoryId | null {
+  switch (b) {
+    case 'scatterTree':
+    case 'eraseTrees':
+      return 'trees';
+    case 'scatterFlower':
+      return 'flowers';
+    case 'scatterPlant':
+      return 'plants';
+    case 'scatterMushroom':
+      return 'mushrooms';
+    case 'paintMossLichen':
+    case 'eraseMossLichen':
+      return 'moss';
+    case 'paintVines':
+      return 'vines';
+    case 'paintRoots':
+      return 'roots';
+    case 'scatterCustom':
+      return 'custom';
+    default:
+      return null;
+  }
+}
+
+function paintBrushForCategory(cat: FloraCategoryId): TerrainBrush {
+  switch (cat) {
+    case 'trees':
+      return 'scatterTree';
+    case 'flowers':
+      return 'scatterFlower';
+    case 'plants':
+      return 'scatterPlant';
+    case 'mushrooms':
+      return 'scatterMushroom';
+    case 'moss':
+      return 'paintMossLichen';
+    case 'vines':
+      return 'paintVines';
+    case 'roots':
+      return 'paintRoots';
+    case 'custom':
+      return 'scatterCustom';
+  }
+}
+
+function eraseBrushForCategory(cat: FloraCategoryId): TerrainBrush {
+  switch (cat) {
+    case 'trees':
+      return 'eraseTrees';
+    case 'moss':
+      return 'eraseMossLichen';
+    case 'vines':
+    case 'roots':
+      return 'eraseVines';
+    case 'flowers':
+    case 'plants':
+    case 'mushrooms':
+    case 'custom':
+      return 'eraseFlora';
+  }
+}
 
 export const WorldFloraDomainPanel: React.FC<WorldInspectorPanelContext> = ({
   store,
@@ -47,32 +220,245 @@ export const WorldFloraDomainPanel: React.FC<WorldInspectorPanelContext> = ({
   asideScrollClass,
   controlHintBadge,
 }) => {
-  const [appliedTreeDefaultsNote, setAppliedTreeDefaultsNote] = useState<'current' | 'all' | null>(null);
-  const defaultTreePrefs = useDefaultTreeStyles();
+  const [lastCategory, setLastCategory] = useState<FloraCategoryId>('trees');
+  const [focusedTreeId, setFocusedTreeId] = useState<string>('base:oak');
+  const [focusedFlowerKey, setFocusedFlowerKey] = useState<string>('flower:meadowBlossom');
+  const [focusedPlantKey, setFocusedPlantKey] = useState<string>('flora:woodFern');
+  const [plantSubCat, setPlantSubCat] = useState<'all' | ExpandedFloraCategory>('all');
+  const [plantSearch, setPlantSearch] = useState<string>('');
 
-  const floraBrushes: { id: TerrainBrush; label: string }[] = [
-    { id: 'scatterTree', label: 'Trees' },
-    { id: 'eraseTrees', label: 'Erase Trees' },
-    { id: 'scatterFlower', label: 'Flowers' },
-    { id: 'scatterPlant', label: 'Plants' },
-    { id: 'scatterMushroom', label: 'Mushrooms' },
-    { id: 'scatterCustom', label: 'Custom GLB' },
-    { id: 'paintVines', label: 'Paint Vines' },
-    { id: 'paintRoots', label: 'Paint Roots' },
-    { id: 'eraseVines', label: 'Erase Vines' },
-    { id: 'paintMossLichen', label: 'Moss & Lichen' },
-    { id: 'eraseMossLichen', label: 'Erase Moss' },
-  ];
+  const derivedCategory = categoryFromBrush(brush);
+  const activeCategory: FloraCategoryId = derivedCategory ?? lastCategory;
+
+  const isEraseMode =
+    brush === 'eraseTrees' ||
+    brush === 'eraseFlora' ||
+    brush === 'eraseVines' ||
+    brush === 'eraseMossLichen';
+
   const savedFlowers = store.customAssets.filter(
     (a) => a.category === 'plant' && a.plantSubKind === 'flower'
   );
   const savedPlants = store.customAssets.filter(
     (a) => a.category === 'plant' && a.plantSubKind !== 'flower'
   );
+
   const treeCfg = floraCfg.trees ?? createDefaultTreeScatterConfig();
-  const enabledTreeCount = (['pine', 'oak', 'birch'] as TreeScatterSpecies[]).filter((s) =>
-    Boolean(treeCfg.enabledSpecies[s])
-  ).length;
+  const treeCatalog = useMemo(
+    () => getUnifiedPaintableTreeCatalog(store.customAssets),
+    [store.customAssets]
+  );
+  const enabledTreeIds = useMemo(
+    () => getDefaultEnabledTreeIds(treeCfg),
+    [treeCfg]
+  );
+  const enabledTreeIdSet = useMemo(() => new Set(enabledTreeIds), [enabledTreeIds]);
+
+  const flowerCatalog = useMemo(
+    () => [
+      ...FLOWER_STARTER_RECIPES.map((f) => ({
+        key: `flower:${f.id}`,
+        label: f.name,
+        swatch: f.primaryColor,
+        group: 'Premade',
+        assetId: undefined as string | undefined,
+        hint: f.name,
+      })),
+      ...EXPANDED_FLORA_CATALOG.filter((f) => f.isFlower).map((f) => ({
+        key: `flora:${f.id}`,
+        label: f.label,
+        swatch: f.swatch,
+        group: f.groupLabel,
+        assetId: undefined as string | undefined,
+        hint: f.hint,
+      })),
+      ...savedFlowers.map((a) => ({
+        key: `asset:${a.id}`,
+        label: a.name,
+        swatch: '#EC4899',
+        group: 'Saved',
+        assetId: a.id,
+        hint: a.name,
+      })),
+    ],
+    [savedFlowers]
+  );
+
+  const plantCatalog = useMemo(
+    () => [
+      ...EXPANDED_FLORA_CATALOG.map((f) => ({
+        key: `flora:${f.id}`,
+        label: f.label,
+        swatch: f.swatch,
+        group: f.groupLabel,
+        category: f.category as ExpandedFloraCategory,
+        hint: f.hint,
+        assetId: undefined as string | undefined,
+        subKind: (f.category === 'shrubs' ? 'bush' : 'plant') as 'plant' | 'bush',
+        floating: Boolean(f.floating),
+        submerged: Boolean(f.submerged),
+      })),
+      ...PLANT_STARTER_PRESETS.map((p) => ({
+        key: `plant:${p.id}`,
+        label: p.name,
+        swatch: PLANT_PRESET_SWATCHES[p.id] ?? '#4EA84C',
+        group: 'Starter',
+        category: 'forest' as ExpandedFloraCategory,
+        hint: p.name,
+        assetId: undefined as string | undefined,
+        subKind: 'plant' as 'plant' | 'bush',
+        floating: false,
+        submerged: false,
+      })),
+      ...BUSH_STARTER_RECIPES.map((b) => ({
+        key: `bush:${b.id}`,
+        label: b.name,
+        swatch: b.leafColor,
+        group: 'Bush',
+        category: 'shrubs' as ExpandedFloraCategory,
+        hint: b.name,
+        assetId: undefined as string | undefined,
+        subKind: 'bush' as 'plant' | 'bush',
+        floating: false,
+        submerged: false,
+      })),
+      ...savedPlants.map((a) => ({
+        key: `asset:${a.id}`,
+        label: a.name,
+        swatch: '#22C55E',
+        group: 'Saved',
+        category: (a.plantSubKind === 'bush' ? 'shrubs' : 'forest') as ExpandedFloraCategory,
+        hint: a.name,
+        assetId: a.id,
+        subKind: (a.plantSubKind === 'bush' ? 'bush' : 'plant') as 'plant' | 'bush',
+        floating: false,
+        submerged: false,
+      })),
+    ],
+    [savedPlants]
+  );
+
+  const enabledFlowerKeys = useMemo(
+    () => getActiveFlowerVariantKeys(floraCfg),
+    [floraCfg]
+  );
+  const enabledFlowerSet = useMemo(() => new Set(enabledFlowerKeys), [enabledFlowerKeys]);
+
+  const enabledPlantKeys = useMemo(
+    () => getActivePlantVariantKeys(floraCfg),
+    [floraCfg]
+  );
+  const enabledPlantSet = useMemo(() => new Set(enabledPlantKeys), [enabledPlantKeys]);
+
+  const currentPlacementMode: 'brush' | 'dot' = (() => {
+    if (activeCategory === 'trees') return floraCfg.treePlacementMode ?? 'brush';
+    if (activeCategory === 'mushrooms') return floraCfg.mushrooms?.placementMode ?? 'dot';
+    if (
+      activeCategory === 'flowers' ||
+      activeCategory === 'plants' ||
+      activeCategory === 'custom'
+    ) {
+      return floraCfg.plantPlacementMode ?? 'brush';
+    }
+    return 'brush';
+  })();
+
+  const handleSelectCategory = (cat: FloraCategoryId) => {
+    if (cat === 'custom' && store.customAssets.length === 0) {
+      store.setShowingAssetVault(true);
+      return;
+    }
+    setLastCategory(cat);
+    setTool('terrain');
+    setBrush(isEraseMode ? eraseBrushForCategory(cat) : paintBrushForCategory(cat));
+  };
+
+  const handleSelectMode = (mode: 'spray' | 'dot' | 'erase') => {
+    setTool('terrain');
+    if (mode === 'erase') {
+      setLastCategory(activeCategory);
+      setBrush(eraseBrushForCategory(activeCategory));
+      return;
+    }
+    const targetBrush = paintBrushForCategory(activeCategory);
+    setBrush(targetBrush);
+    const placementVal: 'brush' | 'dot' = mode === 'dot' ? 'dot' : 'brush';
+    if (activeCategory === 'trees') {
+      patchFloraSettings((cur) => ({ ...cur, treePlacementMode: placementVal }));
+    } else if (activeCategory === 'mushrooms') {
+      patchFloraSettings((cur) => ({
+        ...cur,
+        mushrooms: {
+          ...(cur.mushrooms ?? createDefaultMushroomScatterConfig()),
+          placementMode: placementVal,
+        },
+      }));
+    } else if (
+      activeCategory === 'flowers' ||
+      activeCategory === 'plants' ||
+      activeCategory === 'custom'
+    ) {
+      patchFloraSettings((cur) => ({ ...cur, plantPlacementMode: placementVal }));
+    }
+  };
+
+  const updateEnabledTreeIds = (nextIds: string[]) => {
+    const clean = nextIds.length > 0 ? nextIds : ['base:oak'];
+    const hasPine = clean.some((id) => {
+      if (id === 'base:pine') return true;
+      const entry = treeCatalog.find((t) => t.id === id);
+      return entry?.scatterKind === 'pine';
+    });
+    const hasOak = clean.some((id) => {
+      if (id === 'base:oak') return true;
+      const entry = treeCatalog.find((t) => t.id === id);
+      return entry?.scatterKind === 'oak';
+    });
+    const hasBirch = clean.some((id) => {
+      if (id === 'base:birch') return true;
+      const entry = treeCatalog.find((t) => t.id === id);
+      return entry?.scatterKind === 'birch';
+    });
+    const hasOther = clean.some((id) => id.startsWith('other:'));
+
+    patchFloraSettings((cur) => {
+      const curTrees = cur.trees ?? createDefaultTreeScatterConfig();
+      return {
+        ...cur,
+        trees: {
+          ...curTrees,
+          enabledTreeIds: clean,
+          enabledSpecies: {
+            pine: hasPine,
+            oak: hasOak,
+            birch: hasBirch,
+            other: hasOther,
+          },
+          enabledOtherTrees: {
+            willow: clean.includes('other:willow'),
+            beech: clean.includes('other:beech'),
+            linden: clean.includes('other:linden'),
+            horseChestnut: clean.includes('other:horseChestnut'),
+            plane: clean.includes('other:plane'),
+          },
+        },
+      };
+    });
+  };
+
+  const categoryMenuItems: Array<
+    { id: FloraCategoryId; label: string; icon: React.ReactNode } | { id: 'logs'; label: string; icon: React.ReactNode }
+  > = [
+    { id: 'trees', label: 'Trees', icon: <Trees size={12} /> },
+    { id: 'flowers', label: 'Flowers', icon: <Flower2 size={12} /> },
+    { id: 'plants', label: 'Plants', icon: <Sprout size={12} /> },
+    { id: 'mushrooms', label: 'Mushrooms', icon: <Sparkles size={12} /> },
+    { id: 'moss', label: 'Moss', icon: <Wand2 size={12} /> },
+    { id: 'vines', label: 'Vines', icon: <Sprout size={12} /> },
+    { id: 'roots', label: 'Roots', icon: <Trees size={12} /> },
+    { id: 'logs', label: 'Logs', icon: <Scissors size={12} /> },
+    { id: 'custom', label: 'Custom', icon: <Package size={12} /> },
+  ];
 
   return (
     <aside
@@ -80,42 +466,124 @@ export const WorldFloraDomainPanel: React.FC<WorldInspectorPanelContext> = ({
       onFocusCapture={(e) => publishGuidanceFromControlEvent(e, controlHintBadge)}
       className={asideScrollClass}
     >
-      <div className="flex items-center gap-2">
-        <Trees size={16} className="text-[#20B46A]" />
-        <h2 className="text-sm font-extrabold">Flora</h2>
+      <div className="flex items-center gap-2.5">
+        <Trees size={20} strokeWidth={2.5} className="text-[#20B46A] shrink-0" />
+        <h2 className="text-base font-display font-black uppercase tracking-[0.06em]">FLORA</h2>
       </div>
 
-      <div className="p-3 rounded-2xl bg-[#D1E2CE] dark:bg-[#0F1C14] border-2 border-[#365B43] space-y-2.5">
-        <FieldLabel text="3D Flora Brush" />
-        <div className="grid grid-cols-2 gap-1.5">
-          {floraBrushes.map((b) => (
-            <button
-              key={b.id}
-              type="button"
-              onClick={() => {
-                if (b.id === 'scatterCustom' && store.customAssets.length === 0) {
-                  store.setShowingAssetVault(true);
-                  return;
+      {/* Compact Top Menu: Category Grid + Spray / Dot / Erase + Radius */}
+      <div className="space-y-2">
+        <div className="grid grid-cols-3 gap-1">
+          {categoryMenuItems.map((item) => {
+            const isSelected =
+              item.id !== 'logs' && activeTool === 'terrain' && activeCategory === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  if (item.id === 'logs') {
+                    store.openTreeMaker(undefined, 'oak', {
+                      startLogSlice: true,
+                      preserveTab: true,
+                    });
+                    return;
+                  }
+                  handleSelectCategory(item.id);
+                }}
+                title={
+                  item.id === 'logs'
+                    ? 'Open Tree Maker in trunk-slicing mode to carve a fallen or hollow log'
+                    : item.label
                 }
-                setTool('terrain');
-                setBrush(b.id);
-              }}
-              className={`py-2 px-2 rounded-xl text-xs font-extrabold border-2 whitespace-nowrap truncate ${
-                activeTool === 'terrain' && brush === b.id
-                  ? 'bg-[#F3C454] border-[#2F503B] text-[#171C18]'
-                  : 'bg-[#E6F0E4] dark:bg-[#1B2F23] border-[#365B43] text-slate-900 dark:text-[#EFE9DB] hover:border-[#F3C454]'
-              }`}
-            >
-              {b.label}
-            </button>
-          ))}
+                className={`py-1.5 px-1.5 rounded-lg text-[10.5px] font-extrabold border inline-flex items-center justify-center gap-1 whitespace-nowrap truncate transition-colors ${
+                  isSelected
+                    ? 'bg-[#F3C454] border-[#2F503B] text-[#171C18]'
+                    : item.id === 'logs'
+                    ? 'bg-[#DEC37E]/15 border-[#DEC37E]/45 text-[#856A28] dark:text-[#DEC37E] hover:border-[#F3C454]'
+                    : 'bg-[#E6F0E4] dark:bg-[#1B2F23] border-[#365B43]/80 text-slate-900 dark:text-[#EFE9DB] hover:border-[#F3C454]'
+                }`}
+              >
+                <span className="truncate">{item.label}</span>
+              </button>
+            );
+          })}
         </div>
 
-        {brush === 'scatterCustom' && store.customAssets.length > 0 && (
+        {/* 3-Way Brush Action Mode: Spray | Dot | Erase */}
+        <div className="grid grid-cols-3 gap-1 p-0.5 rounded-xl bg-[#D1E2CE] dark:bg-[#0F1C14] border border-[#365B43]">
+          <button
+            type="button"
+            onClick={() => handleSelectMode('spray')}
+            className={`py-1.5 rounded-lg text-[11px] font-extrabold inline-flex items-center justify-center gap-1 whitespace-nowrap transition-colors ${
+              !isEraseMode && currentPlacementMode === 'brush'
+                ? 'bg-[#2BB673] text-[#0D1A12]'
+                : 'text-[#3C5C47] dark:text-[#9CB0A3] hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            <Paintbrush size={11} />
+            <span>Spray</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => handleSelectMode('dot')}
+            className={`py-1.5 rounded-lg text-[11px] font-extrabold whitespace-nowrap transition-colors ${
+              !isEraseMode && currentPlacementMode === 'dot'
+                ? 'bg-[#F3C454] text-[#171C18]'
+                : 'text-[#3C5C47] dark:text-[#9CB0A3] hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            Dot
+          </button>
+          <button
+            type="button"
+            onClick={() => handleSelectMode('erase')}
+            className={`py-1.5 rounded-lg text-[11px] font-extrabold inline-flex items-center justify-center gap-1 whitespace-nowrap transition-colors ${
+              isEraseMode
+                ? 'bg-[#DC2626] text-white'
+                : 'text-[#3C5C47] dark:text-[#9CB0A3] hover:text-red-500'
+            }`}
+          >
+            <Eraser size={11} />
+            <span>Erase</span>
+          </button>
+        </div>
+
+        {/* Slim Universal Brush / Erase Radius Slider */}
+        <label className="flex items-center gap-2 px-0.5">
+          <span className="text-[10.5px] font-bold text-[#3C5C47] dark:text-[#9CB0A3] w-11 shrink-0">
+            {isEraseMode ? 'Erase' : 'Radius'}
+          </span>
+          <input
+            type="range"
+            min={0}
+            max={100}
+            step={1}
+            value={brushRadiusToSliderPos(brushRadius, 24)}
+            onChange={(e) => setBrushRadius(sliderPosToBrushRadius(Number(e.target.value), 24))}
+            className={`flex-1 h-1.5 cursor-pointer ${isEraseMode ? 'accent-red-500' : 'accent-[#2BB673]'}`}
+            title="Slide all the way left (1 inch) to place one single plant dead-center per click"
+          />
+          <span
+            className={`tabular-nums text-[10.5px] font-extrabold w-12 text-right shrink-0 ${
+              brushRadius <= PINPOINT_MODE_MAX_RADIUS_M
+                ? 'text-amber-600 dark:text-[#F3C454]'
+                : 'text-slate-800 dark:text-[#EFE9DB]'
+            }`}
+          >
+            {formatBrushRadiusLabel(brushRadius, true)}
+          </span>
+        </label>
+      </div>
+
+      {/* CUSTOM GLB */}
+      {activeCategory === 'custom' && store.customAssets.length > 0 && (
+        <div className="p-2.5 rounded-2xl bg-[#D1E2CE] dark:bg-[#0F1C14] border-2 border-[#365B43] space-y-2">
+          <FieldLabel text="Custom Asset" />
           <select
             value={activeScatterAssetId}
             onChange={(e) => setScatterAssetId(e.target.value)}
-            className="w-full px-2.5 py-1.5 rounded-xl bg-[#E6F0E4] dark:bg-[#1B2F23] border-2 border-[#365B43] text-slate-900 dark:text-[#EFE9DB] text-xs font-bold focus:outline-none focus:border-[#F3C454]"
+            className="w-full px-2.5 py-1.5 rounded-xl bg-[#E6F0E4] dark:bg-[#1B2F23] border border-[#365B43] text-slate-900 dark:text-[#EFE9DB] text-xs font-bold focus:outline-none focus:border-[#F3C454]"
           >
             {store.customAssets.map((a) => (
               <option key={a.id} value={a.id}>
@@ -123,84 +591,22 @@ export const WorldFloraDomainPanel: React.FC<WorldInspectorPanelContext> = ({
               </option>
             ))}
           </select>
-        )}
-
-        {(brush === 'scatterTree' ||
-          brush === 'scatterPlant' ||
-          brush === 'scatterFlower' ||
-          brush === 'scatterCustom') && (() => {
-          const isTree = brush === 'scatterTree';
-          const mode = isTree
-            ? floraCfg.treePlacementMode ?? 'brush'
-            : floraCfg.plantPlacementMode ?? 'brush';
-          return (
-            <div className="space-y-1.5 pt-1">
-              <div className="flex items-center justify-between text-[10.5px] font-bold text-[#3C5C47] dark:text-[#9CB0A3]">
-                <span>Placement Mode</span>
-                <span>{mode === 'dot' ? 'Click 1 at a time' : 'Drag to paint'}</span>
-              </div>
-              <div className="grid grid-cols-2 gap-1 p-0.5 rounded-xl bg-[#E6F0E4] dark:bg-[#1B2F23] border border-[#365B43]">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTool('terrain');
-                    patchFloraSettings((cur) => ({
-                      ...cur,
-                      ...(isTree ? { treePlacementMode: 'brush' } : { plantPlacementMode: 'brush' }),
-                    }));
-                  }}
-                  className={`py-1.5 rounded-lg text-[11px] font-extrabold transition-colors ${
-                    mode === 'brush'
-                      ? 'bg-[#2BB673] text-[#0D1A12]'
-                      : 'text-[#3C5C47] dark:text-[#9CB0A3] hover:text-slate-900 dark:hover:text-white'
-                  }`}
-                >
-                  Brush Spray
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTool('terrain');
-                    patchFloraSettings((cur) => ({
-                      ...cur,
-                      ...(isTree ? { treePlacementMode: 'dot' } : { plantPlacementMode: 'dot' }),
-                    }));
-                  }}
-                  className={`py-1.5 rounded-lg text-[11px] font-extrabold transition-colors ${
-                    mode === 'dot'
-                      ? 'bg-[#F3C454] text-[#171C18]'
-                      : 'text-[#3C5C47] dark:text-[#9CB0A3] hover:text-slate-900 dark:hover:text-white'
-                  }`}
-                >
-                  Dot 1×1
-                </button>
-              </div>
-            </div>
-          );
-        })()}
-
-        <label className="block space-y-0.5">
-          <div className="flex justify-between text-[11px] font-semibold">
-            <span>
-              {brush === 'eraseVines' || brush === 'eraseTrees' || brush === 'eraseMossLichen'
-                ? 'Erase Radius'
-                : 'Scatter Radius'}
-            </span>
-            <span className="tabular-nums">{brushRadius.toFixed(0)}m</span>
-          </div>
-          <input
-            type="range"
-            min={2}
-            max={24}
-            step={0.5}
-            value={brushRadius}
-            onChange={(e) => setBrushRadius(Number(e.target.value))}
-            className="w-full accent-[#2BB673]"
+          <BrushSizeVariationControls
+            label="Size"
+            sizeValue={floraCfg.customSizeScale ?? 0.75}
+            variationValue={floraCfg.customSizeVariation ?? 0.35}
+            onChangeSize={(val) =>
+              patchFloraSettings((cur) => ({ ...cur, customSizeScale: val }))
+            }
+            onChangeVariation={(val) =>
+              patchFloraSettings((cur) => ({ ...cur, customSizeVariation: val }))
+            }
           />
-        </label>
-      </div>
+        </div>
+      )}
 
-      {(brush === 'paintMossLichen' || brush === 'eraseMossLichen') && (
+      {/* MOSS & LICHEN */}
+      {activeCategory === 'moss' && (
         <WorldMossLichenSection
           activeTool={activeTool}
           brush={brush}
@@ -214,64 +620,77 @@ export const WorldFloraDomainPanel: React.FC<WorldInspectorPanelContext> = ({
         />
       )}
 
-      {(brush === 'paintVines' || brush === 'paintRoots' || brush === 'eraseVines') && (() => {
+      {/* VINES & ROOTS */}
+      {(activeCategory === 'vines' || activeCategory === 'roots') && (() => {
         const vineCfg = resolveSurfaceVineBrushConfig(floraCfg.surfaceVineBrush);
         const vineCount = terrain.surfaceVines?.length ?? 0;
         return (
-          <div className="p-3 rounded-2xl bg-[#D1E2CE] dark:bg-[#0F1C14] border-2 border-[#365B43] space-y-2.5">
+          <div className="p-2.5 rounded-2xl bg-[#D1E2CE] dark:bg-[#0F1C14] border-2 border-[#365B43] space-y-2.5">
             <div className="flex items-center justify-between gap-2">
-              <FieldLabel
-                text={
-                  brush === 'paintRoots'
-                    ? 'Surface Root Painter'
-                    : brush === 'eraseVines'
-                      ? 'Erase Painted Vines & Roots'
-                      : 'Surface Vine Painter'
-                }
-              />
-              <span className="text-[10.5px] font-bold text-[#3C5C47] dark:text-[#9CB0A3] tabular-nums">
-                {vineCount} {vineCount === 1 ? 'strand' : 'strands'}
-              </span>
-            </div>
-            <p className="text-[10.5px] text-[#3C5C47] dark:text-[#9CB0A3] leading-snug">
-              {brush === 'eraseVines'
-                ? 'Drag across painted vines or roots on any rock, cliff, cave, or building to erase them.'
-                : 'Drag directly onto any 3D surface — cave arches, cliffs, boulders, buildings, or ground — to grow clinging vines & roots.'}
-            </p>
-
-            {brush === 'paintVines' && (
-              <div className="grid grid-cols-2 gap-1.5">
-                {(
-                  [
-                    { id: 'hangingIvy', label: 'Hanging Ivy' },
-                    { id: 'leafyVine', label: 'Creeping Vine' },
-                  ] as const
-                ).map((st) => (
-                  <button
-                    key={st.id}
-                    type="button"
-                    onClick={() =>
-                      patchFloraSettings((cur) => ({
-                        ...cur,
-                        surfaceVineBrush: {
-                          ...resolveSurfaceVineBrushConfig(cur.surfaceVineBrush),
-                          vineStyle: st.id,
-                        },
-                      }))
-                    }
-                    className={`py-1.5 px-2 rounded-xl text-[11px] font-extrabold border-2 ${
-                      vineCfg.vineStyle === st.id
-                        ? 'bg-[#2BB673] border-[#2F503B] text-[#0D1A12]'
-                        : 'bg-[#E6F0E4] dark:bg-[#1B2F23] border-[#365B43] text-slate-800 dark:text-[#CBE0D2]'
-                    }`}
-                  >
-                    {st.label}
-                  </button>
-                ))}
+              <div className="flex items-center gap-1.5 min-w-0">
+                <FieldLabel text={activeCategory === 'roots' ? 'Roots' : 'Vines'} />
+                <span className="text-[10px] font-bold text-[#3C5C47] dark:text-[#9CB0A3] tabular-nums">
+                  · {vineCount}
+                </span>
               </div>
-            )}
+              {vineCount > 0 && (
+                <div className="flex items-center gap-1.5 text-[10px] font-bold">
+                  <button
+                    type="button"
+                    onClick={() => store.undoLastSurfaceVineStroke()}
+                    className="text-[#1D8A52] dark:text-[#F3C454] hover:underline"
+                  >
+                    Undo
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => store.clearSurfaceVines()}
+                    className="text-rose-600 dark:text-rose-400 hover:underline"
+                  >
+                    Clear
+                  </button>
+                </div>
+              )}
+            </div>
 
-            {brush === 'paintRoots' && (
+            {activeCategory === 'vines' ? (
+              <div className="grid grid-cols-2 gap-1">
+                {SURFACE_VINE_STYLES.map((st) => {
+                  const isActive = vineCfg.vineStyle === st.id;
+                  return (
+                    <button
+                      key={st.id}
+                      type="button"
+                      title={st.hint}
+                      onClick={() =>
+                        patchFloraSettings((cur) => ({
+                          ...cur,
+                          surfaceVineBrush: {
+                            ...resolveSurfaceVineBrushConfig(cur.surfaceVineBrush),
+                            vineStyle: st.id,
+                          },
+                        }))
+                      }
+                      className={`py-1.5 px-2 rounded-lg text-[10.5px] font-extrabold border inline-flex items-center gap-1.5 min-w-0 transition-colors ${
+                        isActive
+                          ? 'bg-[#2BB673] border-[#2F503B] text-[#0D1A12]'
+                          : 'bg-[#E6F0E4] dark:bg-[#1B2F23] border-[#365B43] text-slate-800 dark:text-[#CBE0D2] hover:border-[#F3C454]'
+                      }`}
+                    >
+                      <span
+                        className="w-2.5 h-2.5 rounded-full border border-black/25 shrink-0"
+                        style={{
+                          background: st.accent
+                            ? `linear-gradient(135deg, ${st.swatch} 55%, ${st.accent} 100%)`
+                            : st.swatch,
+                        }}
+                      />
+                      <span className="truncate">{st.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
               <div className="grid grid-cols-2 gap-1.5">
                 {(
                   [
@@ -291,7 +710,7 @@ export const WorldFloraDomainPanel: React.FC<WorldInspectorPanelContext> = ({
                         },
                       }))
                     }
-                    className={`py-1.5 px-2 rounded-xl text-[11px] font-extrabold border-2 ${
+                    className={`py-1.5 px-2 rounded-lg text-[11px] font-extrabold border ${
                       vineCfg.rootStyle === st.id
                         ? 'bg-[#D99B26] border-[#2F503B] text-[#171C18]'
                         : 'bg-[#E6F0E4] dark:bg-[#1B2F23] border-[#365B43] text-slate-800 dark:text-[#CBE0D2]'
@@ -303,591 +722,683 @@ export const WorldFloraDomainPanel: React.FC<WorldInspectorPanelContext> = ({
               </div>
             )}
 
-            {brush !== 'eraseVines' && (
-              <div className="space-y-2">
-                <label className="block space-y-0.5">
-                  <div className="flex justify-between text-[11px] font-semibold">
-                    <span>Thickness</span>
-                    <span className="tabular-nums">{Math.round(vineCfg.thickness * 100)} cm</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0.04}
-                    max={0.28}
-                    step={0.01}
-                    value={vineCfg.thickness}
-                    onChange={(e) =>
-                      patchFloraSettings((cur) => ({
-                        ...cur,
-                        surfaceVineBrush: {
-                          ...resolveSurfaceVineBrushConfig(cur.surfaceVineBrush),
-                          thickness: Number(e.target.value),
-                        },
-                      }))
-                    }
-                    className="w-full accent-[#2BB673]"
-                  />
-                </label>
-                {brush === 'paintVines' && (
-                  <>
-                    <label className="block space-y-0.5">
-                      <div className="flex justify-between text-[11px] font-semibold">
-                        <span>Leafiness</span>
-                        <span className="tabular-nums">{Math.round(vineCfg.leafDensity * 100)}%</span>
-                      </div>
-                      <input
-                        type="range"
-                        min={0.3}
-                        max={1.5}
-                        step={0.05}
-                        value={vineCfg.leafDensity}
-                        onChange={(e) =>
-                          patchFloraSettings((cur) => ({
-                            ...cur,
-                            surfaceVineBrush: {
-                              ...resolveSurfaceVineBrushConfig(cur.surfaceVineBrush),
-                              leafDensity: Number(e.target.value),
-                            },
-                          }))
-                        }
-                        className="w-full accent-[#2BB673]"
-                      />
-                    </label>
-                    <label className="block space-y-0.5">
-                      <div className="flex justify-between text-[11px] font-semibold">
-                        <span>Hanging Drape</span>
-                        <span className="tabular-nums">{vineCfg.hangLength.toFixed(1)}m</span>
-                      </div>
-                      <input
-                        type="range"
-                        min={0}
-                        max={3.2}
-                        step={0.1}
-                        value={vineCfg.hangLength}
-                        onChange={(e) =>
-                          patchFloraSettings((cur) => ({
-                            ...cur,
-                            surfaceVineBrush: {
-                              ...resolveSurfaceVineBrushConfig(cur.surfaceVineBrush),
-                              hangLength: Number(e.target.value),
-                            },
-                          }))
-                        }
-                        className="w-full accent-[#2BB673]"
-                      />
-                    </label>
-                  </>
-                )}
-              </div>
-            )}
+            <div className="space-y-2">
+              <label className="block space-y-0.5">
+                <div className="flex justify-between text-[10.5px] font-semibold">
+                  <span>Thickness</span>
+                  <span className="tabular-nums">{Math.round(vineCfg.thickness * 100)} cm</span>
+                </div>
+                <input
+                  type="range"
+                  min={0.04}
+                  max={0.28}
+                  step={0.01}
+                  value={vineCfg.thickness}
+                  onChange={(e) =>
+                    patchFloraSettings((cur) => ({
+                      ...cur,
+                      surfaceVineBrush: {
+                        ...resolveSurfaceVineBrushConfig(cur.surfaceVineBrush),
+                        thickness: Number(e.target.value),
+                      },
+                    }))
+                  }
+                  className="w-full h-1.5 accent-[#2BB673]"
+                />
+              </label>
+              {activeCategory === 'vines' && (
+                <>
+                  <label className="block space-y-0.5">
+                    <div className="flex justify-between text-[10.5px] font-semibold">
+                      <span>Leafiness</span>
+                      <span className="tabular-nums">{Math.round(vineCfg.leafDensity * 100)}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.3}
+                      max={1.5}
+                      step={0.05}
+                      value={vineCfg.leafDensity}
+                      onChange={(e) =>
+                        patchFloraSettings((cur) => ({
+                          ...cur,
+                          surfaceVineBrush: {
+                            ...resolveSurfaceVineBrushConfig(cur.surfaceVineBrush),
+                            leafDensity: Number(e.target.value),
+                          },
+                        }))
+                      }
+                      className="w-full h-1.5 accent-[#2BB673]"
+                    />
+                  </label>
+                  <label className="block space-y-0.5">
+                    <div className="flex justify-between text-[10.5px] font-semibold">
+                      <span>Hanging Drape</span>
+                      <span className="tabular-nums">{vineCfg.hangLength.toFixed(1)}m</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={3.2}
+                      step={0.1}
+                      value={vineCfg.hangLength}
+                      onChange={(e) =>
+                        patchFloraSettings((cur) => ({
+                          ...cur,
+                          surfaceVineBrush: {
+                            ...resolveSurfaceVineBrushConfig(cur.surfaceVineBrush),
+                            hangLength: Number(e.target.value),
+                          },
+                        }))
+                      }
+                      className="w-full h-1.5 accent-[#2BB673]"
+                    />
+                  </label>
+                </>
+              )}
+            </div>
+          </div>
+        );
+      })()}
 
-            {vineCount > 0 && (
-              <div className="grid grid-cols-2 gap-1.5 pt-1">
+      {/* UNIFIED TREES LIST */}
+      {activeCategory === 'trees' && (() => {
+        const focusedTree =
+          treeCatalog.find((t) => t.id === focusedTreeId) ??
+          treeCatalog.find((t) => enabledTreeIdSet.has(t.id)) ??
+          treeCatalog[0];
+        return (
+          <div className="space-y-2.5">
+            <div className="p-2.5 rounded-2xl bg-[#D1E2CE] dark:bg-[#0F1C14] border-2 border-[#365B43] space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <FieldLabel text={`Trees (${enabledTreeIds.length})`} />
+                </div>
+                <div className="flex items-center gap-1.5 text-[10px] font-bold">
+                  <button
+                    type="button"
+                    onClick={() => updateEnabledTreeIds(treeCatalog.map((t) => t.id))}
+                    className="text-[#1D8A52] dark:text-[#6EE7B7] hover:underline whitespace-nowrap"
+                  >
+                    All
+                  </button>
+                  <span aria-hidden="true" className="text-[#3C5C47]/50">·</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const solo = focusedTree?.id ?? enabledTreeIds[0] ?? 'base:oak';
+                      updateEnabledTreeIds([solo]);
+                    }}
+                    className="text-[#1D8A52] dark:text-[#6EE7B7] hover:underline whitespace-nowrap"
+                  >
+                    Solo
+                  </button>
+                </div>
+              </div>
+
+              {/* Scrollable unified checkbox list matching Grass Mix style */}
+              <div className="max-h-72 overflow-y-auto pr-0.5 space-y-1">
+                {treeCatalog.map((tree) => {
+                  const isChecked = enabledTreeIdSet.has(tree.id);
+                  const isFocused = focusedTree?.id === tree.id;
+                  return (
+                    <div
+                      key={tree.id}
+                      title={tree.blurb}
+                      onClick={() => {
+                        setFocusedTreeId(tree.id);
+                      }}
+                      className={`px-2 py-1.5 rounded-xl border flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                        isFocused
+                          ? 'bg-white dark:bg-[#192231] border-emerald-400 ring-1 ring-emerald-400/50 shadow-sm'
+                          : isChecked
+                          ? 'bg-[#E6F0E4] dark:bg-[#171A23] border-emerald-400/45 hover:border-emerald-400/80'
+                          : 'bg-[#E6F0E4]/55 dark:bg-[#171A23]/45 border-transparent opacity-75 hover:opacity-100 hover:border-slate-300/60 dark:hover:border-white/15'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          aria-label={`Include ${tree.label} in tree brush`}
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            setFocusedTreeId(tree.id);
+                            setTool('terrain');
+                            setBrush('scatterTree');
+                            const next = checked
+                              ? Array.from(new Set([...enabledTreeIds, tree.id]))
+                              : enabledTreeIds.filter((id) => id !== tree.id);
+                            updateEnabledTreeIds(next.length > 0 ? next : [tree.id]);
+                          }}
+                          className="accent-[#2BB673] w-3.5 h-3.5 shrink-0 cursor-pointer"
+                        />
+                        <span
+                          className="w-2.5 h-2.5 rounded-full border border-black/20 shrink-0"
+                          style={{ backgroundColor: tree.swatchHex }}
+                        />
+                        <span className="text-[11px] font-bold leading-tight truncate text-slate-900 dark:text-[#EFE9DB]">
+                          {tree.label}
+                        </span>
+                      </div>
+                      <span className="text-[9.5px] font-semibold text-slate-500 dark:text-slate-400 shrink-0">
+                        {tree.groupLabel}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Universal Active Tree Dock + Edit in Treemaker link */}
+              {focusedTree && (
+                <div className="p-2 rounded-xl bg-white dark:bg-[#141923] border border-emerald-400/55 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span
+                        className="w-2.5 h-2.5 rounded-full border border-black/20 shrink-0"
+                        style={{ backgroundColor: focusedTree.swatchHex }}
+                      />
+                      <span className="text-[11px] font-extrabold truncate text-slate-900 dark:text-[#EFE9DB]">
+                        {focusedTree.label}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        store.openTreeMaker(focusedTree.customAssetId, focusedTree.studioSpecies, {
+                          preserveTab: true,
+                        })
+                      }
+                      className="inline-flex items-center gap-1 text-[10px] font-extrabold text-[#1D8A52] dark:text-[#F3C454] hover:underline whitespace-nowrap shrink-0"
+                      title={`Open ${focusedTree.label} in Treemaker`}
+                    >
+                      <Pencil size={10} />
+                      <span>Edit in Treemaker</span>
+                    </button>
+                  </div>
+
+                  <BrushSizeVariationControls
+                    label="Size"
+                    sizeValue={treeCfg.sizeScale ?? 0.8}
+                    variationValue={treeCfg.sizeVariation ?? 0.45}
+                    onChangeSize={(val) =>
+                      patchFloraSettings((cur) => {
+                        const curTrees = cur.trees ?? createDefaultTreeScatterConfig();
+                        return { ...cur, trees: { ...curTrees, sizeScale: val } };
+                      })
+                    }
+                    onChangeVariation={(val) =>
+                      patchFloraSettings((cur) => {
+                        const curTrees = cur.trees ?? createDefaultTreeScatterConfig();
+                        return { ...cur, trees: { ...curTrees, sizeVariation: val } };
+                      })
+                    }
+                  />
+                </div>
+              )}
+            </div>
+
+            {/* Compact Tree Brush Controls */}
+            <div className="p-2.5 rounded-2xl bg-[#D1E2CE] dark:bg-[#0F1C14] border-2 border-[#365B43] space-y-2">
+              <label className="block space-y-0.5">
+                <div className="flex justify-between text-[10.5px] font-bold">
+                  <span>Spacing</span>
+                  <span className="tabular-nums text-[#1D8A52] dark:text-[#F3C454]">
+                    {Math.round(treeCfg.density * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={treeCfg.density}
+                  onChange={(e) =>
+                    patchFloraSettings((cur) => {
+                      const curTrees = cur.trees ?? createDefaultTreeScatterConfig();
+                      return {
+                        ...cur,
+                        trees: { ...curTrees, density: Number(e.target.value) },
+                      };
+                    })
+                  }
+                  className="w-full h-1.5 accent-[#2BB673]"
+                />
+              </label>
+
+              <label className="block space-y-0.5">
+                <div className="flex justify-between text-[10.5px] font-bold">
+                  <span>Variety</span>
+                  <span className="tabular-nums text-[#1D8A52] dark:text-[#F3C454]">
+                    {Math.round(treeCfg.randomness * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={treeCfg.randomness}
+                  onChange={(e) =>
+                    patchFloraSettings((cur) => {
+                      const curTrees = cur.trees ?? createDefaultTreeScatterConfig();
+                      return {
+                        ...cur,
+                        trees: { ...curTrees, randomness: Number(e.target.value) },
+                      };
+                    })
+                  }
+                  className="w-full h-1.5 accent-[#2BB673]"
+                />
+              </label>
+
+              <label className="block space-y-0.5">
+                <div className="flex justify-between text-[10.5px] font-bold">
+                  <span>Trunk Gnarl</span>
+                  <span className="tabular-nums text-[#1D8A52] dark:text-[#F3C454]">
+                    {Math.round(treeCfg.gnarl * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={treeCfg.gnarl}
+                  onChange={(e) =>
+                    patchFloraSettings((cur) => {
+                      const curTrees = cur.trees ?? createDefaultTreeScatterConfig();
+                      return {
+                        ...cur,
+                        trees: { ...curTrees, gnarl: Number(e.target.value) },
+                      };
+                    })
+                  }
+                  className="w-full h-1.5 accent-[#2BB673]"
+                />
+              </label>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* FLOWERS CLICKABLE LIST (matching Grass Mix style) */}
+      {activeCategory === 'flowers' && (() => {
+        const focusedFlower =
+          flowerCatalog.find((f) => f.key === focusedFlowerKey) ??
+          flowerCatalog.find((f) => enabledFlowerSet.has(f.key)) ??
+          flowerCatalog[0];
+        const updateFlowerKeys = (nextKeys: string[]) => {
+          const clean = nextKeys.length > 0 ? nextKeys : [flowerCatalog[0]?.key ?? 'flower:meadowBlossom'];
+          patchFloraSettings((cur) => ({
+            ...cur,
+            flowerEnabledKeys: clean,
+            flowerPaintAll: clean.length >= flowerCatalog.length,
+          }));
+        };
+
+        return (
+          <div className="p-2.5 rounded-2xl bg-[#D1E2CE] dark:bg-[#0F1C14] border-2 border-[#365B43] space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <FieldLabel text={`Flowers (${enabledFlowerKeys.length})`} />
+              <div className="flex items-center gap-1.5 text-[10px] font-bold">
                 <button
                   type="button"
-                  onClick={() => store.undoLastSurfaceVineStroke()}
-                  className="py-1.5 px-2 rounded-xl text-[11px] font-extrabold bg-[#E6F0E4] dark:bg-[#1B2F23] border border-[#365B43] text-slate-800 dark:text-[#EFE9DB] hover:border-[#F3C454]"
+                  onClick={() => updateFlowerKeys(flowerCatalog.map((f) => f.key))}
+                  className="text-[#DB2777] dark:text-[#F472B6] hover:underline whitespace-nowrap"
                 >
-                  Undo Last
+                  All
                 </button>
+                <span aria-hidden="true" className="text-[#3C5C47]/50">·</span>
                 <button
                   type="button"
-                  onClick={() => store.clearSurfaceVines()}
-                  className="py-1.5 px-2 rounded-xl text-[11px] font-extrabold bg-rose-500/15 border border-rose-500/40 text-rose-700 dark:text-rose-300 hover:bg-rose-500/25"
+                  onClick={() => {
+                    const solo = focusedFlower?.key ?? enabledFlowerKeys[0] ?? 'flower:meadowBlossom';
+                    updateFlowerKeys([solo]);
+                  }}
+                  className="text-[#DB2777] dark:text-[#F472B6] hover:underline whitespace-nowrap"
                 >
-                  Clear All
+                  Solo
                 </button>
+              </div>
+            </div>
+
+            <div className="max-h-72 overflow-y-auto pr-0.5 space-y-1">
+              {flowerCatalog.map((fl) => {
+                const isChecked = enabledFlowerSet.has(fl.key);
+                const isFocused = focusedFlower?.key === fl.key;
+                return (
+                  <div
+                    key={fl.key}
+                    title={fl.hint}
+                    onClick={() => setFocusedFlowerKey(fl.key)}
+                    className={`px-2 py-1.5 rounded-xl border flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                      isFocused
+                        ? 'bg-white dark:bg-[#192231] border-pink-400 ring-1 ring-pink-400/50 shadow-sm'
+                        : isChecked
+                        ? 'bg-[#E6F0E4] dark:bg-[#171A23] border-pink-400/45 hover:border-pink-400/80'
+                        : 'bg-[#E6F0E4]/55 dark:bg-[#171A23]/45 border-transparent opacity-75 hover:opacity-100 hover:border-slate-300/60 dark:hover:border-white/15'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={isChecked}
+                        aria-label={`Include ${fl.label} in flower brush`}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setFocusedFlowerKey(fl.key);
+                          setTool('terrain');
+                          setBrush('scatterFlower');
+                          const next = checked
+                            ? Array.from(new Set([...enabledFlowerKeys, fl.key]))
+                            : enabledFlowerKeys.filter((k) => k !== fl.key);
+                          updateFlowerKeys(next.length > 0 ? next : [fl.key]);
+                        }}
+                        className="accent-[#EC4899] w-3.5 h-3.5 shrink-0 cursor-pointer"
+                      />
+                      <span
+                        className="w-2.5 h-2.5 rounded-full border border-black/20 shrink-0"
+                        style={{ backgroundColor: fl.swatch }}
+                      />
+                      <span className="text-[11px] font-bold leading-tight truncate text-slate-900 dark:text-[#EFE9DB]">
+                        {fl.label}
+                      </span>
+                    </div>
+                    <span className="text-[9.5px] font-semibold text-slate-500 dark:text-slate-400 shrink-0">
+                      {fl.group}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+
+            {focusedFlower && (
+              <div className="p-2 rounded-xl bg-white dark:bg-[#141923] border border-pink-400/55 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span
+                      className="w-2.5 h-2.5 rounded-full border border-black/20 shrink-0"
+                      style={{ backgroundColor: focusedFlower.swatch }}
+                    />
+                    <span className="text-[11px] font-extrabold truncate text-slate-900 dark:text-[#EFE9DB]">
+                      {focusedFlower.label}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => store.openPlantMaker(focusedFlower.assetId, 'flower')}
+                    className="inline-flex items-center gap-1 text-[10px] font-extrabold text-[#DB2777] dark:text-[#F472B6] hover:underline whitespace-nowrap shrink-0"
+                  >
+                    <Pencil size={10} />
+                    <span>{focusedFlower.assetId ? 'Edit' : 'Flower Maker'}</span>
+                  </button>
+                </div>
+
+                <BrushSizeVariationControls
+                  label="Size"
+                  sizeValue={floraCfg.flowerSizeScale ?? 0.62}
+                  variationValue={floraCfg.flowerSizeVariation ?? 0.45}
+                  accentClass="accent-[#EC4899]"
+                  onChangeSize={(val) =>
+                    patchFloraSettings((cur) => ({ ...cur, flowerSizeScale: val }))
+                  }
+                  onChangeVariation={(val) =>
+                    patchFloraSettings((cur) => ({ ...cur, flowerSizeVariation: val }))
+                  }
+                />
               </div>
             )}
           </div>
         );
       })()}
 
-      <div className="grid grid-cols-4 gap-1.5">
-        <button
-          type="button"
-          onClick={() => store.openTreeMaker(undefined, undefined, { preserveTab: true })}
-          className="py-2 px-1 rounded-xl bg-[#20B46A]/15 hover:bg-[#20B46A]/25 border border-[#20B46A]/35 text-[#1D8A52] dark:text-[#6EE7B7] text-[10px] font-extrabold inline-flex flex-col items-center justify-center gap-0.5 leading-tight text-center"
-        >
-          <Trees size={13} />
-          <span>Tree Maker</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => store.openTreeMaker(undefined, 'oak', { startLogSlice: true, preserveTab: true })}
-          title="Open Silvan Oak Studio straight in trunk-slicing mode to carve a fallen or hollow log"
-          className="py-2 px-1 rounded-xl bg-[#DEC37E]/18 hover:bg-[#DEC37E]/30 border border-[#DEC37E]/55 text-[#856A28] dark:text-[#DEC37E] text-[10px] font-extrabold inline-flex flex-col items-center justify-center gap-0.5 leading-tight text-center"
-        >
-          <Scissors size={13} />
-          <span>Make Log</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => store.openPlantMaker(undefined, 'flower')}
-          className="py-2 px-1 rounded-xl bg-[#EC4899]/15 hover:bg-[#EC4899]/25 border border-[#EC4899]/35 text-[#DB2777] dark:text-[#F472B6] text-[10px] font-extrabold inline-flex flex-col items-center justify-center gap-0.5 leading-tight text-center"
-        >
-          <Flower2 size={13} />
-          <span>Flower Maker</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => store.openPlantMaker(undefined, 'plant')}
-          className="py-2 px-1 rounded-xl bg-[#16A34A]/15 hover:bg-[#16A34A]/25 border border-[#16A34A]/35 text-[#15803D] dark:text-[#4ADE80] text-[10px] font-extrabold inline-flex flex-col items-center justify-center gap-0.5 leading-tight text-center"
-        >
-          <Sprout size={13} />
-          <span>Plant Maker</span>
-        </button>
-      </div>
+      {/* PLANTS & BUSHES CLICKABLE LIST (matching Grass Mix style) */}
+      {activeCategory === 'plants' && (() => {
+        const searchTerm = plantSearch.trim().toLowerCase();
+        const visiblePlants = plantCatalog.filter((p) => {
+          if (plantSubCat !== 'all' && p.category !== plantSubCat) return false;
+          if (!searchTerm) return true;
+          return (
+            p.label.toLowerCase().includes(searchTerm) ||
+            p.group.toLowerCase().includes(searchTerm) ||
+            p.hint.toLowerCase().includes(searchTerm)
+          );
+        });
+        const focusedPlant =
+          visiblePlants.find((p) => p.key === focusedPlantKey) ??
+          plantCatalog.find((p) => p.key === focusedPlantKey) ??
+          visiblePlants.find((p) => enabledPlantSet.has(p.key)) ??
+          visiblePlants[0] ??
+          plantCatalog[0];
+        const updatePlantKeys = (nextKeys: string[]) => {
+          const clean = nextKeys.length > 0 ? nextKeys : [visiblePlants[0]?.key ?? 'flora:woodFern'];
+          patchFloraSettings((cur) => ({
+            ...cur,
+            plantEnabledKeys: clean,
+            plantPaintAll: clean.length >= plantCatalog.length,
+          }));
+        };
 
-      {/* TREES SUB-CONTROLS */}
-      {brush === 'scatterTree' && (
-        <>
-          <div className="p-3 rounded-2xl bg-[#D1E2CE] dark:bg-[#0F1C14] border-2 border-[#365B43] space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <FieldLabel text="Trees to Paint" />
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTool('terrain');
-                    setBrush('scatterTree');
-                    patchFloraSettings((cur) => {
-                      const curTrees = cur.trees ?? createDefaultTreeScatterConfig();
-                      return {
-                        ...cur,
-                        trees: {
-                          density: curTrees.density,
-                          randomness: curTrees.randomness,
-                          gnarl: curTrees.gnarl,
-                          enabledSpecies: { pine: true, oak: true, birch: true },
-                        },
-                      };
-                    });
-                  }}
-                  className={`px-2 py-0.5 rounded-lg text-[10px] font-extrabold whitespace-nowrap border ${
-                    enabledTreeCount === 3
-                      ? 'bg-[#2BB673] border-[#2F503B] text-[#0D1A12]'
-                      : 'bg-[#E6F0E4] dark:bg-[#1B2F23] border-[#365B43] text-[#3C5C47] dark:text-[#9CB0A3]'
-                  }`}
-                >
-                  All 3
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTool('terrain');
-                    setBrush('scatterTree');
-                    const firstOn =
-                      (['pine', 'oak', 'birch'] as TreeScatterSpecies[]).find(
-                        (s) => treeCfg.enabledSpecies[s]
-                      ) ?? 'pine';
-                    patchFloraSettings((cur) => {
-                      const curTrees = cur.trees ?? createDefaultTreeScatterConfig();
-                      return {
-                        ...cur,
-                        trees: {
-                          density: curTrees.density,
-                          randomness: curTrees.randomness,
-                          gnarl: curTrees.gnarl,
-                          enabledSpecies: {
-                            pine: firstOn === 'pine',
-                            oak: firstOn === 'oak',
-                            birch: firstOn === 'birch',
-                          },
-                        },
-                      };
-                    });
-                  }}
-                  className={`px-2 py-0.5 rounded-lg text-[10px] font-extrabold whitespace-nowrap border ${
-                    enabledTreeCount === 1
-                      ? 'bg-[#2BB673] border-[#2F503B] text-[#0D1A12]'
-                      : 'bg-[#E6F0E4] dark:bg-[#1B2F23] border-[#365B43] text-[#3C5C47] dark:text-[#9CB0A3]'
-                  }`}
-                >
-                  Single
-                </button>
-              </div>
-            </div>
-            <p className="text-[10.5px] text-[#3C5C47] dark:text-[#9CB0A3] leading-snug">
-              Tick which trees to brush onto your land (or click a name to solo it).
-            </p>
-
-            <div className="space-y-1.5">
-              {TREE_SCATTER_SPECIES_META.map((sp) => {
-                const isChecked = Boolean(treeCfg.enabledSpecies[sp.id]);
-                return (
-                  <div
-                    key={sp.id}
-                    className={`flex items-center gap-2 p-2 rounded-xl border-2 transition-colors ${
-                      isChecked
-                        ? 'bg-[#E6F0E4] dark:bg-[#1B2F23] border-[#2BB673]'
-                        : 'bg-[#E6F0E4]/50 dark:bg-[#1B2F23]/40 border-[#365B43]/60 opacity-70'
-                    }`}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={isChecked}
-                      aria-label={`Include ${sp.label} in tree brush`}
-                      onChange={(e) => {
-                        const nextChecked = e.target.checked;
-                        setTool('terrain');
-                        setBrush('scatterTree');
-                        patchFloraSettings((cur) => {
-                          const curTrees = cur.trees ?? createDefaultTreeScatterConfig();
-                          const nextMap = {
-                            ...curTrees.enabledSpecies,
-                            [sp.id]: nextChecked,
-                          };
-                          if (!nextMap.pine && !nextMap.oak && !nextMap.birch) {
-                            nextMap[sp.id] = true;
-                          }
-                          return {
-                            ...cur,
-                            trees: {
-                              ...curTrees,
-                              enabledSpecies: nextMap,
-                            },
-                          };
-                        });
-                      }}
-                      className="w-3.5 h-3.5 accent-[#2BB673] shrink-0 cursor-pointer"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setTool('terrain');
-                        setBrush('scatterTree');
-                        patchFloraSettings((cur) => {
-                          const curTrees = cur.trees ?? createDefaultTreeScatterConfig();
-                          return {
-                            ...cur,
-                            trees: {
-                              ...curTrees,
-                              enabledSpecies: {
-                                pine: sp.id === 'pine',
-                                oak: sp.id === 'oak',
-                                birch: sp.id === 'birch',
-                              },
-                            },
-                          };
-                        });
-                      }}
-                      title={`Paint only ${sp.label}`}
-                      className="min-w-0 flex-1 text-left"
-                    >
-                      <div className="flex items-center gap-1.5">
-                        <span
-                          className="w-2.5 h-2.5 rounded-full shrink-0 border border-black/20"
-                          style={{ backgroundColor: sp.accentHex }}
-                        />
-                        <span className="text-xs font-extrabold leading-tight truncate">
-                          {sp.label}
-                        </span>
-                      </div>
-                      <p className="text-[10px] text-[#3C5C47] dark:text-[#9CB0A3] leading-snug mt-0.5 truncate">
-                        {sp.description}
-                      </p>
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="p-3 rounded-2xl bg-[#D1E2CE] dark:bg-[#0F1C14] border-2 border-[#365B43] space-y-3">
-            <FieldLabel text="Tree Brush Controls" />
-
-            <label className="block space-y-1">
-              <div className="flex justify-between text-[11px] font-bold">
-                <span>Tree Spacing</span>
-                <span className="tabular-nums text-[#1D8A52] dark:text-[#F3C454]">
-                  {treeCfg.density <= 0.25
-                    ? 'Sparse'
-                    : treeCfg.density >= 0.75
-                    ? 'Dense'
-                    : 'Medium'}{' '}
-                  ({Math.round(treeCfg.density * 100)}%)
-                </span>
-              </div>
-              <input
-                type="range"
-                min={0}
-                max={1}
-                step={0.05}
-                value={treeCfg.density}
-                onChange={(e) =>
-                  patchFloraSettings((cur) => {
-                    const curTrees = cur.trees ?? createDefaultTreeScatterConfig();
-                    return {
-                      ...cur,
-                      trees: { ...curTrees, density: Number(e.target.value) },
-                    };
-                  })
-                }
-                className="w-full accent-[#2BB673]"
-              />
-              <div className="flex justify-between text-[10px] font-semibold text-[#3C5C47] dark:text-[#9CB0A3]">
-                <span>Sparse</span>
-                <span>Dense</span>
-              </div>
-            </label>
-
-            <label className="block space-y-1">
-              <div className="flex justify-between text-[11px] font-bold">
-                <span>Tree Variety</span>
-                <span className="tabular-nums text-[#1D8A52] dark:text-[#F3C454]">
-                  {treeCfg.randomness <= 0.25
-                    ? 'Similar'
-                    : treeCfg.randomness >= 0.75
-                    ? 'Random'
-                    : 'Natural'}{' '}
-                  ({Math.round(treeCfg.randomness * 100)}%)
-                </span>
-              </div>
-              <input
-                type="range"
-                min={0}
-                max={1}
-                step={0.05}
-                value={treeCfg.randomness}
-                onChange={(e) =>
-                  patchFloraSettings((cur) => {
-                    const curTrees = cur.trees ?? createDefaultTreeScatterConfig();
-                    return {
-                      ...cur,
-                      trees: { ...curTrees, randomness: Number(e.target.value) },
-                    };
-                  })
-                }
-                className="w-full accent-[#2BB673]"
-              />
-              <div className="flex justify-between text-[10px] font-semibold text-[#3C5C47] dark:text-[#9CB0A3]">
-                <span>Similar</span>
-                <span>Random</span>
-              </div>
-            </label>
-
-            <label className="block space-y-1">
-              <div className="flex justify-between text-[11px] font-bold">
-                <span>Trunk Gnarl</span>
-                <span className="tabular-nums text-[#1D8A52] dark:text-[#F3C454]">
-                  {treeCfg.gnarl <= 0.1
-                    ? 'Straight'
-                    : treeCfg.gnarl >= 0.65
-                    ? 'Gnarled'
-                    : 'Curved'}{' '}
-                  ({Math.round(treeCfg.gnarl * 100)}%)
-                </span>
-              </div>
-              <input
-                type="range"
-                min={0}
-                max={1}
-                step={0.05}
-                value={treeCfg.gnarl}
-                onChange={(e) =>
-                  patchFloraSettings((cur) => {
-                    const curTrees = cur.trees ?? createDefaultTreeScatterConfig();
-                    return {
-                      ...cur,
-                      trees: { ...curTrees, gnarl: Number(e.target.value) },
-                    };
-                  })
-                }
-                className="w-full accent-[#2BB673]"
-              />
-              <div className="flex justify-between text-[10px] font-semibold text-[#3C5C47] dark:text-[#9CB0A3]">
-                <span>Straight</span>
-                <span>Gnarled</span>
-              </div>
-              <p className="text-[10px] text-[#3C5C47] dark:text-[#9CB0A3] leading-snug pt-0.5">
-                Organically twists trunks, sweeps simple curves, or bends into S-curves that straighten back upright.
-              </p>
-            </label>
-          </div>
-        </>
-      )}
-
-      {/* FLOWERS SUB-CONTROLS */}
-      {brush === 'scatterFlower' && (() => {
-        const enabledFlowers = floraCfg.flowerEnabledSlots ?? [true, true, true, true];
-        const enabledCount = enabledFlowers.filter(Boolean).length;
-        const flowerCount = terrain.scatter.filter((s) => s.kind === 'flower').length;
         return (
-          <div className="p-3 rounded-2xl bg-[#D1E2CE] dark:bg-[#0F1C14] border-2 border-[#365B43] space-y-2.5">
+          <div className="p-2.5 rounded-2xl bg-[#D1E2CE] dark:bg-[#0F1C14] border-2 border-[#365B43] space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 min-w-0">
-                <FieldLabel text="Flower Brush Slots" />
-                <span className="text-[10px] font-bold tabular-nums text-[#3C5C47] dark:text-[#9CB0A3]">
-                  {flowerCount}
-                </span>
-              </div>
-              <div className="flex items-center gap-1">
+              <FieldLabel text={`Plants (${enabledPlantKeys.length})`} />
+              <div className="flex items-center gap-1.5 text-[10px] font-bold">
                 <button
                   type="button"
-                  onClick={() => {
-                    setTool('terrain');
-                    setBrush('scatterFlower');
-                    patchFloraSettings((cur) => ({
-                      ...cur,
-                      flowerPaintAll: true,
-                      flowerEnabledSlots: [true, true, true, true],
-                    }));
-                  }}
-                  className={`px-2 py-0.5 rounded-lg text-[10px] font-extrabold whitespace-nowrap border ${
-                    enabledCount === 4
-                      ? 'bg-[#EC4899] border-[#2F503B] text-white'
-                      : 'bg-[#E6F0E4] dark:bg-[#1B2F23] border-[#365B43] text-[#3C5C47] dark:text-[#9CB0A3]'
-                  }`}
+                  onClick={() => updatePlantKeys(visiblePlants.map((p) => p.key))}
+                  className="text-[#1D8A52] dark:text-[#6EE7B7] hover:underline whitespace-nowrap"
                 >
-                  All 4
+                  All
                 </button>
+                <span aria-hidden="true" className="text-[#3C5C47]/50">·</span>
                 <button
                   type="button"
                   onClick={() => {
-                    setTool('terrain');
-                    setBrush('scatterFlower');
-                    patchFloraSettings((cur) => {
-                      const soloIdx = Math.max(0, Math.min(3, cur.activeFlowerSlot));
-                      return {
-                        ...cur,
-                        flowerPaintAll: false,
-                        flowerEnabledSlots: [
-                          soloIdx === 0,
-                          soloIdx === 1,
-                          soloIdx === 2,
-                          soloIdx === 3,
-                        ],
-                      };
-                    });
+                    const solo = focusedPlant?.key ?? enabledPlantKeys[0] ?? 'flora:woodFern';
+                    updatePlantKeys([solo]);
                   }}
-                  className={`px-2 py-0.5 rounded-lg text-[10px] font-extrabold whitespace-nowrap border ${
-                    enabledCount === 1
-                      ? 'bg-[#EC4899] border-[#2F503B] text-white'
-                      : 'bg-[#E6F0E4] dark:bg-[#1B2F23] border-[#365B43] text-[#3C5C47] dark:text-[#9CB0A3]'
-                  }`}
+                  className="text-[#1D8A52] dark:text-[#6EE7B7] hover:underline whitespace-nowrap"
                 >
-                  Single
+                  Solo
                 </button>
               </div>
             </div>
-            <p className="text-[10.5px] text-[#3C5C47] dark:text-[#9CB0A3] leading-snug">
-              Tick one flower or any group below, then paint directly on the land map.
-            </p>
 
-            <div className="space-y-1.5">
-              {floraCfg.flowerSlots.map((slotKey, idx) => {
-                const isChecked = enabledFlowers[idx];
-                return (
-                  <div
-                    key={idx}
-                    className={`flex items-center gap-1.5 p-1.5 rounded-xl border transition-colors ${
-                      isChecked
-                        ? 'bg-[#EC4899]/10 border-[#EC4899]/60'
-                        : 'bg-[#E6F0E4] dark:bg-[#1B2F23] border-[#365B43]/60 opacity-70'
-                    }`}
+            {/* Compact plant search */}
+            <div className="relative">
+              <Search
+                size={12}
+                className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[#3C5C47] dark:text-[#8CA896] pointer-events-none"
+              />
+              <input
+                type="text"
+                value={plantSearch}
+                onChange={(e) => setPlantSearch(e.target.value)}
+                placeholder="Search plants..."
+                aria-label="Search plants"
+                className="w-full pl-7 pr-6 py-1.5 rounded-lg bg-[#E6F0E4] dark:bg-[#1B2F23] border border-[#365B43]/70 text-[11px] font-semibold text-slate-900 dark:text-[#EFE9DB] placeholder:text-[#4F6E5A] dark:placeholder:text-[#7E9887] focus:outline-none focus:border-[#F3C454]"
+              />
+              {plantSearch && (
+                <button
+                  type="button"
+                  onClick={() => setPlantSearch('')}
+                  aria-label="Clear plant search"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-[#3C5C47] dark:text-[#9CB0A3] hover:text-slate-900 dark:hover:text-white"
+                >
+                  <X size={12} />
+                </button>
+              )}
+            </div>
+
+            {/* Compact botanical sub-category filter */}
+            <div className="grid grid-cols-4 gap-1">
+              <button
+                type="button"
+                onClick={() => setPlantSubCat('all')}
+                className={`py-1 px-1 rounded-lg text-[9.5px] font-extrabold border truncate transition-colors ${
+                  plantSubCat === 'all'
+                    ? 'bg-[#2BB673] border-[#2F503B] text-[#0D1A12]'
+                    : 'bg-[#E6F0E4] dark:bg-[#1B2F23] border-[#365B43]/70 text-[#3C5C47] dark:text-[#CBE0D2] hover:border-[#F3C454]'
+                }`}
+              >
+                All ({plantCatalog.length})
+              </button>
+              {EXPANDED_FLORA_CATEGORIES.map((cat) => (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => setPlantSubCat(cat.id)}
+                  className={`py-1 px-1 rounded-lg text-[9.5px] font-extrabold border truncate transition-colors ${
+                    plantSubCat === cat.id
+                      ? 'bg-[#2BB673] border-[#2F503B] text-[#0D1A12]'
+                      : 'bg-[#E6F0E4] dark:bg-[#1B2F23] border-[#365B43]/70 text-[#3C5C47] dark:text-[#CBE0D2] hover:border-[#F3C454]'
+                  }`}
+                >
+                  {cat.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="max-h-72 overflow-y-auto pr-0.5 space-y-1">
+              {visiblePlants.length === 0 ? (
+                <div className="py-4 px-2 text-center text-[11px] font-semibold text-[#3C5C47] dark:text-[#9CB0A3]">
+                  No plants match.{' '}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPlantSearch('');
+                      setPlantSubCat('all');
+                    }}
+                    className="text-[#1D8A52] dark:text-[#6EE7B7] font-bold hover:underline"
                   >
-                    <input
-                      type="checkbox"
-                      checked={isChecked}
-                      aria-label={`Include Flower ${idx + 1} in brush`}
-                      onChange={(e) => {
-                        const nextChecked = e.target.checked;
-                        setTool('terrain');
-                        setBrush('scatterFlower');
-                        patchFloraSettings((cur) => {
-                          const base = [...(cur.flowerEnabledSlots ?? [true, true, true, true])] as [
-                            boolean,
-                            boolean,
-                            boolean,
-                            boolean,
-                          ];
-                          base[idx] = nextChecked;
-                          if (!base.some(Boolean)) {
-                            base[idx] = true;
-                          }
-                          const firstOn = base.findIndex(Boolean);
-                          return {
-                            ...cur,
-                            flowerEnabledSlots: base,
-                            flowerPaintAll: base.every(Boolean),
-                            activeFlowerSlot: nextChecked ? idx : firstOn >= 0 ? firstOn : 0,
-                          };
-                        });
-                      }}
-                      className="accent-[#EC4899] w-3.5 h-3.5 shrink-0 cursor-pointer"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setTool('terrain');
-                        setBrush('scatterFlower');
-                        patchFloraSettings((cur) => ({
-                          ...cur,
-                          flowerPaintAll: false,
-                          activeFlowerSlot: idx,
-                          flowerEnabledSlots: [idx === 0, idx === 1, idx === 2, idx === 3],
-                        }));
-                      }}
-                      title={`Paint only Flower ${idx + 1}`}
-                      className={`w-5 h-5 rounded-md text-[10px] font-extrabold shrink-0 ${
-                        isChecked
-                          ? 'bg-[#EC4899] text-white'
-                          : 'bg-[#D1E2CE] dark:bg-[#0F1C14] text-[#3C5C47] dark:text-[#9CB0A3]'
+                    Clear
+                  </button>
+                </div>
+              ) : (
+                visiblePlants.map((pl) => {
+                  const isChecked = enabledPlantSet.has(pl.key);
+                  const isFocused = focusedPlant?.key === pl.key;
+                  return (
+                    <div
+                      key={pl.key}
+                      title={pl.hint}
+                      onClick={() => setFocusedPlantKey(pl.key)}
+                      className={`px-2 py-1.5 rounded-xl border flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                        isFocused
+                          ? 'bg-white dark:bg-[#192231] border-emerald-400 ring-1 ring-emerald-400/50 shadow-sm'
+                          : isChecked
+                          ? 'bg-[#E6F0E4] dark:bg-[#171A23] border-emerald-400/45 hover:border-emerald-400/80'
+                          : 'bg-[#E6F0E4]/55 dark:bg-[#171A23]/45 border-transparent opacity-75 hover:opacity-100 hover:border-slate-300/60 dark:hover:border-white/15'
                       }`}
                     >
-                      {idx + 1}
-                    </button>
-                    <select
-                      value={slotKey}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setTool('terrain');
-                        setBrush('scatterFlower');
-                        patchFloraSettings((cur) => {
-                          const nextSlots = [...cur.flowerSlots] as [string, string, string, string];
-                          nextSlots[idx] = val;
-                          return { ...cur, flowerSlots: nextSlots };
-                        });
-                      }}
-                      className="flex-1 min-w-0 px-2 py-1 rounded-lg bg-[#E6F0E4] dark:bg-[#1B2F23] border border-[#365B43] text-slate-900 dark:text-[#EFE9DB] text-xs font-semibold truncate"
-                    >
-                      <optgroup label="Premade Flowers">
-                        {FLOWER_STARTER_RECIPES.map((f) => (
-                          <option key={`flower:${f.id}`} value={`flower:${f.id}`}>
-                            {f.name}
-                          </option>
-                        ))}
-                      </optgroup>
-                      {savedFlowers.length > 0 && (
-                        <optgroup label="Your Flower Maker Creations">
-                          {savedFlowers.map((a) => (
-                            <option key={`asset:${a.id}`} value={`asset:${a.id}`}>
-                              {a.name}
-                            </option>
-                          ))}
-                        </optgroup>
-                      )}
-                    </select>
-                  </div>
-                );
-              })}
+                      <div className="flex items-center gap-2 min-w-0">
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          aria-label={`Include ${pl.label} in plant brush`}
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            setFocusedPlantKey(pl.key);
+                            setTool('terrain');
+                            setBrush('scatterPlant');
+                            const next = checked
+                              ? Array.from(new Set([...enabledPlantKeys, pl.key]))
+                              : enabledPlantKeys.filter((k) => k !== pl.key);
+                            updatePlantKeys(next.length > 0 ? next : [pl.key]);
+                          }}
+                          className="accent-[#2BB673] w-3.5 h-3.5 shrink-0 cursor-pointer"
+                        />
+                        <span
+                          className="w-2.5 h-2.5 rounded-full border border-black/20 shrink-0"
+                          style={{ backgroundColor: pl.swatch }}
+                        />
+                        <span className="text-[11px] font-bold leading-tight truncate text-slate-900 dark:text-[#EFE9DB]">
+                          {pl.label}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        {pl.floating && (
+                          <span title="Floats on water surface" className="text-sky-600 dark:text-sky-400">
+                            <Waves size={11} />
+                          </span>
+                        )}
+                        {pl.submerged && (
+                          <span title="Submerged underwater plant" className="text-cyan-600 dark:text-cyan-400">
+                            <Droplets size={11} />
+                          </span>
+                        )}
+                        <span className="text-[9.5px] font-semibold text-slate-500 dark:text-slate-400">
+                          {pl.group}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
             </div>
 
-            <button
-              type="button"
-              onClick={() => store.openPlantMaker(undefined, 'flower')}
-              className="w-full py-2 px-3 rounded-xl bg-[#EC4899] hover:bg-[#DB2777] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5"
-            >
-              <Flower2 size={13} />
-              <span>Create Custom Flower</span>
-            </button>
+            {focusedPlant && (
+              <div className="p-2 rounded-xl bg-white dark:bg-[#141923] border border-emerald-400/55 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span
+                      className="w-2.5 h-2.5 rounded-full border border-black/20 shrink-0"
+                      style={{ backgroundColor: focusedPlant.swatch }}
+                    />
+                    <span className="text-[11px] font-extrabold truncate text-slate-900 dark:text-[#EFE9DB]">
+                      {focusedPlant.label}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0 text-[10px] font-extrabold text-[#1D8A52] dark:text-[#6EE7B7]">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        store.openPlantMaker(focusedPlant.assetId, focusedPlant.subKind)
+                      }
+                      className="inline-flex items-center gap-1 hover:underline whitespace-nowrap"
+                    >
+                      <Pencil size={10} />
+                      <span>{focusedPlant.assetId ? 'Edit' : 'Plant Maker'}</span>
+                    </button>
+                    {!focusedPlant.assetId && (
+                      <>
+                        <span aria-hidden="true" className="text-slate-400">·</span>
+                        <button
+                          type="button"
+                          onClick={() => store.openPlantMaker(undefined, 'bush')}
+                          className="hover:underline whitespace-nowrap"
+                        >
+                          Bush
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                <BrushSizeVariationControls
+                  label="Size"
+                  sizeValue={floraCfg.plantSizeScale ?? 0.62}
+                  variationValue={floraCfg.plantSizeVariation ?? 0.45}
+                  onChangeSize={(val) =>
+                    patchFloraSettings((cur) => ({ ...cur, plantSizeScale: val }))
+                  }
+                  onChangeVariation={(val) =>
+                    patchFloraSettings((cur) => ({ ...cur, plantSizeVariation: val }))
+                  }
+                />
+              </div>
+            )}
           </div>
         );
       })()}
 
       {/* MUSHROOMS SUB-CONTROLS */}
-      {brush === 'scatterMushroom' && (() => {
+      {activeCategory === 'mushrooms' && (() => {
         const mushCfg = floraCfg.mushrooms ?? createDefaultMushroomScatterConfig();
         const enabledVars = MUSHROOM_VARIETY_META.filter((m) =>
           Boolean(mushCfg.enabledVarieties?.[m.id])
@@ -901,258 +1412,162 @@ export const WorldFloraDomainPanel: React.FC<WorldInspectorPanelContext> = ({
             mushrooms: updater(cur.mushrooms ?? createDefaultMushroomScatterConfig()),
           }));
         };
+        const mushSizeMid = Math.max(
+          0.15,
+          Math.min(2.2, (mushCfg.minSize + mushCfg.maxSize) * 0.5)
+        );
         return (
-          <div className="p-3 rounded-2xl bg-[#D1E2CE] dark:bg-[#0F1C14] border-2 border-[#365B43] space-y-3">
+          <div className="p-2.5 rounded-2xl bg-[#D1E2CE] dark:bg-[#0F1C14] border-2 border-[#365B43] space-y-2.5">
             <div className="flex items-center justify-between gap-2">
-              <FieldLabel text="Woodland Mushrooms" />
-              <span className="text-[10px] font-bold tabular-nums text-[#3C5C47] dark:text-[#9CB0A3]">
-                {mushCount} placed
-              </span>
+              <div className="flex items-center gap-1.5 min-w-0">
+                <FieldLabel text={`Mushrooms (${enabledVars.length})`} />
+                <span className="text-[10px] font-bold tabular-nums text-[#3C5C47] dark:text-[#9CB0A3]">
+                  · {mushCount}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 text-[10px] font-bold">
+                <button
+                  type="button"
+                  onClick={() =>
+                    patchMush((c) => ({
+                      ...c,
+                      enabledVarieties: {
+                        portobello: true,
+                        flyAgaric: true,
+                        morel: true,
+                        chanterelle: true,
+                        amethyst: true,
+                        blueFairy: true,
+                      },
+                    }))
+                  }
+                  className="text-[#1D8A52] dark:text-[#6EE7B7] hover:underline"
+                >
+                  All
+                </button>
+                <span aria-hidden="true" className="text-[#3C5C47]/50">·</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const solo: MushroomVarietyId = enabledVars[0]?.id ?? 'portobello';
+                    patchMush((c) => ({
+                      ...c,
+                      enabledVarieties: {
+                        portobello: solo === 'portobello',
+                        flyAgaric: solo === 'flyAgaric',
+                        morel: solo === 'morel',
+                        chanterelle: solo === 'chanterelle',
+                        amethyst: solo === 'amethyst',
+                        blueFairy: solo === 'blueFairy',
+                      },
+                    }));
+                  }}
+                  className="text-[#1D8A52] dark:text-[#6EE7B7] hover:underline"
+                >
+                  Solo
+                </button>
+              </div>
             </div>
 
-            {/* Placement Mode: Dot 1x1 vs Brush Spray */}
-            <div className="space-y-1">
-              <div className="flex items-center justify-between text-[10.5px] font-bold text-[#3C5C47] dark:text-[#9CB0A3]">
-                <span>Placement Mode</span>
-                <span>{mushCfg.placementMode === 'dot' ? 'Click 1 at a time' : 'Drag to paint'}</span>
-              </div>
-              <div className="grid grid-cols-2 gap-1 p-0.5 rounded-xl bg-[#E6F0E4] dark:bg-[#1B2F23] border border-[#365B43]">
+            <div className="grid grid-cols-3 gap-1 p-0.5 rounded-xl bg-[#E6F0E4] dark:bg-[#1B2F23] border border-[#365B43]">
+              {(
+                [
+                  { id: 'individual', label: 'Single' },
+                  { id: 'cluster', label: 'Cluster' },
+                  { id: 'mixed', label: 'Mixed' },
+                ] as const
+              ).map((gm) => (
                 <button
+                  key={gm.id}
                   type="button"
-                  onClick={() => patchMush((c) => ({ ...c, placementMode: 'dot' }))}
-                  className={`py-1.5 rounded-lg text-[11px] font-extrabold transition-colors ${
-                    mushCfg.placementMode === 'dot'
-                      ? 'bg-[#F3C454] text-[#171C18]'
-                      : 'text-[#3C5C47] dark:text-[#9CB0A3] hover:text-slate-900 dark:hover:text-white'
-                  }`}
-                >
-                  Dot 1×1
-                </button>
-                <button
-                  type="button"
-                  onClick={() => patchMush((c) => ({ ...c, placementMode: 'brush' }))}
-                  className={`py-1.5 rounded-lg text-[11px] font-extrabold transition-colors ${
-                    mushCfg.placementMode === 'brush'
+                  onClick={() => patchMush((c) => ({ ...c, growthMode: gm.id }))}
+                  className={`py-1 rounded-lg text-[10.5px] font-extrabold transition-colors ${
+                    mushCfg.growthMode === gm.id
                       ? 'bg-[#2BB673] text-[#0D1A12]'
                       : 'text-[#3C5C47] dark:text-[#9CB0A3] hover:text-slate-900 dark:hover:text-white'
                   }`}
                 >
-                  Brush Spray
+                  {gm.label}
                 </button>
-              </div>
+              ))}
             </div>
 
-            {/* Individual vs Cluster vs Mixed */}
             <div className="space-y-1">
-              <div className="text-[10.5px] font-bold text-[#3C5C47] dark:text-[#9CB0A3]">
-                Growth Form
-              </div>
-              <div className="grid grid-cols-3 gap-1 p-0.5 rounded-xl bg-[#E6F0E4] dark:bg-[#1B2F23] border border-[#365B43]">
-                {(
-                  [
-                    { id: 'individual', label: 'Single' },
-                    { id: 'cluster', label: 'Cluster' },
-                    { id: 'mixed', label: 'Mixed' },
-                  ] as const
-                ).map((gm) => (
-                  <button
-                    key={gm.id}
-                    type="button"
-                    onClick={() => patchMush((c) => ({ ...c, growthMode: gm.id }))}
-                    className={`py-1 rounded-lg text-[10.5px] font-extrabold transition-colors ${
-                      mushCfg.growthMode === gm.id
-                        ? 'bg-[#2BB673] text-[#0D1A12]'
-                        : 'text-[#3C5C47] dark:text-[#9CB0A3] hover:text-slate-900 dark:hover:text-white'
-                    }`}
-                  >
-                    {gm.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Mushroom Varieties */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between gap-1">
-                <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-[#3C5C47] dark:text-[#9CB0A3]">
-                  Varieties ({enabledVars.length})
-                </span>
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
+              {MUSHROOM_VARIETY_META.map((m) => {
+                const checked = Boolean(mushCfg.enabledVarieties?.[m.id]);
+                return (
+                  <div
+                    key={m.id}
+                    title={m.shortDesc}
                     onClick={() =>
                       patchMush((c) => ({
                         ...c,
                         enabledVarieties: {
-                          portobello: true,
-                          flyAgaric: true,
-                          morel: true,
-                          chanterelle: true,
-                          amethyst: true,
-                          blueFairy: true,
+                          portobello: m.id === 'portobello',
+                          flyAgaric: m.id === 'flyAgaric',
+                          morel: m.id === 'morel',
+                          chanterelle: m.id === 'chanterelle',
+                          amethyst: m.id === 'amethyst',
+                          blueFairy: m.id === 'blueFairy',
                         },
                       }))
                     }
-                    className="px-1.5 py-0.5 rounded-md text-[10px] font-extrabold bg-[#E6F0E4] dark:bg-[#1B2F23] border border-[#365B43] hover:border-[#F3C454]"
+                    className={`px-2 py-1.5 rounded-xl border flex items-center gap-2 cursor-pointer transition-colors ${
+                      checked
+                        ? 'bg-[#E6F0E4] dark:bg-[#171A23] border-emerald-400/50'
+                        : 'bg-[#E6F0E4]/55 dark:bg-[#171A23]/45 border-transparent opacity-70 hover:opacity-100'
+                    }`}
                   >
-                    All
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const solo: MushroomVarietyId = enabledVars[0]?.id ?? 'portobello';
-                      patchMush((c) => ({
-                        ...c,
-                        enabledVarieties: {
-                          portobello: solo === 'portobello',
-                          flyAgaric: solo === 'flyAgaric',
-                          morel: solo === 'morel',
-                          chanterelle: solo === 'chanterelle',
-                          amethyst: solo === 'amethyst',
-                          blueFairy: solo === 'blueFairy',
-                        },
-                      }));
-                    }}
-                    className="px-1.5 py-0.5 rounded-md text-[10px] font-extrabold bg-[#E6F0E4] dark:bg-[#1B2F23] border border-[#365B43] hover:border-[#F3C454]"
-                  >
-                    Solo
-                  </button>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-1.5">
-                {MUSHROOM_VARIETY_META.map((m) => {
-                  const checked = Boolean(mushCfg.enabledVarieties?.[m.id]);
-                  return (
-                    <div
-                      key={m.id}
-                      title={m.shortDesc}
-                      className={`flex items-center gap-1.5 p-1.5 rounded-xl border-2 transition-colors ${
-                        checked
-                          ? 'bg-[#E6F0E4] dark:bg-[#1B2F23] border-[#2BB673]'
-                          : 'bg-[#E6F0E4]/50 dark:bg-[#1B2F23]/40 border-[#365B43]/60 opacity-65'
-                      }`}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={(e) => {
-                          const nextVal = e.target.checked;
-                          patchMush((c) => {
-                            const nextMap = { ...c.enabledVarieties, [m.id]: nextVal };
-                            if (!Object.values(nextMap).some(Boolean)) {
-                              nextMap[m.id] = true;
-                            }
-                            return { ...c, enabledVarieties: nextMap };
-                          });
-                        }}
-                        className="w-3.5 h-3.5 accent-[#2BB673] shrink-0 cursor-pointer"
-                      />
-                      <button
-                        type="button"
-                        onClick={() =>
-                          patchMush((c) => ({
-                            ...c,
-                            enabledVarieties: {
-                              portobello: m.id === 'portobello',
-                              flyAgaric: m.id === 'flyAgaric',
-                              morel: m.id === 'morel',
-                              chanterelle: m.id === 'chanterelle',
-                              amethyst: m.id === 'amethyst',
-                              blueFairy: m.id === 'blueFairy',
-                            },
-                          }))
-                        }
-                        title={`Solo ${m.label} (${m.shortDesc})`}
-                        className="flex items-center gap-1.5 min-w-0 flex-1 text-left"
-                      >
-                        <span
-                          className="w-3.5 h-3.5 rounded-full border border-black/25 shrink-0"
-                          style={{
-                            background: `radial-gradient(circle at 35% 30%, ${m.accentHex} 0%, ${m.capHex} 58%, ${m.stemHex} 100%)`,
-                          }}
-                        />
-                        <span className="text-[11px] font-extrabold truncate">{m.label}</span>
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-              <p className="text-[10px] text-[#3C5C47] dark:text-[#9CB0A3] leading-snug">
-                Tick boxes to mix varieties, or click a variety name to paint only that mushroom.
-              </p>
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={(e) => {
+                        const nextVal = e.target.checked;
+                        patchMush((c) => {
+                          const nextMap = { ...c.enabledVarieties, [m.id]: nextVal };
+                          if (!Object.values(nextMap).some(Boolean)) {
+                            nextMap[m.id] = true;
+                          }
+                          return { ...c, enabledVarieties: nextMap };
+                        });
+                      }}
+                      className="w-3.5 h-3.5 accent-[#2BB673] shrink-0 cursor-pointer"
+                    />
+                    <span
+                      className="w-3 h-3 rounded-full border border-black/25 shrink-0"
+                      style={{
+                        background: `radial-gradient(circle at 35% 30%, ${m.accentHex} 0%, ${m.capHex} 58%, ${m.stemHex} 100%)`,
+                      }}
+                    />
+                    <span className="text-[11px] font-bold truncate text-slate-900 dark:text-[#EFE9DB]">
+                      {m.label}
+                    </span>
+                  </div>
+                );
+              })}
             </div>
 
-            {/* Size Range, Randomness & Mutation */}
-            <div className="space-y-2 pt-2 border-t border-[#365B43]/50">
-              <div className="grid grid-cols-2 gap-2">
-                <label className="space-y-0.5">
-                  <div className="flex justify-between text-[10px] font-bold">
-                    <span>Min Size</span>
-                    <span className="tabular-nums">{mushCfg.minSize.toFixed(2)}x</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0.2}
-                    max={2.2}
-                    step={0.05}
-                    value={mushCfg.minSize}
-                    onChange={(e) => {
-                      const nextMin = Number(e.target.value);
-                      patchMush((c) => ({
-                        ...c,
-                        minSize: nextMin,
-                        maxSize: Math.max(c.maxSize, nextMin),
-                      }));
-                    }}
-                    className="w-full h-1.5 accent-[#2BB673] cursor-pointer"
-                  />
-                </label>
-                <label className="space-y-0.5">
-                  <div className="flex justify-between text-[10px] font-bold">
-                    <span>Max Size</span>
-                    <span className="tabular-nums">{mushCfg.maxSize.toFixed(2)}x</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0.3}
-                    max={3.0}
-                    step={0.05}
-                    value={mushCfg.maxSize}
-                    onChange={(e) => {
-                      const nextMax = Number(e.target.value);
-                      patchMush((c) => ({
-                        ...c,
-                        maxSize: nextMax,
-                        minSize: Math.min(c.minSize, nextMax),
-                      }));
-                    }}
-                    className="w-full h-1.5 accent-[#2BB673] cursor-pointer"
-                  />
-                </label>
-              </div>
+            <div className="p-2 rounded-xl bg-white dark:bg-[#141923] border border-emerald-400/55 space-y-2">
+              <BrushSizeVariationControls
+                label="Size"
+                sizeValue={mushSizeMid}
+                variationValue={mushCfg.sizeRandomness}
+                onChangeSize={(nextSize) =>
+                  patchMush((c) => ({
+                    ...c,
+                    minSize: Number(Math.max(0.1, nextSize * 0.45).toFixed(3)),
+                    maxSize: Number((nextSize * 1.55).toFixed(3)),
+                  }))
+                }
+                onChangeVariation={(nextVar) =>
+                  patchMush((c) => ({ ...c, sizeRandomness: nextVar }))
+                }
+              />
 
               <label className="block space-y-0.5">
-                <div className="flex justify-between text-[11px] font-bold">
-                  <span>Size Randomness</span>
-                  <span className="tabular-nums">{Math.round(mushCfg.sizeRandomness * 100)}%</span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={1}
-                  step={0.05}
-                  value={mushCfg.sizeRandomness}
-                  onChange={(e) =>
-                    patchMush((c) => ({ ...c, sizeRandomness: Number(e.target.value) }))
-                  }
-                  className="w-full h-1.5 accent-[#F3C454] cursor-pointer"
-                />
-              </label>
-
-              <label className="block space-y-0.5">
-                <div className="flex justify-between text-[11px] font-bold">
-                  <span>Mutation (Shape, Lean &amp; Warp)</span>
+                <div className="flex justify-between text-[10px] font-bold">
+                  <span>Mutation</span>
                   <span className="tabular-nums">{Math.round(mushCfg.mutation * 100)}%</span>
                 </div>
                 <input
@@ -1170,8 +1585,8 @@ export const WorldFloraDomainPanel: React.FC<WorldInspectorPanelContext> = ({
 
               {mushCfg.placementMode === 'brush' && (
                 <label className="block space-y-0.5">
-                  <div className="flex justify-between text-[11px] font-bold">
-                    <span>Spray Density</span>
+                  <div className="flex justify-between text-[10px] font-bold">
+                    <span>Density</span>
                     <span className="tabular-nums">{Math.round(mushCfg.density * 100)}%</span>
                   </div>
                   <input
@@ -1191,375 +1606,6 @@ export const WorldFloraDomainPanel: React.FC<WorldInspectorPanelContext> = ({
           </div>
         );
       })()}
-
-      {/* PLANTS SUB-CONTROLS */}
-      {brush === 'scatterPlant' && (() => {
-        const enabledPlants = floraCfg.plantEnabledSlots ?? [true, true, true, true];
-        const enabledCount = enabledPlants.filter(Boolean).length;
-        const plantCount = terrain.scatter.filter((s) => s.kind === 'plant').length;
-        return (
-          <div className="p-3 rounded-2xl bg-[#D1E2CE] dark:bg-[#0F1C14] border-2 border-[#365B43] space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 min-w-0">
-                <FieldLabel text="Plant Brush Slots" />
-                <span className="text-[10px] font-bold tabular-nums text-[#3C5C47] dark:text-[#9CB0A3]">
-                  {plantCount}
-                </span>
-              </div>
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTool('terrain');
-                    setBrush('scatterPlant');
-                    patchFloraSettings((cur) => ({
-                      ...cur,
-                      plantPaintAll: true,
-                      plantEnabledSlots: [true, true, true, true],
-                    }));
-                  }}
-                  className={`px-2 py-0.5 rounded-lg text-[10px] font-extrabold whitespace-nowrap border ${
-                    enabledCount === 4
-                      ? 'bg-[#2BB673] border-[#2F503B] text-[#0D1A12]'
-                      : 'bg-[#E6F0E4] dark:bg-[#1B2F23] border-[#365B43] text-[#3C5C47] dark:text-[#9CB0A3]'
-                  }`}
-                >
-                  All 4
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTool('terrain');
-                    setBrush('scatterPlant');
-                    patchFloraSettings((cur) => {
-                      const soloIdx = Math.max(0, Math.min(3, cur.activePlantSlot));
-                      return {
-                        ...cur,
-                        plantPaintAll: false,
-                        plantEnabledSlots: [
-                          soloIdx === 0,
-                          soloIdx === 1,
-                          soloIdx === 2,
-                          soloIdx === 3,
-                        ],
-                      };
-                    });
-                  }}
-                  className={`px-2 py-0.5 rounded-lg text-[10px] font-extrabold whitespace-nowrap border ${
-                    enabledCount === 1
-                      ? 'bg-[#2BB673] border-[#2F503B] text-[#0D1A12]'
-                      : 'bg-[#E6F0E4] dark:bg-[#1B2F23] border-[#365B43] text-[#3C5C47] dark:text-[#9CB0A3]'
-                  }`}
-                >
-                  Single
-                </button>
-              </div>
-            </div>
-            <p className="text-[10.5px] text-[#3C5C47] dark:text-[#9CB0A3] leading-snug">
-              Tick one plant or any group below (or click a number to solo it), then paint on the land map.
-            </p>
-            <button
-              type="button"
-              onClick={() => {
-                setTool('terrain');
-                setBrush('scatterMushroom');
-              }}
-              className="w-full py-1.5 px-2.5 rounded-xl bg-[#D97706]/15 hover:bg-[#D97706]/25 border border-[#D97706]/45 text-[#9A3412] dark:text-[#FBBF24] text-[11px] font-extrabold inline-flex items-center justify-center gap-1.5"
-            >
-              <span>Switch to Mushroom Brush (6 Varieties · Individual / Cluster)</span>
-            </button>
-
-            <div className="space-y-1.5">
-              {floraCfg.plantSlots.map((slotKey, idx) => {
-                const isChecked = enabledPlants[idx];
-                return (
-                  <div
-                    key={idx}
-                    className={`flex items-center gap-1.5 p-1.5 rounded-xl border transition-colors ${
-                      isChecked
-                        ? 'bg-[#2BB673]/12 border-[#2BB673]/60'
-                        : 'bg-[#E6F0E4] dark:bg-[#1B2F23] border-[#365B43]/60 opacity-70'
-                    }`}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={isChecked}
-                      aria-label={`Include Plant ${idx + 1} in brush`}
-                      onChange={(e) => {
-                        const nextChecked = e.target.checked;
-                        setTool('terrain');
-                        setBrush('scatterPlant');
-                        patchFloraSettings((cur) => {
-                          const base = [...(cur.plantEnabledSlots ?? [true, true, true, true])] as [
-                            boolean,
-                            boolean,
-                            boolean,
-                            boolean,
-                          ];
-                          base[idx] = nextChecked;
-                          if (!base.some(Boolean)) {
-                            base[idx] = true;
-                          }
-                          const firstOn = base.findIndex(Boolean);
-                          return {
-                            ...cur,
-                            plantEnabledSlots: base,
-                            plantPaintAll: base.every(Boolean),
-                            activePlantSlot: nextChecked ? idx : firstOn >= 0 ? firstOn : 0,
-                          };
-                        });
-                      }}
-                      className="accent-[#16A34A] w-3.5 h-3.5 shrink-0 cursor-pointer"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setTool('terrain');
-                        setBrush('scatterPlant');
-                        patchFloraSettings((cur) => ({
-                          ...cur,
-                          plantPaintAll: false,
-                          activePlantSlot: idx,
-                          plantEnabledSlots: [idx === 0, idx === 1, idx === 2, idx === 3],
-                        }));
-                      }}
-                      title={`Paint only Plant ${idx + 1}`}
-                      className={`w-5 h-5 rounded-md text-[10px] font-extrabold shrink-0 ${
-                        isChecked
-                          ? 'bg-[#2BB673] text-[#0D1A12]'
-                          : 'bg-[#D1E2CE] dark:bg-[#0F1C14] text-[#3C5C47] dark:text-[#9CB0A3]'
-                      }`}
-                    >
-                      {idx + 1}
-                    </button>
-                    <select
-                      value={slotKey}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setTool('terrain');
-                        setBrush('scatterPlant');
-                        patchFloraSettings((cur) => {
-                          const nextSlots = [...cur.plantSlots] as [string, string, string, string];
-                          nextSlots[idx] = val;
-                          return { ...cur, plantSlots: nextSlots };
-                        });
-                      }}
-                      className="flex-1 min-w-0 px-2 py-1 rounded-lg bg-[#E6F0E4] dark:bg-[#1B2F23] border border-[#365B43] text-slate-900 dark:text-[#EFE9DB] text-xs font-semibold truncate"
-                    >
-                      <optgroup label="Premade Plants">
-                        {PLANT_STARTER_PRESETS.map((p) => (
-                          <option key={`plant:${p.id}`} value={`plant:${p.id}`}>
-                            {p.name}
-                          </option>
-                        ))}
-                      </optgroup>
-                      <optgroup label="Oak-Style Bushes">
-                        {BUSH_STARTER_RECIPES.map((b) => (
-                          <option key={`bush:${b.id}`} value={`bush:${b.id}`}>
-                            {b.name}
-                          </option>
-                        ))}
-                      </optgroup>
-                      {savedPlants.length > 0 && (
-                        <optgroup label="Your Plant &amp; Bush Creations">
-                          {savedPlants.map((a) => (
-                            <option key={`asset:${a.id}`} value={`asset:${a.id}`}>
-                              {a.name}
-                            </option>
-                          ))}
-                        </optgroup>
-                      )}
-                    </select>
-                  </div>
-                );
-              })}
-            </div>
-
-            <div className="grid grid-cols-2 gap-1.5">
-              <button
-                type="button"
-                onClick={() => store.openPlantMaker(undefined, 'plant')}
-                className="py-2 px-2 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-[11px] font-extrabold inline-flex items-center justify-center gap-1"
-              >
-                <Sprout size={13} />
-                <span>Create Plant</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => store.openPlantMaker(undefined, 'bush')}
-                className="py-2 px-2 rounded-xl bg-[#20B46A] hover:bg-[#179456] text-white text-[11px] font-extrabold inline-flex items-center justify-center gap-1"
-              >
-                <Trees size={13} />
-                <span>Create Bush</span>
-              </button>
-            </div>
-          </div>
-        );
-      })()}
-
-      {/* Persistent Default Spawn Tree Styles */}
-      {brush === 'scatterTree' && (
-        <div className="p-3 rounded-2xl bg-[#D1E2CE] dark:bg-[#0F1C14] border-2 border-[#365B43] space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <FieldLabel text="Default Spawn Trees" />
-            <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#3C5C47] dark:text-[#CBE0D2] cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={defaultTreePrefs.autoApplyOnNewMaps}
-                onChange={(e) => setAutoApplyDefaultTreeStyles(e.target.checked)}
-                className="accent-[#2BB673]"
-              />
-              <span>Auto on new maps</span>
-            </label>
-          </div>
-          <p className="text-[11px] text-[#3C5C47] dark:text-[#9CB0A3] leading-snug">
-            Pick your default styles so newly spawned trees &amp; lands always use them.
-          </p>
-
-          {(
-            [
-              { slot: 'conifer', title: 'Conifers' },
-              { slot: 'oak', title: 'Oaks' },
-              { slot: 'birch', title: 'Birches' },
-            ] as { slot: SpawnTreeCategory; title: string }[]
-          ).map(({ slot, title }) => {
-            const savedEntry = defaultTreePrefs.species[slot];
-            const catalog = getTreeStyleChoiceCatalog(slot, store.customAssets);
-            const stylizedItems = catalog.filter((c) => c.group === 'stylized');
-            const ezItems = catalog.filter((c) => c.group === 'ezTree');
-            const silvanItems = catalog.filter((c) => c.group === 'silvanOak');
-            const assetItems = catalog.filter((c) => c.group === 'customAsset');
-            const currentSelectValue = savedEntry
-              ? savedEntry.presetId && catalog.some((c) => c.id === savedEntry.presetId)
-                ? savedEntry.presetId
-                : '__custom__'
-              : '';
-
-            return (
-              <div key={slot} className="space-y-1">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-slate-900 dark:text-[#EFE9DB]">
-                    {title}
-                  </span>
-                  <div className="flex items-center gap-2.5">
-                    {slot === 'oak' && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          store.openTreeMaker(undefined, 'oak', {
-                            startLogSlice: true,
-                            preserveTab: true,
-                          })
-                        }
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#DEC37E]/20 hover:bg-[#DEC37E]/32 border border-[#DEC37E]/55 text-[10.5px] font-extrabold text-[#856A28] dark:text-[#DEC37E]"
-                        title="Open Silvan Oak Studio ready to slice two cuts into a hollow mossy log"
-                      >
-                        <Scissors size={10} />
-                        <span>Make Log</span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() =>
-                        store.openTreeMaker(undefined, slot, { preserveTab: true })
-                      }
-                      className="inline-flex items-center gap-1 text-[11px] font-bold text-[#1D8A52] dark:text-[#F3C454] hover:underline"
-                      title={`Customize ${title} in Tree Maker`}
-                    >
-                      <Pencil size={10} />
-                      <span>Edit in Studio</span>
-                    </button>
-                  </div>
-                </div>
-                <select
-                  value={currentSelectValue}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    if (!val) {
-                      clearDefaultTreeStyle(slot);
-                      return;
-                    }
-                    if (val === '__custom__') return;
-                    const picked = catalog.find((c) => c.id === val);
-                    if (!picked) return;
-                    saveDefaultTreeStyle(slot, picked.buildConfig(), picked.label, picked.id);
-                    store.applyDefaultTreeStylesToLevels('current');
-                  }}
-                  className="w-full px-2.5 py-1.5 rounded-xl bg-[#E6F0E4] dark:bg-[#1B2F23] border-2 border-[#365B43] text-slate-900 dark:text-[#EFE9DB] text-xs font-semibold focus:outline-none focus:border-[#F3C454]"
-                >
-                  <option value="">Built-in Default</option>
-                  {savedEntry && currentSelectValue === '__custom__' && (
-                    <option value="__custom__">Custom · {savedEntry.label}</option>
-                  )}
-                  {stylizedItems.length > 0 && (
-                    <optgroup label="Stylized Canopy Styles">
-                      {stylizedItems.map((item) => (
-                        <option key={item.id} value={item.id}>
-                          {item.label}
-                        </option>
-                      ))}
-                    </optgroup>
-                  )}
-                  {silvanItems.length > 0 && (
-                    <optgroup label="Silvan Old-World Oaks">
-                      {silvanItems.map((item) => (
-                        <option key={item.id} value={item.id}>
-                          {item.label}
-                        </option>
-                      ))}
-                    </optgroup>
-                  )}
-                  {ezItems.length > 0 && (
-                    <optgroup label="EZ-Tree Branching Styles">
-                      {ezItems.map((item) => (
-                        <option key={item.id} value={item.id}>
-                          {item.label}
-                        </option>
-                      ))}
-                    </optgroup>
-                  )}
-                  {assetItems.length > 0 && (
-                    <optgroup label="Your Saved Tree Assets">
-                      {assetItems.map((item) => (
-                        <option key={item.id} value={item.id}>
-                          {item.label}
-                        </option>
-                      ))}
-                    </optgroup>
-                  )}
-                </select>
-              </div>
-            );
-          })}
-
-          {Object.keys(defaultTreePrefs.species).length > 0 && (
-            <div className="grid grid-cols-2 gap-1.5 pt-1">
-              <button
-                type="button"
-                onClick={() => {
-                  store.applyDefaultTreeStylesToLevels('current');
-                  setAppliedTreeDefaultsNote('current');
-                  window.setTimeout(() => setAppliedTreeDefaultsNote(null), 2000);
-                }}
-                className="py-1.5 px-2 rounded-xl bg-[#E6F0E4] dark:bg-[#1B2F23] hover:border-[#F3C454] border-2 border-[#365B43] text-slate-900 dark:text-[#EFE9DB] text-[11px] font-bold transition-colors"
-              >
-                {appliedTreeDefaultsNote === 'current' ? 'Applied Here' : 'Apply to Land'}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  store.applyDefaultTreeStylesToLevels('all');
-                  setAppliedTreeDefaultsNote('all');
-                  window.setTimeout(() => setAppliedTreeDefaultsNote(null), 2000);
-                }}
-                className="py-1.5 px-2 rounded-xl bg-[#2BB673] hover:bg-[#32C880] border-2 border-[#2F503B] text-[#0D1A12] text-[11px] font-extrabold transition-colors"
-              >
-                {appliedTreeDefaultsNote === 'all' ? 'Applied to All' : 'Apply to All Lands'}
-              </button>
-            </div>
-          )}
-        </div>
-      )}
     </aside>
   );
 };

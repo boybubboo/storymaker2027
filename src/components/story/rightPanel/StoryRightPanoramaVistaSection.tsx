@@ -162,9 +162,9 @@ export const StoryRightPanoramaVistaSection: React.FC<StoryRightPanoramaVistaSec
       {/* Enable / Master Toggle */}
       <div className="p-3 rounded-2xl bg-[#E7ECE5]/85 dark:bg-[#161A17] border border-[#BAC4BB] dark:border-[#2C352F] space-y-2.5">
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 text-xs font-display font-extrabold uppercase tracking-wider text-[#856A28] dark:text-[#DEC37E]">
-            <Mountain size={14} />
-            <span>Distant Panorama</span>
+          <div className="flex items-center gap-2.5 text-base font-display font-black uppercase tracking-[0.06em] text-[#856A28] dark:text-[#DEC37E]">
+            <Mountain size={20} strokeWidth={2.5} className="shrink-0" />
+            <span>VISTA</span>
           </div>
           <button
             type="button"

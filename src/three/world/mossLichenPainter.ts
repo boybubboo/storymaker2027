@@ -1,23 +1,36 @@
 import * as THREE from 'three';
 import { MeshStandardNodeMaterial } from 'three/webgpu';
 import {
+  abs,
   attribute,
   clamp,
   float,
   materialColor,
   materialOpacity,
   mix,
+  normalView,
+  pow,
+  select,
   smoothstep,
   texture,
+  uniform,
   uv,
+  vec3,
   vec4,
-  vertexColor,
 } from 'three/tsl';
 import type {
   MossLichenBrushConfig,
+  MossLichenPreviewMode,
   MossLichenStroke,
   MossLichenType,
 } from '../../types/maker';
+
+/** Shared live uniform for WeedsJS Habitat Field View: 0 = realistic, 1 = coverage heatmap, 2 = moisture heatmap */
+const uMossPreviewMode = uniform(0.0);
+
+export function setMossLichenPreviewMode(mode: MossLichenPreviewMode): void {
+  uMossPreviewMode.value = mode === 'coverage' ? 1.0 : mode === 'moisture' ? 2.0 : 0.0;
+}
 
 export interface MossLichenTypeMeta {
   id: MossLichenType;
@@ -58,6 +71,18 @@ export const MOSS_LICHEN_TYPE_META: MossLichenTypeMeta[] = [
     defaultLichenDust: 0.16,
   },
   {
+    id: 'starMoss',
+    label: 'Star Moss',
+    category: 'moss',
+    shortDesc: 'Rosette-tipped polytrichum star tufts for damp roots & mossy logs',
+    defaultColors: ['#193B20', '#3F7830', '#96C952'],
+    defaultScale: 1.4,
+    defaultBump: 1.3,
+    defaultBreakup: 0.44,
+    defaultTopBias: 0.48,
+    defaultLichenDust: 0.1,
+  },
+  {
     id: 'woodlandSheet',
     label: 'Woodland Sheet',
     category: 'moss',
@@ -71,7 +96,7 @@ export const MOSS_LICHEN_TYPE_META: MossLichenTypeMeta[] = [
   },
   {
     id: 'crustoseLichen',
-    label: 'Crustose Lichen',
+    label: 'Silver Crust',
     category: 'lichen',
     shortDesc: 'Dry chalky mineral patches weathering stone & old bark',
     defaultColors: ['#555D4F', '#8F9C7C', '#CBD2BA'],
@@ -79,6 +104,30 @@ export const MOSS_LICHEN_TYPE_META: MossLichenTypeMeta[] = [
     defaultBump: 0.72,
     defaultBreakup: 0.72,
     defaultTopBias: 0.15,
+    defaultLichenDust: 0.0,
+  },
+  {
+    id: 'goldenLichen',
+    label: 'Golden Crust',
+    category: 'lichen',
+    shortDesc: 'Sun-baked xanthoria golden-amber crust for exposed boulders & walls',
+    defaultColors: ['#69541B', '#C49A2B', '#F0D96B'],
+    defaultScale: 1.25,
+    defaultBump: 0.78,
+    defaultBreakup: 0.68,
+    defaultTopBias: 0.2,
+    defaultLichenDust: 0.0,
+  },
+  {
+    id: 'reindeerLichen',
+    label: 'Reindeer Lichen',
+    category: 'lichen',
+    shortDesc: 'Delicate branching coral-pale fruticose tufts on stony woodland ground',
+    defaultColors: ['#5A6658', '#A5B59C', '#E4EBD9'],
+    defaultScale: 1.35,
+    defaultBump: 1.05,
+    defaultBreakup: 0.64,
+    defaultTopBias: 0.34,
     defaultLichenDust: 0.0,
   },
   {
@@ -116,6 +165,11 @@ export interface MossLichenColorPreset {
   lichenDust: number;
   breakup: number;
   topBias: number;
+  moisture?: number;
+  shade?: number;
+  growth?: number;
+  wear?: number;
+  mixedColony?: boolean;
 }
 
 export const MOSS_LICHEN_PRESETS: MossLichenColorPreset[] = [
@@ -198,6 +252,67 @@ export const MOSS_LICHEN_PRESETS: MossLichenColorPreset[] = [
     lichenDust: 0.3,
     breakup: 0.56,
     topBias: 0.4,
+    moisture: 0.78,
+    shade: 0.8,
+    growth: 0.76,
+    wear: 0.08,
+  },
+  {
+    id: 'weedsGladeMixed',
+    label: 'Glade Mixed Colony',
+    mossType: 'velvetCushion',
+    colors: ['#1B3D1D', '#497B2E', '#97BF4F'],
+    hueVariation: 0.48,
+    lichenDust: 0.24,
+    breakup: 0.46,
+    topBias: 0.44,
+    moisture: 0.72,
+    shade: 0.62,
+    growth: 0.74,
+    wear: 0.06,
+    mixedColony: true,
+  },
+  {
+    id: 'dampStarMoss',
+    label: 'Damp Star Roots',
+    mossType: 'starMoss',
+    colors: ['#163B1F', '#3C7E32', '#9DD058'],
+    hueVariation: 0.38,
+    lichenDust: 0.1,
+    breakup: 0.42,
+    topBias: 0.5,
+    moisture: 0.86,
+    shade: 0.72,
+    growth: 0.82,
+    wear: 0.0,
+  },
+  {
+    id: 'goldenRockCrust',
+    label: 'Golden Sun Crust',
+    mossType: 'goldenLichen',
+    colors: ['#695218', '#C6992A', '#F1DB6E'],
+    hueVariation: 0.44,
+    lichenDust: 0.0,
+    breakup: 0.68,
+    topBias: 0.18,
+    moisture: 0.24,
+    shade: 0.18,
+    growth: 0.45,
+    wear: 0.12,
+  },
+  {
+    id: 'alpineReindeer',
+    label: 'Reindeer Heath',
+    mossType: 'reindeerLichen',
+    colors: ['#546252', '#A1B398', '#E6EDDA'],
+    hueVariation: 0.34,
+    lichenDust: 0.0,
+    breakup: 0.6,
+    topBias: 0.32,
+    moisture: 0.42,
+    shade: 0.36,
+    growth: 0.62,
+    wear: 0.1,
   },
 ];
 
@@ -215,6 +330,12 @@ export const DEFAULT_MOSS_LICHEN_BRUSH: MossLichenBrushConfig = {
   topBias: 0.35,
   weatheringBreakup: 0.52,
   lichenDust: 0.22,
+  moisture: 0.68,
+  shade: 0.54,
+  growth: 0.68,
+  wear: 0.0,
+  mixedColony: false,
+  previewMode: 'realistic',
 };
 
 export function resolveMossLichenBrushConfig(
@@ -223,6 +344,8 @@ export function resolveMossLichenBrushConfig(
   const d = DEFAULT_MOSS_LICHEN_BRUSH;
   if (!cfg) return { ...d };
   const validTypes = new Set<MossLichenType>(MOSS_LICHEN_TYPE_META.map((m) => m.id));
+  const validPreview =
+    cfg.previewMode === 'coverage' || cfg.previewMode === 'moisture' ? cfg.previewMode : 'realistic';
   return {
     mossType: cfg.mossType && validTypes.has(cfg.mossType) ? cfg.mossType : d.mossType,
     radius: THREE.MathUtils.clamp(cfg.radius ?? d.radius, 0.2, 4.5),
@@ -237,6 +360,12 @@ export function resolveMossLichenBrushConfig(
     topBias: THREE.MathUtils.clamp(cfg.topBias ?? d.topBias, 0.0, 1.0),
     weatheringBreakup: THREE.MathUtils.clamp(cfg.weatheringBreakup ?? d.weatheringBreakup, 0.0, 1.0),
     lichenDust: THREE.MathUtils.clamp(cfg.lichenDust ?? d.lichenDust, 0.0, 1.0),
+    moisture: THREE.MathUtils.clamp(cfg.moisture ?? d.moisture ?? 0.68, 0.0, 1.0),
+    shade: THREE.MathUtils.clamp(cfg.shade ?? d.shade ?? 0.54, 0.0, 1.0),
+    growth: THREE.MathUtils.clamp(cfg.growth ?? d.growth ?? 0.68, 0.0, 1.0),
+    wear: THREE.MathUtils.clamp(cfg.wear ?? d.wear ?? 0.0, 0.0, 1.0),
+    mixedColony: Boolean(cfg.mixedColony),
+    previewMode: validPreview,
   };
 }
 
@@ -384,25 +513,36 @@ function deriveNormalFromHeight(
   tex.generateMipmaps = true;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.magFilter = THREE.LinearFilter;
-  tex.anisotropy = 4;
+  tex.anisotropy = 8;
   tex.needsUpdate = true;
   return tex;
 }
 
+/**
+ * Generates crisp 512x512 seamless bryophyte micro-velvet & lichen textures.
+ * Zero blurry radial circles: packed with thousands of fine fibrous shoots, dark micro-crevice AO,
+ * lacy feathered edge masks, and subtle high-frequency velvet normal grain.
+ */
 export function getMossTextureBundle(type: MossLichenType): MossTextureBundle {
   const existing = _textureCache.get(type);
   if (existing) return existing;
 
-  const size = 256;
+  const size = 512;
   const seedBase =
     type === 'velvetCushion'
       ? 1011
       : type === 'creepingCarpet'
       ? 2027
+      : type === 'starMoss'
+      ? 2689
       : type === 'woodlandSheet'
       ? 3049
       : type === 'crustoseLichen'
       ? 4093
+      : type === 'goldenLichen'
+      ? 4657
+      : type === 'reindeerLichen'
+      ? 4931
       : type === 'folioseLichen'
       ? 5119
       : 6173;
@@ -418,169 +558,350 @@ export function getMossTextureBundle(type: MossLichenType): MossTextureBundle {
   maskCanvas.height = size;
   const mCtx = maskCanvas.getContext('2d')!;
 
-  // Base fill
-  dCtx.fillStyle = type.includes('Lichen') ? '#D2D4CE' : '#B8C2AA';
+  // Rich mid-dark velvety base so crevices read deep and plush rather than washed out
+  const isLichen = type.includes('Lichen');
+  dCtx.fillStyle = isLichen ? '#9CA196' : '#58664B';
   dCtx.fillRect(0, 0, size, size);
   mCtx.fillStyle = '#080808';
   mCtx.fillRect(0, 0, size, size);
 
-  if (type === 'velvetCushion') {
-    // Organic tufted cushion islands + dense micro-velvet fibers
-    for (let i = 0; i < 65; i++) {
+  if (type === 'velvetCushion' || type === 'woodlandSheet') {
+    const isSheet = type === 'woodlandSheet';
+    // Layer 1: Organic mottled colony density envelope for soft feathered breakup (never crisp circles)
+    for (let i = 0; i < (isSheet ? 160 : 190); i++) {
       const cx = rand() * size;
       const cy = rand() * size;
-      const r = 10 + rand() * 24;
+      const r = isSheet ? 16 + rand() * 34 : 12 + rand() * 26;
+      const a0 = 0.28 + rand() * 0.36;
       drawWrapped(size, cx, cy, r, (wx, wy) => {
-        const g = mCtx.createRadialGradient(wx, wy, r * 0.1, wx, wy, r);
-        g.addColorStop(0, 'rgba(255,255,255,0.85)');
-        g.addColorStop(0.55, 'rgba(215,215,215,0.55)');
-        g.addColorStop(1, 'rgba(0,0,0,0)');
-        mCtx.fillStyle = g;
+        const mg = mCtx.createRadialGradient(wx, wy, 0, wx, wy, r);
+        mg.addColorStop(0, `rgba(255,255,255,${a0.toFixed(2)})`);
+        mg.addColorStop(0.55, `rgba(215,215,215,${(a0 * 0.52).toFixed(2)})`);
+        mg.addColorStop(1, 'rgba(0,0,0,0)');
+        mCtx.fillStyle = mg;
         mCtx.beginPath();
         mCtx.arc(wx, wy, r, 0, Math.PI * 2);
         mCtx.fill();
 
-        const shade = Math.round(145 + rand() * 85);
-        const dg = dCtx.createRadialGradient(wx, wy, r * 0.08, wx, wy, r);
-        dg.addColorStop(0, `rgba(${shade + 20},${shade + 26},${shade + 10},0.48)`);
-        dg.addColorStop(0.7, `rgba(${shade - 20},${shade - 12},${shade - 28},0.28)`);
-        dg.addColorStop(1, 'rgba(65,78,56,0)');
+        const shade = Math.round((isSheet ? 95 : 88) + rand() * 68);
+        const dg = dCtx.createRadialGradient(wx, wy, 0, wx, wy, r);
+        dg.addColorStop(0, `rgba(${shade + 12},${shade + 16},${shade},0.34)`);
+        dg.addColorStop(0.7, `rgba(${Math.max(30, shade - 22)},${Math.max(32, shade - 18)},${Math.max(24, shade - 26)},0.22)`);
+        dg.addColorStop(1, 'rgba(40,48,32,0)');
         dCtx.fillStyle = dg;
         dCtx.beginPath();
         dCtx.arc(wx, wy, r, 0, Math.PI * 2);
         dCtx.fill();
       });
     }
-    // Fine bryophyte velvet tufts
-    for (let i = 0; i < 2400; i++) {
-      const x = rand() * size;
-      const y = rand() * size;
-      const r = 0.8 + rand() * 2.1;
-      const lum = Math.round(115 + rand() * 135);
-      dCtx.fillStyle = `rgba(${lum},${Math.min(255, lum + 12)},${Math.max(40, lum - 16)},0.62)`;
-      dCtx.beginPath();
-      dCtx.arc(x, y, r, 0, Math.PI * 2);
-      dCtx.fill();
-      if (rand() < 0.45) {
-        mCtx.fillStyle = `rgba(255,255,255,${(0.25 + rand() * 0.45).toFixed(2)})`;
-        mCtx.beginPath();
-        mCtx.arc(x, y, r * 1.15, 0, Math.PI * 2);
-        mCtx.fill();
-      }
-    }
-  } else if (type === 'creepingCarpet') {
-    // Feathery branching creeping shoots & lacy moss mats
-    for (let i = 0; i < 140; i++) {
-      let x = rand() * size;
-      let y = rand() * size;
-      let angle = rand() * Math.PI * 2;
-      const steps = 6 + Math.floor(rand() * 8);
-      for (let s = 0; s < steps; s++) {
-        angle += (rand() - 0.5) * 1.05;
-        const stepLen = 3.5 + rand() * 5.0;
-        const nx = x + Math.cos(angle) * stepLen;
-        const ny = y + Math.sin(angle) * stepLen;
-        const w = 1.6 + (1 - s / steps) * 3.8;
-        drawWrapped(size, x, y, w * 2, (wx, wy) => {
-          const dnx = wx + (nx - x);
-          const dny = wy + (ny - y);
-          mCtx.strokeStyle = `rgba(255,255,255,${(0.32 + rand() * 0.5).toFixed(2)})`;
-          mCtx.lineWidth = w * 1.25;
-          mCtx.lineCap = 'round';
-          mCtx.beginPath();
-          mCtx.moveTo(wx, wy);
-          mCtx.lineTo(dnx, dny);
-          mCtx.stroke();
 
-          const lum = Math.round(130 + rand() * 110);
-          dCtx.strokeStyle = `rgba(${lum},${Math.min(255, lum + 15)},${Math.max(40, lum - 14)},0.68)`;
-          dCtx.lineWidth = w;
-          dCtx.lineCap = 'round';
-          dCtx.beginPath();
-          dCtx.moveTo(wx, wy);
-          dCtx.lineTo(dnx, dny);
-          dCtx.stroke();
-        });
-        x = ((nx % size) + size) % size;
-        y = ((ny % size) + size) % size;
-      }
-    }
-    // Delicate leafy side needles
-    for (let i = 0; i < 1600; i++) {
+    // Layer 2: Thousands of dark crevice shadows (micro-AO between moss shoots)
+    for (let i = 0; i < 6500; i++) {
       const x = rand() * size;
       const y = rand() * size;
       const ang = rand() * Math.PI * 2;
-      const len = 1.5 + rand() * 3.5;
-      const lum = Math.round(145 + rand() * 105);
-      dCtx.strokeStyle = `rgba(${lum},${Math.min(255, lum + 14)},${Math.max(50, lum - 12)},0.58)`;
-      dCtx.lineWidth = 0.8 + rand() * 0.8;
+      const len = 1.6 + rand() * 3.8;
+      dCtx.strokeStyle = `rgba(38,44,30,${(0.32 + rand() * 0.34).toFixed(2)})`;
+      dCtx.lineWidth = 0.8 + rand() * 0.9;
       dCtx.beginPath();
       dCtx.moveTo(x, y);
       dCtx.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
       dCtx.stroke();
     }
-  } else if (type === 'woodlandSheet') {
-    // Rich pillowy overlapping mats with organic crevices
-    for (let i = 0; i < 52; i++) {
+
+    // Layer 3: Dense crisp bryophyte micro-tufts & radiating tiny leafy shoots
+    const shootCount = isSheet ? 14000 : 16500;
+    for (let i = 0; i < shootCount; i++) {
+      const x = rand() * size;
+      const y = rand() * size;
+      const ang = rand() * Math.PI * 2;
+      const len = (isSheet ? 2.6 : 2.0) + rand() * (isSheet ? 5.8 : 4.6);
+      const ex = x + Math.cos(ang) * len;
+      const ey = y + Math.sin(ang) * len;
+      const lum = Math.round(118 + Math.pow(rand(), 0.72) * 134);
+      const warmShift = isSheet ? Math.round(rand() * 24) : Math.round(rand() * 14);
+      dCtx.strokeStyle = `rgba(${Math.min(255, lum + warmShift)},${Math.min(255, lum + 18)},${Math.max(45, lum - 28)},${(0.55 + rand() * 0.38).toFixed(2)})`;
+      dCtx.lineWidth = 0.7 + rand() * 0.95;
+      dCtx.lineCap = 'round';
+      dCtx.beginPath();
+      dCtx.moveTo(x, y);
+      dCtx.lineTo(ex, ey);
+      dCtx.stroke();
+
+      // Tiny bright velvet tip sparkle
+      if (rand() < 0.35) {
+        dCtx.fillStyle = `rgba(${Math.min(255, lum + 28 + warmShift)},${Math.min(255, lum + 34)},${Math.max(60, lum - 12)},0.75)`;
+        dCtx.beginPath();
+        dCtx.arc(ex, ey, 0.55 + rand() * 0.7, 0, Math.PI * 2);
+        dCtx.fill();
+      }
+      if (i % 4 === 0) {
+        mCtx.strokeStyle = `rgba(255,255,255,${(0.35 + rand() * 0.45).toFixed(2)})`;
+        mCtx.lineWidth = 1.2 + rand() * 1.1;
+        mCtx.beginPath();
+        mCtx.moveTo(x, y);
+        mCtx.lineTo(ex, ey);
+        mCtx.stroke();
+      }
+    }
+  } else if (type === 'creepingCarpet') {
+    // Feathery branching pinnate moss fronds creeping over stone/bark
+    for (let i = 0; i < 420; i++) {
+      let x = rand() * size;
+      let y = rand() * size;
+      let angle = rand() * Math.PI * 2;
+      const steps = 8 + Math.floor(rand() * 10);
+      for (let s = 0; s < steps; s++) {
+        angle += (rand() - 0.5) * 0.95;
+        const stepLen = 3.2 + rand() * 4.8;
+        const nx = x + Math.cos(angle) * stepLen;
+        const ny = y + Math.sin(angle) * stepLen;
+        const lum = Math.round(115 + (s / steps) * 85 + rand() * 48);
+        drawWrapped(size, x, y, 8, (wx, wy) => {
+          const dnx = wx + (nx - x);
+          const dny = wy + (ny - y);
+          // Dark contact crevice shadow under stem
+          dCtx.strokeStyle = 'rgba(34,42,26,0.42)';
+          dCtx.lineWidth = 2.1;
+          dCtx.beginPath();
+          dCtx.moveTo(wx + 0.8, wy + 0.8);
+          dCtx.lineTo(dnx + 0.8, dny + 0.8);
+          dCtx.stroke();
+
+          // Stem
+          dCtx.strokeStyle = `rgba(${Math.min(255, lum)},${Math.min(255, lum + 18)},${Math.max(40, lum - 26)},0.82)`;
+          dCtx.lineWidth = 1.2;
+          dCtx.lineCap = 'round';
+          dCtx.beginPath();
+          dCtx.moveTo(wx, wy);
+          dCtx.lineTo(dnx, dny);
+          dCtx.stroke();
+
+          // Paired pinnate leaflets along both sides of the stem
+          const pAng = angle + Math.PI * 0.5;
+          const leafLen = 2.6 + rand() * 2.8;
+          for (const side of [-1, 1]) {
+            const la = pAng * side + angle * (1 - side) * 0.35 + (rand() - 0.5) * 0.25;
+            const lx = wx + Math.cos(la) * leafLen;
+            const ly = wy + Math.sin(la) * leafLen;
+            dCtx.strokeStyle = `rgba(${Math.min(255, lum + 18)},${Math.min(255, lum + 28)},${Math.max(48, lum - 20)},0.78)`;
+            dCtx.lineWidth = 1.05;
+            dCtx.beginPath();
+            dCtx.moveTo(wx, wy);
+            dCtx.lineTo(lx, ly);
+            dCtx.stroke();
+
+            mCtx.strokeStyle = 'rgba(255,255,255,0.68)';
+            mCtx.lineWidth = 1.5;
+            mCtx.beginPath();
+            mCtx.moveTo(wx, wy);
+            mCtx.lineTo(lx, ly);
+            mCtx.stroke();
+          }
+        });
+        x = ((nx % size) + size) % size;
+        y = ((ny % size) + size) % size;
+      }
+    }
+    // Fine undergrowth needles filling crevices
+    for (let i = 0; i < 6000; i++) {
+      const x = rand() * size;
+      const y = rand() * size;
+      const ang = rand() * Math.PI * 2;
+      const len = 1.8 + rand() * 3.8;
+      const lum = Math.round(125 + rand() * 115);
+      dCtx.strokeStyle = `rgba(${lum},${Math.min(255, lum + 16)},${Math.max(45, lum - 22)},0.58)`;
+      dCtx.lineWidth = 0.75;
+      dCtx.beginPath();
+      dCtx.moveTo(x, y);
+      dCtx.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
+      dCtx.stroke();
+    }
+  } else if (type === 'starMoss') {
+    // Dense Polytrichum star rosettes packed seamlessly over dark velvet shadow
+    for (let i = 0; i < 4200; i++) {
+      const x = rand() * size;
+      const y = rand() * size;
+      const ang = rand() * Math.PI * 2;
+      const len = 1.5 + rand() * 3.2;
+      dCtx.strokeStyle = 'rgba(30,44,28,0.45)';
+      dCtx.lineWidth = 1.0;
+      dCtx.beginPath();
+      dCtx.moveTo(x, y);
+      dCtx.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
+      dCtx.stroke();
+    }
+    for (let i = 0; i < 950; i++) {
       const cx = rand() * size;
       const cy = rand() * size;
-      const rx = 14 + rand() * 28;
-      const ry = 10 + rand() * 24;
-      const rot = rand() * Math.PI;
-      drawWrapped(size, cx, cy, Math.max(rx, ry), (wx, wy) => {
-        mCtx.save();
-        mCtx.translate(wx, wy);
-        mCtx.rotate(rot);
-        mCtx.scale(rx, ry);
-        const mg = mCtx.createRadialGradient(0, 0, 0.15, 0, 0, 1);
-        mg.addColorStop(0, 'rgba(255,255,255,0.9)');
-        mg.addColorStop(0.65, 'rgba(220,220,220,0.62)');
+      const r = 4.2 + rand() * 7.8;
+      const rays = 6 + Math.floor(rand() * 4);
+      const rot = rand() * Math.PI * 2;
+      drawWrapped(size, cx, cy, r * 1.25, (wx, wy) => {
+        const mg = mCtx.createRadialGradient(wx, wy, 0.5, wx, wy, r * 1.08);
+        mg.addColorStop(0, 'rgba(255,255,255,0.88)');
+        mg.addColorStop(0.65, 'rgba(210,210,210,0.48)');
         mg.addColorStop(1, 'rgba(0,0,0,0)');
         mCtx.fillStyle = mg;
         mCtx.beginPath();
-        mCtx.arc(0, 0, 1, 0, Math.PI * 2);
+        mCtx.arc(wx, wy, r * 1.08, 0, Math.PI * 2);
         mCtx.fill();
-        mCtx.restore();
 
-        dCtx.save();
-        dCtx.translate(wx, wy);
-        dCtx.rotate(rot);
-        dCtx.scale(rx, ry);
-        const shade = Math.round(135 + rand() * 95);
-        const dg = dCtx.createRadialGradient(-0.12, -0.12, 0.08, 0, 0, 1);
-        dg.addColorStop(0, `rgba(${Math.min(255, shade + 24)},${Math.min(255, shade + 28)},${shade},0.55)`);
-        dg.addColorStop(0.75, `rgba(${shade - 30},${shade - 22},${shade - 38},0.35)`);
-        dg.addColorStop(1, 'rgba(40,52,32,0)');
-        dCtx.fillStyle = dg;
+        const baseLum = Math.round(108 + rand() * 98);
+        // Dark rosette pocket behind star
+        dCtx.fillStyle = 'rgba(32,46,28,0.52)';
         dCtx.beginPath();
-        dCtx.arc(0, 0, 1, 0, Math.PI * 2);
+        dCtx.arc(wx, wy, r * 0.55, 0, Math.PI * 2);
         dCtx.fill();
-        dCtx.restore();
+        for (let k = 0; k < rays; k++) {
+          const a = rot + (k / rays) * Math.PI * 2 + (rand() - 0.5) * 0.2;
+          const lr = r * (0.82 + rand() * 0.34);
+          const tipX = wx + Math.cos(a) * lr;
+          const tipY = wy + Math.sin(a) * lr;
+          dCtx.strokeStyle = `rgba(${Math.min(255, baseLum + 20)},${Math.min(255, baseLum + 38)},${Math.max(40, baseLum - 22)},0.88)`;
+          dCtx.lineWidth = 1.0 + rand() * 0.85;
+          dCtx.lineCap = 'round';
+          dCtx.beginPath();
+          dCtx.moveTo(wx, wy);
+          dCtx.lineTo(tipX, tipY);
+          dCtx.stroke();
+        }
+        dCtx.fillStyle = `rgba(${Math.min(255, baseLum + 55)},${Math.min(255, baseLum + 70)},${Math.max(60, baseLum + 8)},0.92)`;
+        dCtx.beginPath();
+        dCtx.arc(wx, wy, 1.1 + rand() * 0.9, 0, Math.PI * 2);
+        dCtx.fill();
       });
     }
-    for (let i = 0; i < 1800; i++) {
+  } else if (type === 'reindeerLichen') {
+    // Cladonia Reindeer Lichen: dense coral-like forked fruticose branches with frosted pale tips
+    dCtx.fillStyle = '#5F695D';
+    dCtx.fillRect(0, 0, size, size);
+    for (let i = 0; i < 620; i++) {
+      const cx = rand() * size;
+      const cy = rand() * size;
+      const baseR = 7 + rand() * 14;
+      drawWrapped(size, cx, cy, baseR * 1.4, (wx, wy) => {
+        const mg = mCtx.createRadialGradient(wx, wy, 0.5, wx, wy, baseR * 1.1);
+        mg.addColorStop(0, 'rgba(255,255,255,0.82)');
+        mg.addColorStop(0.68, 'rgba(190,190,190,0.42)');
+        mg.addColorStop(1, 'rgba(0,0,0,0)');
+        mCtx.fillStyle = mg;
+        mCtx.beginPath();
+        mCtx.arc(wx, wy, baseR * 1.1, 0, Math.PI * 2);
+        mCtx.fill();
+
+        const forks = 4 + Math.floor(rand() * 3);
+        for (let f = 0; f < forks; f++) {
+          const a1 = (f / forks) * Math.PI * 2 + (rand() - 0.5) * 0.45;
+          const mx = wx + Math.cos(a1) * baseR * 0.56;
+          const my = wy + Math.sin(a1) * baseR * 0.56;
+          // Under-shadow for crisp 3D depth
+          dCtx.strokeStyle = 'rgba(42,48,42,0.52)';
+          dCtx.lineWidth = 2.4;
+          dCtx.lineCap = 'round';
+          dCtx.beginPath();
+          dCtx.moveTo(wx + 0.9, wy + 0.9);
+          dCtx.lineTo(mx + 0.9, my + 0.9);
+          dCtx.stroke();
+
+          dCtx.strokeStyle = 'rgba(166,178,158,0.9)';
+          dCtx.lineWidth = 1.65;
+          dCtx.beginPath();
+          dCtx.moveTo(wx, wy);
+          dCtx.lineTo(mx, my);
+          dCtx.stroke();
+
+          for (const side of [-0.52, 0.52]) {
+            const a2 = a1 + side + (rand() - 0.5) * 0.25;
+            const ex = mx + Math.cos(a2) * baseR * 0.48;
+            const ey = my + Math.sin(a2) * baseR * 0.48;
+            dCtx.strokeStyle = 'rgba(218,226,210,0.92)';
+            dCtx.lineWidth = 1.1;
+            dCtx.beginPath();
+            dCtx.moveTo(mx, my);
+            dCtx.lineTo(ex, ey);
+            dCtx.stroke();
+
+            for (const s2 of [-0.45, 0.45]) {
+              const a3 = a2 + s2;
+              const tx = ex + Math.cos(a3) * baseR * 0.26;
+              const ty = ey + Math.sin(a3) * baseR * 0.26;
+              dCtx.strokeStyle = 'rgba(244,248,238,0.9)';
+              dCtx.lineWidth = 0.72;
+              dCtx.beginPath();
+              dCtx.moveTo(ex, ey);
+              dCtx.lineTo(tx, ty);
+              dCtx.stroke();
+            }
+          }
+        }
+      });
+    }
+  } else if (type === 'goldenLichen') {
+    // Rich golden-amber granular velvety crust with tiny fruiting apothecia cups
+    dCtx.fillStyle = '#73571A';
+    dCtx.fillRect(0, 0, size, size);
+    for (let i = 0; i < 360; i++) {
+      const cx = rand() * size;
+      const cy = rand() * size;
+      const r = 5 + rand() * 14;
+      const lobes = 7 + Math.floor(rand() * 5);
+      drawWrapped(size, cx, cy, r * 1.35, (wx, wy) => {
+        mCtx.fillStyle = `rgba(255,255,255,${(0.42 + rand() * 0.46).toFixed(2)})`;
+        mCtx.beginPath();
+        dCtx.beginPath();
+        for (let k = 0; k <= lobes * 2; k++) {
+          const a = (k / (lobes * 2)) * Math.PI * 2;
+          const rr = r * (k % 2 === 0 ? 0.9 + rand() * 0.28 : 0.56 + rand() * 0.18);
+          const px = wx + Math.cos(a) * rr;
+          const py = wy + Math.sin(a) * rr;
+          if (k === 0) {
+            mCtx.moveTo(px, py);
+            dCtx.moveTo(px, py);
+          } else {
+            mCtx.lineTo(px, py);
+            dCtx.lineTo(px, py);
+          }
+        }
+        mCtx.closePath();
+        dCtx.closePath();
+        mCtx.fill();
+
+        const lum = Math.round(165 + rand() * 78);
+        dCtx.fillStyle = `rgba(${Math.min(255, lum + 24)},${Math.max(95, lum - 12)},${Math.max(30, lum - 110)},0.78)`;
+        dCtx.fill();
+      });
+    }
+    // Fine velvety golden micro-tufts & cups
+    for (let i = 0; i < 9500; i++) {
       const x = rand() * size;
       const y = rand() * size;
-      const r = 1.0 + rand() * 2.4;
-      const lum = Math.round(125 + rand() * 125);
-      dCtx.fillStyle = `rgba(${lum},${Math.min(255, lum + 10)},${Math.max(45, lum - 15)},0.48)`;
+      const r = 0.65 + rand() * 1.45;
+      const bright = rand();
+      dCtx.fillStyle =
+        bright < 0.25
+          ? 'rgba(110,76,18,0.62)'
+          : bright < 0.72
+          ? 'rgba(218,162,48,0.72)'
+          : 'rgba(248,218,108,0.82)';
       dCtx.beginPath();
       dCtx.arc(x, y, r, 0, Math.PI * 2);
       dCtx.fill();
     }
   } else if (type === 'crustoseLichen') {
-    // Dry chalky mineral crust blotches with cracked areolae
-    for (let i = 0; i < 95; i++) {
+    dCtx.fillStyle = '#6B7266';
+    dCtx.fillRect(0, 0, size, size);
+    for (let i = 0; i < 340; i++) {
       const cx = rand() * size;
       const cy = rand() * size;
-      const r = 4 + rand() * 16;
-      const lobes = 5 + Math.floor(rand() * 5);
-      drawWrapped(size, cx, cy, r * 1.4, (wx, wy) => {
-        mCtx.fillStyle = `rgba(255,255,255,${(0.45 + rand() * 0.5).toFixed(2)})`;
+      const r = 4 + rand() * 14;
+      const lobes = 6 + Math.floor(rand() * 5);
+      drawWrapped(size, cx, cy, r * 1.35, (wx, wy) => {
+        mCtx.fillStyle = `rgba(255,255,255,${(0.38 + rand() * 0.48).toFixed(2)})`;
         mCtx.beginPath();
         for (let k = 0; k <= lobes; k++) {
           const a = (k / lobes) * Math.PI * 2;
-          const rr = r * (0.62 + rand() * 0.52);
+          const rr = r * (0.6 + rand() * 0.5);
           const px = wx + Math.cos(a) * rr;
           const py = wy + Math.sin(a) * rr;
           if (k === 0) mCtx.moveTo(px, py);
@@ -588,39 +909,29 @@ export function getMossTextureBundle(type: MossLichenType): MossTextureBundle {
         }
         mCtx.closePath();
         mCtx.fill();
-
-        const lum = Math.round(170 + rand() * 78);
-        dCtx.fillStyle = `rgba(${lum},${lum + 2},${Math.max(100, lum - 8)},0.68)`;
+        const lum = Math.round(145 + rand() * 92);
+        dCtx.fillStyle = `rgba(${lum},${lum + 2},${Math.max(92, lum - 8)},0.64)`;
         dCtx.beginPath();
-        for (let k = 0; k <= lobes; k++) {
-          const a = (k / lobes) * Math.PI * 2;
-          const rr = r * (0.6 + rand() * 0.5);
-          const px = wx + Math.cos(a) * rr;
-          const py = wy + Math.sin(a) * rr;
-          if (k === 0) dCtx.moveTo(px, py);
-          else dCtx.lineTo(px, py);
-        }
-        dCtx.closePath();
+        dCtx.arc(wx, wy, r * 0.82, 0, Math.PI * 2);
         dCtx.fill();
       });
     }
-    // Fine chalky apothecia specks
-    for (let i = 0; i < 900; i++) {
+    for (let i = 0; i < 7500; i++) {
       const x = rand() * size;
       const y = rand() * size;
-      const r = 0.6 + rand() * 1.8;
-      const isDark = rand() < 0.35;
-      dCtx.fillStyle = isDark ? 'rgba(92,96,82,0.5)' : 'rgba(248,250,240,0.65)';
+      const r = 0.55 + rand() * 1.35;
+      dCtx.fillStyle = rand() < 0.38 ? 'rgba(68,72,62,0.52)' : 'rgba(232,236,222,0.68)';
       dCtx.beginPath();
       dCtx.arc(x, y, r, 0, Math.PI * 2);
       dCtx.fill();
     }
   } else if (type === 'folioseLichen') {
-    // Ruffled rosette lichen rings with scalloped pale lobes
-    for (let i = 0; i < 36; i++) {
+    dCtx.fillStyle = '#536256';
+    dCtx.fillRect(0, 0, size, size);
+    for (let i = 0; i < 165; i++) {
       const cx = rand() * size;
       const cy = rand() * size;
-      const outerR = 11 + rand() * 20;
+      const outerR = 9 + rand() * 18;
       const lobes = 9 + Math.floor(rand() * 7);
       const rot = rand() * Math.PI * 2;
       drawWrapped(size, cx, cy, outerR * 1.35, (wx, wy) => {
@@ -642,80 +953,71 @@ export function getMossTextureBundle(type: MossLichenType): MossTextureBundle {
         }
         mCtx.closePath();
         dCtx.closePath();
-        mCtx.fillStyle = 'rgba(255,255,255,0.88)';
+        mCtx.fillStyle = 'rgba(255,255,255,0.86)';
         mCtx.fill();
 
-        const dg = dCtx.createRadialGradient(wx, wy, outerR * 0.12, wx, wy, outerR * 1.15);
-        dg.addColorStop(0, 'rgba(130,142,126,0.72)');
-        dg.addColorStop(0.62, 'rgba(182,196,174,0.78)');
-        dg.addColorStop(0.92, 'rgba(245,248,236,0.92)');
-        dg.addColorStop(1, 'rgba(225,232,216,0.3)');
+        const dg = dCtx.createRadialGradient(wx, wy, outerR * 0.1, wx, wy, outerR * 1.12);
+        dg.addColorStop(0, 'rgba(98,112,96,0.74)');
+        dg.addColorStop(0.65, 'rgba(164,182,158,0.8)');
+        dg.addColorStop(0.95, 'rgba(232,238,222,0.9)');
+        dg.addColorStop(1, 'rgba(210,220,202,0.2)');
         dCtx.fillStyle = dg;
         dCtx.fill();
-        dCtx.strokeStyle = 'rgba(250,252,244,0.7)';
-        dCtx.lineWidth = 1.1;
-        dCtx.stroke();
       });
     }
-    for (let i = 0; i < 650; i++) {
+    for (let i = 0; i < 4500; i++) {
       const x = rand() * size;
       const y = rand() * size;
-      const r = 0.7 + rand() * 1.5;
-      dCtx.fillStyle = rand() < 0.5 ? 'rgba(240,244,232,0.45)' : 'rgba(110,124,106,0.35)';
+      dCtx.fillStyle = rand() < 0.45 ? 'rgba(65,78,66,0.45)' : 'rgba(236,242,228,0.58)';
       dCtx.beginPath();
-      dCtx.arc(x, y, r, 0, Math.PI * 2);
+      dCtx.arc(x, y, 0.55 + rand() * 1.25, 0, Math.PI * 2);
       dCtx.fill();
     }
   } else {
-    // paleSageLichen: airy powdery alpine sage veil with lacy flecks
-    for (let i = 0; i < 110; i++) {
+    // paleSageLichen: lacy alpine sage filaments & fine powdery flecks
+    dCtx.fillStyle = '#606B5E';
+    dCtx.fillRect(0, 0, size, size);
+    for (let i = 0; i < 320; i++) {
       const cx = rand() * size;
       const cy = rand() * size;
-      const r = 5 + rand() * 18;
+      const r = 6 + rand() * 16;
       drawWrapped(size, cx, cy, r, (wx, wy) => {
         const mg = mCtx.createRadialGradient(wx, wy, 0, wx, wy, r);
-        mg.addColorStop(0, `rgba(255,255,255,${(0.38 + rand() * 0.44).toFixed(2)})`);
-        mg.addColorStop(0.6, 'rgba(190,190,190,0.28)');
+        mg.addColorStop(0, `rgba(255,255,255,${(0.32 + rand() * 0.42).toFixed(2)})`);
+        mg.addColorStop(0.65, 'rgba(185,185,185,0.26)');
         mg.addColorStop(1, 'rgba(0,0,0,0)');
         mCtx.fillStyle = mg;
         mCtx.beginPath();
         mCtx.arc(wx, wy, r, 0, Math.PI * 2);
         mCtx.fill();
-
-        const lum = Math.round(178 + rand() * 68);
-        const dg = dCtx.createRadialGradient(wx, wy, 0, wx, wy, r);
-        dg.addColorStop(0, `rgba(${lum},${lum + 4},${lum - 4},0.48)`);
-        dg.addColorStop(1, 'rgba(170,180,165,0)');
-        dCtx.fillStyle = dg;
-        dCtx.beginPath();
-        dCtx.arc(wx, wy, r, 0, Math.PI * 2);
-        dCtx.fill();
       });
     }
-    for (let i = 0; i < 1500; i++) {
+    for (let i = 0; i < 8500; i++) {
       const x = rand() * size;
       const y = rand() * size;
-      const r = 0.6 + rand() * 1.9;
-      dCtx.fillStyle =
-        rand() < 0.6 ? 'rgba(244,248,236,0.52)' : 'rgba(128,142,126,0.42)';
+      const ang = rand() * Math.PI * 2;
+      const len = 1.2 + rand() * 3.4;
+      dCtx.strokeStyle =
+        rand() < 0.55 ? 'rgba(232,238,224,0.68)' : 'rgba(128,142,126,0.58)';
+      dCtx.lineWidth = 0.7 + rand() * 0.7;
       dCtx.beginPath();
-      dCtx.arc(x, y, r, 0, Math.PI * 2);
-      dCtx.fill();
+      dCtx.moveTo(x, y);
+      dCtx.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
+      dCtx.stroke();
     }
   }
 
-  // Derive smooth tangent-space normal map from combined mask + detail luminance
+  // Derive subtle high-frequency velvety micro-normal map ONLY from fine detail luminance
+  // (NEVER from big smooth radial mask circles, which created the glossy lily-pad rings!)
   const dData = dCtx.getImageData(0, 0, size, size).data;
-  const mData = mCtx.getImageData(0, 0, size, size).data;
   const height = new Float32Array(size * size);
   for (let p = 0; p < size * size; p++) {
     const i = p * 4;
-    const dl = (dData[i] * 0.299 + dData[i + 1] * 0.587 + dData[i + 2] * 0.114) / 255;
-    const ml = mData[i] / 255;
-    height[p] = dl * 0.58 + ml * 0.42;
+    height[p] = (dData[i] * 0.299 + dData[i + 1] * 0.587 + dData[i + 2] * 0.114) / 255;
   }
 
-  const normalStrength = type.includes('Lichen') ? 2.8 : 4.2;
+  // Gentle micro-fiber relief so velvet moss never catches plastic specular highlights
+  const normalStrength = isLichen ? 1.35 : 1.75;
   const normalMap = deriveNormalFromHeight(height, size, size, normalStrength);
 
   const detailMap = new THREE.CanvasTexture(detailCanvas);
@@ -725,7 +1027,7 @@ export function getMossTextureBundle(type: MossLichenType): MossTextureBundle {
   detailMap.generateMipmaps = true;
   detailMap.minFilter = THREE.LinearMipmapLinearFilter;
   detailMap.magFilter = THREE.LinearFilter;
-  detailMap.anisotropy = 4;
+  detailMap.anisotropy = 8;
   detailMap.needsUpdate = true;
 
   const maskMap = new THREE.CanvasTexture(maskCanvas);
@@ -735,7 +1037,7 @@ export function getMossTextureBundle(type: MossLichenType): MossTextureBundle {
   maskMap.generateMipmaps = true;
   maskMap.minFilter = THREE.LinearMipmapLinearFilter;
   maskMap.magFilter = THREE.LinearFilter;
-  maskMap.anisotropy = 4;
+  maskMap.anisotropy = 8;
   maskMap.needsUpdate = true;
 
   const bundle: MossTextureBundle = { detailMap, maskMap, normalMap };
@@ -746,26 +1048,33 @@ export function getMossTextureBundle(type: MossLichenType): MossTextureBundle {
 function getMossMaterial(
   type: MossLichenType,
   bumpStrength: number,
-  breakup: number
+  breakup: number,
+  moisture = 0.68
 ): MeshStandardNodeMaterial {
   const bumpQ = Math.round(THREE.MathUtils.clamp(bumpStrength, 0, 1.8) * 10) / 10;
   const brkQ = Math.round(THREE.MathUtils.clamp(breakup, 0, 1) * 10) / 10;
-  const key = `${type}|b${bumpQ}|k${brkQ}`;
+  const moistQ = Math.round(THREE.MathUtils.clamp(moisture, 0, 1) * 10) / 10;
+  const key = `${type}|b${bumpQ}|k${brkQ}|m${moistQ}`;
   const cached = _materialCache.get(key);
   if (cached) return cached;
 
   const bundle = getMossTextureBundle(type);
   const isLichen = type.includes('Lichen');
 
+  // Authentic bryophyte/lichen roughness: ultra-matte velvety fuzz (NEVER glossy plastic!)
+  const surfaceRoughness = isLichen
+    ? THREE.MathUtils.clamp(0.99 - moistQ * 0.04, 0.93, 0.99)
+    : THREE.MathUtils.clamp(0.98 - moistQ * 0.08, 0.89, 0.98);
+
   const mat = new MeshStandardNodeMaterial({
     color: '#ffffff',
     map: bundle.detailMap,
     normalMap: bundle.normalMap,
-    normalScale: new THREE.Vector2(bumpQ * (isLichen ? 0.8 : 1.15), bumpQ * (isLichen ? 0.8 : 1.15)),
-    roughness: isLichen ? 0.96 : 0.93,
+    normalScale: new THREE.Vector2(bumpQ * (isLichen ? 0.34 : 0.42), bumpQ * (isLichen ? 0.34 : 0.42)),
+    roughness: surfaceRoughness,
     metalness: 0.0,
-    envMapIntensity: isLichen ? 0.24 : 0.22,
-    vertexColors: false,
+    envMapIntensity: isLichen ? 0.05 : 0.06 + moistQ * 0.04,
+    vertexColors: true,
     transparent: true,
     depthWrite: false,
     polygonOffset: true,
@@ -774,16 +1083,43 @@ function getMossMaterial(
     side: THREE.FrontSide,
   });
 
-  // WebGPU/TSL organic lacy edge dissolve: combines per-vertex brush weight with the
-  // procedural moss/lichen mask texture so edges naturally break up into tendrils & flakes!
+  // WebGPU/TSL organic lacy edge dissolve + direct detailMap sampling + live Habitat Field View!
   const vWeight = attribute('aMossWeight', 'float');
+  const vMoisture = attribute('aMossMoisture', 'float');
+  const vColor = attribute('color', 'vec3');
+  const texDetail = texture(bundle.detailMap, uv()).rgb;
   const texMask = texture(bundle.maskMap, uv()).r;
-  const threshold = float(0.18 + brkQ * 0.42);
-  const combined = vWeight.mul(mix(float(1.0), texMask.mul(1.25).add(0.15), float(0.45 + brkQ * 0.55)));
-  const alpha = smoothstep(threshold, threshold.add(float(0.32)), combined);
-  const finalAlpha = clamp(alpha.mul(materialOpacity), float(0.0), float(0.96));
+  const threshold = float(0.14 + brkQ * 0.38);
+  const combined = vWeight.mul(mix(float(1.0), texMask.mul(1.35).add(0.10), float(0.45 + brkQ * 0.55)));
+  const alpha = smoothstep(threshold, threshold.add(float(0.30)), combined);
+  const finalAlpha = clamp(alpha.mul(materialOpacity), float(0.0), float(0.97));
 
-  mat.colorNode = vec4(materialColor.rgb.mul(vertexColor().rgb), finalAlpha);
+  // Sample detailMap directly (fixes the old bug where colorNode dropped material.map completely!)
+  // Subtle micro-contrast preserves deep bryophyte crevice shadow and velvety warm tips.
+  const detailBoost = mix(vec3(0.42), texDetail.mul(1.42), float(0.92));
+  const softFuzz = pow(clamp(float(1.0).sub(abs(normalView.z)), float(0.0), float(1.0)), float(4.2));
+  const fuzzTint = isLichen ? vec3(0.86, 0.88, 0.82) : vec3(0.58, 0.72, 0.36);
+  const realisticRgb = vColor
+    .mul(detailBoost)
+    .mul(materialColor.rgb)
+    .add(fuzzTint.mul(softFuzz.mul(float(isLichen ? 0.025 : 0.045))));
+
+  // Live diagnostic field maps (Coverage: deep blue -> emerald -> warm amber; Moisture: terracotta dry -> cyan-emerald wet)
+  const covCol = mix(
+    mix(vec3(0.12, 0.24, 0.48), vec3(0.22, 0.76, 0.42), smoothstep(float(0.05), float(0.55), vWeight)),
+    vec3(0.98, 0.82, 0.24),
+    smoothstep(float(0.55), float(0.98), vWeight)
+  );
+  const moistCol = mix(
+    mix(vec3(0.84, 0.46, 0.20), vec3(0.44, 0.78, 0.42), smoothstep(float(0.1), float(0.55), vMoisture)),
+    vec3(0.12, 0.68, 0.92),
+    smoothstep(float(0.55), float(0.95), vMoisture)
+  );
+  const modeIsCov = uMossPreviewMode.greaterThan(0.5).and(uMossPreviewMode.lessThan(1.5));
+  const modeIsMoist = uMossPreviewMode.greaterThan(1.5);
+  const displayRgb = select(modeIsMoist, moistCol, select(modeIsCov, covCol, realisticRgb));
+
+  mat.colorNode = vec4(displayRgb, finalAlpha);
   mat.opacityNode = finalAlpha;
   mat.userData.isMossLichenFilm = true;
   mat.userData.noVertexPaint = true;
@@ -797,15 +1133,32 @@ function getMossMaterial(
 // Conformal Surface Triangle Extraction (Meshes + InstancedMesh + BatchedMesh)
 // -----------------------------------------------------------------------------
 
+interface TuftInstance {
+  px: number;
+  py: number;
+  pz: number;
+  nx: number;
+  ny: number;
+  nz: number;
+  r: number;
+  g: number;
+  b: number;
+  scale: number;
+  yaw: number;
+}
+
 interface BucketAccumulator {
   type: MossLichenType;
   bumpStrength: number;
   breakup: number;
+  moisture: number;
   positions: number[];
   normals: number[];
   uvs: number[];
   colors: number[];
   weights: number[];
+  moistures: number[];
+  tufts: TuftInstance[];
   triCount: number;
 }
 
@@ -832,7 +1185,273 @@ const _cLichen = new THREE.Color('#D5DAC5');
 const _cOut = new THREE.Color();
 const _hslTmp = { h: 0, s: 0, l: 0 };
 
-const MAX_TRIS_PER_BUCKET = 22000;
+const MAX_TRIS_PER_BUCKET = 26000;
+const MAX_TUFTS_PER_BUCKET = 2600;
+
+// -----------------------------------------------------------------------------
+// Procedural 3D Bryophyte & Lichen Micro-Tuft Geometries (Cached, GPU-Instanced)
+// -----------------------------------------------------------------------------
+
+interface TuftGeoBuf {
+  pos: number[];
+  norm: number[];
+  col: number[];
+}
+
+function createTuftBuf(): TuftGeoBuf {
+  return { pos: [], norm: [], col: [] };
+}
+
+function pushTuftTri(
+  b: TuftGeoBuf,
+  a: THREE.Vector3,
+  bb: THREE.Vector3,
+  c: THREE.Vector3,
+  ca: number,
+  cb: number,
+  cc: number,
+  tint?: [number, number, number]
+): void {
+  _edge1.subVectors(bb, a);
+  _edge2.subVectors(c, a);
+  _faceN.crossVectors(_edge1, _edge2);
+  const len = _faceN.length();
+  if (len > 1e-6) _faceN.divideScalar(len);
+  else _faceN.set(0, 1, 0);
+  const tr = tint ? tint[0] : 1;
+  const tg = tint ? tint[1] : 1;
+  const tb = tint ? tint[2] : 1;
+  b.pos.push(a.x, a.y, a.z, bb.x, bb.y, bb.z, c.x, c.y, c.z);
+  b.norm.push(_faceN.x, _faceN.y, _faceN.z, _faceN.x, _faceN.y, _faceN.z, _faceN.x, _faceN.y, _faceN.z);
+  b.col.push(ca * tr, ca * tg, ca * tb, cb * tr, cb * tg, cb * tb, cc * tr, cc * tg, cc * tb);
+}
+
+function finalizeTuftBuf(b: TuftGeoBuf): THREE.BufferGeometry {
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(b.pos, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(b.norm, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(b.col, 3));
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+/** Pointed curved bryophyte shoot blade rooted at origin */
+function addMicroBlade(
+  b: TuftGeoBuf,
+  ox: number,
+  oy: number,
+  oz: number,
+  az: number,
+  tilt: number,
+  len: number,
+  width: number,
+  baseShade: number,
+  tipShade: number,
+  tint?: [number, number, number]
+): void {
+  const dx = Math.cos(az);
+  const dz = Math.sin(az);
+  const sx = -dz * (width * 0.5);
+  const sz = dx * (width * 0.5);
+  const reach = Math.sin(tilt) * len;
+  const h = Math.cos(tilt) * len;
+  const midX = ox + dx * reach * 0.52;
+  const midY = oy + h * 0.58;
+  const midZ = oz + dz * reach * 0.52;
+  const tipX = ox + dx * reach * 1.12;
+  const tipY = oy + h * 0.92;
+  const tipZ = oz + dz * reach * 1.12;
+
+  const pBL = new THREE.Vector3(ox - sx, oy, oz - sz);
+  const pBR = new THREE.Vector3(ox + sx, oy, oz + sz);
+  const pML = new THREE.Vector3(midX - sx * 0.68, midY, midZ - sz * 0.68);
+  const pMR = new THREE.Vector3(midX + sx * 0.68, midY, midZ + sz * 0.68);
+  const pT = new THREE.Vector3(tipX, tipY, tipZ);
+
+  const midShade = (baseShade + tipShade) * 0.54;
+  pushTuftTri(b, pBL, pBR, pMR, baseShade, baseShade, midShade, tint);
+  pushTuftTri(b, pBL, pMR, pML, baseShade, midShade, midShade, tint);
+  pushTuftTri(b, pML, pMR, pT, midShade, midShade, tipShade, tint);
+}
+
+/** Dichotomous tapered twig segment for 3D Reindeer Lichen antlers */
+function addAntlerBranch(
+  b: TuftGeoBuf,
+  start: THREE.Vector3,
+  dir: THREE.Vector3,
+  len: number,
+  r0: number,
+  r1: number,
+  depth: number,
+  rng: () => number,
+  baseShade: number,
+  tipShade: number
+): void {
+  const end = start.clone().addScaledVector(dir, len);
+  const ref = Math.abs(dir.y) > 0.9 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0);
+  const sideA = new THREE.Vector3().crossVectors(dir, ref).normalize();
+  const sideB = new THREE.Vector3().crossVectors(dir, sideA).normalize();
+
+  const c0 = baseShade;
+  const c1 = THREE.MathUtils.lerp(baseShade, tipShade, depth === 0 ? 0.55 : 0.9);
+  for (let k = 0; k < 3; k++) {
+    const a0 = (k / 3) * Math.PI * 2;
+    const a1 = ((k + 1) / 3) * Math.PI * 2;
+    const p00 = start.clone().addScaledVector(sideA, Math.cos(a0) * r0).addScaledVector(sideB, Math.sin(a0) * r0);
+    const p10 = start.clone().addScaledVector(sideA, Math.cos(a1) * r0).addScaledVector(sideB, Math.sin(a1) * r0);
+    const p01 = end.clone().addScaledVector(sideA, Math.cos(a0) * r1).addScaledVector(sideB, Math.sin(a0) * r1);
+    const p11 = end.clone().addScaledVector(sideA, Math.cos(a1) * r1).addScaledVector(sideB, Math.sin(a1) * r1);
+    pushTuftTri(b, p00, p10, p11, c0, c0, c1);
+    pushTuftTri(b, p00, p11, p01, c0, c1, c1);
+  }
+
+  if (depth <= 0) return;
+  const forks = 2 + (rng() < 0.35 ? 1 : 0);
+  for (let f = 0; f < forks; f++) {
+    const spread = 0.42 + rng() * 0.38;
+    const phi = (f / forks) * Math.PI * 2 + rng() * 1.4;
+    const nextDir = dir
+      .clone()
+      .addScaledVector(sideA, Math.cos(phi) * spread)
+      .addScaledVector(sideB, Math.sin(phi) * spread);
+    nextDir.y = Math.max(0.18, nextDir.y + 0.14);
+    nextDir.normalize();
+    addAntlerBranch(
+      b,
+      end,
+      nextDir,
+      len * (0.64 + rng() * 0.16),
+      r1 * 0.95,
+      r1 * 0.52,
+      depth - 1,
+      rng,
+      c1,
+      tipShade
+    );
+  }
+}
+
+const _tuftGeoCache = new Map<MossLichenType, THREE.BufferGeometry>();
+const _tuftMatCache = new Map<MossLichenType, MeshStandardNodeMaterial>();
+
+function getMossTuftGeometry(type: MossLichenType): THREE.BufferGeometry {
+  const existing = _tuftGeoCache.get(type);
+  if (existing) return existing;
+
+  const b = createTuftBuf();
+  const rng = makePrng(type.length * 7919 + type.charCodeAt(0) * 131);
+
+  if (type === 'reindeerLichen') {
+    // True 3D coral-like branching fruticose antlers (matches WeedsJS reference!)
+    const stems = 4;
+    for (let s = 0; s < stems; s++) {
+      const ang = (s / stems) * Math.PI * 2 + rng() * 0.6;
+      const rad = 0.015 + rng() * 0.025;
+      const start = new THREE.Vector3(Math.cos(ang) * rad, -0.004, Math.sin(ang) * rad);
+      const dir = new THREE.Vector3(Math.cos(ang) * 0.38, 0.9 + rng() * 0.2, Math.sin(ang) * 0.38).normalize();
+      addAntlerBranch(b, start, dir, 0.055 + rng() * 0.022, 0.0075, 0.0048, 2, rng, 0.58, 1.18);
+    }
+  } else if (type === 'starMoss') {
+    // Dense Polytrichum upright stems crowned with 6-pointed leafy star rosettes
+    const rosettes = 4;
+    for (let r = 0; r < rosettes; r++) {
+      const ra = (r / rosettes) * Math.PI * 2 + rng() * 0.7;
+      const rr = r === 0 ? 0 : 0.032 + rng() * 0.028;
+      const ox = Math.cos(ra) * rr;
+      const oz = Math.sin(ra) * rr;
+      const stemH = 0.022 + rng() * 0.028;
+      const rays = 6;
+      const baseRot = rng() * Math.PI * 2;
+      for (let k = 0; k < rays; k++) {
+        const a = baseRot + (k / rays) * Math.PI * 2 + (rng() - 0.5) * 0.18;
+        addMicroBlade(b, ox, -0.004, oz, a, 0.86 + rng() * 0.24, 0.048 + rng() * 0.022, 0.016, 0.45, 1.18);
+      }
+      // Upright inner crown bud shoots
+      for (let k = 0; k < 3; k++) {
+        const a = baseRot + (k / 3) * Math.PI * 2 + 0.4;
+        addMicroBlade(b, ox, stemH * 0.3, oz, a, 0.32 + rng() * 0.18, 0.036 + rng() * 0.014, 0.013, 0.65, 1.24);
+      }
+    }
+  } else if (type === 'creepingCarpet') {
+    // Feathery fern-like pinnate creeping shoots hugging closely along the surface
+    const fronds = 5;
+    for (let f = 0; f < fronds; f++) {
+      const az = (f / fronds) * Math.PI * 2 + (rng() - 0.5) * 0.55;
+      const dirX = Math.cos(az);
+      const dirZ = Math.sin(az);
+      const sideX = -dirZ;
+      const sideZ = dirX;
+      const segs = 4;
+      for (let s = 0; s < segs; s++) {
+        const t = (s + 0.3) / segs;
+        const dist = t * 0.095;
+        const px = dirX * dist;
+        const pz = dirZ * dist;
+        const py = 0.004 + Math.sin(t * Math.PI) * 0.014;
+        const pinnaLen = (1 - t * 0.42) * 0.034;
+        for (const side of [-1, 1]) {
+          const leafAz = az + side * 1.12;
+          addMicroBlade(b, px + sideX * side * 0.002, py, pz + sideZ * side * 0.002, leafAz, 1.18 + rng() * 0.18, pinnaLen, 0.013, 0.55, 1.12);
+        }
+      }
+      addMicroBlade(b, dirX * 0.085, 0.008, dirZ * 0.085, az, 1.12, 0.03, 0.012, 0.62, 1.18);
+    }
+  } else if (type.includes('Lichen')) {
+    // Ruffled foliose/golden/crustose lichen flakes & tiny tufted granular cushions
+    const isGolden = type === 'goldenLichen';
+    const flakes = isGolden ? 10 : 7;
+    for (let i = 0; i < flakes; i++) {
+      const az = (i / flakes) * Math.PI * 2 + rng() * 0.55;
+      const dist = rng() * (isGolden ? 0.048 : 0.056);
+      const ox = Math.cos(az) * dist;
+      const oz = Math.sin(az) * dist;
+      const tilt = isGolden ? 0.65 + rng() * 0.48 : 1.05 + rng() * 0.32;
+      const len = isGolden ? 0.028 + rng() * 0.018 : 0.038 + rng() * 0.024;
+      const w = isGolden ? 0.022 + rng() * 0.014 : 0.028 + rng() * 0.016;
+      const tint: [number, number, number] | undefined = isGolden ? [1.08, 0.94, 0.68] : undefined;
+      addMicroBlade(b, ox, -0.002, oz, az, tilt, len, w, 0.58, 1.14, tint);
+    }
+  } else {
+    // velvetCushion & woodlandSheet: plush dense micro-moss tuft (12 fanning pointed shoots!)
+    const isSheet = type === 'woodlandSheet';
+    const blades = 12;
+    for (let i = 0; i < blades; i++) {
+      const az = (i / blades) * Math.PI * 2 + (rng() - 0.5) * 0.45;
+      const ring = i < 4 ? 0.01 : 0.024 + rng() * 0.03;
+      const ox = Math.cos(az) * ring;
+      const oz = Math.sin(az) * ring;
+      const tilt = i < 4 ? 0.16 + rng() * 0.24 : 0.42 + rng() * 0.48;
+      const len = (isSheet ? 0.048 : 0.038) + rng() * (isSheet ? 0.032 : 0.024);
+      const w = (isSheet ? 0.017 : 0.014) + rng() * 0.008;
+      const warmTint: [number, number, number] | undefined =
+        isSheet && i % 3 === 0 ? [1.1, 1.05, 0.72] : undefined;
+      addMicroBlade(b, ox, -0.004, oz, az, tilt, len, w, 0.42, 1.22, warmTint);
+    }
+  }
+
+  const geo = finalizeTuftBuf(b);
+  _tuftGeoCache.set(type, geo);
+  return geo;
+}
+
+function getMossTuftMaterial(type: MossLichenType): MeshStandardNodeMaterial {
+  const existing = _tuftMatCache.get(type);
+  if (existing) return existing;
+
+  const isLichen = type.includes('Lichen');
+  const mat = new MeshStandardNodeMaterial({
+    color: '#ffffff',
+    vertexColors: true,
+    roughness: isLichen ? 0.98 : 0.95,
+    metalness: 0.0,
+    envMapIntensity: isLichen ? 0.05 : 0.07,
+    side: THREE.DoubleSide,
+  });
+  mat.userData.isMossLichenFilm = true;
+  mat.userData.noVertexPaint = true;
+  _tuftMatCache.set(type, mat);
+  return mat;
+}
 
 function shouldSkipPaintObject(obj: THREE.Object3D): boolean {
   let cur: THREE.Object3D | null = obj;
@@ -931,11 +1550,57 @@ function evalStrokeVertexWeight(
   const breakupAmt = THREE.MathUtils.clamp(stroke.weatheringBreakup, 0, 1);
   const organic = THREE.MathUtils.lerp(1.0, THREE.MathUtils.clamp((n - 0.12) * 1.45, 0.0, 1.15), breakupAmt * 0.85);
 
-  // Upward-facing / damp ledge bias
-  const upFactor = THREE.MathUtils.clamp((ny + 0.35) / 1.15, 0.12, 1.0);
-  const biasFactor = THREE.MathUtils.lerp(1.0, upFactor, THREE.MathUtils.clamp(stroke.topBias, 0, 1));
+  // WeedsJS ecological habitat: Moisture + Shade + Colony Growth + Wear trail attenuation
+  const moisture = THREE.MathUtils.clamp(stroke.moisture ?? 0.68, 0, 1);
+  const shade = THREE.MathUtils.clamp(stroke.shade ?? 0.54, 0, 1);
+  const growth = THREE.MathUtils.clamp(stroke.growth ?? 0.68, 0, 1);
+  const wear = THREE.MathUtils.clamp(stroke.wear ?? 0, 0, 1);
+  const isLichen = stroke.mossType.includes('Lichen');
 
-  return THREE.MathUtils.clamp(best * organic * biasFactor * stroke.strength, 0, 1);
+  // Upward-facing / damp ledge bias (high shade lets moss creep further down shaded vertical faces!)
+  const effectiveTopBias = THREE.MathUtils.clamp(stroke.topBias * (1.0 - shade * 0.45), 0, 1);
+  const upFactor = THREE.MathUtils.clamp((ny + 0.35) / 1.15, 0.12, 1.0);
+  const biasFactor = THREE.MathUtils.lerp(1.0, upFactor, effectiveTopBias);
+
+  // Habitat vigor: moss loves moisture+shade; lichen thrives even in dry sunlit rock
+  const habitatFactor = isLichen
+    ? THREE.MathUtils.lerp(0.86, 1.12, 1.0 - moisture * 0.45 + (1 - shade) * 0.2)
+    : THREE.MathUtils.lerp(0.55, 1.24, moisture * 0.62 + shade * 0.38);
+
+  // Growth boosts outer fringe expansion smoothly
+  const growthMult = THREE.MathUtils.lerp(0.62, 1.22, growth);
+
+  // Wear carves natural organic bare-stone / pressed-trail clearings
+  let wearKeep = 1.0;
+  if (wear > 0.01) {
+    const wearN = fbm3D(px * 1.35 + 37.1, py * 1.35, pz * 1.35 - 19.4, stroke.seed + 709);
+    const wornPatch = THREE.MathUtils.clamp((wearN - (0.68 - wear * 0.52)) * 2.8, 0, 1);
+    wearKeep = THREE.MathUtils.clamp(1.0 - wornPatch * wear * 1.05, 0.0, 1.0);
+  }
+
+  return THREE.MathUtils.clamp(
+    best * organic * biasFactor * habitatFactor * growthMult * wearKeep * stroke.strength,
+    0,
+    1
+  );
+}
+
+const _cDryOlive = new THREE.Color('#8A853E');
+const _cWetEmerald = new THREE.Color('#1B5C28');
+const _cGoldenCrust = new THREE.Color('#D4B14A');
+
+function computeLocalMoisture(
+  px: number,
+  py: number,
+  pz: number,
+  ny: number,
+  stroke: MossLichenStroke
+): number {
+  const baseM = THREE.MathUtils.clamp(stroke.moisture ?? 0.68, 0, 1);
+  const shade = THREE.MathUtils.clamp(stroke.shade ?? 0.54, 0, 1);
+  const micro = fbm3D(px * 1.4 - 5.2, py * 1.4, pz * 1.4 + 9.7, stroke.seed + 523);
+  const crevice = THREE.MathUtils.clamp((1 - ny) * 0.25 + shade * 0.22 - 0.14, -0.18, 0.28);
+  return THREE.MathUtils.clamp(baseM + (micro - 0.5) * 0.34 + crevice, 0, 1);
 }
 
 function writeVertexColor(
@@ -943,19 +1608,50 @@ function writeVertexColor(
   py: number,
   pz: number,
   ny: number,
+  localMoisture: number,
   stroke: MossLichenStroke,
   outArr: number[]
 ): void {
   const nColor = fbm3D(px * 1.7 + 11.3, py * 1.7, pz * 1.7 - 7.1, stroke.seed + 131);
   const nAccent = smoothNoise3D(px * 3.8, py * 3.8, pz * 3.8, stroke.seed + 271);
+  const shade = THREE.MathUtils.clamp(stroke.shade ?? 0.54, 0, 1);
+  const isLichen = stroke.mossType.includes('Lichen');
 
   // Blend 3-hue palette: primary (deep base) -> secondary (mid) -> accent (sunlit tip)
-  const upSun = THREE.MathUtils.clamp(ny * 0.45 + 0.5, 0, 1);
+  const upSun = THREE.MathUtils.clamp(ny * 0.45 + 0.5 - shade * 0.22, 0, 1);
   const mixMid = THREE.MathUtils.clamp(nColor * 0.72 + upSun * 0.28, 0, 1);
   _cOut.copy(_cPrimary).lerp(_cSecondary, THREE.MathUtils.clamp(mixMid * 1.35, 0, 1));
 
   const accentMask = THREE.MathUtils.clamp((nAccent - 0.32) * 1.6 + upSun * 0.22 - 0.18, 0, 1);
   _cOut.lerp(_cAccent, accentMask * 0.75);
+
+  // WeedsJS ecological moisture & shade tinting
+  if (!isLichen) {
+    if (localMoisture < 0.48) {
+      const dryAmt = THREE.MathUtils.clamp((0.48 - localMoisture) / 0.48, 0, 1);
+      _cOut.lerp(_cDryOlive, dryAmt * 0.48);
+    } else if (localMoisture > 0.65) {
+      const wetAmt = THREE.MathUtils.clamp((localMoisture - 0.65) / 0.35, 0, 1);
+      _cOut.lerp(_cWetEmerald, wetAmt * 0.26);
+    }
+    if (shade > 0.55) {
+      _cOut.multiplyScalar(1.0 - (shade - 0.55) * 0.26);
+    }
+  }
+
+  // WeedsJS Mixed Colony mode: exposed/drier upper pockets naturally crust over with pale silver & golden lichen!
+  if (stroke.mixedColony) {
+    const colonyN = fbm3D(px * 2.6 + 19.4, py * 2.6, pz * 2.6 - 13.8, stroke.seed + 881);
+    const exposedLichen = THREE.MathUtils.clamp(
+      (1.0 - localMoisture) * 0.75 + upSun * 0.35 + (colonyN - 0.52) * 1.4 - 0.24,
+      0,
+      1
+    );
+    if (exposedLichen > 0.05) {
+      const isGoldPatch = nAccent > 0.64;
+      _cOut.lerp(isGoldPatch ? _cGoldenCrust : _cLichen, exposedLichen * 0.78);
+    }
+  }
 
   // Optional lichen dust speckle glaze on moss types
   if (stroke.lichenDust > 0.02) {
@@ -993,8 +1689,8 @@ function emitSubdividedTriangle(
 ): void {
   if (bucket.triCount >= MAX_TRIS_PER_BUCKET) return;
 
-  // Subdivide long edges up to 2 levels so low-poly rock/trunk faces get smooth organic moss falloff
-  if (depth < 2) {
+  // Subdivide long edges up to 3 levels so low-poly ground/rock/trunk faces get smooth organic moss falloff
+  if (depth < 3) {
     const ab = pA.distanceTo(pB);
     const bc = pB.distanceTo(pC);
     const ca = pC.distanceTo(pA);
@@ -1018,28 +1714,111 @@ function emitSubdividedTriangle(
   const wC = evalStrokeVertexWeight(pC.x, pC.y, pC.z, nC.x, nC.y, nC.z, stroke);
   if (wA < 0.015 && wB < 0.015 && wC < 0.015) return;
 
-  // Flush micro-offset along surface normal (never bulky 3D cushions, zero z-fighting)
-  const lift = 0.011;
-  const uvScale = THREE.MathUtils.clamp(stroke.textureScale, 0.3, 3.5) * 0.55;
+  // WeedsJS Colony Growth loft: flat conformal lichen film (0.008m) up to plush velvet cushion rise (0.024m)
+  const isLichen = stroke.mossType.includes('Lichen');
+  const growth = THREE.MathUtils.clamp(stroke.growth ?? 0.68, 0, 1);
+  const baseLift = 0.008;
+  const maxCushionLoft = isLichen ? 0.004 : 0.016 * growth;
+  // Crisp high-density triplanar UV scale so 512x512 fibrous tufts stay razor-sharp close up
+  const uvScale = THREE.MathUtils.clamp(stroke.textureScale, 0.35, 3.5) * 1.45;
 
   const verts: [THREE.Vector3, THREE.Vector3, number][] = [
     [pA, nA, wA],
     [pB, nB, wB],
     [pC, nC, wC],
   ];
+  const colorStartIdx = bucket.colors.length;
   for (let i = 0; i < 3; i++) {
     const [p, n, w] = verts[i];
-    const px = p.x + n.x * lift;
-    const py = p.y + n.y * lift;
-    const pz = p.z + n.z * lift;
+    const loft = baseLift + maxCushionLoft * w * w;
+    const px = p.x + n.x * loft;
+    const py = p.y + n.y * loft;
+    const pz = p.z + n.z * loft;
     bucket.positions.push(px, py, pz);
     bucket.normals.push(n.x, n.y, n.z);
     const [u, v] = computeTriplanarUV(px, py, pz, n.x, n.y, n.z, uvScale);
     bucket.uvs.push(u, v);
-    writeVertexColor(p.x, p.y, p.z, n.y, stroke, bucket.colors);
+    const localM = computeLocalMoisture(p.x, p.y, p.z, n.y, stroke);
+    writeVertexColor(p.x, p.y, p.z, n.y, localM, stroke, bucket.colors);
     bucket.weights.push(w);
+    bucket.moistures.push(localM);
   }
   bucket.triCount++;
+
+  // Scatter real 3D GPU-instanced micro-tufts / star rosettes / reindeer antlers across covered moss faces
+  const avgW = (wA + wB + wC) / 3;
+  if (avgW > 0.24 && bucket.tufts.length < MAX_TUFTS_PER_BUCKET) {
+    _edge1.subVectors(pB, pA);
+    _edge2.subVectors(pC, pA);
+    _faceN.crossVectors(_edge1, _edge2);
+    const area = _faceN.length() * 0.5;
+    if (area > 0.0005) {
+      const densityPerM2 =
+        stroke.mossType === 'reindeerLichen'
+          ? 24
+          : isLichen
+          ? 18
+          : stroke.mossType === 'starMoss'
+          ? 34
+          : 42;
+      const desired = area * densityPerM2 * Math.pow(avgW, 0.85) * (0.6 + growth * 0.65);
+      const count = Math.min(4, Math.floor(desired) + (hash3(
+        Math.round(pA.x * 97),
+        Math.round(pA.y * 97),
+        Math.round(pA.z * 97),
+        stroke.seed + bucket.triCount
+      ) < desired % 1 ? 1 : 0));
+
+      const rAvg = (bucket.colors[colorStartIdx] + bucket.colors[colorStartIdx + 3] + bucket.colors[colorStartIdx + 6]) / 3;
+      const gAvg = (bucket.colors[colorStartIdx + 1] + bucket.colors[colorStartIdx + 4] + bucket.colors[colorStartIdx + 7]) / 3;
+      const bAvg = (bucket.colors[colorStartIdx + 2] + bucket.colors[colorStartIdx + 5] + bucket.colors[colorStartIdx + 8]) / 3;
+
+      for (let t = 0; t < count && bucket.tufts.length < MAX_TUFTS_PER_BUCKET; t++) {
+        const sSeed = stroke.seed + bucket.triCount * 17 + t * 53;
+        let u1 = hash3(Math.round(pB.x * 53), Math.round(pC.z * 53), t + 1, sSeed);
+        let u2 = hash3(Math.round(pA.z * 61), Math.round(pB.y * 61), t + 7, sSeed + 13);
+        if (u1 + u2 > 1) {
+          u1 = 1 - u1;
+          u2 = 1 - u2;
+        }
+        const u0 = 1 - u1 - u2;
+        const wInterp = u0 * wA + u1 * wB + u2 * wC;
+        if (wInterp < 0.22) continue;
+
+        const nx = u0 * nA.x + u1 * nB.x + u2 * nC.x;
+        const ny = u0 * nA.y + u1 * nB.y + u2 * nC.y;
+        const nz = u0 * nA.z + u1 * nB.z + u2 * nC.z;
+        const nLen = Math.hypot(nx, ny, nz) || 1;
+        const nnx = nx / nLen;
+        const nny = ny / nLen;
+        const nnz = nz / nLen;
+        const loft = baseLift + maxCushionLoft * wInterp * wInterp;
+        const px = u0 * pA.x + u1 * pB.x + u2 * pC.x + nnx * (loft - 0.004);
+        const py = u0 * pA.y + u1 * pB.y + u2 * pC.y + nny * (loft - 0.004);
+        const pz = u0 * pA.z + u1 * pB.z + u2 * pC.z + nnz * (loft - 0.004);
+
+        const scVar = 0.72 + hash3(t, Math.round(px * 41), Math.round(pz * 41), sSeed + 29) * 0.62;
+        const weightScale = 0.55 + wInterp * 0.52;
+        const growthScale = 0.55 + growth * 0.8;
+        const colVar = 0.84 + hash3(Math.round(px * 71), t, Math.round(py * 71), sSeed + 71) * 0.34;
+        const yaw = hash3(Math.round(pz * 37), t + 3, Math.round(px * 37), sSeed + 41) * Math.PI * 2;
+
+        bucket.tufts.push({
+          px,
+          py,
+          pz,
+          nx: nnx,
+          ny: nny,
+          nz: nnz,
+          r: Math.min(1, rAvg * colVar),
+          g: Math.min(1, gAvg * colVar),
+          b: Math.min(1, bAvg * colVar),
+          scale: scVar * weightScale * growthScale * (stroke.mossType === 'reindeerLichen' ? 1.15 : 1.0),
+          yaw,
+        });
+      }
+    }
+  }
 }
 
 function extractTrianglesFromGeometry(
@@ -1060,7 +1839,7 @@ function extractTrianglesFromGeometry(
   const endIdx = indexStart + totalIndices;
   _normMat.getNormalMatrix(worldMat);
 
-  const maxEdge = Math.max(0.28, stroke.radius * 0.42);
+  const maxEdge = Math.max(0.18, stroke.radius * 0.28);
   const sMinX = strokeBox.min.x;
   const sMinY = strokeBox.min.y;
   const sMinZ = strokeBox.min.z;
@@ -1149,18 +1928,22 @@ export function buildMossLichenFilmGroup(
   const getBucket = (stroke: MossLichenStroke): BucketAccumulator => {
     const bumpQ = Math.round(THREE.MathUtils.clamp(stroke.bumpStrength, 0, 1.8) * 10) / 10;
     const brkQ = Math.round(THREE.MathUtils.clamp(stroke.weatheringBreakup, 0, 1) * 10) / 10;
-    const key = `${stroke.mossType}|b${bumpQ}|k${brkQ}`;
+    const moistQ = Math.round(THREE.MathUtils.clamp(stroke.moisture ?? 0.68, 0, 1) * 10) / 10;
+    const key = `${stroke.mossType}|b${bumpQ}|k${brkQ}|m${moistQ}`;
     let b = buckets.get(key);
     if (!b) {
       b = {
         type: stroke.mossType,
         bumpStrength: bumpQ,
         breakup: brkQ,
+        moisture: moistQ,
         positions: [],
         normals: [],
         uvs: [],
         colors: [],
         weights: [],
+        moistures: [],
+        tufts: [],
         triCount: 0,
       };
       buckets.set(key, b);
@@ -1241,6 +2024,15 @@ export function buildMossLichenFilmGroup(
     }
   }
 
+  const upVec = new THREE.Vector3(0, 1, 0);
+  const tNormal = new THREE.Vector3();
+  const qAlign = new THREE.Quaternion();
+  const qYaw = new THREE.Quaternion();
+  const tPos = new THREE.Vector3();
+  const tScale = new THREE.Vector3();
+  const tMat = new THREE.Matrix4();
+  const tCol = new THREE.Color();
+
   for (const [key, b] of buckets.entries()) {
     if (b.triCount === 0) continue;
     const geo = new THREE.BufferGeometry();
@@ -1249,9 +2041,10 @@ export function buildMossLichenFilmGroup(
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(b.uvs, 2));
     geo.setAttribute('color', new THREE.Float32BufferAttribute(b.colors, 3));
     geo.setAttribute('aMossWeight', new THREE.Float32BufferAttribute(b.weights, 1));
+    geo.setAttribute('aMossMoisture', new THREE.Float32BufferAttribute(b.moistures, 1));
     geo.computeBoundingSphere();
 
-    const mat = getMossMaterial(b.type, b.bumpStrength, b.breakup);
+    const mat = getMossMaterial(b.type, b.bumpStrength, b.breakup, b.moisture);
     const mesh = new THREE.Mesh(geo, mat);
     mesh.name = `MossLichenFilm_${key}`;
     mesh.castShadow = false;
@@ -1260,6 +2053,37 @@ export function buildMossLichenFilmGroup(
     mesh.userData.isMossLichenFilm = true;
     mesh.userData.noVertexPaint = true;
     group.add(mesh);
+
+    // Emit GPU-instanced 3D micro-tufts / star rosettes / feathery fronds / reindeer antlers on top!
+    if (b.tufts.length > 0) {
+      const tuftGeo = getMossTuftGeometry(b.type);
+      const tuftMat = getMossTuftMaterial(b.type);
+      const inst = new THREE.InstancedMesh(tuftGeo, tuftMat, b.tufts.length);
+      inst.name = `MossLichenTufts_${key}`;
+      inst.castShadow = false;
+      inst.receiveShadow = true;
+      inst.userData.isMossLichenFilm = true;
+      inst.userData.noVertexPaint = true;
+      inst.userData.sharedGeometry = true;
+
+      for (let i = 0; i < b.tufts.length; i++) {
+        const tf = b.tufts[i];
+        tNormal.set(tf.nx, tf.ny, tf.nz);
+        qAlign.setFromUnitVectors(upVec, tNormal);
+        qYaw.setFromAxisAngle(upVec, tf.yaw);
+        qAlign.multiply(qYaw);
+        tPos.set(tf.px, tf.py, tf.pz);
+        tScale.setScalar(tf.scale);
+        tMat.compose(tPos, qAlign, tScale);
+        inst.setMatrixAt(i, tMat);
+        tCol.setRGB(tf.r, tf.g, tf.b);
+        inst.setColorAt(i, tCol);
+      }
+      inst.instanceMatrix.needsUpdate = true;
+      if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+      inst.computeBoundingSphere();
+      group.add(inst);
+    }
   }
 
   return group;
@@ -1267,12 +2091,12 @@ export function buildMossLichenFilmGroup(
 
 /**
  * Disposes only the generated BufferGeometries of a MossLichenFilmGroup (keeping cached
- * procedural textures and shared TSL NodeMaterials warm across rebuilds).
+ * procedural textures, shared 3D tuft geometries, and shared TSL NodeMaterials warm across rebuilds).
  */
 export function disposeMossLichenFilmGroup(group: THREE.Group | null | undefined): void {
   if (!group) return;
   group.traverse((child) => {
-    if (child instanceof THREE.Mesh && child.geometry) {
+    if (child instanceof THREE.Mesh && child.geometry && !child.userData?.sharedGeometry) {
       child.geometry.dispose();
     }
   });

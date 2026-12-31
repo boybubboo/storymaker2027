@@ -47,6 +47,7 @@ const ERASE_BRUSHES = new Set<TerrainBrush>([
   'eraseWater',
   'eraseRoad',
   'eraseTrees',
+  'eraseRocks',
   'eraseFlora',
   'eraseCave',
   'eraseTexture',
@@ -127,9 +128,11 @@ export function resolveContextualEraseBrush(
   if (brush === 'paintMossLichen') {
     return 'eraseMossLichen';
   }
+  if (brush === 'scatterRock') {
+    return 'eraseRocks';
+  }
   if (
     brush === 'scatterTree' ||
-    brush === 'scatterRock' ||
     brush === 'scatterFlower' ||
     brush === 'scatterPlant' ||
     brush === 'scatterMushroom' ||
@@ -144,6 +147,74 @@ export function resolveContextualEraseBrush(
   return 'eraseFlora';
 }
 
+/** Exact 1-inch minimum brush radius in meters (1 in = 0.0254 m) for single-plant pinpoint placement */
+export const PINPOINT_BRUSH_RADIUS_M = 0.0254;
+/** Threshold (<= 6 inches) below which flora/grass/rock brushes drop 1 exact plant dead-center */
+export const PINPOINT_MODE_MAX_RADIUS_M = 0.15;
+
+const PINPOINT_CAPABLE_BRUSHES = new Set<TerrainBrush>([
+  'paintGrass',
+  'scatterTree',
+  'scatterFlower',
+  'scatterPlant',
+  'scatterMushroom',
+  'scatterRock',
+  'scatterCustom',
+]);
+
+export function isPinpointFloraBrushRadius(
+  brush: TerrainBrush,
+  brushRadius?: number
+): boolean {
+  return (
+    typeof brushRadius === 'number' &&
+    brushRadius > 0 &&
+    brushRadius <= PINPOINT_MODE_MAX_RADIUS_M &&
+    PINPOINT_CAPABLE_BRUSHES.has(brush)
+  );
+}
+
+/** Formats a brush radius from 1" up to 24m cleanly for compact inspector readouts */
+export function formatBrushRadiusLabel(radiusMeters: number, showSingleTag = false): string {
+  const r = Math.max(PINPOINT_BRUSH_RADIUS_M, radiusMeters || PINPOINT_BRUSH_RADIUS_M);
+  if (r <= 0.038) return showSingleTag ? '1" · 1×1' : '1"';
+  if (r < 0.305) {
+    const inches = Math.max(1, Math.round(r / 0.0254));
+    return showSingleTag && r <= PINPOINT_MODE_MAX_RADIUS_M ? `${inches}" · 1×1` : `${inches}"`;
+  }
+  if (r < 0.98) return `${Math.round(r * 100)}cm`;
+  if (r < 3.0) return `${r.toFixed(1)}m`;
+  return `${Math.round(r)}m`;
+}
+
+/** Maps brush radius (0.0254m..maxMeters) onto a smooth 0..100 slider with generous inch/cm resolution */
+export function brushRadiusToSliderPos(radiusMeters: number, maxMeters = 24): number {
+  const minR = PINPOINT_BRUSH_RADIUS_M;
+  const clamped = Math.max(minR, Math.min(maxMeters, radiusMeters || minR));
+  const norm = (clamped - minR) / Math.max(0.01, maxMeters - minR);
+  return Math.round(Math.pow(norm, 1 / 2.25) * 100);
+}
+
+/** Inverse of brushRadiusToSliderPos with tidy snapping in inches, cm, and meters */
+export function sliderPosToBrushRadius(sliderPos: number, maxMeters = 24): number {
+  const t = Math.max(0, Math.min(100, sliderPos)) / 100;
+  if (t <= 0.005) return PINPOINT_BRUSH_RADIUS_M;
+  const minR = PINPOINT_BRUSH_RADIUS_M;
+  const raw = minR + Math.pow(t, 2.25) * (maxMeters - minR);
+  if (raw <= 0.038) return PINPOINT_BRUSH_RADIUS_M;
+  if (raw < 0.305) {
+    const inches = Math.max(1, Math.round(raw / 0.0254));
+    return Number((inches * 0.0254).toFixed(4));
+  }
+  if (raw < 1.0) {
+    return Number((Math.round(raw * 20) / 20).toFixed(2));
+  }
+  if (raw < 3.0) {
+    return Number((Math.round(raw * 10) / 10).toFixed(1));
+  }
+  return Math.round(raw * 2) / 2;
+}
+
 /**
  * Classifies how a Scenery brush should feel during pointer drag:
  * - `liveSculpt`: immediate tactile terrain height sculpting
@@ -153,12 +224,14 @@ export function resolveContextualEraseBrush(
  */
 export function classifySceneryBrushPreviewMode(
   brush: TerrainBrush,
-  floraSettings?: FloraScatterSettings | null
+  floraSettings?: FloraScatterSettings | null,
+  brushRadius?: number
 ): SceneryPreviewMode {
   if (LIVE_SCULPT_BRUSHES.has(brush)) {
     return 'liveSculpt';
   }
   if (
+    isPinpointFloraBrushRadius(brush, brushRadius) ||
     (brush === 'scatterTree' && floraSettings?.treePlacementMode === 'dot') ||
     (brush === 'scatterRock' && floraSettings?.rockPlacementMode === 'dot') ||
     (brush === 'scatterMushroom' && (floraSettings?.mushrooms?.placementMode ?? 'dot') === 'dot') ||
@@ -181,12 +254,12 @@ export function resolveEffectiveSceneryBrushRadius(
   brushRadius: number,
   level?: GameLevel | null
 ): number {
-  const base = Math.max(1.2, brushRadius || 8);
+  const base = Math.max(PINPOINT_BRUSH_RADIUS_M, brushRadius > 0 ? brushRadius : 8);
   if (brush === 'paintRoad') {
     return Math.max(1.4, level?.terrain?.dirtAndRoadConfig?.defaultRoadWidth ?? 3.0);
   }
   if (brush === 'carveRiver' || brush === 'paintWaterLake') {
-    return Math.max(1.4, level?.terrain?.waterMakerConfig?.defaultWidth ?? base);
+    return Math.max(1.4, level?.terrain?.waterMakerConfig?.defaultWidth ?? Math.max(1.4, base));
   }
   return base;
 }
@@ -236,6 +309,8 @@ export function describeSceneryBrushAction(
       return { verb: 'Erasing', target: 'Flora', releaseHint: 'Release to clear' };
     case 'eraseTrees':
       return { verb: 'Erasing', target: 'Trees', releaseHint: 'Release to clear' };
+    case 'eraseRocks':
+      return { verb: 'Erasing', target: 'Rocks', releaseHint: 'Release to clear' };
     case 'eraseWater':
       return { verb: 'Erasing', target: 'Water', releaseHint: 'Release to clear' };
     case 'eraseRoad':
@@ -733,12 +808,13 @@ export function findEraseTargets(params: {
     };
   }
 
-  // 4. Flora & Trees: match terrain.scatter + canopy tree / custom flora / scenery entities
-  if (effectiveBrush === 'eraseFlora' || effectiveBrush === 'eraseTrees') {
+  // 4. Flora, Trees & Rocks: match terrain.scatter + canopy tree / custom flora / scenery entities
+  if (effectiveBrush === 'eraseFlora' || effectiveBrush === 'eraseTrees' || effectiveBrush === 'eraseRocks') {
     const isFullFlora = effectiveBrush === 'eraseFlora';
-    const effR = Math.max(radius, isFullFlora ? 1.4 : 3.0);
+    const isRocksOnly = effectiveBrush === 'eraseRocks';
+    const effR = Math.max(radius, isFullFlora ? 1.4 : isRocksOnly ? 2.0 : 3.0);
     const assetIds = new Set<string>();
-    if (customAssets) {
+    if (customAssets && !isRocksOnly) {
       for (const a of customAssets) {
         if (
           isFullFlora
@@ -752,15 +828,18 @@ export function findEraseTargets(params: {
 
     const matches: Array<{ target: EraseHaloTarget; dist: number }> = [];
 
-    // Scattered flora items
+    // Scattered flora/rock items
     for (const s of terrain.scatter) {
       const isTreeKind =
         s.kind === 'tree' ||
         s.kind === 'pine' ||
         s.kind === 'oak' ||
         s.kind === 'birch' ||
+        s.kind === 'otherTree' ||
         s.kind === 'deadTree';
-      if (!isFullFlora) {
+      if (isRocksOnly) {
+        if (s.kind !== 'rock') continue;
+      } else if (!isFullFlora) {
         const isTreeScatter =
           isTreeKind || Boolean(s.customAssetId && assetIds.has(s.customAssetId));
         if (!isTreeScatter) continue;

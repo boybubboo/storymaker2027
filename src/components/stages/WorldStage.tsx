@@ -3792,12 +3792,22 @@ export const WorldStage: React.FC<{ store: MakerStore }> = ({ store }) => {
                       ? {
                           botanicalVariantKey: activeFlowerKeys[0],
                           botanicalVariantKeys: activeFlowerKeys,
+                          itemSizeScale: floraCfg.flowerSizeScale,
+                          itemSizeVariation: floraCfg.flowerSizeVariation,
                         }
                       : {}),
                     ...(effBrush === 'scatterPlant'
                       ? {
                           botanicalVariantKey: activePlantKeys[0],
                           botanicalVariantKeys: activePlantKeys,
+                          itemSizeScale: floraCfg.plantSizeScale,
+                          itemSizeVariation: floraCfg.plantSizeVariation,
+                        }
+                      : {}),
+                    ...(effBrush === 'scatterCustom'
+                      ? {
+                          itemSizeScale: floraCfg.customSizeScale,
+                          itemSizeVariation: floraCfg.customSizeVariation,
                         }
                       : {}),
                   }
@@ -3824,12 +3834,22 @@ export const WorldStage: React.FC<{ store: MakerStore }> = ({ store }) => {
                       ? {
                           botanicalVariantKey: activeFlowerKeys[0],
                           botanicalVariantKeys: activeFlowerKeys,
+                          itemSizeScale: floraCfg.flowerSizeScale,
+                          itemSizeVariation: floraCfg.flowerSizeVariation,
                         }
                       : {}),
                     ...(effBrush === 'scatterPlant'
                       ? {
                           botanicalVariantKey: activePlantKeys[0],
                           botanicalVariantKeys: activePlantKeys,
+                          itemSizeScale: floraCfg.plantSizeScale,
+                          itemSizeVariation: floraCfg.plantSizeVariation,
+                        }
+                      : {}),
+                    ...(effBrush === 'scatterCustom'
+                      ? {
+                          itemSizeScale: floraCfg.customSizeScale,
+                          itemSizeVariation: floraCfg.customSizeVariation,
                         }
                       : {}),
                   }

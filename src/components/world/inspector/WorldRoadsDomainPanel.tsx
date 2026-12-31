@@ -53,7 +53,6 @@ export const WorldRoadsDomainPanel: React.FC<WorldInspectorPanelContext> = ({
     'roadCenterCrown',
     'edgeRoughness',
     'lockRoadDepth',
-    'roadsideScenery',
   ];
 
   const patchDirt = (label: string, patch: Partial<DirtAndRoadConfig>, recordUndo = false) => {
@@ -62,10 +61,19 @@ export const WorldRoadsDomainPanel: React.FC<WorldInspectorPanelContext> = ({
       label,
       (lvl) => {
         const base = lvl.terrain ?? createInitialTerrain();
+        const prevCfg = base.dirtAndRoadConfig ?? createDefaultDirtAndRoadConfig();
+        const prevRoadsideSnap = resolveRoadsideScenery(prevCfg).map((s) => ({ ...s }));
+        const lockedRoadStrokes =
+          'roadsideScenery' in patch && (base.paintedRoadStrokes?.length ?? 0) > 0
+            ? base.paintedRoadStrokes!.map((st) =>
+                st.roadsideScenery ? st : { ...st, roadsideScenery: prevRoadsideSnap }
+              )
+            : base.paintedRoadStrokes;
         const nextTerrain = {
           ...base,
+          ...(lockedRoadStrokes ? { paintedRoadStrokes: lockedRoadStrokes } : {}),
           dirtAndRoadConfig: {
-            ...(base.dirtAndRoadConfig ?? createDefaultDirtAndRoadConfig()),
+            ...prevCfg,
             ...patch,
           },
         };
@@ -496,9 +504,9 @@ export const WorldRoadsDomainPanel: React.FC<WorldInspectorPanelContext> = ({
       className={asideScrollClass}
     >
       <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <Route size={16} className="text-[#C2854E]" />
-          <h2 className="text-sm font-extrabold">Road &amp; Trail Maker</h2>
+        <div className="flex items-center gap-2.5">
+          <Route size={20} strokeWidth={2.5} className="text-[#C2854E] shrink-0" />
+          <h2 className="text-base font-display font-black uppercase tracking-[0.06em]">PATHS</h2>
         </div>
         {paintedStrokeCount > 0 && (
           <button

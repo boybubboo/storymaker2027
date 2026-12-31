@@ -52,6 +52,7 @@ import {
   createOrganicCattailVariantParts,
   getSharedCattailVelvetTextures,
 } from '../world/grassEcosystemProps';
+import { buildWeedsJsOtherTree } from '../foliage/weedsJsTreeBuilder';
 import {
   getBiome,
 } from '../../data/registries';
@@ -71,6 +72,7 @@ import type {
 import {
   sampleWorldMapAtWorld,
 } from '../../utils/world/worldMap';
+import { resolvePaintableTreeById } from '../../utils/vaults/defaultTreeStyles';
 import {
   applySeamlessBoxUVs,
   applySurfaceTextureToMaterial,
@@ -115,6 +117,11 @@ import {
 import {
   buildBotanicalPresetDocByKey,
 } from '../foliage/plantMakerBuilder';
+import {
+  buildExpandedFloraGeometry,
+  getExpandedFloraMeta,
+  getSharedExpandedFloraMaterial,
+} from '../world/expandedFloraCatalog';
 import {
   buildObjectMakerSceneGroup,
 } from '../rendering/objectMakerBuilder';
@@ -687,6 +694,7 @@ export function createScatterBuildPlan(
   const pines: ScatterItem[] = [];
   const oaks: ScatterItem[] = [];
   const birches: ScatterItem[] = [];
+  const otherTrees: ScatterItem[] = [];
   const stylizedCanopyTrees: { item: ScatterItem; y: number; config: NonNullable<GameLevel['canopyEngine']> }[] = [];
   const rocks: ScatterItem[] = [];
   const flowers: ScatterItem[] = [];
@@ -714,6 +722,14 @@ export function createScatterBuildPlan(
       : resolveSpeciesConfig(canopyCfg, 'oak')
     : null;
   const birchProfile = canopyCfg ? resolveSpeciesConfig(canopyCfg, 'birch') : null;
+  const treePresetCfgCache = new Map<string, StylizedCanopyConfig | null>();
+  const resolveScatterTreePresetCfg = (presetId: string): StylizedCanopyConfig | null => {
+    if (treePresetCfgCache.has(presetId)) return treePresetCfgCache.get(presetId) ?? null;
+    const entry = resolvePaintableTreeById(presetId, customAssets);
+    const built = entry?.buildConfig ? entry.buildConfig() : null;
+    treePresetCfgCache.set(presetId, built);
+    return built;
+  };
 
   const filterOtherLand =
     worldMapContext?.mode === 'land' &&
@@ -856,6 +872,25 @@ export function createScatterBuildPlan(
       return next;
     };
 
+    if (
+      item.treePresetId &&
+      (item.kind === 'pine' || item.kind === 'oak' || item.kind === 'birch' || item.kind === 'tree')
+    ) {
+      const presetCfg = resolveScatterTreePresetCfg(item.treePresetId);
+      if (presetCfg) {
+        const groundY = treeGroundAt(item.x, item.z, item.size);
+        stylizedCanopyTrees.push({
+          item,
+          y: groundY,
+          config: applyTreeScatterOverrides(
+            mergeTreeMossOverride(presetCfg, item.mossOverride),
+            item
+          ),
+        });
+        continue;
+      }
+    }
+
     if (item.kind === 'pine' || item.kind === 'tree') {
       if (canopyActive && canopyCfg && (canopyCfg.targetTrees === 'all' || canopyCfg.targetTrees === 'matching')) {
         const groundY = treeGroundAt(item.x, item.z, item.size);
@@ -922,6 +957,8 @@ export function createScatterBuildPlan(
       } else {
         birches.push(item);
       }
+    } else if (item.kind === 'otherTree') {
+      otherTrees.push(item);
     } else if (item.kind === 'rock') rocks.push(item);
     else if (item.kind === 'flower') {
       if (item.botanicalPresetId || item.customAssetId) {
@@ -1858,6 +1895,34 @@ export function createScatterBuildPlan(
     });
   }
 
+  // 3b. WEEDSJS OTHER TREES (Weeping Willow, Woodland Beech, Linden, Horse Chestnut, London Plane)
+  if (otherTrees.length > 0) {
+    batchSteps.push({
+      label: 'otherTrees',
+      run: () => {
+        otherTrees.forEach((item, i) => {
+          const y = treeGroundAt(item.x, item.z, item.size);
+          const species = item.otherTreeSpecies ?? 'willow';
+          const seed = Math.abs(Math.round(item.x * 97 + item.z * 193 + i * 53)) + 17;
+          const treeGrp = buildWeedsJsOtherTree({
+            species,
+            seed,
+            gnarl: item.treeGnarl ?? 0.35,
+            timeUniform,
+          });
+          const baseScale = Math.max(0.75, item.size * 0.96);
+          treeGrp.position.set(item.x, y, item.z);
+          treeGrp.rotation.y = item.rotation;
+          treeGrp.scale.setScalar(baseScale);
+          treeGrp.userData.scatterId = item.id;
+          treeGrp.userData.scatterKind = 'otherTree';
+          treeGrp.userData.otherTreeSpecies = species;
+          addBatchMeshes(treeGrp);
+        });
+      },
+    });
+  }
+
   // 4. RIVERBANK REEDS (BatchedMesh 3 arching blades merged per geometry range)
   if (reeds.length > 0) {
     batchSteps.push({
@@ -2731,6 +2796,18 @@ export function createScatterBuildPlan(
                   shadowLiftScale: 0.85,
                 });
                 protoCache.set(cacheKey, proto);
+              } else if (item.botanicalPresetId.startsWith('flora:')) {
+                const rawGeo = buildExpandedFloraGeometry(item.botanicalPresetId, 0);
+                const holder = new THREE.Group();
+                const mesh = new THREE.Mesh(rawGeo, getSharedExpandedFloraMaterial());
+                mesh.castShadow = !isIOSDevice();
+                mesh.receiveShadow = true;
+                mesh.scale.setScalar(2.6);
+                mesh.userData.sharedGeometry = true;
+                mesh.userData.sharedMaterial = true;
+                holder.add(mesh);
+                proto = holder;
+                protoCache.set(cacheKey, proto);
               } else {
                 const doc = buildBotanicalPresetDocByKey(item.botanicalPresetId);
                 if (!doc) continue;
@@ -2751,9 +2828,15 @@ export function createScatterBuildPlan(
             const m = (ch as THREE.Mesh).material;
             if (m && !Array.isArray(m)) sharedBotanicalMats.add(m);
           });
-          // Seat at exact center ground height so dotted flowers & plants never sink underground on slopes
+          // Seat floating aquatic flora at the water surface; ground plants at exact terrain height
           const centerY = sampleTerrainHeight(terrain, item.x, item.z);
-          clone.position.set(item.x, centerY - 0.01, item.z);
+          const floraMeta = item.botanicalPresetId?.startsWith('flora:')
+            ? getExpandedFloraMeta(item.botanicalPresetId)
+            : undefined;
+          const seatY = floraMeta?.floating
+            ? Math.max(centerY, IslandTerrain.waterLevel + 0.02)
+            : centerY - 0.01;
+          clone.position.set(item.x, seatY, item.z);
           clone.rotation.set(0, item.rotation, 0);
           clone.scale.setScalar(item.size * 0.72);
           _customScatterGroups.add(clone);

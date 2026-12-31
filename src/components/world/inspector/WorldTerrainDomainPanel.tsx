@@ -446,9 +446,9 @@ export const WorldTerrainDomainPanel: React.FC<WorldTerrainDomainPanelProps> = (
       className={asideScrollClass}
     >
       <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <Mountain size={16} className="text-[#D99B26] dark:text-[#F3C454]" />
-          <h2 className="text-sm font-black text-slate-900 dark:text-[#F7F3E9]">Terrain</h2>
+        <div className="flex items-center gap-2.5">
+          <Mountain size={20} strokeWidth={2.5} className="text-[#D99B26] dark:text-[#F3C454] shrink-0" />
+          <h2 className="text-base font-display font-black uppercase tracking-[0.06em] text-slate-900 dark:text-[#F7F3E9]">TERRAIN</h2>
         </div>
         <button
           type="button"

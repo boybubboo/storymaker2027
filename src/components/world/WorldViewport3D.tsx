@@ -196,6 +196,7 @@ import {
 } from '../story/storyTerrainGround';
 import {
   EraseTargetHaloOverlay,
+  PINPOINT_MODE_MAX_RADIUS_M,
   SceneryStrokePreviewOverlay,
   classifySceneryBrushPreviewMode,
   findEraseTargets,
@@ -206,6 +207,11 @@ import {
   resolveSceneryBrushAccentHex,
   type StrokeSamplePoint,
 } from '../../three/world/sceneryStrokePreview';
+import {
+  FloraScaleGhostOverlay,
+  resolveFloraGhostSpec,
+  subscribeActiveGrassFloraFocus,
+} from '../../three/world/floraScaleGhost';
 
 export interface TerrainBrushStrokeMeta {
   isStart: boolean;
@@ -305,11 +311,11 @@ function getBrushAccentHex(brush: TerrainBrush): string {
     case 'paintRoad':
       return '#D97706';
     case 'eraseRoad':
+    case 'eraseWater':
+    case 'eraseRocks':
       return '#EF4444';
     case 'paintWaterLake':
       return '#0EA5E9';
-    case 'eraseWater':
-      return '#EF4444';
     case 'weatherMoss':
       return '#4B8B3B';
     case 'weatherCracks':
@@ -884,6 +890,7 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
     brushInnerRing: THREE.Mesh;
     brushInnerMat: THREE.MeshBasicMaterial;
     brushCenterDot: THREE.Mesh;
+    floraScaleGhost: FloraScaleGhostOverlay;
     dropPreviewGroup: THREE.Group;
     dropRingMat: THREE.MeshBasicMaterial;
     dropPillarMat: THREE.MeshBasicMaterial;
@@ -1125,6 +1132,8 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
     scene.add(strokePreviewOverlay.group);
     const eraseHaloOverlay = new EraseTargetHaloOverlay();
     scene.add(eraseHaloOverlay.group);
+    const floraScaleGhost = new FloraScaleGhostOverlay();
+    scene.add(floraScaleGhost.group);
 
     let lastBrushHoverPt: { x: number; z: number } | null = null;
     const updateWorldEraseHalos = (
@@ -1358,6 +1367,7 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
       brushInnerRing,
       brushInnerMat,
       brushCenterDot,
+      floraScaleGhost,
       dropPreviewGroup,
       dropRingMat,
       dropPillarMat,
@@ -2384,6 +2394,11 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
                 topBias: mossCfg.topBias,
                 weatheringBreakup: mossCfg.weatheringBreakup,
                 lichenDust: mossCfg.lichenDust,
+                moisture: mossCfg.moisture,
+                shade: mossCfg.shade,
+                growth: mossCfg.growth,
+                wear: mossCfg.wear,
+                mixedColony: mossCfg.mixedColony,
                 seed: Math.floor(Math.random() * 1000000),
               };
               lastMossPreviewTimeMs = performance.now();
@@ -2434,7 +2449,9 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
           ? resolveContextualEraseBrush(propsRef.current.activeWorldDomain, curBrush)
           : curBrush;
         const hit =
-          (effectiveCurBrush === 'eraseTrees' || effectiveCurBrush === 'eraseFlora') &&
+          (effectiveCurBrush === 'eraseTrees' ||
+            effectiveCurBrush === 'eraseRocks' ||
+            effectiveCurBrush === 'eraseFlora') &&
           propsRef.current.worldEditorScope !== 'worldMap'
             ? (raycastPaintSurface(e.clientX, e.clientY)?.point ?? raycastGround(e.clientX, e.clientY))
             : raycastGround(e.clientX, e.clientY);
@@ -2446,9 +2463,19 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
             propsRef.current.worldEditorScope !== 'worldMap' && propsRef.current.onCommitBrushBatch
               ? classifySceneryBrushPreviewMode(
                   effectiveCurBrush,
-                  curLevel.terrain?.floraScatterSettings
+                  curLevel.terrain?.floraScatterSettings,
+                  r
                 )
               : 'liveSculpt';
+          if (previewKind === 'dot') {
+            const sampledH = sampleLevelHeight(curLevel, hit.x, hit.z);
+            propsRef.current.onBrushStroke(hit.x, hit.z, {
+              isStart: true,
+              sampledHeight: sampledH,
+              brushOverride: isErasingBrush ? effectiveCurBrush : undefined,
+            });
+            return;
+          }
           if (previewKind === 'spline' || previewKind === 'areaPaint') {
             const effR = resolveEffectiveSceneryBrushRadius(effectiveCurBrush, r, curLevel);
             activeMode = 'previewBrush';
@@ -2855,16 +2882,10 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
           refs.brushOuterMat.color.set(accent);
           refs.brushInnerMat.color.set(accent);
           const fsCfg = propsRef.current.level.terrain?.floraScatterSettings;
+          const isPinpointNow = !isWorldMapEdit && r <= PINPOINT_MODE_MAX_RADIUS_M;
           const isDotScatter =
             !isWorldMapEdit &&
-            ((effHoverBrush === 'scatterTree' && fsCfg?.treePlacementMode === 'dot') ||
-              (effHoverBrush === 'scatterRock' && fsCfg?.rockPlacementMode === 'dot') ||
-              (effHoverBrush === 'scatterMushroom' &&
-                (fsCfg?.mushrooms?.placementMode ?? 'dot') === 'dot') ||
-              ((effHoverBrush === 'scatterPlant' ||
-                effHoverBrush === 'scatterFlower' ||
-                effHoverBrush === 'scatterCustom') &&
-                fsCfg?.plantPlacementMode === 'dot'));
+            (classifySceneryBrushPreviewMode(effHoverBrush, fsCfg, r) === 'dot');
           refs.brushInnerRing.scale.setScalar(
             isWorldMapEdit ? 0.88 : isDotScatter ? 0.25 : getFalloffInnerRatio(falloff)
           );
@@ -2872,14 +2893,17 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
           refs.brushGroup.quaternion.identity();
           // Keep reticle flush to the terrain (eliminates viewing-angle parallax so bullseye matches exact placement point)
           refs.brushGroup.position.set(hit.x, hit.y + (isDotScatter ? 0.015 : 0.04), hit.z);
-          const dotBaseRadius =
-            effHoverBrush === 'scatterTree'
+          const dotBaseRadius = isPinpointNow
+            ? 0.22
+            : effHoverBrush === 'scatterTree'
               ? 0.9
               : effHoverBrush === 'scatterMushroom'
               ? 0.42
               : 0.55;
           const hitCamDist = hit.distanceTo(camera.position);
-          const displayRadius = isDotScatter
+          const displayRadius = isPinpointNow
+            ? Math.max(0.14, Math.min(0.42, hitCamDist * 0.012))
+            : isDotScatter
             ? Math.max(dotBaseRadius, Math.min(1.6, hitCamDist * 0.032))
             : !isWorldMapEdit && effHoverBrush === 'paintRoad'
               ? Math.max(1.2, propsRef.current.level.terrain?.dirtAndRoadConfig?.defaultRoadWidth ?? 3.0)
@@ -2891,6 +2915,18 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
                 : r;
           refs.brushGroup.scale.setScalar(displayRadius);
           lastBrushHoverPt = !isWorldMapEdit ? { x: hit.x, z: hit.z } : null;
+          if (!isWorldMapEdit && activeMode !== 'previewBrush') {
+            const ghostSpec = resolveFloraGhostSpec(
+              effHoverBrush,
+              fsCfg,
+              isErasingHover,
+              propsRef.current.level.grass,
+              r
+            );
+            floraScaleGhost.update(hit.x, hit.y, hit.z, ghostSpec);
+          } else {
+            floraScaleGhost.clear();
+          }
           if (activeMode !== 'previewBrush') {
             updateWorldEraseHalos(isErasingHover, effHoverBrush, displayRadius, [{ x: hit.x, z: hit.z }]);
           }
@@ -2991,12 +3027,14 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
           lastBrushHoverPt = null;
           refs.brushGroup.visible = false;
           eraseHaloOverlay.clear();
+          floraScaleGhost.clear();
         }
         return;
       } else if (refs) {
         lastBrushHoverPt = null;
         refs.brushGroup.visible = false;
         eraseHaloOverlay.clear();
+        floraScaleGhost.clear();
       }
 
       if (activeMode === 'dragEntity' && activeEntityId) {
@@ -3333,6 +3371,7 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
             const effR = resolveEffectiveSceneryBrushRadius(effB, propsRef.current.brushRadius, propsRef.current.level);
             updateWorldEraseHalos(true, effB, effR, [lastBrushHoverPt]);
           }
+          floraScaleGhost.clear();
         }
       }
       if (e.key === 'Escape' && activeMode === 'previewBrush') {
@@ -3487,6 +3526,7 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
     const onWindowBlur = () => {
       altEraseHeld = false;
       eraseHaloOverlay.clear();
+      floraScaleGhost.clear();
       if (activeMode === 'previewBrush') {
         activeMode = 'none';
         previewBrushPoints = [];
@@ -4579,6 +4619,7 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
       timer.dispose();
       strokePreviewOverlay.dispose();
       eraseHaloOverlay.dispose();
+      floraScaleGhost.dispose();
       disposeFishFoodPellets(fishFoodPelletsRef.current);
       if (sceneRefs.current) {
         sceneRefs.current.rendererInitialized = false;
@@ -5562,9 +5603,35 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
       if (isPanMode || isRotateMode) {
         refs.brushGroup.visible = false;
         refs.snapGhostGroup.visible = false;
+        refs.floraScaleGhost.clear();
       }
     }
   }, [cameraAngleLocked, shiftHeld, ctrlHeld, cameraNavMode, immerseActive]);
+
+  // Live-sync 3D flora/grass/rock scale ghost when brush, tool, Grass Studio focus, or Size / Same-to-Random sliders change
+  useEffect(() => {
+    const syncGhost = () => {
+      const refs = sceneRefs.current;
+      if (!refs) return;
+      if (worldEditorScope === 'worldMap' || tool !== 'terrain') {
+        refs.floraScaleGhost.clear();
+        return;
+      }
+      if (refs.floraScaleGhost.group.visible) {
+        const pos = refs.floraScaleGhost.group.position;
+        const spec = resolveFloraGhostSpec(
+          brush,
+          level.terrain?.floraScatterSettings,
+          false,
+          level.grass,
+          brushRadius
+        );
+        refs.floraScaleGhost.update(pos.x, pos.y, pos.z, spec);
+      }
+    };
+    syncGhost();
+    return subscribeActiveGrassFloraFocus(syncGhost);
+  }, [worldEditorScope, tool, brush, brushRadius, level.terrain?.floraScatterSettings, level.grass]);
 
   // Render promoted village & auto-generated road bridge pieces live in World Builder
   useEffect(() => {
@@ -5911,6 +5978,10 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
       level.grass?.extraProps ?? null,
       level.grass?.presetOverrides ?? null,
       level.grass?.customStyleZones ?? null,
+      level.terrain?.pinnedGrassPlants?.length ?? 0,
+      level.terrain?.pinnedGrassPlants?.[
+        Math.max(0, (level.terrain?.pinnedGrassPlants?.length ?? 1) - 1)
+      ]?.id ?? null,
     ]);
     if (lastGrassEcoSigRef.current && lastGrassEcoSigRef.current !== ecoSig) {
       if (level.terrain) {
@@ -5919,7 +5990,7 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
       sceneRefs.current?.islandHandles?.updateGrassEcosystemInPlace?.(level);
     }
     lastGrassEcoSigRef.current = ecoSig;
-  }, [level.grass]);
+  }, [level.grass, level.terrain?.pinnedGrassPlants]);
 
   useEffect(() => {
     sceneRefs.current?.islandHandles?.updateMountainUniforms?.(level.terrain?.mountainConfig);

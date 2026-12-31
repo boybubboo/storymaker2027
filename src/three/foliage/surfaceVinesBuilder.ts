@@ -1,7 +1,157 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import type { SurfaceVineBrushConfig, SurfaceVineStroke } from '../../types/maker';
+import type {
+  SurfaceVineBrushConfig,
+  SurfaceVineStroke,
+  SurfaceVineStyleId,
+} from '../../types/maker';
 import { isIOSDevice } from '../rendering/webglUtils';
+
+export interface SurfaceVineStyleSpec {
+  id: SurfaceVineStyleId;
+  label: string;
+  swatch: string;
+  accent?: string;
+  hint: string;
+  stemBaseHex: number;
+  stemTipHex: number;
+  leafHexes: string[];
+  /** Relative hanging tendency multiplier applied to hangLength */
+  hangFactor: number;
+  /** Optional hanging curtain minimum drop when painted */
+  minHang?: number;
+  /** Optional decorative fruit/blossom type along the stems & tendrils */
+  ornament?: 'goldenBerry' | 'indigoBerry' | 'grapeCluster' | 'rose' | 'honeysuckle' | 'clematis';
+  /** Spawn probability modifier for ornaments */
+  ornamentChance: number;
+  /** Leaf scale multiplier */
+  leafScale?: number;
+}
+
+export const SURFACE_VINE_STYLES: SurfaceVineStyleSpec[] = [
+  {
+    id: 'hangingIvy',
+    label: 'Hanging Ivy',
+    swatch: '#5E9B34',
+    accent: '#F5D24E',
+    hint: 'Lush cascading emerald ivy curtain with golden buds',
+    stemBaseHex: 0x628034,
+    stemTipHex: 0x7da83c,
+    leafHexes: ['#8EC444', '#70AD34', '#56912C', '#3F7424', '#A4D654'],
+    hangFactor: 1.0,
+    minHang: 0.55,
+    ornament: 'goldenBerry',
+    ornamentChance: 0.18,
+    leafScale: 1.0,
+  },
+  {
+    id: 'leafyVine',
+    label: 'Creeping Vine',
+    swatch: '#6DA83A',
+    hint: 'Tightly clinging sunlit forest vine hugging rock & bark',
+    stemBaseHex: 0x6d8437,
+    stemTipHex: 0x82aa40,
+    leafHexes: ['#8CC042', '#6FA834', '#538C2C', '#3B6D24', '#9ED052'],
+    hangFactor: 0.32,
+    ornament: 'goldenBerry',
+    ornamentChance: 0.08,
+    leafScale: 1.0,
+  },
+  {
+    id: 'climbingRose',
+    label: 'Climbing Rose',
+    swatch: '#D44266',
+    accent: '#3F7034',
+    hint: 'Deep-green arching rose canes bursting with crimson & blush roses',
+    stemBaseHex: 0x3b5828,
+    stemTipHex: 0x4f7333,
+    leafHexes: ['#2F5E29', '#3F7334', '#528A3F', '#294D24', '#639649'],
+    hangFactor: 0.45,
+    ornament: 'rose',
+    ornamentChance: 0.42,
+    leafScale: 0.96,
+  },
+  {
+    id: 'bostonIvy',
+    label: 'Boston Ivy',
+    swatch: '#B94735',
+    accent: '#39456E',
+    hint: 'Dense overlapping masonry ivy flushed russet-crimson & olive with indigo berries',
+    stemBaseHex: 0x5c4234,
+    stemTipHex: 0x73523d,
+    leafHexes: ['#5D8434', '#8B9A3A', '#BA5A32', '#9E2E2B', '#C97B35'],
+    hangFactor: 0.42,
+    ornament: 'indigoBerry',
+    ornamentChance: 0.24,
+    leafScale: 1.15,
+  },
+  {
+    id: 'virginiaCreeper',
+    label: 'Virginia Creeper',
+    swatch: '#A62E3C',
+    accent: '#283354',
+    hint: 'Cascading autumn-jade & scarlet creeper drapes with dark navy berries',
+    stemBaseHex: 0x593d33,
+    stemTipHex: 0x6e473b,
+    leafHexes: ['#447835', '#A62E3C', '#C94E35', '#7F2334', '#5A8F3D'],
+    hangFactor: 0.78,
+    minHang: 0.38,
+    ornament: 'indigoBerry',
+    ornamentChance: 0.28,
+    leafScale: 1.08,
+  },
+  {
+    id: 'honeysuckle',
+    label: 'Honeysuckle',
+    swatch: '#F2DE8A',
+    accent: '#4F7D34',
+    hint: 'Sweet woodland twiner studded with cream-gold honeysuckle clusters',
+    stemBaseHex: 0x66563c,
+    stemTipHex: 0x786c45,
+    leafHexes: ['#4D7F34', '#63963F', '#3F6B2C', '#78A84C', '#568838'],
+    hangFactor: 0.62,
+    ornament: 'honeysuckle',
+    ornamentChance: 0.38,
+    leafScale: 0.94,
+  },
+  {
+    id: 'clematis',
+    label: 'Clematis',
+    swatch: '#8B62D6',
+    accent: '#F5E88A',
+    hint: 'Airy cottage wall climber starry with violet-lavender blooms',
+    stemBaseHex: 0x4c5d36,
+    stemTipHex: 0x617542,
+    leafHexes: ['#457632', '#5A8F3D', '#376128', '#6DA348', '#4F8236'],
+    hangFactor: 0.56,
+    ornament: 'clematis',
+    ornamentChance: 0.4,
+    leafScale: 0.9,
+  },
+  {
+    id: 'houseVine',
+    label: 'House Vine',
+    swatch: '#639A3C',
+    accent: '#593A78',
+    hint: 'Broad-leaved courtyard grapevine draped with dusty purple grape clusters',
+    stemBaseHex: 0x644c33,
+    stemTipHex: 0x75613e,
+    leafHexes: ['#5B9436', '#72AA40', '#4A7C2D', '#89BA4A', '#65993B'],
+    hangFactor: 0.68,
+    minHang: 0.35,
+    ornament: 'grapeCluster',
+    ornamentChance: 0.28,
+    leafScale: 1.24,
+  },
+];
+
+const SURFACE_VINE_STYLE_MAP = new Map<string, SurfaceVineStyleSpec>(
+  SURFACE_VINE_STYLES.map((s) => [s.id, s])
+);
+
+export function getSurfaceVineStyleSpec(kind?: string): SurfaceVineStyleSpec {
+  return (kind && SURFACE_VINE_STYLE_MAP.get(kind)) || SURFACE_VINE_STYLES[0];
+}
 
 export const DEFAULT_SURFACE_VINE_BRUSH: SurfaceVineBrushConfig = {
   vineStyle: 'hangingIvy',
@@ -14,8 +164,13 @@ export const DEFAULT_SURFACE_VINE_BRUSH: SurfaceVineBrushConfig = {
 export function resolveSurfaceVineBrushConfig(
   cfg?: Partial<SurfaceVineBrushConfig>
 ): SurfaceVineBrushConfig {
+  const rawStyle = cfg?.vineStyle;
+  const vineStyle: SurfaceVineStyleId =
+    rawStyle && SURFACE_VINE_STYLE_MAP.has(rawStyle)
+      ? (rawStyle as SurfaceVineStyleId)
+      : 'hangingIvy';
   return {
-    vineStyle: cfg?.vineStyle === 'leafyVine' ? 'leafyVine' : 'hangingIvy',
+    vineStyle,
     rootStyle: cfg?.rootStyle === 'mossyRoot' ? 'mossyRoot' : 'gnarledRoot',
     thickness: THREE.MathUtils.clamp(cfg?.thickness ?? DEFAULT_SURFACE_VINE_BRUSH.thickness, 0.04, 0.32),
     leafDensity: THREE.MathUtils.clamp(cfg?.leafDensity ?? DEFAULT_SURFACE_VINE_BRUSH.leafDensity, 0.1, 1.5),
@@ -503,8 +658,120 @@ function appendLeafInstance(
 }
 
 /**
+ * Appends a species-specific 3D floral bloom or grape/berry cluster onto a vine stem/tendril.
+ */
+function appendVineOrnament(
+  pos: THREE.Vector3,
+  outDir: THREE.Vector3,
+  spec: SurfaceVineStyleSpec,
+  scale: number,
+  rand: () => number,
+  unitBerry: THREE.BufferGeometry,
+  berryBucket: THREE.BufferGeometry[],
+  bloomBucket: THREE.BufferGeometry[]
+): void {
+  const orn = spec.ornament;
+  if (!orn) return;
+
+  if (orn === 'goldenBerry' || orn === 'indigoBerry') {
+    const bGeo = unitBerry.clone();
+    const bScale = (0.042 + rand() * 0.024) * scale;
+    bGeo.scale(bScale, bScale * 1.15, bScale);
+    bGeo.translate(pos.x, pos.y, pos.z);
+    const colHex =
+      orn === 'indigoBerry'
+        ? rand() < 0.7 ? 0x2e3b68 : 0x455382
+        : rand() < 0.78 ? 0xf5d24e : 0xc6e65c;
+    berryBucket.push(normalizeForBatch(bGeo, colHex));
+    return;
+  }
+
+  if (orn === 'grapeCluster') {
+    // Hanging tapered cluster of 6–8 dusty purple / translucent olive grapes
+    const count = 6 + Math.floor(rand() * 3);
+    for (let g = 0; g < count; g++) {
+      const f = g / Math.max(1, count - 1);
+      const spread = (1 - f * 0.72) * 0.075 * scale;
+      const a = g * 2.3 + rand() * 0.5;
+      const gx = pos.x + Math.cos(a) * spread;
+      const gy = pos.y - f * 0.22 * scale;
+      const gz = pos.z + Math.sin(a) * spread;
+      const bGeo = unitBerry.clone();
+      const bs = (0.044 + rand() * 0.016) * scale;
+      bGeo.scale(bs, bs * 1.06, bs);
+      bGeo.translate(gx, gy, gz);
+      const cHex = rand() < 0.55 ? 0x563975 : rand() < 0.8 ? 0x6f4b8c : 0x462d63;
+      berryBucket.push(normalizeForBatch(bGeo, cHex));
+    }
+    return;
+  }
+
+  // Real 3D faceted blossoms (rose, honeysuckle, clematis)
+  const q = new THREE.Quaternion().setFromUnitVectors(
+    new THREE.Vector3(0, 1, 0),
+    outDir.clone().normalize()
+  );
+  const pushPetal = (
+    angle: number,
+    ringRadius: number,
+    yLift: number,
+    tilt: number,
+    pw: number,
+    pl: number,
+    colorHex: number
+  ) => {
+    const pGeo = unitBerry.clone();
+    pGeo.scale(pw, pl * 0.34, pl);
+    const mat = new THREE.Matrix4();
+    const localPos = new THREE.Vector3(
+      Math.cos(angle) * ringRadius,
+      yLift,
+      Math.sin(angle) * ringRadius
+    );
+    const localQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(tilt, -angle + Math.PI * 0.5, 0, 'YXZ'));
+    mat.compose(localPos, localQ, new THREE.Vector3(1, 1, 1));
+    pGeo.applyMatrix4(mat);
+    const worldMat = new THREE.Matrix4().compose(pos, q, new THREE.Vector3(scale, scale, scale));
+    pGeo.applyMatrix4(worldMat);
+    bloomBucket.push(normalizeForBatch(pGeo, colorHex));
+  };
+
+  if (orn === 'rose') {
+    const isBlush = rand() < 0.42;
+    const outerHex = isBlush ? 0xf29eb4 : 0xd63656;
+    const innerHex = isBlush ? 0xfad0dc : 0xec5b7a;
+    const coreHex = isBlush ? 0xffeef2 : 0xb82442;
+    for (let i = 0; i < 6; i++) {
+      pushPetal((i / 6) * Math.PI * 2 + rand() * 0.15, 0.085, 0.015, 0.38, 0.056, 0.068, outerHex);
+    }
+    for (let i = 0; i < 5; i++) {
+      pushPetal((i / 5) * Math.PI * 2 + 0.4, 0.048, 0.042, 0.72, 0.044, 0.052, innerHex);
+    }
+    const core = unitBerry.clone();
+    core.scale(0.036 * scale, 0.038 * scale, 0.036 * scale);
+    core.translate(pos.x, pos.y + 0.045 * scale, pos.z);
+    bloomBucket.push(normalizeForBatch(core, coreHex));
+  } else if (orn === 'clematis') {
+    const isLavender = rand() < 0.45;
+    const petalHex = isLavender ? 0xb494ea : 0x7e52cc;
+    for (let i = 0; i < 6; i++) {
+      pushPetal((i / 6) * Math.PI * 2, 0.095, 0.01, 0.12, 0.044, 0.096, petalHex);
+    }
+    const center = unitBerry.clone();
+    center.scale(0.038 * scale, 0.025 * scale, 0.038 * scale);
+    center.translate(pos.x, pos.y + 0.022 * scale, pos.z);
+    bloomBucket.push(normalizeForBatch(center, 0xf6e67d));
+  } else if (orn === 'honeysuckle') {
+    for (let t = 0; t < 4; t++) {
+      const a = (t / 4) * Math.PI * 2 + rand() * 0.4;
+      pushPetal(a, 0.055, 0.02 + t * 0.012, 0.52, 0.024, 0.078, t % 2 === 0 ? 0xf7e79c : 0xf4c772);
+    }
+  }
+}
+
+/**
  * Appends a hanging leafy vine curtain strand starting at `anchor` and draping straight down
- * with natural gentle S-sway, sculpted heart leaves, and occasional golden/pale-green berries.
+ * with natural gentle S-sway, sculpted heart leaves, and species-specific berries or blossoms.
  */
 function appendHangingVineStrand(
   anchor: THREE.Vector3,
@@ -512,12 +779,14 @@ function appendHangingVineStrand(
   dropLen: number,
   stemRadius: number,
   leafDensity: number,
+  spec: SurfaceVineStyleSpec,
   rand: () => number,
   unitLeaf: THREE.BufferGeometry,
   unitBerry: THREE.BufferGeometry,
   stemBucket: THREE.BufferGeometry[],
   leafBucket: THREE.BufferGeometry[],
   berryBucket: THREE.BufferGeometry[],
+  bloomBucket: THREE.BufferGeometry[],
   isIOS: boolean
 ): void {
   const swayX = (rand() - 0.5) * 0.28 + surfaceNormal.x * 0.14;
@@ -552,24 +821,18 @@ function appendHangingVineStrand(
         fluteAmp: 0.09,
         twistTurns: 0.85,
         mossAmount: 0.16,
-        baseColorHex: 0x628034,
-        tipColorHex: 0x7da83c,
+        baseColorHex: spec.stemBaseHex,
+        tipColorHex: spec.stemTipHex,
         seed: Math.floor(rand() * 10000),
       }
     )
   );
 
-  const leafPalette = [
-    new THREE.Color('#8EC444'),
-    new THREE.Color('#70AD34'),
-    new THREE.Color('#56912C'),
-    new THREE.Color('#3F7424'),
-    new THREE.Color('#A4D654'),
-  ];
-  const leafScaleMult = isIOS ? 0.66 : 1.08;
+  const leafPalette = spec.leafHexes.map((h) => new THREE.Color(h));
+  const leafScaleMult = (isIOS ? 0.66 : 1.08) * (spec.leafScale ?? 1.0);
   const leafCount = Math.max(
     5,
-    Math.round(dropLen * (isIOS ? 4.6 : 7.6) * leafDensity * leafScaleMult)
+    Math.round(dropLen * (isIOS ? 4.6 : 7.6) * leafDensity * (isIOS ? 0.8 : 1.0))
   );
   const dummyQ = new THREE.Quaternion();
   const euler = new THREE.Euler();
@@ -577,18 +840,16 @@ function appendHangingVineStrand(
   for (let i = 0; i < leafCount; i++) {
     const t = (i + 0.25) / (leafCount + 0.35);
     const p = curve.getPointAt(Math.min(0.99, t));
-    const yaw = i * 2.39996 + rand() * 0.7; // Golden-angle spiral around stem
+    const yaw = i * 2.39996 + rand() * 0.7;
     const pitch = 0.52 + rand() * 0.45;
     const roll = (rand() - 0.5) * 0.55;
     euler.set(pitch, yaw, roll, 'YXZ');
     dummyQ.setFromEuler(euler);
 
-    // Fuller leaves near top crown, delicate smaller leaves near trailing tip
     const taper = 1.2 - t * 0.52;
-    const s = (0.28 + rand() * 0.18) * taper * (0.85 + stemRadius * 2.2);
+    const s = (0.28 + rand() * 0.18) * taper * (0.85 + stemRadius * 2.2) * (spec.leafScale ?? 1.0);
     const offset = new THREE.Vector3(Math.sin(yaw) * 0.05, 0, Math.cos(yaw) * 0.05);
     const col = leafPalette[Math.floor(rand() * leafPalette.length)].clone();
-    // Sunlit crown at top, deeper shade lower down
     col.offsetHSL((rand() - 0.5) * 0.03, 0, (1 - t) * 0.05 - 0.015);
 
     appendLeafInstance(
@@ -596,27 +857,31 @@ function appendHangingVineStrand(
       unitLeaf,
       p.clone().add(offset),
       dummyQ,
-      s * (0.88 + rand() * 0.25),
-      s,
-      s * (0.95 + rand() * 0.25),
+      s * (0.88 + rand() * 0.25) * (isIOS ? 0.78 : 1.0),
+      s * (isIOS ? 0.78 : 1.0),
+      s * (0.95 + rand() * 0.25) * (isIOS ? 0.78 : 1.0),
       col
     );
 
-    // Glowing golden-yellow & pale-chartreuse buds/berries along hanging tendrils (reference image detail!)
-    if (rand() < (isIOS ? 0.1 : 0.18) * leafDensity) {
-      const bGeo = unitBerry.clone();
-      const bScale = 0.044 + rand() * 0.026;
-      const bPos = p.clone().add(new THREE.Vector3((rand() - 0.5) * 0.12, -0.05, (rand() - 0.5) * 0.12));
-      bGeo.scale(bScale, bScale * 1.18, bScale);
-      bGeo.translate(bPos.x, bPos.y, bPos.z);
-      const bCol = rand() < 0.78 ? 0xf5d24e : 0xc6e65c;
-      berryBucket.push(normalizeForBatch(bGeo, bCol));
+    if (spec.ornament && rand() < (isIOS ? spec.ornamentChance * 0.55 : spec.ornamentChance) * leafDensity) {
+      const oPos = p.clone().add(new THREE.Vector3(Math.sin(yaw) * 0.11, -0.02, Math.cos(yaw) * 0.11));
+      const outDir = new THREE.Vector3(Math.sin(yaw), 0.25, Math.cos(yaw)).normalize();
+      appendVineOrnament(
+        oPos,
+        outDir,
+        spec,
+        0.95 + rand() * 0.45 + leafScaleMult * 0.1,
+        rand,
+        unitBerry,
+        berryBucket,
+        bloomBucket
+      );
     }
   }
 }
 
 /**
- * Generates batched 3D meshes (bark stems/roots, sculpted 3D ivy leaves, golden berries)
+ * Generates batched 3D meshes (bark stems/roots, sculpted 3D ivy leaves, blossoms, berries)
  * from an array of user-painted or preset `SurfaceVineStroke` records.
  */
 export function buildSurfaceVinesGroup(
@@ -632,11 +897,12 @@ export function buildSurfaceVinesGroup(
   const vineStemGeos: THREE.BufferGeometry[] = [];
   const leafGeos: THREE.BufferGeometry[] = [];
   const berryGeos: THREE.BufferGeometry[] = [];
+  const bloomGeos: THREE.BufferGeometry[] = [];
 
   const unitLeaf = createSculptedIvyLeafUnit();
   const unitBerry = new THREE.IcosahedronGeometry(1, 0);
 
-  const leafPalette = [
+  const defaultRootLeafPalette = [
     new THREE.Color('#8CC042'),
     new THREE.Color('#6FA834'),
     new THREE.Color('#538C2C'),
@@ -653,7 +919,10 @@ export function buildSurfaceVinesGroup(
     if (!stroke.points || stroke.points.length < 2) continue;
     const rand = mulberry32(stroke.seed || 1337);
     const isRoot = stroke.kind === 'gnarledRoot' || stroke.kind === 'mossyRoot';
-    const isHanging = stroke.kind === 'hangingIvy';
+    const styleSpec = getSurfaceVineStyleSpec(stroke.kind);
+    const leafPalette = isRoot
+      ? defaultRootLeafPalette
+      : styleSpec.leafHexes.map((h) => new THREE.Color(h));
     const baseRadius = THREE.MathUtils.clamp(stroke.radius || 0.1, 0.03, 0.36);
     const leafDensity = THREE.MathUtils.clamp(stroke.leafDensity ?? 1.0, 0, 1.5);
     const hangLength = THREE.MathUtils.clamp(stroke.hangLength ?? 1.2, 0, 3.6);
@@ -810,9 +1079,8 @@ export function buildSurfaceVinesGroup(
         }
       }
     } else {
-      // LEAFY VINE or HANGING IVY
+      // WALL CLIMBERS & HANGING VINES (8 botanical species)
       const vineR = Math.min(0.088, baseRadius * 0.58);
-      // 1. Primary woody-green clinging vine stem
       vineStemGeos.push(
         buildFlutedOrganicTubeGeometry(
           mainCurve,
@@ -823,15 +1091,14 @@ export function buildSurfaceVinesGroup(
           {
             fluteAmp: 0.1,
             twistTurns: 1.4,
-            mossAmount: 0.22,
-            baseColorHex: 0x6d8437,
-            tipColorHex: 0x82aa40,
+            mossAmount: 0.18,
+            baseColorHex: styleSpec.stemBaseHex,
+            tipColorHex: styleSpec.stemTipHex,
             seed: stroke.seed,
           }
         )
       );
 
-      // 2. Secondary looser looping tendril braiding & sagging slightly along the path
       if (totalLen > 0.7) {
         const loopPts: THREE.Vector3[] = [];
         const lSamples = Math.max(6, Math.min(18, Math.round(totalLen * 2.5)));
@@ -844,7 +1111,7 @@ export function buildSurfaceVinesGroup(
           const side = new THREE.Vector3().crossVectors(tang, surfN);
           if (side.lengthSq() < 1e-4) side.crossVectors(tang, upVec);
           side.normalize();
-          const sag = Math.sin(t * Math.PI) * (isHanging ? 0.24 : 0.09);
+          const sag = Math.sin(t * Math.PI) * (styleSpec.hangFactor >= 0.7 ? 0.24 : 0.09);
           loopPts.push(
             p
               .clone()
@@ -863,16 +1130,15 @@ export function buildSurfaceVinesGroup(
             {
               fluteAmp: 0.08,
               twistTurns: 1.0,
-              mossAmount: 0.16,
-              baseColorHex: 0x7b923d,
-              tipColorHex: 0x91ba48,
+              mossAmount: 0.14,
+              baseColorHex: styleSpec.stemBaseHex,
+              tipColorHex: styleSpec.stemTipHex,
               seed: stroke.seed + 53,
             }
           )
         );
       }
 
-      // 3. Sculpted 3D clinging ivy leaves clustered along the main stem
       const clingCount = Math.max(
         6,
         Math.round(totalLen * (isIOS ? 5.5 : 10.5) * leafDensity)
@@ -892,7 +1158,6 @@ export function buildSurfaceVinesGroup(
           .addScaledVector(side, sideSign * spread)
           .addScaledVector(surfN, 0.02 + rand() * 0.06);
 
-        // Orient leaf outward from surface normal & trailing gently downward
         const outDir = surfN
           .clone()
           .multiplyScalar(0.55)
@@ -904,7 +1169,7 @@ export function buildSurfaceVinesGroup(
         euler.set(pitch, yaw, (rand() - 0.5) * 0.55, 'YXZ');
         dummyQ.setFromEuler(euler);
 
-        const s = (0.24 + rand() * 0.2) * (0.78 + baseRadius * 2.1);
+        const s = (0.24 + rand() * 0.2) * (0.78 + baseRadius * 2.1) * (styleSpec.leafScale ?? 1.0);
         const col = leafPalette[Math.floor(rand() * leafPalette.length)].clone();
         col.offsetHSL((rand() - 0.5) * 0.025, 0, (rand() - 0.5) * 0.06);
         appendLeafInstance(
@@ -917,18 +1182,40 @@ export function buildSurfaceVinesGroup(
           s * (0.95 + rand() * 0.25),
           col
         );
+
+        // Scatter real 3D blossoms / grape clusters / berries along the clinging canes
+        if (
+          styleSpec.ornament &&
+          rand() < (isIOS ? styleSpec.ornamentChance * 0.45 : styleSpec.ornamentChance * 0.72) * leafDensity
+        ) {
+          const oPos = leafPos.clone().addScaledVector(surfN, 0.08 + rand() * 0.06);
+          appendVineOrnament(
+            oPos,
+            surfN.clone().addScaledVector(side, sideSign * 0.25).normalize(),
+            styleSpec,
+            0.95 + rand() * 0.55,
+            rand,
+            unitBerry,
+            berryGeos,
+            bloomGeos
+          );
+        }
       }
 
-      // 4. Cascading hanging tendrils dropping downward (prominent on hangingIvy, subtle on leafyVine)
-      const effectiveHang = isHanging ? Math.max(0.55, hangLength) : hangLength * 0.32;
+      const effectiveHang = Math.max(
+        styleSpec.minHang ?? 0,
+        hangLength * styleSpec.hangFactor
+      );
       if (effectiveHang > 0.22) {
-        const strandSpacing = isHanging ? (isIOS ? 0.52 : 0.34) : (isIOS ? 1.15 : 0.85);
+        const strandSpacing =
+          styleSpec.hangFactor >= 0.7
+            ? isIOS ? 0.52 : 0.34
+            : isIOS ? 1.1 : 0.78;
         const strandCount = Math.min(isIOS ? 10 : 24, Math.max(2, Math.round(totalLen / strandSpacing)));
         for (let si = 0; si < strandCount; si++) {
           const t = (si + 0.25 + rand() * 0.5) / strandCount;
           const anchor = mainCurve.getPointAt(Math.min(0.98, t));
           const surfN = sampleSurfaceNormal(t);
-          // Vary drop lengths naturally like a cascading waterfall curtain (longer in middle clusters)
           const bell = 0.58 + 0.55 * Math.sin(t * Math.PI);
           const drop = effectiveHang * bell * (0.55 + rand() * 0.65);
           if (drop < 0.24) continue;
@@ -938,12 +1225,14 @@ export function buildSurfaceVinesGroup(
             drop,
             vineR,
             leafDensity,
+            styleSpec,
             rand,
             unitLeaf,
             unitBerry,
             vineStemGeos,
             leafGeos,
             berryGeos,
+            bloomGeos,
             isIOS
           );
         }
@@ -1021,15 +1310,34 @@ export function buildSurfaceVinesGroup(
     if (mergedBerries) {
       const berryMat = new THREE.MeshStandardMaterial({
         color: '#ffffff',
-        roughness: 0.32,
-        metalness: 0.05,
-        emissive: new THREE.Color('#9e7c1c'),
-        emissiveIntensity: 0.55,
+        roughness: 0.36,
+        metalness: 0.04,
+        envMapIntensity: 0.22,
         vertexColors: true,
       });
       const berryMesh = new THREE.Mesh(mergedBerries, berryMat);
       berryMesh.userData.isSurfaceVine = true;
       group.add(berryMesh);
+    }
+  }
+
+  if (bloomGeos.length > 0) {
+    const mergedBlooms = mergeGeometries(bloomGeos, false);
+    for (const g of bloomGeos) g.dispose();
+    if (mergedBlooms) {
+      const bloomMat = new THREE.MeshStandardMaterial({
+        color: '#ffffff',
+        roughness: 0.78,
+        metalness: 0.0,
+        envMapIntensity: 0.16,
+        side: THREE.DoubleSide,
+        vertexColors: true,
+      });
+      const bloomMesh = new THREE.Mesh(mergedBlooms, bloomMat);
+      bloomMesh.castShadow = !isIOS;
+      bloomMesh.receiveShadow = true;
+      bloomMesh.userData.isSurfaceVine = true;
+      group.add(bloomMesh);
     }
   }
 

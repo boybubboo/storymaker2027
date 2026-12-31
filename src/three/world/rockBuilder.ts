@@ -4,6 +4,7 @@ import type {
   FloraScatterSettings,
   MushroomScatterBrushConfig,
   MushroomVarietyId,
+  OtherTreeSpeciesId,
   RockPatternKind,
   RockScatterStyleConfig,
   RockShapeKind,
@@ -109,6 +110,8 @@ export function createDefaultRockScatterConfig(): RockScatterStyleConfig {
     patternNoise: 0.55,
     shape: 'mixed',
     shapeVariation: 0.5,
+    sizeScale: 0.72,
+    sizeVariation: 0.45,
   };
 }
 
@@ -138,7 +141,63 @@ export const TREE_SCATTER_SPECIES_META: TreeScatterSpeciesMeta[] = [
     description: 'Slender white-bark grove & weeping birches',
     accentHex: '#88C846',
   },
+  {
+    id: 'other',
+    label: 'Other Trees',
+    description: 'Weeping willow, woodland beech, linden, chestnut & plane',
+    accentHex: '#6EAD44',
+  },
 ];
+
+export interface OtherTreeSpeciesMeta {
+  id: OtherTreeSpeciesId;
+  label: string;
+  shortDesc: string;
+  swatchHex: string;
+}
+
+export const OTHER_TREE_SPECIES_META: OtherTreeSpeciesMeta[] = [
+  {
+    id: 'willow',
+    label: 'Weeping Willow',
+    shortDesc: 'Leaning furrowed bole & cascading swaying golden-green curtain fronds',
+    swatchHex: '#7BB63E',
+  },
+  {
+    id: 'beech',
+    label: 'Woodland Beech',
+    shortDesc: 'Smooth silver-grey fluted bark & sweeping layered emerald boughs',
+    swatchHex: '#3C8230',
+  },
+  {
+    id: 'linden',
+    label: 'Linden / Lime',
+    shortDesc: 'Tall graceful heart-leaved storybook shade tree',
+    swatchHex: '#62A83B',
+  },
+  {
+    id: 'horseChestnut',
+    label: 'Horse Chestnut',
+    shortDesc: 'Broad deep-green dome dotted with upright cream blossom candles',
+    swatchHex: '#346E2E',
+  },
+  {
+    id: 'plane',
+    label: 'London Plane',
+    shortDesc: 'Mottled cream-olive plate bark & wide spreading storybook crown',
+    swatchHex: '#6D993A',
+  },
+];
+
+export function createDefaultEnabledOtherTrees(): Record<OtherTreeSpeciesId, boolean> {
+  return {
+    willow: true,
+    beech: true,
+    linden: true,
+    horseChestnut: true,
+    plane: true,
+  };
+}
 
 export function createDefaultTreeScatterConfig(): TreeScatterBrushConfig {
   return {
@@ -146,10 +205,14 @@ export function createDefaultTreeScatterConfig(): TreeScatterBrushConfig {
       pine: true,
       oak: true,
       birch: true,
+      other: false,
     },
+    enabledOtherTrees: createDefaultEnabledOtherTrees(),
     density: 0.5,
     randomness: 0.65,
     gnarl: 0.25,
+    sizeScale: 0.8,
+    sizeVariation: 0.45,
   };
 }
 
@@ -225,9 +288,9 @@ export function createDefaultMushroomScatterConfig(): MushroomScatterBrushConfig
     },
     placementMode: 'dot',
     growthMode: 'individual',
-    minSize: 0.55,
-    maxSize: 1.35,
-    sizeRandomness: 0.55,
+    minSize: 0.36,
+    maxSize: 0.88,
+    sizeRandomness: 0.45,
     mutation: 0.45,
     density: 0.5,
   };
@@ -247,6 +310,8 @@ export function createDefaultFloraScatterSettings(): FloraScatterSettings {
     flowerEnabledSlots: [true, true, true, true],
     flowerPaintAll: true,
     activeFlowerSlot: 0,
+    flowerSizeScale: 0.62,
+    flowerSizeVariation: 0.45,
     plantSlots: [
       'plant:bananaClump',
       'plant:elephantEar',
@@ -256,6 +321,10 @@ export function createDefaultFloraScatterSettings(): FloraScatterSettings {
     plantEnabledSlots: [true, true, true, true],
     plantPaintAll: true,
     activePlantSlot: 0,
+    plantSizeScale: 0.62,
+    plantSizeVariation: 0.45,
+    customSizeScale: 0.75,
+    customSizeVariation: 0.35,
   };
 }
 
@@ -306,6 +375,14 @@ export function resolveFloraScatterSettings(
           typeof rawRocks.shapeVariation === 'number'
             ? rawRocks.shapeVariation
             : def.rocks.shapeVariation,
+        sizeScale:
+          typeof rawRocks.sizeScale === 'number'
+            ? Math.max(0.15, Math.min(2.5, rawRocks.sizeScale))
+            : def.rocks.sizeScale,
+        sizeVariation:
+          typeof rawRocks.sizeVariation === 'number'
+            ? Math.max(0, Math.min(1, rawRocks.sizeVariation))
+            : def.rocks.sizeVariation,
       }
     : def.rocks;
 
@@ -366,7 +443,15 @@ export function resolveFloraScatterSettings(
           pine: rawTrees.enabledSpecies?.pine ?? def.trees!.enabledSpecies.pine,
           oak: rawTrees.enabledSpecies?.oak ?? def.trees!.enabledSpecies.oak,
           birch: rawTrees.enabledSpecies?.birch ?? def.trees!.enabledSpecies.birch,
+          other: rawTrees.enabledSpecies?.other ?? def.trees!.enabledSpecies.other,
         },
+        enabledOtherTrees: {
+          ...createDefaultEnabledOtherTrees(),
+          ...(rawTrees.enabledOtherTrees ?? {}),
+        },
+        ...(Array.isArray(rawTrees.enabledTreeIds)
+          ? { enabledTreeIds: rawTrees.enabledTreeIds.filter((id) => typeof id === 'string') }
+          : {}),
         density:
           typeof rawTrees.density === 'number'
             ? Math.max(0, Math.min(1, rawTrees.density))
@@ -379,6 +464,14 @@ export function resolveFloraScatterSettings(
           typeof rawTrees.gnarl === 'number'
             ? Math.max(0, Math.min(1, rawTrees.gnarl))
             : def.trees!.gnarl,
+        sizeScale:
+          typeof rawTrees.sizeScale === 'number'
+            ? Math.max(0.15, Math.min(2.5, rawTrees.sizeScale))
+            : def.trees!.sizeScale,
+        sizeVariation:
+          typeof rawTrees.sizeVariation === 'number'
+            ? Math.max(0, Math.min(1, rawTrees.sizeVariation))
+            : def.trees!.sizeVariation,
       }
     : def.trees!;
 
@@ -397,11 +490,11 @@ export function resolveFloraScatterSettings(
             : 'individual',
         minSize:
           typeof rawMush.minSize === 'number'
-            ? Math.max(0.15, Math.min(2.5, rawMush.minSize))
+            ? Math.max(0.1, Math.min(2.5, rawMush.minSize))
             : defMush.minSize,
         maxSize:
           typeof rawMush.maxSize === 'number'
-            ? Math.max(0.25, Math.min(3.5, rawMush.maxSize))
+            ? Math.max(0.15, Math.min(3.5, rawMush.maxSize))
             : defMush.maxSize,
         sizeRandomness:
           typeof rawMush.sizeRandomness === 'number'
@@ -424,12 +517,42 @@ export function resolveFloraScatterSettings(
     mushrooms,
     flowerSlots,
     flowerEnabledSlots,
+    ...(Array.isArray(raw.flowerEnabledKeys)
+      ? { flowerEnabledKeys: raw.flowerEnabledKeys.filter((k) => typeof k === 'string') }
+      : {}),
     flowerPaintAll: flowerEnabledSlots.every(Boolean),
     activeFlowerSlot,
+    flowerSizeScale:
+      typeof raw.flowerSizeScale === 'number'
+        ? Math.max(0.15, Math.min(2.5, raw.flowerSizeScale))
+        : def.flowerSizeScale,
+    flowerSizeVariation:
+      typeof raw.flowerSizeVariation === 'number'
+        ? Math.max(0, Math.min(1, raw.flowerSizeVariation))
+        : def.flowerSizeVariation,
     plantSlots,
     plantEnabledSlots,
+    ...(Array.isArray(raw.plantEnabledKeys)
+      ? { plantEnabledKeys: raw.plantEnabledKeys.filter((k) => typeof k === 'string') }
+      : {}),
     plantPaintAll: plantEnabledSlots.every(Boolean),
     activePlantSlot,
+    plantSizeScale:
+      typeof raw.plantSizeScale === 'number'
+        ? Math.max(0.15, Math.min(2.5, raw.plantSizeScale))
+        : def.plantSizeScale,
+    plantSizeVariation:
+      typeof raw.plantSizeVariation === 'number'
+        ? Math.max(0, Math.min(1, raw.plantSizeVariation))
+        : def.plantSizeVariation,
+    customSizeScale:
+      typeof raw.customSizeScale === 'number'
+        ? Math.max(0.15, Math.min(2.5, raw.customSizeScale))
+        : def.customSizeScale,
+    customSizeVariation:
+      typeof raw.customSizeVariation === 'number'
+        ? Math.max(0, Math.min(1, raw.customSizeVariation))
+        : def.customSizeVariation,
     ...(raw.surfaceVineBrush ? { surfaceVineBrush: raw.surfaceVineBrush } : {}),
     ...(raw.mossLichenBrush ? { mossLichenBrush: raw.mossLichenBrush } : {}),
     ...(raw.treePlacementMode ? { treePlacementMode: raw.treePlacementMode } : {}),
@@ -441,11 +564,14 @@ export function resolveFloraScatterSettings(
 export function getActiveTreeSpecies(cfg: FloraScatterSettings): TreeScatterSpecies[] {
   const es = cfg.trees?.enabledSpecies;
   if (!es) return ['pine', 'oak', 'birch'];
-  const picked = (['pine', 'oak', 'birch'] as TreeScatterSpecies[]).filter((s) => Boolean(es[s]));
+  const picked = (['pine', 'oak', 'birch', 'other'] as TreeScatterSpecies[]).filter((s) => Boolean(es[s]));
   return picked.length > 0 ? picked : ['pine', 'oak', 'birch'];
 }
 
 export function getActiveFlowerVariantKeys(cfg: FloraScatterSettings): string[] {
+  if (cfg.flowerEnabledKeys && cfg.flowerEnabledKeys.length > 0) {
+    return [...cfg.flowerEnabledKeys];
+  }
   const enabled = cfg.flowerEnabledSlots;
   if (enabled) {
     const picked = cfg.flowerSlots.filter((_, idx) => enabled[idx]);
@@ -456,6 +582,9 @@ export function getActiveFlowerVariantKeys(cfg: FloraScatterSettings): string[] 
 }
 
 export function getActivePlantVariantKeys(cfg: FloraScatterSettings): string[] {
+  if (cfg.plantEnabledKeys && cfg.plantEnabledKeys.length > 0) {
+    return [...cfg.plantEnabledKeys];
+  }
   const enabled = cfg.plantEnabledSlots;
   if (enabled) {
     const picked = cfg.plantSlots.filter((_, idx) => enabled[idx]);

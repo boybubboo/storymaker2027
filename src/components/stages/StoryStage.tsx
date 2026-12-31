@@ -2,10 +2,13 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { StoryOrthoViewLockMode } from '../../types/story';
 import { ChevronUp, Eraser, Pause, Play, RotateCcw, X } from 'lucide-react';
 import {
+  brushRadiusToSliderPos,
   classifySceneryBrushPreviewMode,
   describeSceneryBrushAction,
+  formatBrushRadiusLabel,
   isEraseTerrainBrush,
   resolveSceneryBrushAccentHex,
+  sliderPosToBrushRadius,
   type SceneryPreviewMode,
 } from '../../three/world/sceneryStrokePreview';
 import {
@@ -4574,12 +4577,22 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
           ? {
               botanicalVariantKey: activeFlowerKeys[0],
               botanicalVariantKeys: activeFlowerKeys,
+              itemSizeScale: floraCfg.flowerSizeScale,
+              itemSizeVariation: floraCfg.flowerSizeVariation,
             }
           : {}),
         ...(effectiveBrush === 'scatterPlant'
           ? {
               botanicalVariantKey: activePlantKeys[0],
               botanicalVariantKeys: activePlantKeys,
+              itemSizeScale: floraCfg.plantSizeScale,
+              itemSizeVariation: floraCfg.plantSizeVariation,
+            }
+          : {}),
+        ...(effectiveBrush === 'scatterCustom'
+          ? {
+              itemSizeScale: floraCfg.customSizeScale,
+              itemSizeVariation: floraCfg.customSizeVariation,
             }
           : {}),
       };
@@ -6076,14 +6089,20 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
                           <span>Size</span>
                           <input
                             type="range"
-                            min={2}
-                            max={22}
+                            min={0}
+                            max={100}
                             step={1}
-                            value={sceneryBrushRadius}
-                            onChange={(e) => setSceneryBrushRadius(Number(e.target.value))}
+                            value={brushRadiusToSliderPos(sceneryBrushRadius, 24)}
+                            onChange={(e) =>
+                              setSceneryBrushRadius(
+                                sliderPosToBrushRadius(Number(e.target.value), 24)
+                              )
+                            }
                             className={`w-20 ${isErasingUi ? 'accent-[#F2545B]' : 'accent-[#5A8770]'}`}
                           />
-                          <span className="font-mono w-6 text-right">{sceneryBrushRadius}m</span>
+                          <span className="font-mono min-w-[2.4rem] text-right">
+                            {formatBrushRadiusLabel(sceneryBrushRadius)}
+                          </span>
                         </label>
                       )}
                       <button

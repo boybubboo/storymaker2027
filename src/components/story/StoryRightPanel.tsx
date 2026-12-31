@@ -1160,17 +1160,17 @@ export const StoryRightPanel: React.FC<StoryRightPanelProps> = ({
       case 'cameraFraming':
         return { name: 'Camera & Framing', type: 'Light & Sky' };
       case 'panoramaVista':
-        return { name: 'Panorama Vista', type: 'Scenery' };
+        return { name: 'VISTA', type: 'SCENERY' };
       case 'worldScenery': {
         const domainNames: Record<string, string> = {
-          mountains: 'Terrain, Rocks & Caves',
-          water: 'Water',
-          grass: 'Grass & Meadows',
-          dirtRoads: 'Paths & Roads',
-          flora: 'Flora & Trees',
-          buildings: 'Buildings',
+          mountains: 'TERRAIN',
+          water: 'WATER',
+          grass: 'GRASS',
+          dirtRoads: 'PATHS',
+          flora: 'FLORA',
+          buildings: 'BUILDINGS',
         };
-        return { name: domainNames[resolvedContext.domain] ?? 'Scenery', type: 'Scenery' };
+        return { name: domainNames[resolvedContext.domain] ?? 'SCENERY', type: 'SCENERY' };
       }
       case 'livingElement': {
         const nameMap = {
@@ -1375,14 +1375,18 @@ export const StoryRightPanel: React.FC<StoryRightPanelProps> = ({
       }
     >
       {/* Contextual Inspector Header */}
-      <div className="px-3.5 py-3 border-b border-[#BAC4BB] dark:border-[#2C352F] bg-[#E7ECE5] dark:bg-[#0E110F] flex items-center justify-between gap-2 shrink-0">
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-[#856A28] dark:text-[#DEC37E]">
-            <SlidersHorizontal size={12} />
-            <span className="truncate">Modify · {contextHeaderLabel.type}</span>
-          </div>
-          <div className="text-sm font-display font-extrabold truncate text-slate-900 dark:text-[#ECEFEA] mt-0.5">
-            {contextHeaderLabel.name}
+      <div className="px-3.5 py-3 border-b border-[#BAC4BB] dark:border-[#2C352F] bg-[#E7ECE5] dark:bg-[#0E110F] flex items-center justify-between gap-2.5 shrink-0">
+        <div className="flex items-center gap-3 min-w-0 flex-1">
+          <span className="w-9 h-9 rounded-xl bg-[#DEC37E]/20 border border-[#DEC37E]/50 flex items-center justify-center text-[#856A28] dark:text-[#DEC37E] shrink-0">
+            <SlidersHorizontal size={20} strokeWidth={2.6} />
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="text-[10.5px] font-black uppercase tracking-[0.1em] text-[#856A28] dark:text-[#DEC37E] truncate leading-none">
+              MODIFY · {contextHeaderLabel.type}
+            </div>
+            <div className="text-[17px] font-display font-black uppercase tracking-[0.06em] truncate text-slate-900 dark:text-[#ECEFEA] leading-tight mt-1">
+              {contextHeaderLabel.name}
+            </div>
           </div>
         </div>
         {selectedIds.length > 1 && resolvedContext?.kind === 'sceneItem' && (

@@ -1498,9 +1498,9 @@ export const WorldEntityBuildingPanel: React.FC<WorldInspectorPanelContext> = ({
           return (
             <div className="space-y-3">
               <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <Box size={15} className="text-[#F3C454]" />
-                  <h2 className="text-sm font-extrabold">Building Placement</h2>
+                <div className="flex items-center gap-2.5">
+                  <Box size={20} strokeWidth={2.5} className="text-[#F3C454] shrink-0" />
+                  <h2 className="text-base font-display font-black uppercase tracking-[0.06em]">BUILDINGS</h2>
                 </div>
                 <button
                   type="button"
@@ -1719,9 +1719,9 @@ export const WorldEntityBuildingPanel: React.FC<WorldInspectorPanelContext> = ({
           return (
             <div className="space-y-3">
               <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <Sparkles size={16} className="text-[#F3C454]" />
-                  <h2 className="text-sm font-extrabold">Particle FX</h2>
+                <div className="flex items-center gap-2.5">
+                  <Sparkles size={20} strokeWidth={2.5} className="text-[#F3C454] shrink-0" />
+                  <h2 className="text-base font-display font-black uppercase tracking-[0.06em]">PARTICLE FX</h2>
                 </div>
                 <button
                   type="button"

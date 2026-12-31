@@ -1258,8 +1258,13 @@ export const Overview2DPainter: React.FC<Overview2DPainterProps> = ({
         ctx.beginPath();
         ctx.arc(px, py, Math.max(1.8, 1.5 * scaleM), 0, Math.PI * 2);
         ctx.fill();
-      } else if (item.kind === 'oak' || item.kind === 'birch' || item.kind === 'tree') {
-        ctx.fillStyle = item.kind === 'birch' ? '#85CC4E' : '#2D7A36';
+      } else if (item.kind === 'oak' || item.kind === 'birch' || item.kind === 'tree' || item.kind === 'otherTree') {
+        ctx.fillStyle =
+          item.kind === 'birch'
+            ? '#85CC4E'
+            : item.kind === 'otherTree'
+            ? '#6EAD44'
+            : '#2D7A36';
         ctx.beginPath();
         ctx.arc(px, py, Math.max(2.0, 1.7 * scaleM), 0, Math.PI * 2);
         ctx.fill();

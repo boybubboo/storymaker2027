@@ -13,6 +13,12 @@ import type {
 } from '../../../types/maker';
 import { FieldLabel } from '../../ui/MakerUI';
 import { EMBOSSED_TAB_YELLOW } from '../DrawnWorldIcons';
+import {
+  PINPOINT_MODE_MAX_RADIUS_M,
+  brushRadiusToSliderPos,
+  formatBrushRadiusLabel,
+  sliderPosToBrushRadius,
+} from '../../../three/world/sceneryStrokePreview';
 import { WorldMossLichenSection } from './WorldMossLichenSection';
 
 interface WorldTerrainRocksTabProps {
@@ -46,6 +52,7 @@ export const WorldTerrainRocksTab: React.FC<WorldTerrainRocksTabProps> = ({
 }) => {
   const rockCfg = floraCfg.rocks;
   const rockBrushActive = activeTool === 'terrain' && brush === 'scatterRock';
+  const rockEraseActive = activeTool === 'terrain' && brush === 'eraseRocks';
 
   return (
     <div className="space-y-3">
@@ -56,20 +63,36 @@ export const WorldTerrainRocksTab: React.FC<WorldTerrainRocksTabProps> = ({
             {rockCount} placed
           </span>
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            setTool('terrain');
-            setBrush('scatterRock');
-          }}
-          className={`w-full py-2.5 px-3 rounded-xl text-xs font-display font-black uppercase tracking-wide border-2 transition-all ${
-            rockBrushActive
-              ? EMBOSSED_TAB_YELLOW
-              : 'bg-[#E6F0E4] dark:bg-[#1B2F23] border-[#365B43] text-slate-900 dark:text-[#EFE9DB] hover:border-[#F3C454]'
-          }`}
-        >
-          {rockBrushActive ? 'Painting 3D Rocks (Active)' : 'Activate 3D Rock Brush'}
-        </button>
+        <div className="grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              setTool('terrain');
+              setBrush('scatterRock');
+            }}
+            className={`py-2 px-2.5 rounded-xl text-xs font-display font-black uppercase tracking-wide border-2 transition-all ${
+              rockBrushActive
+                ? EMBOSSED_TAB_YELLOW
+                : 'bg-[#E6F0E4] dark:bg-[#1B2F23] border-[#365B43] text-slate-900 dark:text-[#EFE9DB] hover:border-[#F3C454]'
+            }`}
+          >
+            Paint Rocks
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setTool('terrain');
+              setBrush('eraseRocks');
+            }}
+            className={`py-2 px-2.5 rounded-xl text-xs font-display font-black uppercase tracking-wide border-2 transition-all ${
+              rockEraseActive
+                ? 'bg-rose-600 border-rose-800 text-white shadow-sm'
+                : 'bg-[#E6F0E4] dark:bg-[#1B2F23] border-[#365B43] text-slate-900 dark:text-[#EFE9DB] hover:border-rose-500'
+            }`}
+          >
+            Erase Rocks
+          </button>
+        </div>
         <div className="grid grid-cols-2 gap-1 p-0.5 rounded-xl bg-[#E6F0E4] dark:bg-[#1B2F23] border border-[#365B43]">
           <button
             type="button"
@@ -104,17 +127,26 @@ export const WorldTerrainRocksTab: React.FC<WorldTerrainRocksTabProps> = ({
         </div>
         <label className="block space-y-0.5 pt-1">
           <div className="flex justify-between text-[11px] font-semibold">
-            <span>Scatter Radius</span>
-            <span className="tabular-nums">{brushRadius.toFixed(0)}m</span>
+            <span>{rockEraseActive ? 'Erase Radius' : 'Brush Radius'}</span>
+            <span
+              className={`tabular-nums font-bold ${
+                brushRadius <= PINPOINT_MODE_MAX_RADIUS_M
+                  ? 'text-amber-600 dark:text-[#F3C454]'
+                  : ''
+              }`}
+            >
+              {formatBrushRadiusLabel(brushRadius, true)}
+            </span>
           </div>
           <input
             type="range"
-            min={2}
-            max={24}
-            step={0.5}
-            value={brushRadius}
-            onChange={(e) => setBrushRadius(Number(e.target.value))}
+            min={0}
+            max={100}
+            step={1}
+            value={brushRadiusToSliderPos(brushRadius, 24)}
+            onChange={(e) => setBrushRadius(sliderPosToBrushRadius(Number(e.target.value), 24))}
             className="w-full accent-[#2BB673]"
+            title="Slide all the way left (1 inch) to place one single rock dead-center per click"
           />
         </label>
       </div>
@@ -172,82 +204,147 @@ export const WorldTerrainRocksTab: React.FC<WorldTerrainRocksTabProps> = ({
           })}
         </div>
 
+        <div className="space-y-2 pt-2 border-t border-[#365B43]/60">
+          <label className="block space-y-0.5">
+            <div className="flex justify-between text-[11px] font-bold">
+              <span>Rock Size</span>
+              <span className="tabular-nums text-[#1D8A52] dark:text-[#F3C454]">
+                {(rockCfg.sizeScale ?? 0.72).toFixed(2)}×
+              </span>
+            </div>
+            <input
+              type="range"
+              min={0.15}
+              max={2.2}
+              step={0.05}
+              value={rockCfg.sizeScale ?? 0.72}
+              onChange={(e) =>
+                patchFloraSettings((cur) => ({
+                  ...cur,
+                  rocks: { ...cur.rocks, sizeScale: Number(e.target.value) },
+                }))
+              }
+              className="w-full h-1.5 accent-[#2BB673] cursor-pointer"
+            />
+            <div className="flex justify-between text-[9.5px] font-semibold text-[#3C5C47] dark:text-[#9CB0A3]">
+              <span>Tiny</span>
+              <span>Normal</span>
+              <span>Giant</span>
+            </div>
+          </label>
+
+          <label className="block space-y-0.5">
+            <div className="flex justify-between text-[11px] font-bold">
+              <span>Size Variation</span>
+              <span className="tabular-nums text-[#1D8A52] dark:text-[#F3C454]">
+                {(rockCfg.sizeVariation ?? 0.45) <= 0.05
+                  ? 'Same'
+                  : (rockCfg.sizeVariation ?? 0.45) >= 0.85
+                  ? 'Random'
+                  : `${Math.round((rockCfg.sizeVariation ?? 0.45) * 100)}%`}
+              </span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.05}
+              value={rockCfg.sizeVariation ?? 0.45}
+              onChange={(e) =>
+                patchFloraSettings((cur) => ({
+                  ...cur,
+                  rocks: { ...cur.rocks, sizeVariation: Number(e.target.value) },
+                }))
+              }
+              className="w-full h-1.5 accent-[#F3C454] cursor-pointer"
+            />
+            <div className="flex justify-between text-[9.5px] font-semibold text-[#3C5C47] dark:text-[#9CB0A3]">
+              <span>Same</span>
+              <span>Random</span>
+            </div>
+          </label>
+        </div>
+
         {ROCK_CLASS_META.some((t) => rockCfg.enabledTiers[t.id]) && (
-          <div className="space-y-2 pt-2 border-t border-[#365B43]/60">
-            <FieldLabel text="Size Range (Selected Tiers)" />
-            {ROCK_CLASS_META.filter((t) => rockCfg.enabledTiers[t.id]).map((tier) => {
-              const range = rockCfg.tierScales[tier.id];
-              return (
-                <div
-                  key={tier.id}
-                  className="p-2 rounded-xl bg-[#E6F0E4] dark:bg-[#1B2F23] border border-[#365B43] space-y-1.5"
-                >
-                  <div className="flex items-center justify-between text-[11px] font-bold">
-                    <span>{tier.label}</span>
-                    <span className="tabular-nums text-[#1D8A52] dark:text-[#F3C454]">
-                      {range.minSize.toFixed(2)} – {range.maxSize.toFixed(2)}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <label className="block text-[10px] font-semibold text-[#3C5C47] dark:text-[#9CB0A3]">
-                      <span>Min</span>
-                      <input
-                        type="range"
-                        min={tier.sliderMin}
-                        max={tier.sliderMax}
-                        step={tier.sliderStep}
-                        value={range.minSize}
-                        onChange={(e) => {
-                          const nextMin = Number(e.target.value);
-                          patchFloraSettings((cur) => ({
-                            ...cur,
-                            rocks: {
-                              ...cur.rocks,
-                              tierScales: {
-                                ...cur.rocks.tierScales,
-                                [tier.id]: {
-                                  minSize: nextMin,
-                                  maxSize: Math.max(nextMin, cur.rocks.tierScales[tier.id].maxSize),
+          <details className="pt-2 border-t border-[#365B43]/60 group">
+            <summary className="text-[10.5px] font-extrabold uppercase tracking-wider text-[#3C5C47] dark:text-[#9CB0A3] cursor-pointer select-none">
+              Fine-Tune Per-Tier Size Ranges
+            </summary>
+            <div className="space-y-2 mt-2">
+              {ROCK_CLASS_META.filter((t) => rockCfg.enabledTiers[t.id]).map((tier) => {
+                const range = rockCfg.tierScales[tier.id];
+                return (
+                  <div
+                    key={tier.id}
+                    className="p-2 rounded-xl bg-[#E6F0E4] dark:bg-[#1B2F23] border border-[#365B43] space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between text-[11px] font-bold">
+                      <span>{tier.label}</span>
+                      <span className="tabular-nums text-[#1D8A52] dark:text-[#F3C454]">
+                        {range.minSize.toFixed(2)} – {range.maxSize.toFixed(2)}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <label className="block text-[10px] font-semibold text-[#3C5C47] dark:text-[#9CB0A3]">
+                        <span>Min</span>
+                        <input
+                          type="range"
+                          min={tier.sliderMin}
+                          max={tier.sliderMax}
+                          step={tier.sliderStep}
+                          value={range.minSize}
+                          onChange={(e) => {
+                            const nextMin = Number(e.target.value);
+                            patchFloraSettings((cur) => ({
+                              ...cur,
+                              rocks: {
+                                ...cur.rocks,
+                                tierScales: {
+                                  ...cur.rocks.tierScales,
+                                  [tier.id]: {
+                                    minSize: nextMin,
+                                    maxSize: Math.max(nextMin, cur.rocks.tierScales[tier.id].maxSize),
+                                  },
                                 },
                               },
-                            },
-                          }));
-                        }}
-                        className="w-full accent-[#2BB673]"
-                      />
-                    </label>
-                    <label className="block text-[10px] font-semibold text-[#3C5C47] dark:text-[#9CB0A3]">
-                      <span>Max</span>
-                      <input
-                        type="range"
-                        min={tier.sliderMin}
-                        max={tier.sliderMax}
-                        step={tier.sliderStep}
-                        value={range.maxSize}
-                        onChange={(e) => {
-                          const nextMax = Number(e.target.value);
-                          patchFloraSettings((cur) => ({
-                            ...cur,
-                            rocks: {
-                              ...cur.rocks,
-                              tierScales: {
-                                ...cur.rocks.tierScales,
-                                [tier.id]: {
-                                  minSize: Math.min(cur.rocks.tierScales[tier.id].minSize, nextMax),
-                                  maxSize: nextMax,
+                            }));
+                          }}
+                          className="w-full accent-[#2BB673]"
+                        />
+                      </label>
+                      <label className="block text-[10px] font-semibold text-[#3C5C47] dark:text-[#9CB0A3]">
+                        <span>Max</span>
+                        <input
+                          type="range"
+                          min={tier.sliderMin}
+                          max={tier.sliderMax}
+                          step={tier.sliderStep}
+                          value={range.maxSize}
+                          onChange={(e) => {
+                            const nextMax = Number(e.target.value);
+                            patchFloraSettings((cur) => ({
+                              ...cur,
+                              rocks: {
+                                ...cur.rocks,
+                                tierScales: {
+                                  ...cur.rocks.tierScales,
+                                  [tier.id]: {
+                                    minSize: Math.min(cur.rocks.tierScales[tier.id].minSize, nextMax),
+                                    maxSize: nextMax,
+                                  },
                                 },
                               },
-                            },
-                          }));
-                        }}
-                        className="w-full accent-[#2BB673]"
-                      />
-                    </label>
+                            }));
+                          }}
+                          className="w-full accent-[#2BB673]"
+                        />
+                      </label>
+                    </div>
                   </div>
-                </div>
-              );
-            })}
-          </div>
+                );
+              })}
+            </div>
+          </details>
         )}
 
         <div className="space-y-2.5 pt-2 border-t border-[#365B43]/60">

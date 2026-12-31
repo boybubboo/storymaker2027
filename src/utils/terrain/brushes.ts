@@ -31,6 +31,7 @@ import { grassPresetIdToCode } from './grassEcosystem';
 import {
   applyProceduralTerrainStamp,
 } from '../world/proceduralTerrain';
+import { resolvePaintableTreeById } from '../vaults/defaultTreeStyles';
 import {
   createDefaultDirtAndRoadConfig,
   createDefaultWaterBodies,
@@ -434,12 +435,18 @@ export function rebuildPaintedRoadsOnTerrain(rawTerrain: TerrainData): TerrainDa
     return sampleMinNormDist(item.x, item.z) > roadEdgeBounds.trackEdge * 0.86;
   });
 
-  // Deterministic live roadside scenery generation along every stroke's left & right verges
-  const activeRoadside = resolveRoadsideScenery(roadCfg).filter(
+  // Deterministic roadside scenery generation along each stroke's left & right verges
+  // Uses each stroke's own snapshotted roadsideScenery when available so toggling checkboxes
+  // never adds or deletes plants on already-painted roads.
+  const fallbackRoadside = resolveRoadsideScenery(roadCfg).filter(
     (slot) => slot.enabled && slot.density > 0.02
   );
   const generatedRoadside: ScatterItem[] = [];
-  if (activeRoadside.length > 0 && keptNonRoadScatter.length < 4100) {
+  const anyStrokeHasRoadside = strokeEvals.some((ev) => {
+    const slots = ev.stroke.roadsideScenery ?? fallbackRoadside;
+    return slots.some((s) => s.enabled && s.density > 0.02);
+  });
+  if (anyStrokeHasRoadside && keptNonRoadScatter.length < 4100) {
     const tempTerrainForSample: TerrainData = {
       ...terrain,
       heights: nextHeights,
@@ -449,6 +456,10 @@ export function rebuildPaintedRoadsOnTerrain(rawTerrain: TerrainData): TerrainDa
 
     for (let si = 0; si < strokeEvals.length; si++) {
       const ev = strokeEvals[si];
+      const activeRoadside = (ev.stroke.roadsideScenery ?? fallbackRoadside).filter(
+        (slot) => slot.enabled && slot.density > 0.02
+      );
+      if (activeRoadside.length === 0) continue;
       const pts = ev.stroke.points;
       const hw = ev.halfW;
       const strokeHash = hashStringSimple(ev.stroke.id) + si * 31;
@@ -699,6 +710,7 @@ export function applyTerrainBrush(
         id: strokeId ?? uid(),
         points: [[x, z]],
         widthScale,
+        roadsideScenery: resolveRoadsideScenery(roadCfg).map((s) => ({ ...s })),
       });
     }
 
@@ -984,7 +996,8 @@ export function applyTerrainBrush(
         const d = Math.hypot(vx - x, vz - z);
         if (d > radius) continue;
         const idx = row * width + col;
-        if (updatedLayers[idx] === 0 || updatedLayers[idx] === 4 || updatedLayers[idx] === 9) {
+        const hasGrassZone = updatedGrassPreset ? (updatedGrassPreset[idx] ?? 0) > 0 : false;
+        if (updatedLayers[idx] === 0 || updatedLayers[idx] === 4 || updatedLayers[idx] === 9 || hasGrassZone) {
           updatedLayers[idx] = 6; // bare earth under cleared grass
           if (updatedPaintedMask) updatedPaintedMask[idx] = 0;
           if (updatedGrassPreset) updatedGrassPreset[idx] = 0;
@@ -996,6 +1009,12 @@ export function applyTerrainBrush(
     const nextScatter = terrain.scatter.filter(
       (s) => s.kind !== 'tallGrass' || Math.hypot(s.x - x, s.z - z) > radius
     );
+    const pinEraseR = Math.max(radius, 0.55);
+    const prevPinned = terrain.pinnedGrassPlants ?? [];
+    const nextPinned =
+      prevPinned.length > 0
+        ? prevPinned.filter((p) => Math.hypot(p.x - x, p.z - z) > pinEraseR)
+        : prevPinned;
     return {
       ...terrain,
       layers: updatedLayers,
@@ -1004,12 +1023,13 @@ export function applyTerrainBrush(
       ...(updatedGrassUnderlayer ? { grassUnderlayerGrid: updatedGrassUnderlayer } : {}),
       ...(updatedSelectedGrass ? { selectedGrassMask: updatedSelectedGrass } : {}),
       scatter: nextScatter,
+      ...(prevPinned.length > 0 ? { pinnedGrassPlants: nextPinned } : {}),
       revision: terrain.revision + 1,
     };
   }
 
   if (brush === 'eraseTrees') {
-    const TREE_KINDS = new Set(['tree', 'pine', 'oak', 'birch', 'deadTree']);
+    const TREE_KINDS = new Set(['tree', 'pine', 'oak', 'birch', 'otherTree', 'deadTree']);
     const effR = Math.max(radius, 3.0);
     const nextScatter = terrain.scatter.filter(
       (s) => !TREE_KINDS.has(s.kind) || Math.hypot(s.x - x, s.z - z) > effR
@@ -1024,15 +1044,39 @@ export function applyTerrainBrush(
     };
   }
 
-  if (brush === 'eraseFlora') {
-    const effR = Math.max(radius, 1.4);
-    const nextScatter = terrain.scatter.filter((s) => Math.hypot(s.x - x, s.z - z) > effR);
+  if (brush === 'eraseRocks') {
+    const effR = Math.max(radius, 2.0);
+    const nextScatter = terrain.scatter.filter(
+      (s) => s.kind !== 'rock' || Math.hypot(s.x - x, s.z - z) > effR
+    );
     if (nextScatter.length === terrain.scatter.length) {
       return terrain;
     }
     return {
       ...terrain,
       scatter: nextScatter,
+      revision: terrain.revision + 1,
+    };
+  }
+
+  if (brush === 'eraseFlora') {
+    const effR = Math.max(radius, 0.55);
+    const nextScatter = terrain.scatter.filter((s) => Math.hypot(s.x - x, s.z - z) > effR);
+    const prevPinned = terrain.pinnedGrassPlants ?? [];
+    const nextPinned =
+      prevPinned.length > 0
+        ? prevPinned.filter((p) => Math.hypot(p.x - x, p.z - z) > effR)
+        : prevPinned;
+    if (
+      nextScatter.length === terrain.scatter.length &&
+      nextPinned.length === prevPinned.length
+    ) {
+      return terrain;
+    }
+    return {
+      ...terrain,
+      scatter: nextScatter,
+      ...(prevPinned.length > 0 ? { pinnedGrassPlants: nextPinned } : {}),
       revision: terrain.revision + 1,
     };
   }
@@ -1820,6 +1864,73 @@ export function applyTerrainBrush(
 
   const paintIdx = paintLayerMap[brush];
   if (paintIdx !== undefined) {
+    // Pinpoint 1-inch Grass Studio single-plant placement: drops 1 exact plant dead-center at (x, z)
+    if (brush === 'paintGrass' && radius <= 0.15) {
+      const target = options?.pinnedGrassTarget;
+      if (
+        target &&
+        (target.extraKind || (target.varietyKind && target.varietyKind !== 'normal'))
+      ) {
+        const prevPinned = terrain.pinnedGrassPlants ?? [];
+        const nextPinned = [
+          ...prevPinned.slice(-2399),
+          {
+            id: uid(),
+            x,
+            z,
+            ...(target.varietyKind && target.varietyKind !== 'normal'
+              ? { varietyKind: target.varietyKind }
+              : {}),
+            ...(target.extraKind ? { extraKind: target.extraKind } : {}),
+            sizeScale: Math.max(0.15, Math.min(2.5, target.sizeScale ?? 0.78)),
+            sizeVariation: Math.max(0, Math.min(1, target.sizeVariation ?? 0.5)),
+            seed: Math.random() * 10000,
+          },
+        ];
+        return {
+          ...terrain,
+          pinnedGrassPlants: nextPinned,
+          revision: terrain.revision + 1,
+        };
+      }
+      // For 'normal' grass blades at pinpoint radius, paint just the single closest terrain vertex
+      const nearCol = Math.max(0, Math.min(size, Math.round(((x + worldRadius) / (2 * worldRadius)) * size)));
+      const nearRow = Math.max(0, Math.min(size, Math.round(((z + worldRadius) / (2 * worldRadius)) * size)));
+      const idx = nearRow * width + nearCol;
+      const cellCount = width * width;
+      const updated = [...terrain.layers];
+      const updatedPaintedMask = ensurePaintedTextureMask(terrain);
+      const updatedGrassPresetGrid =
+        terrain.grassPresetGrid && terrain.grassPresetGrid.length === cellCount
+          ? [...terrain.grassPresetGrid]
+          : new Array<number>(cellCount).fill(0);
+      const updatedGrassUnderlayerGrid =
+        terrain.grassUnderlayerGrid && terrain.grassUnderlayerGrid.length === cellCount
+          ? [...terrain.grassUnderlayerGrid]
+          : new Array<number>(cellCount).fill(1.0);
+      const existingLayer = updated[idx] ?? 6;
+      const wasExistingGrass = existingLayer === 0 || existingLayer === 4 || existingLayer === 9;
+      const prevCellCode = wasExistingGrass ? (updatedGrassPresetGrid[idx] ?? 0) : 0;
+      const grassPresetCode = options?.grassZoneCode ?? grassPresetIdToCode(options?.grassPresetId);
+      const grassUnderlayerCov = Math.max(0, Math.min(1, options?.grassUnderlayerCoverage ?? 1.0));
+      updated[idx] = paintIdx;
+      updatedPaintedMask[idx] = 0;
+      updatedGrassPresetGrid[idx] = options?.grassMergeCellCode
+        ? options.grassMergeCellCode(prevCellCode)
+        : grassPresetCode;
+      updatedGrassUnderlayerGrid[idx] = wasExistingGrass
+        ? Math.max(updatedGrassUnderlayerGrid[idx] ?? 0, grassUnderlayerCov)
+        : grassUnderlayerCov;
+      return {
+        ...terrain,
+        layers: updated,
+        paintedTextureMask: updatedPaintedMask,
+        grassPresetGrid: updatedGrassPresetGrid,
+        grassUnderlayerGrid: updatedGrassUnderlayerGrid,
+        revision: terrain.revision + 1,
+      };
+    }
+
     const updated = [...terrain.layers];
     const paletteCfg = resolveTexturePaletteSettings(terrain.texturePaletteSettings);
     const cellCount = width * width;
@@ -1897,11 +2008,23 @@ export function applyTerrainBrush(
           }
           updated[idx] = paintIdx;
           updatedPaintedMask[idx] = isGrassBrush ? 0 : 1;
+          const wasExistingGrass = existingLayer === 0 || existingLayer === 4 || existingLayer === 9;
           if (updatedGrassPresetGrid) {
-            updatedGrassPresetGrid[idx] = isGrassPresetPaint ? grassPresetCode : 0;
+            if (isGrassPresetPaint) {
+              const prevCellCode = wasExistingGrass ? (updatedGrassPresetGrid[idx] ?? 0) : 0;
+              updatedGrassPresetGrid[idx] = options?.grassMergeCellCode
+                ? options.grassMergeCellCode(prevCellCode)
+                : grassPresetCode;
+            } else {
+              updatedGrassPresetGrid[idx] = 0;
+            }
           }
           if (updatedGrassUnderlayerGrid) {
-            updatedGrassUnderlayerGrid[idx] = isGrassPresetPaint ? grassUnderlayerCov : 1.0;
+            updatedGrassUnderlayerGrid[idx] = isGrassPresetPaint
+              ? wasExistingGrass
+                ? Math.max(updatedGrassUnderlayerGrid[idx] ?? 0, grassUnderlayerCov)
+                : grassUnderlayerCov
+              : 1.0;
           }
           if (updatedBaselineLayers) {
             updatedBaselineLayers[idx] = paintIdx;
@@ -1988,7 +2111,7 @@ export function applyTerrainBrush(
     }
 
     const nextScatter = [...terrain.scatter];
-    const isSingle = Boolean(options?.singleItem);
+    const isSingle = Boolean(options?.singleItem) || radius <= 0.15;
     const hasPebblesOnly = activeTiers.length === 1 && activeTiers[0] === 'pebble';
     const hasLargeOnly = activeTiers.length === 1 && activeTiers[0] === 'largeBoulder';
     const maxPerStroke = isSingle ? 1 : hasPebblesOnly ? 8 : hasLargeOnly ? 2 : 5;
@@ -2000,9 +2123,20 @@ export function applyTerrainBrush(
       const range = rockCfg.tierScales[tier];
       const minS = Math.min(range.minSize, range.maxSize);
       const maxS = Math.max(range.minSize, range.maxSize);
-      const itemSize = Number((minS + Math.random() * Math.max(0.01, maxS - minS)).toFixed(3));
+      const rockSizeScale = Math.max(0.15, Math.min(2.5, rockCfg.sizeScale ?? 0.72));
+      const rockSizeVar = Math.max(0, Math.min(1, rockCfg.sizeVariation ?? 0.45));
+      const tierMid = (minS + maxS) * 0.5;
+      const tierHalf = Math.max((maxS - minS) * 0.5, tierMid * 0.45);
+      const rawRockSize = (tierMid + (Math.random() * 2 - 1) * tierHalf * rockSizeVar) * rockSizeScale;
+      const itemSize = Number(Math.max(0.04, rawRockSize).toFixed(3));
       const spacing =
-        tier === 'pebble' ? 0.35 : tier === 'rock' ? 0.72 : tier === 'boulder' ? 1.25 : 2.15;
+        tier === 'pebble'
+          ? Math.max(0.16, 0.35 * rockSizeScale)
+          : tier === 'rock'
+          ? Math.max(0.28, 0.72 * rockSizeScale)
+          : tier === 'boulder'
+          ? Math.max(0.45, 1.25 * rockSizeScale)
+          : Math.max(0.8, 2.15 * rockSizeScale);
       const footprint = Math.min(radius * 0.45, itemSize * 0.55);
       const maxSpreadR = Math.max(0, radius - footprint);
       const bullseyeClear =
@@ -2089,7 +2223,7 @@ export function applyTerrainBrush(
     }
 
     const nextScatter = [...terrain.scatter];
-    const isSingle = Boolean(options?.singleItem);
+    const isSingle = Boolean(options?.singleItem) || radius <= 0.15;
     const mDensity = Math.max(0, Math.min(1, mushCfg.density ?? 0.5));
     const maxPerStroke = isSingle ? 1 : Math.max(1, Math.min(10, Math.round(2 + mDensity * 7)));
     const minS = Math.min(mushCfg.minSize, mushCfg.maxSize);
@@ -2157,24 +2291,43 @@ export function applyTerrainBrush(
 
   const isTreeBrush = brush === 'scatterTree';
   const fallbackTreeCfg: TreeScatterBrushConfig = {
-    enabledSpecies: { pine: true, oak: true, birch: true },
+    enabledSpecies: { pine: true, oak: true, birch: true, other: false },
+    enabledOtherTrees: { willow: true, beech: true, linden: true, horseChestnut: true, plane: true },
     density: 0.5,
     randomness: 0.65,
     gnarl: 0.25,
   };
   const treeCfg = options?.treeConfig ?? terrain.floraScatterSettings?.trees ?? fallbackTreeCfg;
-  const activeTreeSpecies: ('pine' | 'oak' | 'birch')[] = isTreeBrush
-    ? (['pine', 'oak', 'birch'] as TreeScatterSpecies[]).filter((s) =>
+  const enabledTreeIds =
+    isTreeBrush && Array.isArray(treeCfg.enabledTreeIds) && treeCfg.enabledTreeIds.length > 0
+      ? treeCfg.enabledTreeIds
+      : null;
+  const activeTreeSpecies: TreeScatterSpecies[] = isTreeBrush
+    ? (['pine', 'oak', 'birch', 'other'] as TreeScatterSpecies[]).filter((s) =>
         Boolean(treeCfg.enabledSpecies?.[s])
       )
     : treeKinds;
-  if (isTreeBrush && activeTreeSpecies.length === 0) {
+  if (isTreeBrush && !enabledTreeIds && activeTreeSpecies.length === 0) {
     return terrain;
   }
 
+  const allOtherPool: Array<'willow' | 'beech' | 'linden' | 'horseChestnut' | 'plane'> = [
+    'willow',
+    'beech',
+    'linden',
+    'horseChestnut',
+    'plane',
+  ];
+  const activeOtherPool = allOtherPool.filter(
+    (sp) => treeCfg.enabledOtherTrees?.[sp] ?? true
+  );
+  const resolvedOtherPool = activeOtherPool.length > 0 ? activeOtherPool : allOtherPool;
+
+  const firstTreeKind: ScatterItem['kind'] =
+    activeTreeSpecies[0] === 'other' ? 'otherTree' : activeTreeSpecies[0] ?? 'oak';
   const fixedKind: ScatterItem['kind'] =
     isTreeBrush
-      ? activeTreeSpecies[0]
+      ? firstTreeKind
       : brush === 'scatterFlower'
       ? 'flower'
       : brush === 'scatterPlant'
@@ -2195,7 +2348,7 @@ export function applyTerrainBrush(
   const tGnarl = Math.max(0, Math.min(1, treeCfg.gnarl ?? 0.25));
 
   const nextScatter = [...terrain.scatter];
-  const isSingle = Boolean(options?.singleItem);
+  const isSingle = Boolean(options?.singleItem) || radius <= 0.15;
   const areaFactor = Math.max(0.65, Math.min(2.2, radius / 6.0));
   const maxPerStroke = isSingle
     ? 1
@@ -2211,9 +2364,35 @@ export function applyTerrainBrush(
 
   for (let i = 0; i < maxPerStroke; i++) {
     if (!isSingle && nextScatter.length >= 3600) break;
-    const itemKind: ScatterItem['kind'] = isTreeBrush
-      ? activeTreeSpecies[Math.floor(Math.random() * activeTreeSpecies.length)]
-      : fixedKind;
+    let itemKind: ScatterItem['kind'] = fixedKind;
+    let pickedOtherTreeSpecies: ScatterItem['otherTreeSpecies'];
+    let pickedTreePresetId: string | undefined;
+    if (isTreeBrush) {
+      if (enabledTreeIds) {
+        const chosenId = enabledTreeIds[Math.floor(Math.random() * enabledTreeIds.length)];
+        if (chosenId.startsWith('base:')) {
+          const baseKind = chosenId.slice('base:'.length);
+          itemKind = baseKind === 'pine' ? 'pine' : baseKind === 'birch' ? 'birch' : 'oak';
+        } else if (chosenId.startsWith('other:')) {
+          itemKind = 'otherTree';
+          pickedOtherTreeSpecies = chosenId.slice('other:'.length) as ScatterItem['otherTreeSpecies'];
+        } else {
+          const resolved = resolvePaintableTreeById(chosenId);
+          itemKind = resolved?.scatterKind ?? 'oak';
+          pickedTreePresetId = chosenId;
+        }
+      } else {
+        const pickedTreeSpecies = activeTreeSpecies[Math.floor(Math.random() * activeTreeSpecies.length)];
+        itemKind =
+          pickedTreeSpecies === 'other'
+            ? 'otherTree'
+            : (pickedTreeSpecies as 'pine' | 'oak' | 'birch');
+        pickedOtherTreeSpecies =
+          itemKind === 'otherTree'
+            ? resolvedOtherPool[Math.floor(Math.random() * resolvedOtherPool.length)]
+            : undefined;
+      }
+    }
     const spacing = isTreeBrush
       ? treeSpacing
       : itemKind === 'flower'
@@ -2247,17 +2426,35 @@ export function applyTerrainBrush(
       const tooClose = nextScatter.some((item) => Math.hypot(item.x - sx, item.z - sz) < spacing);
       if (tooClose) continue;
     }
-    const sizeSpread = 0.04 + tRand * 1.04;
+    const treeScale = Math.max(0.15, Math.min(2.5, treeCfg.sizeScale ?? 0.8));
+    const treeSizeVar = Math.max(0, Math.min(1, treeCfg.sizeVariation ?? tRand));
+    const itemScale = Math.max(
+      0.15,
+      Math.min(
+        2.5,
+        options?.itemSizeScale ??
+          (itemKind === 'flower' ? 0.62 : itemKind === 'plant' ? 0.62 : itemKind === 'custom' ? 0.75 : 0.75)
+      )
+    );
+    const itemSizeVar = Math.max(
+      0,
+      Math.min(1, options?.itemSizeVariation ?? (itemKind === 'custom' ? 0.35 : 0.45))
+    );
+    const applySizedJitter = (base: number, scale: number, variation: number, minVal: number) => {
+      const spread = variation * 0.55;
+      const factor = 1 + (Math.random() * 2 - 1) * spread;
+      return Number(Math.max(minVal, base * scale * factor).toFixed(3));
+    };
     const itemSize =
-      itemKind === 'pine' || itemKind === 'oak' || itemKind === 'birch'
-        ? Number((1.12 + (Math.random() - 0.5) * sizeSpread).toFixed(3))
+      itemKind === 'pine' || itemKind === 'oak' || itemKind === 'birch' || itemKind === 'otherTree'
+        ? applySizedJitter(1.0, treeScale, treeSizeVar, 0.12)
         : itemKind === 'plant'
-        ? 0.42 + Math.random() * 0.22
+        ? applySizedJitter(0.48, itemScale, itemSizeVar, 0.08)
         : itemKind === 'flower'
-        ? 0.38 + Math.random() * 0.2
+        ? applySizedJitter(0.42, itemScale, itemSizeVar, 0.07)
         : itemKind === 'custom'
-        ? 0.9 + Math.random() * 0.35
-        : 0.75 + Math.random() * 0.45;
+        ? applySizedJitter(0.95, itemScale, itemSizeVar, 0.1)
+        : applySizedJitter(0.8, itemScale, itemSizeVar, 0.1);
 
     let itemCustomAssetId = itemKind === 'custom' ? customAssetId : undefined;
     let botanicalPresetId: string | undefined;
@@ -2281,6 +2478,8 @@ export function applyTerrainBrush(
     nextScatter.push({
       id: uid(),
       kind: itemKind,
+      ...(pickedOtherTreeSpecies ? { otherTreeSpecies: pickedOtherTreeSpecies } : {}),
+      ...(pickedTreePresetId ? { treePresetId: pickedTreePresetId } : {}),
       customAssetId: itemCustomAssetId,
       botanicalPresetId,
       ...(isTreeBrush

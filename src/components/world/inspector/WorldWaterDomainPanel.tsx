@@ -422,7 +422,7 @@ export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
 
         const nextStrokes = curStrokes.map((st) => {
           const lockedCfg = resolveStrokeWaterConfig(st, curCfg);
-          if (isScopedToHighlight ? st.highlighted : hasLiveVisualPatch && !WATER_REBUILD_KEYS.some((k) => k in patch)) {
+          if (isScopedToHighlight && st.highlighted) {
             return {
               ...st,
               config: {
@@ -440,9 +440,9 @@ export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
           (WATER_REBUILD_KEYS.some((k) => k in patch) || 'ecosystemProps' in patch);
 
         const nextBodies =
-          hasLiveVisualPatch && curBodies.length > 0
+          isScopedToHighlight && hasLiveVisualPatch && curBodies.length > 0
             ? curBodies.map((wb) => {
-                if (isScopedToHighlight && !wb.highlighted) return wb;
+                if (!wb.highlighted) return wb;
                 const targetCfg: WaterMakerConfig = {
                   ...curCfg,
                   ...patch,
@@ -751,9 +751,9 @@ export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
     >
       {/* Compact Header */}
       <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
-          <Waves size={16} className="text-[#0EA5E9] shrink-0" />
-          <h2 className="text-sm font-extrabold truncate">Water Studio</h2>
+        <div className="flex items-center gap-2.5 min-w-0">
+          <Waves size={20} strokeWidth={2.5} className="text-[#0EA5E9] shrink-0" />
+          <h2 className="text-base font-display font-black uppercase tracking-[0.06em] truncate">WATER</h2>
         </div>
         {paintedWaterCount > 0 && (
           <button
@@ -850,7 +850,7 @@ export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
           <span className="text-[10px] font-bold truncate">
             {hasWaterHighlight
               ? `Editing ${Math.max(highlightedStrokeCount + highlightedBodyCount, 1)} isolated body live`
-              : 'Editing active water live'}
+              : 'Configuring next water stroke'}
           </span>
           {hasWaterHighlight ? (
             <button

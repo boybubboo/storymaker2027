@@ -2,13 +2,18 @@ import * as THREE from 'three';
 import { MeshStandardNodeMaterial } from 'three/webgpu';
 import {
   Fn,
+  If,
   abs,
+  attribute,
+  cameraPosition,
   clamp,
   cos,
   dot,
   float,
   length,
   max,
+  min,
+  mix,
   modelWorldMatrix,
   normalView,
   normalize,
@@ -18,6 +23,8 @@ import {
   pow,
   select,
   sin,
+  smoothstep,
+  uniform,
   vec2,
   vec3,
   vec4,
@@ -42,8 +49,72 @@ import {
   terrainHasMainMountainCave,
 } from '../../utils/terrain';
 import { asIslandFloatUniformNode } from '../island/waterAndMaterials';
-import { createSculptedWildflowerVariantGeometry } from '../island/streamPropDetails';
 import { buildMushroomVarietyGeometry } from '../foliage/mushroomBuilder';
+import {
+  createWeedsJsArrowheadRushGeometry,
+  createWeedsJsBlackthornBrambleGeometry,
+  createWeedsJsBlueFescueGeometry,
+  createWeedsJsBrackenFernGeometry,
+  createWeedsJsButterburGeometry,
+  createWeedsJsChicoryBurnetGeometry,
+  createWeedsJsDuckweedFrogbitGeometry,
+  createWeedsJsFoxgloveMulleinGeometry,
+  createWeedsJsHazelScrubGeometry,
+  createWeedsJsHeritageWheatGeometry,
+  createWeedsJsHorsetailGeometry,
+  createWeedsJsLavenderLupineGeometry,
+  createWeedsJsMarshMarigoldGeometry,
+  createWeedsJsMeadowWildflowerGeometry,
+  createWeedsJsMeadowsweetLoosestrifeGeometry,
+  createWeedsJsVariegatedSedgeGeometry,
+  createWeedsJsWaterLilyGeometry,
+  createWeedsJsWildCarrotYarrowGeometry,
+  createWeedsJsWildGarlicGeometry,
+  createWeedsJsWoodAnemoneGeometry,
+  createWeedsJsWoodlandFernGeometry,
+} from './weedsJsFloraBuilders';
+
+/**
+ * Shared live TSL uniforms for all GPU-instanced WeedsJS flora & grass props.
+ * Updated once per frame by StylizedGrassSystem.update() so every fern, wildflower,
+ * wheat spike, butterbur leaf, marsh marigold, and reed bends gracefully away from
+ * Nigel / any active character, responds to live wind speed, and glows with backlit
+ * subsurface leaf translucency synchronized to the live sun!
+ */
+const sharedFloraLiveUniforms = {
+  uHeroPos: uniform(new THREE.Vector3(0, -999, 0)),
+  uHeroActive: uniform(0.0),
+  uWindStrength: uniform(1.0),
+  uSunDir: uniform(new THREE.Vector3(0.45, 0.78, 0.42).normalize()),
+  uSunColor: uniform(new THREE.Color('#FFF4D6')),
+  uSunIntensity: uniform(1.6),
+};
+
+export function syncGrassEcosystemLiveUniforms(params: {
+  heroPos?: THREE.Vector3 | null;
+  heroActive: boolean;
+  windStrength: number;
+  sunDir: THREE.Vector3;
+  sunColor: THREE.Color;
+  sunIntensity: number;
+}): void {
+  sharedFloraLiveUniforms.uHeroActive.value = params.heroActive ? 1.0 : 0.0;
+  if (params.heroPos) {
+    sharedFloraLiveUniforms.uHeroPos.value.copy(params.heroPos);
+  }
+  sharedFloraLiveUniforms.uWindStrength.value = THREE.MathUtils.clamp(
+    Number.isFinite(params.windStrength) ? params.windStrength : 1.0,
+    0.15,
+    3.6
+  );
+  sharedFloraLiveUniforms.uSunDir.value.copy(params.sunDir).normalize();
+  sharedFloraLiveUniforms.uSunColor.value.copy(params.sunColor);
+  sharedFloraLiveUniforms.uSunIntensity.value = THREE.MathUtils.clamp(
+    Number.isFinite(params.sunIntensity) ? params.sunIntensity : 1.6,
+    0.1,
+    3.2
+  );
+}
 
 function prepGeoForColorMerge(
   src: THREE.BufferGeometry,
@@ -591,8 +662,8 @@ function createCloverCarpetGeometry(): THREE.BufferGeometry {
 }
 
 /**
- * 5. Smooth Moss Clumps: plush, smooth, semi-squashed multi-lobe dome pillows in intermixed green hues.
- * Zero angular facets, velvety rounded silhouettes, lightweight via GPU instancing.
+ * 5. Moss Clumps: plush multi-lobe cushion mounds covered in outward-fanning bryophyte micro-tufts
+ * with shadowed earthy bases and sunlit olive-lime tips. Ultra-matte, lightweight via GPU instancing.
  */
 function createSmoothMossClumpGeometry(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
@@ -604,22 +675,35 @@ function createSmoothMossClumpGeometry(): THREE.BufferGeometry {
     rz: number;
     hex: string;
     seed: number;
+    tuftCount: number;
   }> = [
-    { ox: 0.0, oz: 0.0, rx: 0.34, ry: 0.18, rz: 0.32, hex: '#4B8E32', seed: 1.1 },
-    { ox: 0.25, oz: 0.10, rx: 0.25, ry: 0.135, rz: 0.23, hex: '#71B13B', seed: 2.3 },
-    { ox: -0.23, oz: 0.12, rx: 0.24, ry: 0.145, rz: 0.26, hex: '#34702B', seed: 3.7 },
-    { ox: -0.12, oz: -0.22, rx: 0.26, ry: 0.125, rz: 0.22, hex: '#5DA136', seed: 5.1 },
-    { ox: 0.19, oz: -0.18, rx: 0.21, ry: 0.11, rz: 0.21, hex: '#88C241', seed: 6.4 },
-    { ox: 0.03, oz: 0.24, rx: 0.19, ry: 0.105, rz: 0.18, hex: '#407D2E', seed: 7.9 },
+    { ox: 0.0, oz: 0.0, rx: 0.34, ry: 0.175, rz: 0.32, hex: '#496E2F', seed: 1.1, tuftCount: 22 },
+    { ox: 0.25, oz: 0.10, rx: 0.25, ry: 0.13, rz: 0.23, hex: '#638835', seed: 2.3, tuftCount: 14 },
+    { ox: -0.23, oz: 0.12, rx: 0.24, ry: 0.14, rz: 0.26, hex: '#375827', seed: 3.7, tuftCount: 14 },
+    { ox: -0.12, oz: -0.22, rx: 0.26, ry: 0.12, rz: 0.22, hex: '#547831', seed: 5.1, tuftCount: 12 },
+    { ox: 0.19, oz: -0.18, rx: 0.21, ry: 0.105, rz: 0.21, hex: '#71953B', seed: 6.4, tuftCount: 11 },
+    { ox: 0.03, oz: 0.24, rx: 0.19, ry: 0.10, rz: 0.18, hex: '#3F622A', seed: 7.9, tuftCount: 10 },
   ];
 
+  const goldenAngle = 2.399963229728653;
+  const vBaseA = new THREE.Vector3();
+  const vBaseB = new THREE.Vector3();
+  const vTip = new THREE.Vector3();
+  const vNorm = new THREE.Vector3();
+  const vSide = new THREE.Vector3();
+  const vFwd = new THREE.Vector3();
+  const vUp = new THREE.Vector3(0, 1, 0);
+  const vEdge1 = new THREE.Vector3();
+  const vEdge2 = new THREE.Vector3();
+  const vTriNorm = new THREE.Vector3();
+
   for (const c of cushions) {
-    // 14 radial x 8 vertical smooth dome pillow — silky organic silhouette, never blocky
-    const dome = new THREE.SphereGeometry(1.0, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.62);
+    // Organic cushion mound base
+    const dome = new THREE.SphereGeometry(1.0, 12, 7, 0, Math.PI * 2, 0, Math.PI * 0.62);
     const pos = dome.attributes.position as THREE.BufferAttribute;
     const baseCol = new THREE.Color(c.hex);
-    const crownCol = baseCol.clone().offsetHSL(0.018, 0.08, 0.11);
-    const skirtCol = baseCol.clone().multiplyScalar(0.68);
+    const crownCol = baseCol.clone().offsetHSL(0.015, 0.06, 0.07);
+    const skirtCol = baseCol.clone().multiplyScalar(0.55);
     const tmpCol = new THREE.Color();
     const cols = new Float32Array(pos.count * 3);
 
@@ -629,8 +713,9 @@ function createSmoothMossClumpGeometry(): THREE.BufferGeometry {
       const vz = pos.getZ(v);
       const ripple =
         1.0 +
-        Math.sin(vx * 3.1 + c.seed) * 0.07 +
-        Math.cos(vz * 2.9 - c.seed * 0.7) * 0.065;
+        Math.sin(vx * 3.4 + c.seed) * 0.08 +
+        Math.cos(vz * 3.1 - c.seed * 0.7) * 0.075 +
+        Math.sin((vx + vz) * 5.7 + c.seed * 1.9) * 0.03;
       const finalY = (vy - 0.13) * c.ry * ripple;
       pos.setXYZ(v, c.ox + vx * c.rx * ripple, finalY, c.oz + vz * c.rz * ripple);
       const hBlend = THREE.MathUtils.clamp((vy + 0.08) * 0.95, 0, 1);
@@ -650,6 +735,108 @@ function createSmoothMossClumpGeometry(): THREE.BufferGeometry {
     }
     parts.push(nonIdx);
     dome.dispose();
+
+    // Outward-fanning bryophyte micro-tuft blades distributed via golden-angle spiral
+    const tuftPos: number[] = [];
+    const tuftNorm: number[] = [];
+    const tuftCol: number[] = [];
+    const tuftDark = baseCol.clone().multiplyScalar(0.52);
+    const tuftTip = baseCol.clone().offsetHSL(0.022, 0.09, 0.16);
+    const tipCol = new THREE.Color();
+
+    for (let t = 0; t < c.tuftCount; t++) {
+      const f = (t + 0.5) / c.tuftCount;
+      // Cover crown and upper shoulders down to ~0.78 rad from top
+      const theta = Math.sqrt(f) * 1.12;
+      const phi = t * goldenAngle + c.seed * 3.17;
+      const sx = Math.sin(theta) * Math.cos(phi);
+      const sy = Math.cos(theta);
+      const sz = Math.sin(theta) * Math.sin(phi);
+
+      const ripple =
+        1.0 +
+        Math.sin(sx * 3.4 + c.seed) * 0.08 +
+        Math.cos(sz * 3.1 - c.seed * 0.7) * 0.075 +
+        Math.sin((sx + sz) * 5.7 + c.seed * 1.9) * 0.03;
+
+      const rx = c.ox + sx * c.rx * ripple;
+      const ry = (sy - 0.13) * c.ry * ripple;
+      const rz = c.oz + sz * c.rz * ripple;
+
+      // Approximate outward surface normal on squashed ellipsoid
+      vNorm.set(sx / Math.max(0.01, c.rx), sy / Math.max(0.01, c.ry), sz / Math.max(0.01, c.rz)).normalize();
+      if (Math.abs(vNorm.dot(vUp)) > 0.94) {
+        vSide.set(1, 0, 0);
+      } else {
+        vSide.crossVectors(vUp, vNorm).normalize();
+      }
+      vFwd.crossVectors(vNorm, vSide).normalize();
+
+      // 2-blade micro-star per tuft point for plush overlapping texture
+      for (let b = 0; b < 2; b++) {
+        const hash = Math.sin((t * 17.3 + b * 41.7 + c.seed * 9.1) * 12.9898) * 43758.5453;
+        const r0 = hash - Math.floor(hash);
+        const angle = phi + b * 2.1 + r0 * 0.9;
+        const ca = Math.cos(angle);
+        const sa = Math.sin(angle);
+
+        const bladeLen = 0.038 + r0 * 0.028;
+        const bladeHalfW = 0.0105 + r0 * 0.0055;
+        const splay = 0.32 + r0 * 0.35;
+
+        // Tangent width axis
+        const wx = vSide.x * ca + vFwd.x * sa;
+        const wy = vSide.y * ca + vFwd.y * sa;
+        const wz = vSide.z * ca + vFwd.z * sa;
+
+        // Outward lean direction
+        const lx = -vSide.x * sa + vFwd.x * ca;
+        const ly = -vSide.y * sa + vFwd.y * ca;
+        const lz = -vSide.z * sa + vFwd.z * ca;
+
+        // Slightly sink base inside pillow so blades never float
+        const rootOffset = -0.007;
+        const bx = rx + vNorm.x * rootOffset;
+        const by = ry + vNorm.y * rootOffset;
+        const bz = rz + vNorm.z * rootOffset;
+
+        vBaseA.set(bx - wx * bladeHalfW, by - wy * bladeHalfW, bz - wz * bladeHalfW);
+        vBaseB.set(bx + wx * bladeHalfW, by + wy * bladeHalfW, bz + wz * bladeHalfW);
+        vTip.set(
+          bx + (vNorm.x * 0.92 + lx * splay) * bladeLen,
+          by + (vNorm.y * 0.92 + ly * splay + 0.14) * bladeLen,
+          bz + (vNorm.z * 0.92 + lz * splay) * bladeLen
+        );
+
+        // Blend outward normal with face normal for velvety soft dome lighting
+        vEdge1.subVectors(vBaseB, vBaseA);
+        vEdge2.subVectors(vTip, vBaseA);
+        vTriNorm.crossVectors(vEdge1, vEdge2).normalize().lerp(vNorm, 0.72).normalize();
+
+        tuftPos.push(
+          vBaseA.x, vBaseA.y, vBaseA.z,
+          vBaseB.x, vBaseB.y, vBaseB.z,
+          vTip.x, vTip.y, vTip.z
+        );
+        tuftNorm.push(
+          vTriNorm.x, vTriNorm.y, vTriNorm.z,
+          vTriNorm.x, vTriNorm.y, vTriNorm.z,
+          vTriNorm.x, vTriNorm.y, vTriNorm.z
+        );
+        tipCol.copy(tuftTip).offsetHSL((r0 - 0.5) * 0.03, 0.0, (r0 - 0.5) * 0.08);
+        tuftCol.push(
+          tuftDark.r, tuftDark.g, tuftDark.b,
+          tuftDark.r, tuftDark.g, tuftDark.b,
+          tipCol.r, tipCol.g, tipCol.b
+        );
+      }
+    }
+
+    const tuftGeo = new THREE.BufferGeometry();
+    tuftGeo.setAttribute('position', new THREE.Float32BufferAttribute(tuftPos, 3));
+    tuftGeo.setAttribute('normal', new THREE.Float32BufferAttribute(tuftNorm, 3));
+    tuftGeo.setAttribute('color', new THREE.Float32BufferAttribute(tuftCol, 3));
+    parts.push(tuftGeo);
   }
 
   return mergeColoredParts(parts);
@@ -1913,6 +2100,8 @@ type FloraBucketKey =
   | 'deadWeed'
   | 'indianGrass'
   | 'carex'
+  | 'blueFescue'
+  | 'variegatedSedge'
   | 'clover'
   | 'moss'
   | 'dandelions'
@@ -1924,7 +2113,24 @@ type FloraBucketKey =
   | 'cattails'
   | 'rocks'
   | 'twigsLeaves'
-  | 'berryTufts';
+  | 'berryTufts'
+  | 'wheatGrain'
+  | 'butterbur'
+  | 'woodAnemone'
+  | 'lavenderLupine'
+  | 'marshMarigold'
+  | 'waterLilies'
+  | 'horsetail'
+  | 'wildCarrotYarrow'
+  | 'foxgloveMullein'
+  | 'meadowsweetLoosestrife'
+  | 'chicoryBurnet'
+  | 'brackenFern'
+  | 'wildGarlic'
+  | 'hazelScrub'
+  | 'blackthornBramble'
+  | 'arrowheadRush'
+  | 'duckweedFrogbit';
 
 /**
  * Builds all GPU-instanced specialty grass varieties & dropdown extra flora/props,
@@ -2043,7 +2249,8 @@ export function buildGrassEcosystemPropsGroup(
     }
   }
 
-  if (spotsByCode.size === 0) return null;
+  const pinnedPlants = terrain.pinnedGrassPlants ?? [];
+  if (spotsByCode.size === 0 && pinnedPlants.length === 0) return null;
 
   // Verify sub-scattered coordinates stay inside the exact same grass preset strip
   const pointMatchesCode = (px: number, pz: number, expectedCode: number): boolean => {
@@ -2065,6 +2272,8 @@ export function buildGrassEcosystemPropsGroup(
     deadWeed: [],
     indianGrass: [],
     carex: [],
+    blueFescue: [],
+    variegatedSedge: [],
     clover: [],
     moss: [],
     dandelions: [],
@@ -2077,6 +2286,41 @@ export function buildGrassEcosystemPropsGroup(
     rocks: [],
     twigsLeaves: [],
     berryTufts: [],
+    wheatGrain: [],
+    butterbur: [],
+    woodAnemone: [],
+    lavenderLupine: [],
+    marshMarigold: [],
+    waterLilies: [],
+    horsetail: [],
+    wildCarrotYarrow: [],
+    foxgloveMullein: [],
+    meadowsweetLoosestrife: [],
+    chicoryBurnet: [],
+    brackenFern: [],
+    wildGarlic: [],
+    hazelScrub: [],
+    blackthornBramble: [],
+    arrowheadRush: [],
+    duckweedFrogbit: [],
+  };
+
+  const bucketSizeMap = new Map<InstanceTransform[], { scale: number; variation: number }>();
+
+  const evalSizedScale = (
+    scaleBuilder: (r1: number, r2: number) => [number, number, number],
+    r1: number,
+    r2: number,
+    sizeOpt?: { scale: number; variation: number }
+  ): [number, number, number] => {
+    const scaleMul = Math.max(0.15, Math.min(2.5, sizeOpt?.scale ?? 0.78));
+    const varAmt = Math.max(0, Math.min(1, sizeOpt?.variation ?? 0.5));
+    const er1 = THREE.MathUtils.clamp(0.5 + (r1 - 0.5) * varAmt * 1.4, 0.04, 1.45);
+    const er2 = THREE.MathUtils.clamp(0.5 + (r2 - 0.5) * varAmt * 1.4, 0.04, 1.45);
+    const [bx, by, bz] = scaleBuilder(er1, er2);
+    const extraSpread = 1 + (r1 - 0.5) * 0.65 * varAmt;
+    const m = Math.max(0.12, scaleMul * extraSpread);
+    return [bx * m, by * m, bz * m];
   };
 
   /**
@@ -2099,6 +2343,7 @@ export function buildGrassEcosystemPropsGroup(
     yOffset = -0.015
   ) => {
     if (spots.length === 0 || density <= 0.02) return;
+    const sizeOpt = bucketSizeMap.get(targetArr);
     const totalArea = spots.length * cellArea;
     const desiredTotal = Math.min(
       maxForBucket,
@@ -2129,7 +2374,7 @@ export function buildGrassEcosystemPropsGroup(
           const r1 = hash2(px, pz, kSalt + 6.1);
           const r2 = hash2(px, pz, kSalt + 7.9);
           const ry = hash2(px, pz, kSalt + 9.7) * Math.PI * 2;
-          const [sx, sy, sz] = scaleBuilder(r1, r2);
+          const [sx, sy, sz] = evalSizedScale(scaleBuilder, r1, r2, sizeOpt);
           const colIdx = Math.floor(hash2(px, pz, kSalt + 11.3) * palette.length) % palette.length;
           targetArr.push({ x: px, y: py, z: pz, sx, sy, sz, ry, col: palette[colIdx] });
           added++;
@@ -2154,7 +2399,7 @@ export function buildGrassEcosystemPropsGroup(
         const r1 = hash2(px, pz, salt + 6.1);
         const r2 = hash2(px, pz, salt + 7.9);
         const ry = hash2(px, pz, salt + 9.7) * Math.PI * 2;
-        const [sx, sy, sz] = scaleBuilder(r1, r2);
+        const [sx, sy, sz] = evalSizedScale(scaleBuilder, r1, r2, sizeOpt);
         const colIdx = Math.floor(hash2(px, pz, salt + 11.3) * palette.length) % palette.length;
         targetArr.push({ x: px, y: py, z: pz, sx, sy, sz, ry, col: palette[colIdx] });
         added++;
@@ -2173,6 +2418,7 @@ export function buildGrassEcosystemPropsGroup(
     const varieties = resolveGrassVarieties(cfg);
     const extras = resolveGrassExtraProps(cfg);
 
+    bucketSizeMap.clear();
     const activeVar = new Map<GrassVarietyKind, number>();
     const varDistribution = new Map<GrassVarietyKind, 'clumped' | 'even'>();
     for (const v of varieties) {
@@ -2180,6 +2426,13 @@ export function buildGrassEcosystemPropsGroup(
       if (v.enabled && v.density > 0.02) {
         activeVar.set(v.kind, THREE.MathUtils.clamp(v.density, 0.05, 1.5));
         if (v.distribution) varDistribution.set(v.kind, v.distribution);
+        const sOpt = {
+          scale: v.sizeScale ?? 0.78,
+          variation: v.sizeVariation ?? 0.5,
+        };
+        const targetBucket = (buckets as Record<string, InstanceTransform[] | undefined>)[v.kind];
+        if (targetBucket) bucketSizeMap.set(targetBucket, sOpt);
+        if (v.kind === 'dandelions') bucketSizeMap.set(buckets.dandelionPuffs, sOpt);
       }
     }
 
@@ -2188,6 +2441,13 @@ export function buildGrassEcosystemPropsGroup(
       if (ex.enabled && ex.density > 0.02) {
         const prev = activeEx.get(ex.kind) ?? 0;
         activeEx.set(ex.kind, Math.min(1.5, prev + THREE.MathUtils.clamp(ex.density, 0.05, 1.5)));
+        const targetBucket = (buckets as Record<string, InstanceTransform[] | undefined>)[ex.kind];
+        if (targetBucket) {
+          bucketSizeMap.set(targetBucket, {
+            scale: ex.sizeScale ?? 0.78,
+            variation: ex.sizeVariation ?? 0.5,
+          });
+        }
       }
     }
 
@@ -2280,6 +2540,50 @@ export function buildGrassEcosystemPropsGroup(
         (r1, r2) => {
           const w = 0.88 + r1 * 0.55;
           const h = (0.82 + r2 * 0.48) * Math.pow(heightRatio, 0.42);
+          return [w, h, w];
+        }
+      );
+    }
+
+    // 3b. Blue Fescue Grass (WeedsJS silvery-teal tuft fountains)
+    const blueFescueD = activeVar.get('blueFescue');
+    if (blueFescueD) {
+      scatterInPreset(
+        buckets.blueFescue,
+        spots,
+        code,
+        blueFescueD,
+        0.78,
+        Math.round(2200 * perPresetCapScale),
+        41 + code * 3,
+        0.13,
+        0.56,
+        ['#FFFFFF', '#EEF9FA', '#E2F3F5'],
+        (r1, r2) => {
+          const w = 0.85 + r1 * 0.52;
+          const h = (0.82 + r2 * 0.44) * Math.pow(heightRatio, 0.36);
+          return [w, h, w];
+        }
+      );
+    }
+
+    // 3c. Variegated Forest Sedge (WeedsJS cream-edged woodland sedge ribbons)
+    const varSedgeD = activeVar.get('variegatedSedge');
+    if (varSedgeD) {
+      scatterInPreset(
+        buckets.variegatedSedge,
+        spots,
+        code,
+        varSedgeD,
+        0.72,
+        Math.round(2200 * perPresetCapScale),
+        45 + code * 3,
+        0.13,
+        0.52,
+        ['#FFFFFF', '#F7FCE8', '#EDF7DA'],
+        (r1, r2) => {
+          const w = 0.88 + r1 * 0.54;
+          const h = (0.84 + r2 * 0.46) * Math.pow(heightRatio, 0.4);
           return [w, h, w];
         }
       );
@@ -2535,6 +2839,520 @@ export function buildGrassEcosystemPropsGroup(
         }
       );
     }
+
+    // --- WeedsJS Procedural Botanical Flora ---
+    const wheatD = activeEx.get('wheatGrain');
+    if (wheatD) {
+      scatterInPreset(
+        buckets.wheatGrain,
+        spots,
+        code,
+        wheatD,
+        0.82,
+        Math.round(2400 * perPresetCapScale),
+        227 + code * 3,
+        0.11,
+        0.48,
+        ['#FFFFFF', '#FFF8E0', '#F8EFC8', '#FFF2CC'],
+        (r1, r2) => {
+          const w = 0.88 + r1 * 0.52;
+          const h = (0.88 + r2 * 0.48) * Math.pow(heightRatio, 0.35);
+          return [w, h, w];
+        }
+      );
+    }
+
+    const butterburD = activeEx.get('butterbur');
+    if (butterburD) {
+      scatterInPreset(
+        buckets.butterbur,
+        spots,
+        code,
+        butterburD,
+        0.34,
+        Math.round(1050 * perPresetCapScale),
+        241 + code * 3,
+        0.13,
+        0.72,
+        ['#FFFFFF', '#EDF7DF', '#E2F0CE', '#F4FBE8'],
+        (r1, r2) => {
+          const s = 0.84 + r1 * 0.62;
+          return [s, s * (0.86 + r2 * 0.32), s];
+        }
+      );
+    }
+
+    const anemoneD = activeEx.get('woodAnemone');
+    if (anemoneD) {
+      scatterInPreset(
+        buckets.woodAnemone,
+        spots,
+        code,
+        anemoneD,
+        0.76,
+        Math.round(2200 * perPresetCapScale),
+        257 + code * 3,
+        0.14,
+        0.66,
+        ['#FFFFFF', '#FFF8FA', '#F7FBF0'],
+        (r1, r2) => {
+          const s = 0.82 + r1 * 0.54;
+          return [s, s * (0.86 + r2 * 0.34), s];
+        }
+      );
+    }
+
+    const lavD = activeEx.get('lavenderLupine');
+    if (lavD) {
+      scatterInPreset(
+        buckets.lavenderLupine,
+        spots,
+        code,
+        lavD,
+        0.58,
+        Math.round(1750 * perPresetCapScale),
+        271 + code * 3,
+        0.12,
+        0.58,
+        ['#FFFFFF', '#F7F0FF', '#EFF4FF', '#FBEFFF'],
+        (r1, r2) => {
+          const w = 0.84 + r1 * 0.48;
+          const h = 0.86 + r2 * 0.52;
+          return [w, h, w];
+        }
+      );
+    }
+
+    const marigoldD = activeEx.get('marshMarigold');
+    if (marigoldD) {
+      scatterInPreset(
+        buckets.marshMarigold,
+        spots,
+        code,
+        marigoldD,
+        0.56,
+        Math.round(1600 * perPresetCapScale),
+        283 + code * 3,
+        0.13,
+        0.64,
+        ['#FFFFFF', '#FFF9DB', '#F4FCE3'],
+        (r1, r2) => {
+          const s = 0.84 + r1 * 0.52;
+          return [s, s * (0.86 + r2 * 0.32), s];
+        }
+      );
+    }
+
+    const horsetailD = activeEx.get('horsetail');
+    if (horsetailD) {
+      scatterInPreset(
+        buckets.horsetail,
+        spots,
+        code,
+        horsetailD,
+        0.58,
+        Math.round(1700 * perPresetCapScale),
+        293 + code * 3,
+        0.12,
+        0.58,
+        ['#FFFFFF', '#EEFAE0', '#E2F2D2'],
+        (r1, r2) => {
+          const w = 0.84 + r1 * 0.45;
+          const h = 0.84 + r2 * 0.54;
+          return [w, h, w];
+        }
+      );
+    }
+
+    const lilyD = activeEx.get('waterLilies');
+    if (lilyD) {
+      // 1) Float lush lilypad clusters directly on calm pond / brook water bodies near painted banks
+      const lilyMaxOnWater = Math.min(340, Math.round(95 * lilyD * tierMul));
+      let placedOnWater = 0;
+      for (let wi = 0; wi < waterBodies.length && placedOnWater < lilyMaxOnWater; wi++) {
+        const wb = waterBodies[wi];
+        const wy = waterLevel + Math.max(0, wb.waterLevelOffset ?? 0);
+        const rx = Math.max(2.2, wb.radiusX || (wb.width || 4.5) * 0.65);
+        const rz = Math.max(2.2, wb.radiusZ || (wb.width || 4.5) * 0.65);
+        const cx = wb.points && wb.points.length > 0 ? wb.points[Math.floor(wb.points.length / 2)][0] : wb.center[0];
+        const cz = wb.points && wb.points.length > 0 ? wb.points[Math.floor(wb.points.length / 2)][1] : wb.center[1];
+        const perBody = Math.max(6, Math.round(28 * lilyD * tierMul));
+        for (let k = 0; k < perBody && placedOnWater < lilyMaxOnWater; k++) {
+          const a = hash2(cx, cz, 311 + wi * 37 + k * 7.1) * Math.PI * 2;
+          const radFrac = 0.28 + hash2(cx, cz, 313 + wi * 37 + k * 11.3) * 0.62;
+          const px = cx + Math.cos(a) * rx * radFrac;
+          const pz = cz + Math.sin(a) * rz * radFrac;
+          const bedY = sampleTerrainHeight(terrain, px, pz);
+          if (bedY > wy - 0.06) continue;
+          const lilySizeOpt = bucketSizeMap.get(buckets.waterLilies);
+          const [sx, sy, sz] = evalSizedScale(
+            (r1) => {
+              const bs = 0.85 + r1 * 0.68;
+              return [bs, bs, bs];
+            },
+            hash2(px, pz, 317 + k),
+            hash2(px, pz, 318 + k),
+            lilySizeOpt
+          );
+          const ry = hash2(px, pz, 319 + k) * Math.PI * 2;
+          buckets.waterLilies.push({
+            x: px,
+            y: wy + 0.015,
+            z: pz,
+            sx,
+            sy,
+            sz,
+            ry,
+            col: k % 3 === 0 ? '#FFFDF4' : '#FFFFFF',
+          });
+          placedOnWater++;
+        }
+      }
+      // 2) Also tuck low water-edge pads along shallow shoreline grass edges if no carved pond nearby
+      if (placedOnWater < 12) {
+        scatterInPreset(
+          buckets.waterLilies,
+          spots,
+          code,
+          lilyD * 0.45,
+          0.22,
+          Math.round(450 * perPresetCapScale),
+          311 + code * 3,
+          0.16,
+          0.72,
+          ['#FFFFFF', '#F4FBE8'],
+          (r1) => {
+            const s = 0.8 + r1 * 0.55;
+            return [s, s, s];
+          },
+          0.008
+        );
+      }
+    }
+
+    // Extended WeedsJS Wildflowers, Forest Understory, Forest Bushes & Water Plants
+    const yarrowD = activeEx.get('wildCarrotYarrow');
+    if (yarrowD) {
+      scatterInPreset(
+        buckets.wildCarrotYarrow,
+        spots,
+        code,
+        yarrowD,
+        0.62,
+        Math.round(1700 * perPresetCapScale),
+        331 + code * 3,
+        0.12,
+        0.58,
+        ['#FFFFFF', '#FFFDF5', '#FFF5F8'],
+        (r1, r2) => {
+          const w = 0.84 + r1 * 0.48;
+          const h = 0.84 + r2 * 0.52;
+          return [w, h, w];
+        }
+      );
+    }
+
+    const mulleinD = activeEx.get('foxgloveMullein');
+    if (mulleinD) {
+      scatterInPreset(
+        buckets.foxgloveMullein,
+        spots,
+        code,
+        mulleinD,
+        0.44,
+        Math.round(1150 * perPresetCapScale),
+        347 + code * 3,
+        0.14,
+        0.66,
+        ['#FFFFFF', '#FFFBE6', '#FAF0FF'],
+        (r1, r2) => {
+          const w = 0.82 + r1 * 0.46;
+          const h = 0.82 + r2 * 0.52;
+          return [w, h, w];
+        }
+      );
+    }
+
+    const meadowsweetD = activeEx.get('meadowsweetLoosestrife');
+    if (meadowsweetD) {
+      scatterInPreset(
+        buckets.meadowsweetLoosestrife,
+        spots,
+        code,
+        meadowsweetD,
+        0.54,
+        Math.round(1450 * perPresetCapScale),
+        353 + code * 3,
+        0.13,
+        0.62,
+        ['#FFFFFF', '#FFFDF2', '#FFE8F8'],
+        (r1, r2) => {
+          const w = 0.84 + r1 * 0.48;
+          const h = 0.85 + r2 * 0.48;
+          return [w, h, w];
+        }
+      );
+    }
+
+    const chicoryD = activeEx.get('chicoryBurnet');
+    if (chicoryD) {
+      scatterInPreset(
+        buckets.chicoryBurnet,
+        spots,
+        code,
+        chicoryD,
+        0.58,
+        Math.round(1600 * perPresetCapScale),
+        367 + code * 3,
+        0.12,
+        0.60,
+        ['#FFFFFF', '#EEF5FF', '#FFF0F3'],
+        (r1, r2) => {
+          const w = 0.85 + r1 * 0.45;
+          const h = 0.84 + r2 * 0.48;
+          return [w, h, w];
+        }
+      );
+    }
+
+    const brackenD = activeEx.get('brackenFern');
+    if (brackenD) {
+      scatterInPreset(
+        buckets.brackenFern,
+        spots,
+        code,
+        brackenD,
+        0.52,
+        Math.round(1400 * perPresetCapScale),
+        379 + code * 3,
+        0.14,
+        0.62,
+        ['#FFFFFF', '#F4FCE6', '#EAF6D8'],
+        (r1, r2) => {
+          const s = 0.88 + r1 * 0.58;
+          return [s, s * (0.85 + r2 * 0.34), s];
+        }
+      );
+    }
+
+    const wildGarlicD = activeEx.get('wildGarlic');
+    if (wildGarlicD) {
+      scatterInPreset(
+        buckets.wildGarlic,
+        spots,
+        code,
+        wildGarlicD,
+        0.72,
+        Math.round(1900 * perPresetCapScale),
+        389 + code * 3,
+        0.14,
+        0.64,
+        ['#FFFFFF', '#F5FFF0', '#EEFAE6'],
+        (r1, r2) => {
+          const s = 0.82 + r1 * 0.5;
+          return [s, s * (0.86 + r2 * 0.3), s];
+        }
+      );
+    }
+
+    const hazelD = activeEx.get('hazelScrub');
+    if (hazelD) {
+      scatterInPreset(
+        buckets.hazelScrub,
+        spots,
+        code,
+        hazelD,
+        0.24,
+        Math.round(520 * perPresetCapScale),
+        401 + code * 3,
+        0.16,
+        0.72,
+        ['#FFFFFF', '#F3FAE6', '#EBF5D8'],
+        (r1, r2) => {
+          const s = 0.86 + r1 * 0.65;
+          return [s, s * (0.84 + r2 * 0.38), s];
+        }
+      );
+    }
+
+    const brambleD = activeEx.get('blackthornBramble');
+    if (brambleD) {
+      scatterInPreset(
+        buckets.blackthornBramble,
+        spots,
+        code,
+        brambleD,
+        0.26,
+        Math.round(560 * perPresetCapScale),
+        409 + code * 3,
+        0.16,
+        0.70,
+        ['#FFFFFF', '#F4F8EC', '#F9F2F7'],
+        (r1, r2) => {
+          const s = 0.84 + r1 * 0.62;
+          return [s, s * (0.82 + r2 * 0.38), s];
+        }
+      );
+    }
+
+    const arrowheadD = activeEx.get('arrowheadRush');
+    if (arrowheadD) {
+      scatterInPreset(
+        buckets.arrowheadRush,
+        spots,
+        code,
+        arrowheadD,
+        0.54,
+        Math.round(1450 * perPresetCapScale),
+        419 + code * 3,
+        0.13,
+        0.64,
+        ['#FFFFFF', '#F4FCE8', '#FFF2F8'],
+        (r1, r2) => {
+          const w = 0.85 + r1 * 0.48;
+          const h = 0.85 + r2 * 0.46;
+          return [w, h, w];
+        }
+      );
+    }
+
+    const duckweedD = activeEx.get('duckweedFrogbit');
+    if (duckweedD) {
+      const dwMaxOnWater = Math.min(420, Math.round(125 * duckweedD * tierMul));
+      let dwPlaced = 0;
+      for (let wi = 0; wi < waterBodies.length && dwPlaced < dwMaxOnWater; wi++) {
+        const wb = waterBodies[wi];
+        const wy = waterLevel + Math.max(0, wb.waterLevelOffset ?? 0);
+        const rx = Math.max(2.2, wb.radiusX || (wb.width || 4.5) * 0.65);
+        const rz = Math.max(2.2, wb.radiusZ || (wb.width || 4.5) * 0.65);
+        const cx = wb.points && wb.points.length > 0 ? wb.points[Math.floor(wb.points.length / 2)][0] : wb.center[0];
+        const cz = wb.points && wb.points.length > 0 ? wb.points[Math.floor(wb.points.length / 2)][1] : wb.center[1];
+        const perBody = Math.max(8, Math.round(38 * duckweedD * tierMul));
+        for (let k = 0; k < perBody && dwPlaced < dwMaxOnWater; k++) {
+          const a = hash2(cx, cz, 431 + wi * 41 + k * 7.3) * Math.PI * 2;
+          const radFrac = 0.35 + hash2(cx, cz, 433 + wi * 41 + k * 11.7) * 0.58;
+          const px = cx + Math.cos(a) * rx * radFrac;
+          const pz = cz + Math.sin(a) * rz * radFrac;
+          const bedY = sampleTerrainHeight(terrain, px, pz);
+          if (bedY > wy - 0.04) continue;
+          const dwSizeOpt = bucketSizeMap.get(buckets.duckweedFrogbit);
+          const [sx, sy, sz] = evalSizedScale(
+            (r1) => {
+              const bs = 0.85 + r1 * 0.85;
+              return [bs, bs, bs];
+            },
+            hash2(px, pz, 439 + k),
+            hash2(px, pz, 440 + k),
+            dwSizeOpt
+          );
+          const ry = hash2(px, pz, 443 + k) * Math.PI * 2;
+          buckets.duckweedFrogbit.push({
+            x: px,
+            y: wy + 0.012,
+            z: pz,
+            sx,
+            sy,
+            sz,
+            ry,
+            col: '#FFFFFF',
+          });
+          dwPlaced++;
+        }
+      }
+      if (dwPlaced < 12) {
+        scatterInPreset(
+          buckets.duckweedFrogbit,
+          spots,
+          code,
+          duckweedD * 0.45,
+          0.26,
+          Math.round(480 * perPresetCapScale),
+          431 + code * 3,
+          0.16,
+          0.72,
+          ['#FFFFFF', '#EEFBE4'],
+          (r1) => {
+            const s = 0.85 + r1 * 0.65;
+            return [s, s, s];
+          },
+          0.008
+        );
+      }
+    }
+  }
+
+  // Append exact-coordinate 1-inch pinpoint Grass Studio single plants into matching instanced buckets!
+  if (pinnedPlants.length > 0) {
+    const pinnedDefaults: Record<
+      string,
+      {
+        palette: string[];
+        yOffset: number;
+        baseScale: (r1: number, r2: number) => [number, number, number];
+        floating?: boolean;
+      }
+    > = {
+      weedy: { palette: ['#8DAE3C', '#9EBC44', '#B5C54D'], yOffset: -0.02, baseScale: (r1, r2) => [0.85 + r1 * 0.4, 0.9 + r2 * 0.4, 0.85 + r1 * 0.4] },
+      deadWeed: { palette: ['#C2A164', '#B08C52', '#CCA96C'], yOffset: -0.02, baseScale: (r1, r2) => [0.85 + r1 * 0.35, 0.85 + r2 * 0.4, 0.85 + r1 * 0.35] },
+      indianGrass: { palette: ['#D6B56A', '#C8A458', '#E2C57E'], yOffset: -0.02, baseScale: (r1, r2) => [0.9 + r1 * 0.35, 0.95 + r2 * 0.45, 0.9 + r1 * 0.35] },
+      carex: { palette: ['#4A8B40', '#589B49', '#67AC54'], yOffset: -0.02, baseScale: (r1, r2) => [0.9 + r1 * 0.35, 0.88 + r2 * 0.38, 0.9 + r1 * 0.35] },
+      blueFescue: { palette: ['#6D9E96', '#7BAEA5', '#5F8F88'], yOffset: -0.02, baseScale: (r1, r2) => [0.9 + r1 * 0.35, 0.85 + r2 * 0.35, 0.9 + r1 * 0.35] },
+      variegatedSedge: { palette: ['#9BC065', '#A9CC72', '#8BB258'], yOffset: -0.02, baseScale: (r1, r2) => [0.9 + r1 * 0.35, 0.9 + r2 * 0.35, 0.9 + r1 * 0.35] },
+      clover: { palette: ['#459442', '#52A44D', '#3D863B'], yOffset: -0.01, baseScale: (r1, r2) => [0.9 + r1 * 0.35, 0.85 + r2 * 0.3, 0.9 + r1 * 0.35] },
+      moss: { palette: ['#5B9439', '#6AA445', '#4E8231'], yOffset: -0.01, baseScale: (r1, r2) => [0.95 + r1 * 0.4, 0.85 + r2 * 0.35, 0.95 + r1 * 0.4] },
+      dandelions: { palette: ['#FFFFFF', '#FFF8E0'], yOffset: -0.015, baseScale: (r1, r2) => [0.85 + r1 * 0.35, 0.9 + r2 * 0.38, 0.85 + r1 * 0.35] },
+      wildflowers: { palette: ['#FFFFFF', '#FFF8EE', '#F8F2FF'], yOffset: -0.015, baseScale: (r1, r2) => [0.85 + r1 * 0.38, 0.9 + r2 * 0.4, 0.85 + r1 * 0.38] },
+      ferns: { palette: ['#478E41', '#549E4B', '#3E7E38'], yOffset: -0.02, baseScale: (r1, r2) => [0.9 + r1 * 0.4, 0.88 + r2 * 0.4, 0.9 + r1 * 0.4] },
+      mushrooms: { palette: ['#FFFFFF', '#F7EEE2'], yOffset: -0.01, baseScale: (r1, r2) => [0.8 + r1 * 0.4, 0.82 + r2 * 0.4, 0.8 + r1 * 0.4] },
+      reeds: { palette: ['#6D9E49', '#7CAD54', '#5F8E3E'], yOffset: -0.02, baseScale: (r1, r2) => [0.85 + r1 * 0.35, 0.95 + r2 * 0.45, 0.85 + r1 * 0.35] },
+      cattails: { palette: ['#FFFFFF', '#F3F7E8'], yOffset: -0.02, baseScale: (r1, r2) => [0.85 + r1 * 0.35, 0.95 + r2 * 0.45, 0.85 + r1 * 0.35] },
+      rocks: { palette: ['#8E949A', '#9D968A', '#7E848C'], yOffset: -0.02, baseScale: (r1, r2) => [0.8 + r1 * 0.45, 0.75 + r2 * 0.4, 0.8 + r1 * 0.45] },
+      twigsLeaves: { palette: ['#A0784E', '#B58958', '#8D6742'], yOffset: 0.005, baseScale: (r1, r2) => [0.9 + r1 * 0.4, 0.9 + r2 * 0.3, 0.9 + r1 * 0.4] },
+      berryTufts: { palette: ['#FFFFFF', '#F5FAF0'], yOffset: -0.015, baseScale: (r1, r2) => [0.88 + r1 * 0.35, 0.9 + r2 * 0.38, 0.88 + r1 * 0.35] },
+      wheatGrain: { palette: ['#FFFFFF', '#FFF8E6'], yOffset: -0.02, baseScale: (r1, r2) => [0.9 + r1 * 0.35, 0.95 + r2 * 0.42, 0.9 + r1 * 0.35] },
+      butterbur: { palette: ['#FFFFFF', '#F2FAEC'], yOffset: -0.02, baseScale: (r1, r2) => [0.9 + r1 * 0.4, 0.9 + r2 * 0.38, 0.9 + r1 * 0.4] },
+      woodAnemone: { palette: ['#FFFFFF', '#FAF6FF'], yOffset: -0.01, baseScale: (r1, r2) => [0.88 + r1 * 0.35, 0.88 + r2 * 0.35, 0.88 + r1 * 0.35] },
+      lavenderLupine: { palette: ['#FFFFFF', '#F6F0FF'], yOffset: -0.02, baseScale: (r1, r2) => [0.88 + r1 * 0.35, 0.92 + r2 * 0.4, 0.88 + r1 * 0.35] },
+      marshMarigold: { palette: ['#FFFFFF', '#FFFBEB'], yOffset: -0.015, baseScale: (r1, r2) => [0.88 + r1 * 0.35, 0.88 + r2 * 0.35, 0.88 + r1 * 0.35] },
+      waterLilies: { palette: ['#FFFFFF', '#F4FBF0'], yOffset: 0.015, floating: true, baseScale: (r1) => [0.85 + r1 * 0.5, 0.85 + r1 * 0.5, 0.85 + r1 * 0.5] },
+      horsetail: { palette: ['#FFFFFF', '#F1FAEB'], yOffset: -0.02, baseScale: (r1, r2) => [0.85 + r1 * 0.35, 0.92 + r2 * 0.4, 0.85 + r1 * 0.35] },
+      wildCarrotYarrow: { palette: ['#FFFFFF', '#FCFBF2'], yOffset: -0.015, baseScale: (r1, r2) => [0.88 + r1 * 0.35, 0.92 + r2 * 0.38, 0.88 + r1 * 0.35] },
+      foxgloveMullein: { palette: ['#FFFFFF', '#FDF3FA'], yOffset: -0.02, baseScale: (r1, r2) => [0.88 + r1 * 0.35, 0.95 + r2 * 0.42, 0.88 + r1 * 0.35] },
+      meadowsweetLoosestrife: { palette: ['#FFFFFF', '#FDF8F2'], yOffset: -0.02, baseScale: (r1, r2) => [0.88 + r1 * 0.35, 0.92 + r2 * 0.4, 0.88 + r1 * 0.35] },
+      chicoryBurnet: { palette: ['#FFFFFF', '#F2F6FF'], yOffset: -0.015, baseScale: (r1, r2) => [0.88 + r1 * 0.35, 0.9 + r2 * 0.38, 0.88 + r1 * 0.35] },
+      brackenFern: { palette: ['#FFFFFF', '#EFF8E8'], yOffset: -0.02, baseScale: (r1, r2) => [0.9 + r1 * 0.4, 0.92 + r2 * 0.4, 0.9 + r1 * 0.4] },
+      wildGarlic: { palette: ['#FFFFFF', '#F5FBF0'], yOffset: -0.015, baseScale: (r1, r2) => [0.88 + r1 * 0.35, 0.9 + r2 * 0.35, 0.88 + r1 * 0.35] },
+      hazelScrub: { palette: ['#FFFFFF', '#EEF7E6'], yOffset: -0.03, baseScale: (r1, r2) => [0.92 + r1 * 0.4, 0.92 + r2 * 0.4, 0.92 + r1 * 0.4] },
+      blackthornBramble: { palette: ['#FFFFFF', '#EFF6E8'], yOffset: -0.03, baseScale: (r1, r2) => [0.92 + r1 * 0.4, 0.92 + r2 * 0.4, 0.92 + r1 * 0.4] },
+      arrowheadRush: { palette: ['#FFFFFF', '#EFF8EA'], yOffset: -0.02, baseScale: (r1, r2) => [0.88 + r1 * 0.35, 0.92 + r2 * 0.4, 0.88 + r1 * 0.35] },
+      duckweedFrogbit: { palette: ['#FFFFFF', '#EEFBE4'], yOffset: 0.008, floating: true, baseScale: (r1) => [0.85 + r1 * 0.5, 0.85 + r1 * 0.5, 0.85 + r1 * 0.5] },
+    };
+
+    for (let i = 0; i < pinnedPlants.length; i++) {
+      const p = pinnedPlants[i];
+      const key = p.extraKind ?? p.varietyKind;
+      if (!key || key === 'normal' || key === 'custom') continue;
+      const targetBucket = (buckets as Record<string, InstanceTransform[] | undefined>)[key];
+      const spec = pinnedDefaults[key];
+      if (!targetBucket || !spec) continue;
+      const r1 = hash2(p.x, p.z, p.seed + 1.3);
+      const r2 = hash2(p.x, p.z, p.seed + 3.7);
+      const ry = hash2(p.x, p.z, p.seed + 7.1) * Math.PI * 2;
+      const groundY = sampleTerrainHeight(terrain, p.x, p.z);
+      const py = spec.floating
+        ? Math.max(groundY + spec.yOffset, waterLevel + spec.yOffset)
+        : groundY + spec.yOffset;
+      const [sx, sy, sz] = evalSizedScale(spec.baseScale, r1, r2, {
+        scale: p.sizeScale,
+        variation: p.sizeVariation,
+      });
+      const col = spec.palette[Math.floor(r1 * spec.palette.length) % spec.palette.length];
+      if (key === 'dandelions' && r2 > 0.62) {
+        buckets.dandelionPuffs.push({ x: p.x, y: py, z: p.z, sx, sy, sz, ry, col });
+      } else {
+        targetBucket.push({ x: p.x, y: py, z: p.z, sx, sy, sz, ry, col });
+      }
+    }
   }
 
   const group = new THREE.Group();
@@ -2547,8 +3365,10 @@ export function buildGrassEcosystemPropsGroup(
   const makeSwayMat = (
     swayAmp: number,
     swayFreq: number,
-    roughness = 0.7,
-    refHeight = 0.85
+    roughness = 0.68,
+    refHeight = 0.85,
+    translucency = 0.36,
+    heroPush = 1.0
   ) => {
     const mat = new MeshStandardNodeMaterial({
       color: '#FFFFFF',
@@ -2557,12 +3377,17 @@ export function buildGrassEcosystemPropsGroup(
       metalness: 0.0,
       side: THREE.DoubleSide,
     });
-    return attachGroundAnchoredSway(mat, uTime, {
+    attachGroundAnchoredSway(mat, uTime, {
       swayAmp,
       swayFreq,
       windStr,
       refHeight,
+      heroPush,
     });
+    if (translucency > 0.01) {
+      attachWeedsJsTranslucency(mat, translucency, refHeight);
+    }
+    return mat;
   };
 
   const makeCattailHeadSwayMat = (swayAmp: number, swayFreq: number, refHeight = 1.15) => {
@@ -2617,7 +3442,7 @@ export function buildGrassEcosystemPropsGroup(
   };
 
   const makeSoftPuffHaloMat = (swayAmp: number, freq: number): MeshStandardNodeMaterial => {
-    const mat = makeSwayMat(swayAmp, freq, 0.95, 0.48);
+    const mat = makeSwayMat(swayAmp, freq, 0.95, 0.48, 0.0, 1.0);
     mat.transparent = true;
     mat.depthWrite = false;
     mat.roughness = 1.0;
@@ -2675,6 +3500,32 @@ export function buildGrassEcosystemPropsGroup(
       buckets.carex
     );
   }
+  if (buckets.blueFescue.length > 0) {
+    const bfBuckets: InstanceTransform[][] = [[], []];
+    buckets.blueFescue.forEach((it, idx) => bfBuckets[idx % 2].push(it));
+    bfBuckets.forEach((list, vIdx) => {
+      if (list.length === 0) return;
+      addInstanced(
+        `GrassVarietyBlueFescue_v${vIdx}`,
+        createWeedsJsBlueFescueGeometry(vIdx as 0 | 1),
+        makeSwayMat(0.072, 1.95, 0.68, 0.34, 0.32, 0.88),
+        list
+      );
+    });
+  }
+  if (buckets.variegatedSedge.length > 0) {
+    const vsBuckets: InstanceTransform[][] = [[], []];
+    buckets.variegatedSedge.forEach((it, idx) => vsBuckets[idx % 2].push(it));
+    vsBuckets.forEach((list, vIdx) => {
+      if (list.length === 0) return;
+      addInstanced(
+        `GrassVarietyVariegatedSedge_v${vIdx}`,
+        createWeedsJsVariegatedSedgeGeometry(vIdx as 0 | 1),
+        makeSwayMat(0.092, 1.8, 0.64, 0.44, 0.42, 0.96),
+        list
+      );
+    });
+  }
   if (buckets.clover.length > 0) {
     addInstanced(
       'GrassVarietyClover',
@@ -2687,7 +3538,14 @@ export function buildGrassEcosystemPropsGroup(
     addInstanced(
       'GrassVarietyMoss',
       createSmoothMossClumpGeometry(),
-      new THREE.MeshStandardMaterial({ color: '#FFFFFF', vertexColors: true, roughness: 0.9, metalness: 0.0 }),
+      new THREE.MeshStandardMaterial({
+        color: '#FFFFFF',
+        vertexColors: true,
+        roughness: 0.97,
+        metalness: 0.0,
+        envMapIntensity: 0.06,
+        side: THREE.DoubleSide,
+      }),
       buckets.moss
     );
   }
@@ -2720,19 +3578,24 @@ export function buildGrassEcosystemPropsGroup(
       if (list.length === 0) return;
       addInstanced(
         `GrassExtraWildflowers_v${vIdx}`,
-        createSculptedWildflowerVariantGeometry(vIdx as 0 | 1 | 2),
-        makeSwayMat(0.078, 2.0, 0.62, 0.44),
+        createWeedsJsMeadowWildflowerGeometry(vIdx as 0 | 1 | 2),
+        makeSwayMat(0.082, 2.0, 0.60, 0.42, 0.42, 1.05),
         list
       );
     });
   }
   if (buckets.ferns.length > 0) {
-    addInstanced(
-      'GrassExtraFerns',
-      createWoodlandFernGeometry(),
-      makeSwayMat(0.068, 1.55, 0.72, 0.58),
-      buckets.ferns
-    );
+    const fernBuckets: InstanceTransform[][] = [[], []];
+    buckets.ferns.forEach((it, idx) => fernBuckets[idx % 2].push(it));
+    fernBuckets.forEach((list, vIdx) => {
+      if (list.length === 0) return;
+      addInstanced(
+        `GrassExtraFerns_v${vIdx}`,
+        createWeedsJsWoodlandFernGeometry(vIdx as 0 | 1),
+        makeSwayMat(0.072, 1.55, 0.66, 0.56, 0.44, 1.05),
+        list
+      );
+    });
   }
   if (buckets.mushrooms.length > 0) {
     // Mix wild woodland mushroom varieties across grass presets (Portobello, Fly Agaric, Morel, Chanterelle)
@@ -2823,22 +3686,293 @@ export function buildGrassEcosystemPropsGroup(
     addInstanced(
       'GrassExtraBerryTufts',
       createBerryTuftGeometry(),
-      makeSwayMat(0.058, 1.8, 0.72, 0.38),
+      makeSwayMat(0.058, 1.8, 0.72, 0.38, 0.32, 0.85),
       buckets.berryTufts
     );
+  }
+
+  // --- WeedsJS Procedural Flora Batches ---
+  if (buckets.wheatGrain.length > 0) {
+    const wheatBuckets: InstanceTransform[][] = [[], []];
+    buckets.wheatGrain.forEach((it, idx) => wheatBuckets[idx % 2].push(it));
+    wheatBuckets.forEach((list, vIdx) => {
+      if (list.length === 0) return;
+      addInstanced(
+        `GrassExtraWeedsWheat_v${vIdx}`,
+        createWeedsJsHeritageWheatGeometry(vIdx as 0 | 1),
+        makeSwayMat(0.118, 1.85, 0.66, 0.78, 0.44, 1.12),
+        list
+      );
+    });
+  }
+  if (buckets.butterbur.length > 0) {
+    const bbBuckets: InstanceTransform[][] = [[], []];
+    buckets.butterbur.forEach((it, idx) => bbBuckets[idx % 2].push(it));
+    bbBuckets.forEach((list, vIdx) => {
+      if (list.length === 0) return;
+      addInstanced(
+        `GrassExtraWeedsButterbur_v${vIdx}`,
+        createWeedsJsButterburGeometry(vIdx as 0 | 1),
+        makeSwayMat(0.056, 1.4, 0.64, 0.46, 0.40, 0.95),
+        list
+      );
+    });
+  }
+  if (buckets.woodAnemone.length > 0) {
+    const anBuckets: InstanceTransform[][] = [[], []];
+    buckets.woodAnemone.forEach((it, idx) => anBuckets[idx % 2].push(it));
+    anBuckets.forEach((list, vIdx) => {
+      if (list.length === 0) return;
+      addInstanced(
+        `GrassExtraWeedsAnemone_v${vIdx}`,
+        createWeedsJsWoodAnemoneGeometry(vIdx as 0 | 1),
+        makeSwayMat(0.072, 2.05, 0.58, 0.30, 0.44, 0.95),
+        list
+      );
+    });
+  }
+  if (buckets.lavenderLupine.length > 0) {
+    const lavBuckets: InstanceTransform[][] = [[], []];
+    buckets.lavenderLupine.forEach((it, idx) => lavBuckets[idx % 2].push(it));
+    lavBuckets.forEach((list, vIdx) => {
+      if (list.length === 0) return;
+      addInstanced(
+        `GrassExtraWeedsLavender_v${vIdx}`,
+        createWeedsJsLavenderLupineGeometry(vIdx as 0 | 1),
+        makeSwayMat(0.095, 1.85, 0.62, 0.58, 0.40, 1.08),
+        list
+      );
+    });
+  }
+  if (buckets.marshMarigold.length > 0) {
+    const mmBuckets: InstanceTransform[][] = [[], []];
+    buckets.marshMarigold.forEach((it, idx) => mmBuckets[idx % 2].push(it));
+    mmBuckets.forEach((list, vIdx) => {
+      if (list.length === 0) return;
+      addInstanced(
+        `GrassExtraWeedsMarshMarigold_v${vIdx}`,
+        createWeedsJsMarshMarigoldGeometry(vIdx as 0 | 1),
+        makeSwayMat(0.068, 1.85, 0.56, 0.34, 0.42, 0.92),
+        list
+      );
+    });
+  }
+  if (buckets.waterLilies.length > 0) {
+    const wlBuckets: InstanceTransform[][] = [[], []];
+    buckets.waterLilies.forEach((it, idx) => wlBuckets[idx % 2].push(it));
+    wlBuckets.forEach((list, vIdx) => {
+      if (list.length === 0) return;
+      addInstanced(
+        `GrassExtraWeedsWaterLilies_v${vIdx}`,
+        createWeedsJsWaterLilyGeometry(vIdx as 0 | 1),
+        makeSwayMat(0.022, 1.35, 0.46, 0.24, 0.36, 0.28),
+        list
+      );
+    });
+  }
+  if (buckets.horsetail.length > 0) {
+    const htBuckets: InstanceTransform[][] = [[], []];
+    buckets.horsetail.forEach((it, idx) => htBuckets[idx % 2].push(it));
+    htBuckets.forEach((list, vIdx) => {
+      if (list.length === 0) return;
+      addInstanced(
+        `GrassExtraWeedsHorsetail_v${vIdx}`,
+        createWeedsJsHorsetailGeometry(vIdx as 0 | 1),
+        makeSwayMat(0.092, 1.75, 0.68, 0.66, 0.36, 1.05),
+        list
+      );
+    });
+  }
+  if (buckets.wildCarrotYarrow.length > 0) {
+    const wcBuckets: InstanceTransform[][] = [[], []];
+    buckets.wildCarrotYarrow.forEach((it, idx) => wcBuckets[idx % 2].push(it));
+    wcBuckets.forEach((list, vIdx) => {
+      if (list.length === 0) return;
+      addInstanced(
+        `GrassExtraWeedsYarrow_v${vIdx}`,
+        createWeedsJsWildCarrotYarrowGeometry(vIdx as 0 | 1),
+        makeSwayMat(0.11, 1.9, 0.6, 0.68, 0.44, 1.08),
+        list
+      );
+    });
+  }
+  if (buckets.foxgloveMullein.length > 0) {
+    const fmBuckets: InstanceTransform[][] = [[], []];
+    buckets.foxgloveMullein.forEach((it, idx) => fmBuckets[idx % 2].push(it));
+    fmBuckets.forEach((list, vIdx) => {
+      if (list.length === 0) return;
+      addInstanced(
+        `GrassExtraWeedsMullein_v${vIdx}`,
+        createWeedsJsFoxgloveMulleinGeometry(vIdx as 0 | 1),
+        makeSwayMat(0.085, 1.55, 0.66, 0.85, 0.38, 1.0),
+        list
+      );
+    });
+  }
+  if (buckets.meadowsweetLoosestrife.length > 0) {
+    const mlBuckets: InstanceTransform[][] = [[], []];
+    buckets.meadowsweetLoosestrife.forEach((it, idx) => mlBuckets[idx % 2].push(it));
+    mlBuckets.forEach((list, vIdx) => {
+      if (list.length === 0) return;
+      addInstanced(
+        `GrassExtraWeedsMeadowsweet_v${vIdx}`,
+        createWeedsJsMeadowsweetLoosestrifeGeometry(vIdx as 0 | 1),
+        makeSwayMat(0.105, 1.85, 0.62, 0.72, 0.42, 1.05),
+        list
+      );
+    });
+  }
+  if (buckets.chicoryBurnet.length > 0) {
+    const cbBuckets: InstanceTransform[][] = [[], []];
+    buckets.chicoryBurnet.forEach((it, idx) => cbBuckets[idx % 2].push(it));
+    cbBuckets.forEach((list, vIdx) => {
+      if (list.length === 0) return;
+      addInstanced(
+        `GrassExtraWeedsChicory_v${vIdx}`,
+        createWeedsJsChicoryBurnetGeometry(vIdx as 0 | 1),
+        makeSwayMat(0.10, 1.95, 0.6, 0.56, 0.42, 1.05),
+        list
+      );
+    });
+  }
+  if (buckets.brackenFern.length > 0) {
+    const bfBuckets: InstanceTransform[][] = [[], []];
+    buckets.brackenFern.forEach((it, idx) => bfBuckets[idx % 2].push(it));
+    bfBuckets.forEach((list, vIdx) => {
+      if (list.length === 0) return;
+      addInstanced(
+        `GrassExtraWeedsBracken_v${vIdx}`,
+        createWeedsJsBrackenFernGeometry(vIdx as 0 | 1),
+        makeSwayMat(0.088, 1.65, 0.62, 0.7, 0.45, 0.98),
+        list
+      );
+    });
+  }
+  if (buckets.wildGarlic.length > 0) {
+    const wgBuckets: InstanceTransform[][] = [[], []];
+    buckets.wildGarlic.forEach((it, idx) => wgBuckets[idx % 2].push(it));
+    wgBuckets.forEach((list, vIdx) => {
+      if (list.length === 0) return;
+      addInstanced(
+        `GrassExtraWeedsWildGarlic_v${vIdx}`,
+        createWeedsJsWildGarlicGeometry(vIdx as 0 | 1),
+        makeSwayMat(0.068, 2.0, 0.56, 0.34, 0.44, 0.92),
+        list
+      );
+    });
+  }
+  if (buckets.hazelScrub.length > 0) {
+    const hsBuckets: InstanceTransform[][] = [[], []];
+    buckets.hazelScrub.forEach((it, idx) => hsBuckets[idx % 2].push(it));
+    hsBuckets.forEach((list, vIdx) => {
+      if (list.length === 0) return;
+      addInstanced(
+        `GrassExtraWeedsHazelScrub_v${vIdx}`,
+        createWeedsJsHazelScrubGeometry(vIdx as 0 | 1),
+        makeSwayMat(0.064, 1.45, 0.68, 0.88, 0.4, 0.62),
+        list
+      );
+    });
+  }
+  if (buckets.blackthornBramble.length > 0) {
+    const bbBuckets: InstanceTransform[][] = [[], []];
+    buckets.blackthornBramble.forEach((it, idx) => bbBuckets[idx % 2].push(it));
+    bbBuckets.forEach((list, vIdx) => {
+      if (list.length === 0) return;
+      addInstanced(
+        `GrassExtraWeedsBramble_v${vIdx}`,
+        createWeedsJsBlackthornBrambleGeometry(vIdx as 0 | 1),
+        makeSwayMat(0.058, 1.5, 0.66, 0.72, 0.36, 0.58),
+        list
+      );
+    });
+  }
+  if (buckets.arrowheadRush.length > 0) {
+    const arBuckets: InstanceTransform[][] = [[], []];
+    buckets.arrowheadRush.forEach((it, idx) => arBuckets[idx % 2].push(it));
+    arBuckets.forEach((list, vIdx) => {
+      if (list.length === 0) return;
+      addInstanced(
+        `GrassExtraWeedsArrowhead_v${vIdx}`,
+        createWeedsJsArrowheadRushGeometry(vIdx as 0 | 1),
+        makeSwayMat(0.082, 1.8, 0.58, 0.54, 0.4, 0.96),
+        list
+      );
+    });
+  }
+  if (buckets.duckweedFrogbit.length > 0) {
+    const dwBuckets: InstanceTransform[][] = [[], []];
+    buckets.duckweedFrogbit.forEach((it, idx) => dwBuckets[idx % 2].push(it));
+    dwBuckets.forEach((list, vIdx) => {
+      if (list.length === 0) return;
+      addInstanced(
+        `GrassExtraWeedsDuckweed_v${vIdx}`,
+        createWeedsJsDuckweedFrogbitGeometry(vIdx as 0 | 1),
+        makeSwayMat(0.018, 1.4, 0.48, 0.22, 0.34, 0.22),
+        list
+      );
+    });
   }
 
   return group.children.length > 0 ? group : null;
 }
 
 /**
- * Attaches a mathematically ground-locked circular-arc cantilever wind sway shader to an
- * InstancedMesh or Mesh NodeMaterial.
+ * Attaches WeedsJS-inspired backlit subsurface leaf & petal translucency to a
+ * vertex-colored botanical MeshStandardNodeMaterial. Thin upper leaves, petals,
+ * fern fronds, and wheat awns glow warmly when sunlight shines behind or across them.
+ */
+export function attachWeedsJsTranslucency(
+  mat: MeshStandardNodeMaterial,
+  strength = 0.36,
+  refHeight = 0.65
+): MeshStandardNodeMaterial {
+  const safeStrength = THREE.MathUtils.clamp(strength, 0.0, 0.85);
+  const safeRefH = Math.max(0.18, refHeight);
+
+  mat.emissiveNode = Fn(() => {
+    const worldPos = modelWorldMatrix.mul(vec4(positionLocal, 1.0)).xyz;
+    const viewDir = normalize(cameraPosition.sub(worldPos).add(vec3(0.0001)));
+    const sunDir = normalize(sharedFloraLiveUniforms.uSunDir);
+
+    // Dual-lobe botanical transmission: bright backlit chlorophyll glow + soft wrap sheen
+    const backDot = clamp(dot(viewDir.negate(), sunDir), 0.0, 1.0);
+    const backLobe = pow(backDot, 2.5);
+    const wrapLobe = clamp(dot(viewDir.negate(), sunDir).mul(0.5).add(0.5), 0.0, 1.0).mul(0.22);
+
+    const hT = clamp(max(float(0.0), positionGeometry.y).div(float(safeRefH)), 0.0, 1.0);
+    const thinTipMask = mix(float(0.22), float(1.0), smoothstep(0.06, 0.78, hT));
+
+    const vCol = attribute('color', 'vec3');
+    const warmChlorophyll = vec3(1.14, 1.06, 0.72);
+    const sunCol = vec3(
+      sharedFloraLiveUniforms.uSunColor.r,
+      sharedFloraLiveUniforms.uSunColor.g,
+      sharedFloraLiveUniforms.uSunColor.b
+    );
+    const sunScale = clamp(sharedFloraLiveUniforms.uSunIntensity.mul(0.42), 0.14, 0.95);
+
+    return vCol
+      .mul(warmChlorophyll)
+      .mul(sunCol)
+      .mul(backLobe.mul(0.95).add(wrapLobe))
+      .mul(thinTipMask)
+      .mul(sunScale)
+      .mul(float(safeStrength));
+  })();
+
+  return mat;
+}
+
+/**
+ * Attaches a mathematically ground-locked circular-arc cantilever wind sway + live
+ * character (Nigel) parting shader to an InstancedMesh or Mesh NodeMaterial.
  *
  * CRITICAL: In Three.js WebGPU NodeMaterial, `instanceMatrix` is applied to `positionLocal`
  * BEFORE `positionNode` executes! Using `positionGeometry.y` (where root base === 0.0)
  * ensures every plant stays 100% pinned at its ground root regardless of terrain elevation,
- * while its stems & upper leaves bend gracefully in a natural arc with the breeze.
+ * while its stems, fronds & blossoms bend smoothly with rolling wind waves AND part away
+ * whenever Nigel or any character walks through them.
  */
 export function attachGroundAnchoredSway(
   mat: MeshStandardNodeMaterial,
@@ -2848,11 +3982,13 @@ export function attachGroundAnchoredSway(
     swayFreq: number;
     windStr?: number;
     refHeight?: number;
+    heroPush?: number;
   }
 ): MeshStandardNodeMaterial {
   const windStr = THREE.MathUtils.clamp(opts.windStr ?? 1.0, 0.15, 2.2);
   const refHeight = Math.max(0.18, opts.refHeight ?? 0.85);
-  const maxTiltRad = THREE.MathUtils.clamp(opts.swayAmp * 2.15 * windStr, 0.035, 0.54);
+  const heroPushAmt = THREE.MathUtils.clamp(opts.heroPush ?? 1.0, 0.0, 1.4);
+  const baseTiltRad = THREE.MathUtils.clamp(opts.swayAmp * 2.15 * windStr, 0.035, 0.54);
 
   mat.positionNode = Fn(() => {
     const worldPos = modelWorldMatrix.mul(vec4(positionLocal, 1.0)).xyz;
@@ -2862,20 +3998,49 @@ export function attachGroundAnchoredSway(
     const windDir = normalize(vec2(0.84, 0.54));
     const windPerp = vec2(windDir.y.negate(), windDir.x);
 
+    // Couple seamlessly to scene live wind intensity (calm breeze -> storm gusts)
+    const liveWindScale = clamp(
+      float(0.45).add(sharedFloraLiveUniforms.uWindStrength.mul(0.55)),
+      0.35,
+      1.85
+    );
+    const maxTilt = float(baseTiltRad).mul(liveWindScale);
+
     // Coherent rolling breeze wave synchronized with StylizedGrassSystem
     const waveAlong = dot(vec2(worldPos.x, worldPos.z), windDir)
       .mul(0.095)
       .sub(uTime.mul(1.45));
     const rollingWave = sin(waveAlong).mul(0.5).add(0.5);
     const localPhase = worldPos.x.mul(0.38).add(worldPos.z.mul(0.34)).add(uTime.mul(opts.swayFreq));
-    const alongAngle = float(maxTiltRad).mul(
+    const alongAngle = maxTilt.mul(
       float(0.16).add(rollingWave.mul(0.52)).add(sin(localPhase).mul(0.45))
     );
-    const crossAngle = sin(localPhase.mul(0.79)).mul(maxTiltRad * 0.32);
+    const crossAngle = sin(localPhase.mul(0.79)).mul(maxTilt.mul(0.32));
 
-    const bendVec = windDir.mul(alongAngle).add(windPerp.mul(crossAngle));
+    const bendVec = windDir.mul(alongAngle).add(windPerp.mul(crossAngle)).toVar();
+
+    // Live radial character parting (Nigel / any actor walking through flowers, ferns & wheat!)
+    if (heroPushAmt > 0.01) {
+      If(sharedFloraLiveUniforms.uHeroActive.greaterThan(0.5), () => {
+        const heroPos = sharedFloraLiveUniforms.uHeroPos;
+        const fromHero = vec2(worldPos.x.sub(heroPos.x), worldPos.z.sub(heroPos.z));
+        const hDist = length(fromHero);
+        const vertGap = abs(worldPos.y.sub(heroPos.y));
+        If(hDist.lessThan(1.9).and(vertGap.lessThan(2.6)), () => {
+          const pushFalloff = float(1.0).sub(smoothstep(0.18, 1.9, hDist));
+          const pushDir = select(
+            hDist.greaterThan(0.001),
+            fromHero.div(max(hDist, 0.001)),
+            windDir
+          );
+          const pushAngle = pushFalloff.mul(float(0.95 * heroPushAmt));
+          bendVec.addAssign(pushDir.mul(pushAngle));
+        });
+      });
+    }
+
     const rawTheta = length(bendVec);
-    const theta = clamp(rawTheta, 0.0, 0.58);
+    const theta = min(rawTheta, float(1.05));
     const bendDir = select(
       rawTheta.greaterThan(0.0001),
       bendVec.div(max(rawTheta, 0.0001)),

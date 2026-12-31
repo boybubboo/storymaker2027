@@ -707,7 +707,7 @@ export const StoryLeftPanel: React.FC<StoryLeftPanelProps> = ({
                 active ? `${EMBOSSED_TAB_YELLOW} font-black` : `${EMBOSSED_TAB_DARKER} font-extrabold`
               }`}
             >
-              <Icon size={13} strokeWidth={active ? 2.4 : 2.1} className="shrink-0" />
+              <Icon size={16} strokeWidth={active ? 2.6 : 2.3} className="shrink-0" />
               <span>{tab.label}</span>
             </button>
           );

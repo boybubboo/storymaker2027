@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Box,
   Camera,
+  ChevronDown,
   ChevronRight,
   CloudSun,
   Film,
@@ -50,7 +51,7 @@ import {
 } from '../../world/DrawnWorldIcons';
 
 const LookSectionLabel: React.FC<{ title: string; icon?: React.ReactNode }> = ({ title, icon }) => (
-  <div className="flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-[#9AA39C] px-0.5">
+  <div className="flex items-center gap-1.5 text-[10.5px] font-black uppercase tracking-[0.08em] text-slate-600 dark:text-[#9AA39C] px-0.5">
     {icon}
     <span>{title}</span>
   </div>
@@ -88,49 +89,42 @@ export interface StoryLeftLookTabProps {
 const SCENERY_CATEGORIES: Array<{
   id: StorySceneryDomainId;
   label: string;
-  hint: string;
   accent: string;
-  Icon: React.FC<{ size?: number; className?: string }>;
+  Icon: React.FC<{ size?: number; strokeWidth?: number; className?: string }>;
 }> = [
   {
     id: 'mountains',
-    label: 'Terrain, Rocks & Caves',
-    hint: 'Sculpt, paint ground, rocks & caves',
+    label: 'TERRAIN',
     accent: '#CF8B57',
     Icon: Mountain,
   },
   {
     id: 'water',
-    label: 'Water',
-    hint: 'Lakes, rivers & shoreline',
+    label: 'WATER',
     accent: '#6398B5',
     Icon: Waves,
   },
   {
     id: 'grass',
-    label: 'Grass & Meadows',
-    hint: 'Lush blades & turf fields',
+    label: 'GRASS',
     accent: '#5A8770',
     Icon: Sprout,
   },
   {
     id: 'dirtRoads',
-    label: 'Paths & Roads',
-    hint: 'Dirt trails, stone & bridges',
+    label: 'PATHS',
     accent: '#B88454',
     Icon: Route,
   },
   {
     id: 'flora',
-    label: 'Flora & Trees',
-    hint: 'Trees, bushes & wildflowers',
+    label: 'FLORA',
     accent: '#5A8770',
     Icon: Trees,
   },
   {
     id: 'buildings',
-    label: 'Buildings',
-    hint: 'Walls, roofs, arches & doors',
+    label: 'BUILDINGS',
     accent: '#CF8B57',
     Icon: Box,
   },
@@ -165,6 +159,7 @@ export const StoryLeftLookTab: React.FC<StoryLeftLookTabProps> = ({
   const { currentProject, currentLevel } = store;
   const levels = currentProject?.levels ?? [];
   const look = sceneState.look;
+  const [groundReactOpen, setGroundReactOpen] = useState(false);
 
   const keyLight =
     sceneState.lights.find((l) => l.id === 'light_key_sun' || l.id === 'key_light') ??
@@ -198,55 +193,66 @@ export const StoryLeftLookTab: React.FC<StoryLeftLookTabProps> = ({
         <button
           type="button"
           onClick={() => onChangeLookSubTab('scenery')}
-          className={`py-1.5 px-2 rounded-lg text-[11px] font-bold inline-flex items-center justify-center gap-1.5 transition-all ${EMBOSSED_TAB_BASE} ${
+          className={`py-2 px-2 rounded-lg text-[11.5px] font-black uppercase tracking-wider inline-flex items-center justify-center gap-1.5 transition-all ${EMBOSSED_TAB_BASE} ${
             lookSubTab === 'scenery' ? EMBOSSED_TAB_YELLOW : EMBOSSED_TAB_DARK
           }`}
         >
-          <Mountain size={12} />
-          <span>Scenery</span>
+          <Mountain size={16} strokeWidth={2.5} />
+          <span>SCENERY</span>
         </button>
         <button
           type="button"
           onClick={() => onChangeLookSubTab('lighting')}
-          className={`py-1.5 px-2 rounded-lg text-[11px] font-bold inline-flex items-center justify-center gap-1.5 transition-all ${EMBOSSED_TAB_BASE} ${
+          className={`py-2 px-2 rounded-lg text-[11.5px] font-black uppercase tracking-wider inline-flex items-center justify-center gap-1.5 transition-all ${EMBOSSED_TAB_BASE} ${
             lookSubTab === 'lighting' ? EMBOSSED_TAB_YELLOW : EMBOSSED_TAB_DARK
           }`}
         >
-          <CloudSun size={12} />
-          <span>Light &amp; Sky</span>
+          <CloudSun size={16} strokeWidth={2.5} />
+          <span>LIGHT &amp; SKY</span>
         </button>
       </div>
 
       {/* TAB 1: SCENERY (World Creation Right Inside Story) */}
       {lookSubTab === 'scenery' ? (
-        <div className="space-y-3">
-          {/* Set Mode Toggle: Studio Floor vs 3D World Set */}
-          <div className="rounded-xl p-2 bg-[#D8E0D6] dark:bg-[#161A17] border border-[#BAC4BB] dark:border-[#2C352F] space-y-2">
-            <div className="grid grid-cols-2 gap-1">
+        <div className="space-y-2">
+          {/* Compact Single-Line Set Mode Toggle + Location Picker */}
+          <div className="rounded-xl p-1.5 bg-[#D8E0D6] dark:bg-[#161A17] border border-[#BAC4BB] dark:border-[#2C352F] flex items-center gap-1.5">
+            <div
+              role="group"
+              aria-label="Set Mode"
+              className="grid grid-cols-2 gap-0.5 p-0.5 rounded-lg bg-[#C9D3C7] dark:bg-[#101411] border border-[#BAC4BB] dark:border-[#2C352F] shrink-0"
+            >
               <button
                 type="button"
                 onClick={() => onToggleWorldSet(false)}
-                className={`py-1.5 px-2 rounded-lg text-[10px] font-bold inline-flex items-center justify-center gap-1 ${EMBOSSED_TAB_BASE} ${
-                  !sceneState.worldImported ? EMBOSSED_TAB_GREEN : EMBOSSED_TAB_DARK
+                title="Studio Floor"
+                aria-pressed={!sceneState.worldImported}
+                className={`px-2 py-1 rounded-md text-[10px] font-black uppercase tracking-wide transition-colors ${
+                  !sceneState.worldImported
+                    ? 'bg-[#2BB673] text-[#0D1A12] shadow-sm'
+                    : 'text-slate-700 dark:text-[#9AA39C] hover:text-slate-900 dark:hover:text-[#ECEFEA]'
                 }`}
               >
-                <span>Studio Floor</span>
+                Floor
               </button>
               <button
                 type="button"
                 onClick={() => onToggleWorldSet(true)}
-                className={`py-1.5 px-2 rounded-lg text-[10px] font-bold inline-flex items-center justify-center gap-1 ${EMBOSSED_TAB_BASE} ${
-                  sceneState.worldImported ? EMBOSSED_TAB_GREEN : EMBOSSED_TAB_DARK
+                title="3D World Set"
+                aria-pressed={sceneState.worldImported}
+                className={`px-2 py-1 rounded-md text-[10px] font-black uppercase tracking-wide inline-flex items-center justify-center gap-1 transition-colors ${
+                  sceneState.worldImported
+                    ? 'bg-[#2BB673] text-[#0D1A12] shadow-sm'
+                    : 'text-slate-700 dark:text-[#9AA39C] hover:text-slate-900 dark:hover:text-[#ECEFEA]'
                 }`}
               >
-                <Globe size={11} />
-                <span>3D World Set</span>
+                <Globe size={11} strokeWidth={2.5} />
+                <span>3D</span>
               </button>
             </div>
 
-            {/* Compact Location / Set Switcher */}
             {levels.length > 0 && (
-              <div className="flex items-center gap-1.5">
+              <>
                 <select
                   value={currentLevel?.id ?? levels[0]?.id ?? ''}
                   onChange={(e) => {
@@ -269,22 +275,17 @@ export const StoryLeftLookTab: React.FC<StoryLeftLookTabProps> = ({
                     if (!sceneState.worldImported) onToggleWorldSet(true);
                   }}
                   title="Create a new location set"
-                  className={`px-2 py-1.5 rounded-lg text-[10px] font-bold inline-flex items-center gap-1 shrink-0 ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_DARK}`}
+                  aria-label="Create a new location set"
+                  className={`p-1.5 rounded-lg inline-flex items-center justify-center shrink-0 ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_DARK}`}
                 >
-                  <Plus size={11} />
-                  <span>New</span>
+                  <Plus size={14} strokeWidth={2.6} />
                 </button>
-              </div>
+              </>
             )}
           </div>
 
           {/* Scenery Categories (Left = Choose, Right = Tune & Brush) */}
           <div className="space-y-1.5">
-            <LookSectionLabel
-              title="Build Scenery"
-              icon={<Mountain size={12} className="text-[#856A28] dark:text-[#DEC37E]" />}
-            />
-
             {SCENERY_CATEGORIES.map((cat) => {
               const Icon = cat.Icon;
               const active = activeSceneryDomain === cat.id;
@@ -293,36 +294,28 @@ export const StoryLeftLookTab: React.FC<StoryLeftLookTabProps> = ({
                   key={cat.id}
                   type="button"
                   onClick={() => onSelectSceneryDomain(cat.id)}
-                  className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left transition-all ${EMBOSSED_TAB_BASE} ${
+                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-left transition-all ${EMBOSSED_TAB_BASE} ${
                     active ? EMBOSSED_TAB_YELLOW : EMBOSSED_TAB_DARK
                   }`}
                 >
                   <span
-                    className="w-7 h-7 rounded-lg border border-[#BAC4BB] dark:border-[#2C352F] flex items-center justify-center shrink-0"
+                    className="w-9 h-9 rounded-xl border border-[#BAC4BB] dark:border-[#2C352F] flex items-center justify-center shrink-0"
                     style={
                       active
-                        ? { backgroundColor: 'rgba(27,29,25,0.12)', color: '#1B1D19' }
-                        : { backgroundColor: `${cat.accent}22`, color: cat.accent }
+                        ? { backgroundColor: 'rgba(27,29,25,0.14)', color: '#1B1D19' }
+                        : { backgroundColor: `${cat.accent}24`, color: cat.accent }
                     }
                   >
-                    <Icon size={14} />
+                    <Icon size={20} strokeWidth={2.5} />
                   </span>
                   <div className="min-w-0 flex-1">
-                    <div className="text-[11px] font-extrabold leading-tight truncate">
+                    <div className="text-[14px] font-display font-black uppercase tracking-[0.07em] leading-none truncate">
                       {cat.label}
-                    </div>
-                    <div
-                      className={`text-[10px] font-medium truncate ${
-                        active
-                          ? 'text-[#1B1D19]/75'
-                          : 'text-slate-600 dark:text-[#9AA39C]'
-                      }`}
-                    >
-                      {cat.hint}
                     </div>
                   </div>
                   <ChevronRight
-                    size={13}
+                    size={17}
+                    strokeWidth={2.5}
                     className={`shrink-0 ${
                       active ? 'text-[#1B1D19]' : 'text-slate-500 dark:text-[#7E8981]'
                     }`}
@@ -331,260 +324,302 @@ export const StoryLeftLookTab: React.FC<StoryLeftLookTabProps> = ({
               );
             })}
 
-            {/* Panorama Vista (Horizon Backdrop — moved into Scenery) */}
+            {/* VISTA (Panorama Horizon Backdrop) */}
             {onOpenPanoramaVista && (
               <button
                 type="button"
                 onClick={onOpenPanoramaVista}
-                className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left transition-all ${EMBOSSED_TAB_BASE} ${
+                className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-left transition-all ${EMBOSSED_TAB_BASE} ${
                   isPanoramaVistaOpen ? EMBOSSED_TAB_YELLOW : EMBOSSED_TAB_DARK
                 }`}
               >
                 <span
-                  className="w-7 h-7 rounded-lg border border-[#BAC4BB] dark:border-[#2C352F] flex items-center justify-center shrink-0"
+                  className="w-9 h-9 rounded-xl border border-[#BAC4BB] dark:border-[#2C352F] flex items-center justify-center shrink-0"
                   style={
                     isPanoramaVistaOpen
-                      ? { backgroundColor: 'rgba(27,29,25,0.12)', color: '#1B1D19' }
-                      : { backgroundColor: '#5A877022', color: '#5A8770' }
+                      ? { backgroundColor: 'rgba(27,29,25,0.14)', color: '#1B1D19' }
+                      : { backgroundColor: '#5A877024', color: '#5A8770' }
                   }
                 >
-                  <ImageIcon size={14} />
+                  <ImageIcon size={20} strokeWidth={2.5} />
                 </span>
-                <div className="min-w-0 flex-1">
-                  <div className="text-[11px] font-extrabold leading-tight truncate">
-                    Panorama Vista
+                <div className="min-w-0 flex-1 flex items-center gap-2">
+                  <div className="text-[14px] font-display font-black uppercase tracking-[0.07em] leading-none truncate">
+                    VISTA
                   </div>
-                  <div
-                    className={`text-[10px] font-medium truncate ${
-                      isPanoramaVistaOpen
-                        ? 'text-[#1B1D19]/75'
-                        : 'text-slate-600 dark:text-[#9AA39C]'
-                    }`}
-                  >
-                    {look.panorama?.enabled ? '360° horizon active' : '360° distant backdrop'}
-                  </div>
+                  {look.panorama?.enabled && (
+                    <span
+                      className="w-2 h-2 rounded-full bg-[#2BB673] shrink-0"
+                      title="360° horizon active"
+                    />
+                  )}
                 </div>
                 <ChevronRight
-                  size={13}
+                  size={17}
+                  strokeWidth={2.5}
                   className={`shrink-0 ${
                     isPanoramaVistaOpen ? 'text-[#1B1D19]' : 'text-slate-500 dark:text-[#7E8981]'
                   }`}
                 />
               </button>
             )}
-          </div>
 
-          {/* Official GroundsJS Reactive Ground (Snow, Mud, Sand, Wet Sand) */}
-          {deformableGround && onChangeDeformableGround && (
-            <div className="p-2.5 rounded-xl bg-[#D1E2CE]/65 dark:bg-[#0F1C14] border border-[#365B43] space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[10.5px] font-black uppercase tracking-wider text-slate-800 dark:text-[#E5ECE6] inline-flex items-center gap-1.5">
-                  <Snowflake size={12} className="text-[#7CC4FA]" />
-                  <span>GroundsJS Reactive Ground</span>
-                </span>
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onChangeDeformableGround({
-                        enabled: !deformableGround.enabled,
-                        ...(!deformableGround.enabled && deformableGround.surfaceKind === 'snow'
-                          ? { snowCoverage: Math.max(0.8, deformableGround.snowCoverage) }
-                          : deformableGround.enabled
-                          ? { snowCoverage: 0 }
-                          : {}),
-                      })
+            {/* GROUND REACT (GroundsJS Reactive Ground — collapsed by default like the others) */}
+            {deformableGround && onChangeDeformableGround && (
+              <div className="space-y-1.5">
+                <button
+                  type="button"
+                  onClick={() => setGroundReactOpen((v) => !v)}
+                  aria-expanded={groundReactOpen}
+                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-left transition-all ${EMBOSSED_TAB_BASE} ${
+                    groundReactOpen ? EMBOSSED_TAB_YELLOW : EMBOSSED_TAB_DARK
+                  }`}
+                >
+                  <span
+                    className="w-9 h-9 rounded-xl border border-[#BAC4BB] dark:border-[#2C352F] flex items-center justify-center shrink-0"
+                    style={
+                      groundReactOpen
+                        ? { backgroundColor: 'rgba(27,29,25,0.14)', color: '#1B1D19' }
+                        : { backgroundColor: '#7CC4FA24', color: '#7CC4FA' }
                     }
-                    className={`px-2 py-0.5 rounded-md text-[9.5px] font-black border ${
-                      deformableGround.enabled
-                        ? 'bg-[#2BB673] border-[#208A56] text-[#0D1A12]'
-                        : 'bg-[#E6F0E4] dark:bg-[#15251B] border-[#365B43] text-slate-700 dark:text-[#9CB0A3]'
-                    }`}
                   >
-                    {deformableGround.enabled ? 'On' : 'Off'}
-                  </button>
-                  {onClearDeformableGround && (
-                    <button
-                      type="button"
-                      onClick={onClearDeformableGround}
-                      title="Reset all GroundsJS tracks & footprints"
-                      className="p-1 rounded-md bg-[#E6F0E4] dark:bg-[#15251B] border border-[#365B43] text-slate-700 dark:text-[#9CB0A3] hover:text-[#DEC37E]"
-                    >
-                      <RotateCcw size={11} />
-                    </button>
+                    <Snowflake size={20} strokeWidth={2.5} />
+                  </span>
+                  <div className="min-w-0 flex-1 flex items-center gap-2">
+                    <div className="text-[14px] font-display font-black uppercase tracking-[0.07em] leading-none truncate">
+                      GROUND REACT
+                    </div>
+                    {deformableGround.enabled && (
+                      <span
+                        className="w-2 h-2 rounded-full bg-[#2BB673] shrink-0"
+                        title="Ground React active"
+                      />
+                    )}
+                  </div>
+                  {groundReactOpen ? (
+                    <ChevronDown
+                      size={17}
+                      strokeWidth={2.5}
+                      className="shrink-0 text-[#1B1D19]"
+                    />
+                  ) : (
+                    <ChevronRight
+                      size={17}
+                      strokeWidth={2.5}
+                      className="shrink-0 text-slate-500 dark:text-[#7E8981]"
+                    />
                   )}
-                </div>
-              </div>
+                </button>
 
-              <div className="grid grid-cols-4 gap-1">
-                {(
-                  [
-                    { id: 'snow', label: 'Snow' },
-                    { id: 'mud', label: 'Mud' },
-                    { id: 'sand', label: 'Sand' },
-                    { id: 'wetSand', label: 'Wet Sand' },
-                  ] as Array<{ id: DeformableGroundSurfaceKind; label: string }>
-                ).map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() =>
-                      onChangeDeformableGround({
-                        enabled: true,
-                        surfaceKind: m.id,
-                        depth: GROUNDS_JS_DEFAULT_DEPTH[m.id],
-                        snowCoverage: m.id === 'snow' ? Math.max(0.82, deformableGround.snowCoverage) : 0,
-                      })
-                    }
-                    className={`py-1 px-1 rounded-lg text-[9.5px] font-black border text-center transition-colors ${
-                      deformableGround.enabled && deformableGround.surfaceKind === m.id
-                        ? 'bg-[#DEC37E] border-[#856A28] text-[#171C18]'
-                        : 'bg-[#E6F0E4] dark:bg-[#15251B] border-[#365B43]/70 text-slate-700 dark:text-[#9CB0A3]'
-                    }`}
-                  >
-                    {m.label}
-                  </button>
-                ))}
-              </div>
-
-              <div className="space-y-1.5 text-[10px] font-bold text-slate-700 dark:text-[#BFD4C5]">
-                <div className="flex items-center justify-between gap-2">
-                  <span>Detail Quality</span>
-                  <div className="grid grid-cols-3 gap-1">
-                    {(['low', 'medium', 'high'] as DeformableGroundQuality[]).map((q) => (
-                      <button
-                        key={q}
-                        type="button"
-                        onClick={() => onChangeDeformableGround({ quality: q })}
-                        className={`px-2 py-0.5 rounded text-[9px] font-black uppercase border ${
-                          deformableGround.quality === q
-                            ? 'bg-[#2BB673]/30 border-[#2BB673] text-slate-900 dark:text-white'
-                            : 'bg-[#E6F0E4] dark:bg-[#15251B] border-[#365B43]/70 text-slate-600 dark:text-[#9CB0A3]'
-                        }`}
-                      >
-                        {q}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <label className="block space-y-0.5">
-                  <div className="flex justify-between">
-                    <span>Surface Depth</span>
-                    <span className="tabular-nums">{deformableGround.depth.toFixed(2)} m</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0.04}
-                    max={0.65}
-                    step={0.01}
-                    value={deformableGround.depth}
-                    onChange={(e) =>
-                      onChangeDeformableGround({ depth: Number(e.target.value) })
-                    }
-                    className="w-full accent-[#2BB673]"
-                  />
-                </label>
-
-                <label className="block space-y-0.5">
-                  <div className="flex justify-between">
-                    <span>Natural Drifts / Relief</span>
-                    <span className="tabular-nums">{Math.round(deformableGround.relief * 100)}%</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={1}
-                    step={0.05}
-                    value={deformableGround.relief}
-                    onChange={(e) =>
-                      onChangeDeformableGround({ relief: Number(e.target.value) })
-                    }
-                    className="w-full accent-[#DEC37E]"
-                  />
-                </label>
-
-                <div className="grid grid-cols-2 gap-2">
-                  <label className="block space-y-0.5">
-                    <div className="flex justify-between">
-                      <span>Snowfall Refill</span>
-                      <span className="tabular-nums">
-                        {deformableGround.snowfall <= 0.0001
-                          ? 'Off'
-                          : `${(deformableGround.snowfall * 1000).toFixed(0)} mm/s`}
+                {groundReactOpen && (
+                  <div className="p-2.5 rounded-xl bg-[#D1E2CE]/65 dark:bg-[#0F1C14] border border-[#365B43] space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10.5px] font-black uppercase tracking-wider text-slate-800 dark:text-[#E5ECE6]">
+                        Reactive Surface
                       </span>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onChangeDeformableGround({
+                              enabled: !deformableGround.enabled,
+                              ...(!deformableGround.enabled && deformableGround.surfaceKind === 'snow'
+                                ? { snowCoverage: Math.max(0.8, deformableGround.snowCoverage) }
+                                : deformableGround.enabled
+                                ? { snowCoverage: 0 }
+                                : {}),
+                            })
+                          }
+                          className={`px-2 py-0.5 rounded-md text-[9.5px] font-black border ${
+                            deformableGround.enabled
+                              ? 'bg-[#2BB673] border-[#208A56] text-[#0D1A12]'
+                              : 'bg-[#E6F0E4] dark:bg-[#15251B] border-[#365B43] text-slate-700 dark:text-[#9CB0A3]'
+                          }`}
+                        >
+                          {deformableGround.enabled ? 'On' : 'Off'}
+                        </button>
+                        {onClearDeformableGround && (
+                          <button
+                            type="button"
+                            onClick={onClearDeformableGround}
+                            title="Reset all GroundsJS tracks & footprints"
+                            className="p-1 rounded-md bg-[#E6F0E4] dark:bg-[#15251B] border border-[#365B43] text-slate-700 dark:text-[#9CB0A3] hover:text-[#DEC37E]"
+                          >
+                            <RotateCcw size={12} strokeWidth={2.4} />
+                          </button>
+                        )}
+                      </div>
                     </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={0.015}
-                      step={0.001}
-                      value={deformableGround.snowfall}
-                      onChange={(e) =>
-                        onChangeDeformableGround({ snowfall: Number(e.target.value) })
-                      }
-                      className="w-full accent-[#7CC4FA]"
-                    />
-                  </label>
-                  <label className="block space-y-0.5">
-                    <div className="flex justify-between">
-                      <span>Wind Drift</span>
-                      <span className="tabular-nums">{Math.round(deformableGround.wind * 100)}%</span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={1}
-                      step={0.05}
-                      value={deformableGround.wind}
-                      onChange={(e) =>
-                        onChangeDeformableGround({ wind: Number(e.target.value) })
-                      }
-                      className="w-full accent-[#6398B5]"
-                    />
-                  </label>
-                </div>
 
-                <label className="block space-y-0.5">
-                  <div className="flex justify-between">
-                    <span>World Snow Blanket</span>
-                    <span className="tabular-nums">{Math.round(deformableGround.snowCoverage * 100)}%</span>
+                    <div className="grid grid-cols-4 gap-1">
+                      {(
+                        [
+                          { id: 'snow', label: 'Snow' },
+                          { id: 'mud', label: 'Mud' },
+                          { id: 'sand', label: 'Sand' },
+                          { id: 'wetSand', label: 'Wet Sand' },
+                        ] as Array<{ id: DeformableGroundSurfaceKind; label: string }>
+                      ).map((m) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() =>
+                            onChangeDeformableGround({
+                              enabled: true,
+                              surfaceKind: m.id,
+                              depth: GROUNDS_JS_DEFAULT_DEPTH[m.id],
+                              snowCoverage: m.id === 'snow' ? Math.max(0.82, deformableGround.snowCoverage) : 0,
+                            })
+                          }
+                          className={`py-1 px-1 rounded-lg text-[9.5px] font-black border text-center transition-colors ${
+                            deformableGround.enabled && deformableGround.surfaceKind === m.id
+                              ? 'bg-[#DEC37E] border-[#856A28] text-[#171C18]'
+                              : 'bg-[#E6F0E4] dark:bg-[#15251B] border-[#365B43]/70 text-slate-700 dark:text-[#9CB0A3]'
+                          }`}
+                        >
+                          {m.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="space-y-1.5 text-[10px] font-bold text-slate-700 dark:text-[#BFD4C5]">
+                      <div className="flex items-center justify-between gap-2">
+                        <span>Detail Quality</span>
+                        <div className="grid grid-cols-3 gap-1">
+                          {(['low', 'medium', 'high'] as DeformableGroundQuality[]).map((q) => (
+                            <button
+                              key={q}
+                              type="button"
+                              onClick={() => onChangeDeformableGround({ quality: q })}
+                              className={`px-2 py-0.5 rounded text-[9px] font-black uppercase border ${
+                                deformableGround.quality === q
+                                  ? 'bg-[#2BB673]/30 border-[#2BB673] text-slate-900 dark:text-white'
+                                  : 'bg-[#E6F0E4] dark:bg-[#15251B] border-[#365B43]/70 text-slate-600 dark:text-[#9CB0A3]'
+                              }`}
+                            >
+                              {q}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <label className="block space-y-0.5">
+                        <div className="flex justify-between">
+                          <span>Surface Depth</span>
+                          <span className="tabular-nums">{deformableGround.depth.toFixed(2)} m</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0.04}
+                          max={0.65}
+                          step={0.01}
+                          value={deformableGround.depth}
+                          onChange={(e) =>
+                            onChangeDeformableGround({ depth: Number(e.target.value) })
+                          }
+                          className="w-full accent-[#2BB673]"
+                        />
+                      </label>
+
+                      <label className="block space-y-0.5">
+                        <div className="flex justify-between">
+                          <span>Natural Drifts / Relief</span>
+                          <span className="tabular-nums">{Math.round(deformableGround.relief * 100)}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={1}
+                          step={0.05}
+                          value={deformableGround.relief}
+                          onChange={(e) =>
+                            onChangeDeformableGround({ relief: Number(e.target.value) })
+                          }
+                          className="w-full accent-[#DEC37E]"
+                        />
+                      </label>
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <label className="block space-y-0.5">
+                          <div className="flex justify-between">
+                            <span>Snowfall Refill</span>
+                            <span className="tabular-nums">
+                              {deformableGround.snowfall <= 0.0001
+                                ? 'Off'
+                                : `${(deformableGround.snowfall * 1000).toFixed(0)} mm/s`}
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0}
+                            max={0.015}
+                            step={0.001}
+                            value={deformableGround.snowfall}
+                            onChange={(e) =>
+                              onChangeDeformableGround({ snowfall: Number(e.target.value) })
+                            }
+                            className="w-full accent-[#7CC4FA]"
+                          />
+                        </label>
+                        <label className="block space-y-0.5">
+                          <div className="flex justify-between">
+                            <span>Wind Drift</span>
+                            <span className="tabular-nums">{Math.round(deformableGround.wind * 100)}%</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0}
+                            max={1}
+                            step={0.05}
+                            value={deformableGround.wind}
+                            onChange={(e) =>
+                              onChangeDeformableGround({ wind: Number(e.target.value) })
+                            }
+                            className="w-full accent-[#6398B5]"
+                          />
+                        </label>
+                      </div>
+
+                      <label className="block space-y-0.5">
+                        <div className="flex justify-between">
+                          <span>World Snow Blanket</span>
+                          <span className="tabular-nums">{Math.round(deformableGround.snowCoverage * 100)}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={1}
+                          step={0.05}
+                          value={deformableGround.snowCoverage}
+                          onChange={(e) =>
+                            onChangeDeformableGround({ snowCoverage: Number(e.target.value) })
+                          }
+                          className="w-full accent-[#7CC4FA]"
+                        />
+                      </label>
+                    </div>
                   </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={1}
-                    step={0.05}
-                    value={deformableGround.snowCoverage}
-                    onChange={(e) =>
-                      onChangeDeformableGround({ snowCoverage: Number(e.target.value) })
-                    }
-                    className="w-full accent-[#7CC4FA]"
-                  />
-                </label>
+                )}
               </div>
-            </div>
-          )}
+            )}
+          </div>
 
           {/* Dedicated Entry to Full World Map Builder (for multi-location worlds) */}
           <div className="pt-2 border-t border-[#BAC4BB] dark:border-[#2C352F]">
             <button
               type="button"
               onClick={onOpenFullWorldBuilder}
-              className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-left transition-all ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_DARKER}`}
+              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-left transition-all ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_DARKER}`}
             >
-              <span className="w-7 h-7 rounded-lg bg-[#5A8770]/15 border border-[#5A8770]/40 flex items-center justify-center text-[#3D6A54] dark:text-[#7FA992] shrink-0">
-                <MapIcon size={14} />
+              <span className="w-9 h-9 rounded-xl bg-[#5A8770]/15 border border-[#5A8770]/40 flex items-center justify-center text-[#3D6A54] dark:text-[#7FA992] shrink-0">
+                <MapIcon size={20} strokeWidth={2.5} />
               </span>
               <div className="min-w-0 flex-1">
-                <div className="text-[11px] font-extrabold leading-tight truncate">
-                  Open Full World Map Builder
-                </div>
-                <div className="text-[10px] font-medium text-slate-600 dark:text-[#9AA39C] truncate">
-                  Build multi-location worlds &amp; regions
+                <div className="text-[13px] font-display font-black uppercase tracking-[0.07em] leading-none truncate">
+                  WORLD MAP
                 </div>
               </div>
-              <ChevronRight size={13} className="text-slate-500 dark:text-[#7E8981] shrink-0" />
+              <ChevronRight size={17} strokeWidth={2.5} className="text-slate-500 dark:text-[#7E8981] shrink-0" />
             </button>
           </div>
         </div>
@@ -656,38 +691,28 @@ export const StoryLeftLookTab: React.FC<StoryLeftLookTabProps> = ({
               <button
                 type="button"
                 onClick={onOpenSunShadows}
-                className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left transition-all ${EMBOSSED_TAB_BASE} ${
+                className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-left transition-all ${EMBOSSED_TAB_BASE} ${
                   isSunShadowsOpen ? EMBOSSED_TAB_YELLOW : EMBOSSED_TAB_DARK
                 }`}
               >
                 <span
-                  className="w-7 h-7 rounded-lg border border-[#BAC4BB] dark:border-[#2C352F] flex items-center justify-center shrink-0"
+                  className="w-9 h-9 rounded-xl border border-[#BAC4BB] dark:border-[#2C352F] flex items-center justify-center shrink-0"
                   style={
                     isSunShadowsOpen
-                      ? { backgroundColor: 'rgba(27,29,25,0.12)', color: '#1B1D19' }
-                      : { backgroundColor: '#DEC37E22', color: '#B5923A' }
+                      ? { backgroundColor: 'rgba(27,29,25,0.14)', color: '#1B1D19' }
+                      : { backgroundColor: '#DEC37E24', color: '#B5923A' }
                   }
                 >
-                  <Sun size={14} />
+                  <Sun size={20} strokeWidth={2.5} />
                 </span>
                 <div className="min-w-0 flex-1">
-                  <div className="text-[11px] font-extrabold leading-tight truncate">
-                    Direct Sun &amp; Shadows
-                  </div>
-                  <div
-                    className={`text-[10px] font-medium truncate ${
-                      isSunShadowsOpen
-                        ? 'text-[#1B1D19]/75'
-                        : 'text-slate-600 dark:text-[#9AA39C]'
-                    }`}
-                  >
-                    {Math.round(look.sunAngleDeg ?? 42)}° ·{' '}
-                    {Math.round((keyLight?.intensity ?? 1.8) * 50)}% ·{' '}
-                    {keyLight?.castShadow !== false ? 'Shadows On' : 'Shadows Off'}
+                  <div className="text-[13.5px] font-display font-black uppercase tracking-[0.07em] leading-none truncate">
+                    SUN &amp; SHADOWS
                   </div>
                 </div>
                 <ChevronRight
-                  size={13}
+                  size={17}
+                  strokeWidth={2.5}
                   className={`shrink-0 ${
                     isSunShadowsOpen ? 'text-[#1B1D19]' : 'text-slate-500 dark:text-[#7E8981]'
                   }`}
@@ -700,36 +725,28 @@ export const StoryLeftLookTab: React.FC<StoryLeftLookTabProps> = ({
               <button
                 type="button"
                 onClick={onOpenSkyAtmosphere}
-                className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left transition-all ${EMBOSSED_TAB_BASE} ${
+                className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-left transition-all ${EMBOSSED_TAB_BASE} ${
                   isSkyAtmosphereOpen ? EMBOSSED_TAB_YELLOW : EMBOSSED_TAB_DARK
                 }`}
               >
                 <span
-                  className="w-7 h-7 rounded-lg border border-[#BAC4BB] dark:border-[#2C352F] flex items-center justify-center shrink-0"
+                  className="w-9 h-9 rounded-xl border border-[#BAC4BB] dark:border-[#2C352F] flex items-center justify-center shrink-0"
                   style={
                     isSkyAtmosphereOpen
-                      ? { backgroundColor: 'rgba(27,29,25,0.12)', color: '#1B1D19' }
-                      : { backgroundColor: '#6398B522', color: '#6398B5' }
+                      ? { backgroundColor: 'rgba(27,29,25,0.14)', color: '#1B1D19' }
+                      : { backgroundColor: '#6398B524', color: '#6398B5' }
                   }
                 >
-                  <CloudSun size={14} />
+                  <CloudSun size={20} strokeWidth={2.5} />
                 </span>
                 <div className="min-w-0 flex-1">
-                  <div className="text-[11px] font-extrabold leading-tight truncate">
-                    Weather
-                  </div>
-                  <div
-                    className={`text-[10px] font-medium truncate ${
-                      isSkyAtmosphereOpen
-                        ? 'text-[#1B1D19]/75'
-                        : 'text-slate-600 dark:text-[#9AA39C]'
-                    }`}
-                  >
-                    Seasons, Rain, Snow, Clouds &amp; Sky
+                  <div className="text-[13.5px] font-display font-black uppercase tracking-[0.07em] leading-none truncate">
+                    WEATHER
                   </div>
                 </div>
                 <ChevronRight
-                  size={13}
+                  size={17}
+                  strokeWidth={2.5}
                   className={`shrink-0 ${
                     isSkyAtmosphereOpen ? 'text-[#1B1D19]' : 'text-slate-500 dark:text-[#7E8981]'
                   }`}
@@ -740,39 +757,28 @@ export const StoryLeftLookTab: React.FC<StoryLeftLookTabProps> = ({
             {/* Post-FX & Color */}
             {onOpenPostFx && (
               <div
-                className={`w-full flex items-center gap-2 px-2.5 py-2 rounded-xl transition-all ${EMBOSSED_TAB_BASE} ${
+                className={`w-full flex items-center gap-2 px-3 py-2.5 rounded-xl transition-all ${EMBOSSED_TAB_BASE} ${
                   isPostFxOpen ? EMBOSSED_TAB_YELLOW : EMBOSSED_TAB_DARK
                 }`}
               >
                 <button
                   type="button"
                   onClick={onOpenPostFx}
-                  className="flex-1 min-w-0 flex items-center gap-2.5 text-left"
+                  className="flex-1 min-w-0 flex items-center gap-3 text-left"
                 >
                   <span
-                    className="w-7 h-7 rounded-lg border border-[#BAC4BB] dark:border-[#2C352F] flex items-center justify-center shrink-0"
+                    className="w-9 h-9 rounded-xl border border-[#BAC4BB] dark:border-[#2C352F] flex items-center justify-center shrink-0"
                     style={
                       isPostFxOpen
-                        ? { backgroundColor: 'rgba(27,29,25,0.12)', color: '#1B1D19' }
-                        : { backgroundColor: '#CF8B5722', color: '#CF8B57' }
+                        ? { backgroundColor: 'rgba(27,29,25,0.14)', color: '#1B1D19' }
+                        : { backgroundColor: '#CF8B5724', color: '#CF8B57' }
                     }
                   >
-                    <Film size={14} />
+                    <Film size={20} strokeWidth={2.5} />
                   </span>
                   <div className="min-w-0 flex-1">
-                    <div className="text-[11px] font-extrabold leading-tight truncate">
-                      Post-FX &amp; Color
-                    </div>
-                    <div
-                      className={`text-[10px] font-medium truncate ${
-                        isPostFxOpen
-                          ? 'text-[#1B1D19]/75'
-                          : 'text-slate-600 dark:text-[#9AA39C]'
-                      }`}
-                    >
-                      {postFxCfg.enabled
-                        ? activePostFxPreset?.label ?? 'Custom Grade'
-                        : 'Off'}
+                    <div className="text-[13.5px] font-display font-black uppercase tracking-[0.07em] leading-none truncate">
+                      POST-FX
                     </div>
                   </div>
                 </button>
@@ -801,36 +807,28 @@ export const StoryLeftLookTab: React.FC<StoryLeftLookTabProps> = ({
               <button
                 type="button"
                 onClick={onOpenCameraFraming}
-                className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left transition-all ${EMBOSSED_TAB_BASE} ${
+                className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-left transition-all ${EMBOSSED_TAB_BASE} ${
                   isCameraFramingOpen ? EMBOSSED_TAB_YELLOW : EMBOSSED_TAB_DARK
                 }`}
               >
                 <span
-                  className="w-7 h-7 rounded-lg border border-[#BAC4BB] dark:border-[#2C352F] flex items-center justify-center shrink-0"
+                  className="w-9 h-9 rounded-xl border border-[#BAC4BB] dark:border-[#2C352F] flex items-center justify-center shrink-0"
                   style={
                     isCameraFramingOpen
-                      ? { backgroundColor: 'rgba(27,29,25,0.12)', color: '#1B1D19' }
-                      : { backgroundColor: '#5A877022', color: '#5A8770' }
+                      ? { backgroundColor: 'rgba(27,29,25,0.14)', color: '#1B1D19' }
+                      : { backgroundColor: '#5A877024', color: '#5A8770' }
                   }
                 >
-                  <Camera size={14} />
+                  <Camera size={20} strokeWidth={2.5} />
                 </span>
                 <div className="min-w-0 flex-1">
-                  <div className="text-[11px] font-extrabold leading-tight truncate">
-                    Camera &amp; Framing
-                  </div>
-                  <div
-                    className={`text-[10px] font-medium truncate ${
-                      isCameraFramingOpen
-                        ? 'text-[#1B1D19]/75'
-                        : 'text-slate-600 dark:text-[#9AA39C]'
-                    }`}
-                  >
-                    {activeAspect?.label ?? 'Free'} · FOV {Math.round(activeViewportFov)}°
+                  <div className="text-[13.5px] font-display font-black uppercase tracking-[0.07em] leading-none truncate">
+                    CAMERA
                   </div>
                 </div>
                 <ChevronRight
-                  size={13}
+                  size={17}
+                  strokeWidth={2.5}
                   className={`shrink-0 ${
                     isCameraFramingOpen ? 'text-[#1B1D19]' : 'text-slate-500 dark:text-[#7E8981]'
                   }`}

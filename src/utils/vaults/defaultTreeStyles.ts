@@ -694,3 +694,293 @@ export function getTreeStyleChoiceCatalog(
 
   return choices;
 }
+
+export type PaintableTreeGroup =
+  | 'basic'
+  | 'weedsJs'
+  | 'ezTree'
+  | 'silvan'
+  | 'stylized'
+  | 'custom';
+
+export interface PaintableTreeCatalogItem {
+  id: string;
+  label: string;
+  group: PaintableTreeGroup;
+  groupLabel: string;
+  /** Underlying ScatterItem kind to stamp when painting */
+  scatterKind: 'pine' | 'oak' | 'birch' | 'otherTree';
+  /** Specific WeedsJS species when scatterKind === 'otherTree' */
+  otherTreeSpecies?: 'willow' | 'beech' | 'linden' | 'horseChestnut' | 'plane';
+  /** Species category opened when clicking "Edit in Treemaker" */
+  studioSpecies: TreeSpeciesType;
+  /** Optional custom asset ID if this tree came from the user's Vault */
+  customAssetId?: string;
+  swatchHex: string;
+  blurb: string;
+  /** Builds the full StylizedCanopyConfig for preset-backed trees */
+  buildConfig?: () => StylizedCanopyConfig;
+}
+
+const WEEDS_OTHER_TREE_ENTRIES: Array<{
+  id: 'willow' | 'beech' | 'linden' | 'horseChestnut' | 'plane';
+  label: string;
+  blurb: string;
+  swatchHex: string;
+}> = [
+  {
+    id: 'willow',
+    label: 'Weeping Willow',
+    blurb: 'Leaning furrowed bole & cascading swaying golden-green curtain fronds (WeedsJS)',
+    swatchHex: '#7BB63E',
+  },
+  {
+    id: 'beech',
+    label: 'Woodland Beech',
+    blurb: 'Smooth silver-grey fluted bark & sweeping layered emerald boughs (WeedsJS)',
+    swatchHex: '#3C8230',
+  },
+  {
+    id: 'linden',
+    label: 'Linden / Lime',
+    blurb: 'Tall graceful heart-leaved storybook shade tree (WeedsJS)',
+    swatchHex: '#62A83B',
+  },
+  {
+    id: 'horseChestnut',
+    label: 'Horse Chestnut',
+    blurb: 'Broad deep-green dome dotted with upright cream blossom candles (WeedsJS)',
+    swatchHex: '#346E2E',
+  },
+  {
+    id: 'plane',
+    label: 'London Plane',
+    blurb: 'Mottled cream-olive plate bark & wide spreading storybook crown (WeedsJS)',
+    swatchHex: '#6D993A',
+  },
+];
+
+function speciesToScatterKind(sp: TreeSpeciesType): 'pine' | 'oak' | 'birch' {
+  if (sp === 'conifer') return 'pine';
+  if (sp === 'birch') return 'birch';
+  return 'oak';
+}
+
+/**
+ * Returns the complete, deduplicated library of every tree that can be painted onto a world map:
+ * built-in Pine/Oak/Birch, WeedsJS 3D trees & Canopy presets, EZ-Tree presets,
+ * Silvan Old-World Oaks, Stylized Canopy presets, and user-saved Tree Maker assets.
+ */
+export function getUnifiedPaintableTreeCatalog(
+  customAssets: CustomAssetMeta[] = []
+): PaintableTreeCatalogItem[] {
+  const items: PaintableTreeCatalogItem[] = [];
+  const seen = new Set<string>();
+  const push = (it: PaintableTreeCatalogItem) => {
+    if (seen.has(it.id)) return;
+    seen.add(it.id);
+    items.push(it);
+  };
+
+  // 1. Core Woodland Defaults
+  push({
+    id: 'base:pine',
+    label: 'Pine',
+    group: 'basic',
+    groupLabel: 'Core',
+    scatterKind: 'pine',
+    studioSpecies: 'conifer',
+    swatchHex: '#2F6F4E',
+    blurb: 'Classic woodland conifer (follows your conifer Canopy style when enabled)',
+  });
+  push({
+    id: 'base:oak',
+    label: 'Oak',
+    group: 'basic',
+    groupLabel: 'Core',
+    scatterKind: 'oak',
+    studioSpecies: 'oak',
+    swatchHex: '#4E8C3A',
+    blurb: 'Classic broadleaf oak (follows your oak Canopy style when enabled)',
+  });
+  push({
+    id: 'base:birch',
+    label: 'Birch',
+    group: 'basic',
+    groupLabel: 'Core',
+    scatterKind: 'birch',
+    studioSpecies: 'birch',
+    swatchHex: '#9AC95B',
+    blurb: 'Tall white-barked birch (follows your birch Canopy style when enabled)',
+  });
+
+  // 2. WeedsJS 3D Procedural Trees
+  for (const ot of WEEDS_OTHER_TREE_ENTRIES) {
+    push({
+      id: `other:${ot.id}`,
+      label: ot.label,
+      group: 'weedsJs',
+      groupLabel: 'WeedsJS',
+      scatterKind: 'otherTree',
+      otherTreeSpecies: ot.id,
+      studioSpecies: ot.id === 'willow' ? 'fantasy' : 'oak',
+      swatchHex: ot.swatchHex,
+      blurb: ot.blurb,
+    });
+  }
+
+  // 3. WeedsJS Canopy Presets (Golden Larch, Woodland Spruce, Meadow English Oak, Weeping Silver Birch)
+  const weedsPresetIds = new Set([
+    'weedsGoldenLarch',
+    'weedsWoodlandSpruce',
+    'weedsMeadowOak',
+    'weedsWeepingBirch',
+  ]);
+  for (const p of CANOPY_STYLE_PRESETS) {
+    if (!weedsPresetIds.has(p.id)) continue;
+    push({
+      id: `preset:${p.id}`,
+      label: p.name.replace(/\s*\(WeedsJS\)\s*$/i, ''),
+      group: 'weedsJs',
+      groupLabel: 'WeedsJS',
+      scatterKind: speciesToScatterKind(p.species),
+      studioSpecies: p.species,
+      swatchHex: p.swatchHex,
+      blurb: p.blurb,
+      buildConfig: () => ({
+        ...createDefaultSpeciesConfig(p.species, {
+          ...p.patch,
+          enabled: true,
+          targetTrees: 'matching',
+        }),
+      }),
+    });
+  }
+
+  // 4. EZ-Tree Branching Presets
+  for (const ez of EZ_TREE_PRESETS) {
+    push({
+      id: `ez:${ez.id}`,
+      label: ez.name,
+      group: 'ezTree',
+      groupLabel: 'EZ-Tree',
+      scatterKind: speciesToScatterKind(ez.species),
+      studioSpecies: ez.species,
+      swatchHex: ez.swatchHex,
+      blurb: ez.blurb,
+      buildConfig: () => ({
+        ...createDefaultSpeciesConfig(ez.species, {
+          enabled: true,
+          targetTrees: 'matching',
+          treeGeneratorMode: 'ezTree',
+          barkStyle: ez.barkStyle,
+          barkColor: ez.barkColor,
+          ezTree: { ...ez.ezTree },
+        }),
+      }),
+    });
+  }
+
+  // 5. Silvan Old-World Oak Sculptor Presets
+  for (const sil of SILVAN_OAK_PRESETS) {
+    push({
+      id: `silvan:${sil.id}`,
+      label: `Silvan ${sil.name}`,
+      group: 'silvan',
+      groupLabel: 'Silvan',
+      scatterKind: speciesToScatterKind(sil.species),
+      studioSpecies: sil.species,
+      swatchHex: sil.swatchHex,
+      blurb: sil.tagline,
+      buildConfig: () => ({
+        ...createDefaultSpeciesConfig(sil.species, {
+          enabled: true,
+          targetTrees: 'matching',
+          seed: sil.seed,
+          treeGeneratorMode: 'silvanOak',
+          foliageBaseColor: sil.swatchHex,
+          silvanOak: { ...sil.silvanOak },
+        }),
+      }),
+    });
+  }
+
+  // 6. Remaining Stylized Canopy Showcase Presets (Maple, Fir/Spire, Owl Oaks, etc.)
+  for (const p of CANOPY_STYLE_PRESETS) {
+    if (weedsPresetIds.has(p.id)) continue;
+    // Skip duplicate "Silvan · ..." wrappers since Silvan presets are listed above
+    if (p.id.startsWith('silvan')) continue;
+    push({
+      id: `preset:${p.id}`,
+      label: p.name,
+      group: 'stylized',
+      groupLabel: 'Stylized',
+      scatterKind: speciesToScatterKind(p.species),
+      studioSpecies: p.species,
+      swatchHex: p.swatchHex,
+      blurb: p.blurb,
+      buildConfig: () => ({
+        ...createDefaultSpeciesConfig(p.species, {
+          ...p.patch,
+          enabled: true,
+          targetTrees: 'matching',
+        }),
+      }),
+    });
+  }
+
+  // 7. User's Saved Tree Maker Vault Assets
+  for (const asset of customAssets) {
+    if (!asset.treeRecipe) continue;
+    const sp = asset.treeRecipe.treeType ?? 'oak';
+    push({
+      id: `asset:${asset.id}`,
+      label: asset.name,
+      group: 'custom',
+      groupLabel: 'Saved',
+      scatterKind: speciesToScatterKind(sp),
+      studioSpecies: sp,
+      customAssetId: asset.id,
+      swatchHex: asset.treeRecipe.foliageBaseColor ?? asset.treeRecipe.coniferTopColor ?? '#20B46A',
+      blurb: 'Your saved Tree Maker asset design',
+      buildConfig: () => ({
+        ...createDefaultSpeciesConfig(sp),
+        ...asset.treeRecipe!,
+        enabled: true,
+        targetTrees: 'matching',
+      }),
+    });
+  }
+
+  return items;
+}
+
+export function resolvePaintableTreeById(
+  id: string,
+  customAssets: CustomAssetMeta[] = []
+): PaintableTreeCatalogItem | null {
+  return getUnifiedPaintableTreeCatalog(customAssets).find((t) => t.id === id) ?? null;
+}
+
+export function getDefaultEnabledTreeIds(cfg?: {
+  enabledTreeIds?: string[];
+  enabledSpecies?: { pine?: boolean; oak?: boolean; birch?: boolean; other?: boolean };
+  enabledOtherTrees?: Partial<Record<'willow' | 'beech' | 'linden' | 'horseChestnut' | 'plane', boolean>>;
+}): string[] {
+  if (cfg?.enabledTreeIds && cfg.enabledTreeIds.length > 0) {
+    return cfg.enabledTreeIds;
+  }
+  const out: string[] = [];
+  const es = cfg?.enabledSpecies;
+  if (!es || es.pine) out.push('base:pine');
+  if (!es || es.oak) out.push('base:oak');
+  if (!es || es.birch) out.push('base:birch');
+  if (es?.other) {
+    for (const ot of WEEDS_OTHER_TREE_ENTRIES) {
+      if (cfg?.enabledOtherTrees?.[ot.id] ?? true) {
+        out.push(`other:${ot.id}`);
+      }
+    }
+  }
+  return out.length > 0 ? out : ['base:pine', 'base:oak', 'base:birch'];
+}

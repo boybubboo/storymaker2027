@@ -492,6 +492,7 @@ export type TerrainBrush =
   | 'paintMossLichen'
   | 'eraseMossLichen'
   | 'eraseTrees'
+  | 'eraseRocks'
   | 'eraseFlora'
   | 'eraseCave';
 
@@ -610,21 +611,50 @@ export interface RockScatterStyleConfig {
   patternNoise: number; // 0..1
   shape: RockShapeKind;
   shapeVariation: number; // 0..1
+  /** Master rock scale multiplier (0.15..2.2, default 0.7) */
+  sizeScale?: number;
+  /** 0 = Same uniform size, 1 = Random wide size spread (default 0.45) */
+  sizeVariation?: number;
 }
 
-export type TreeScatterSpecies = 'pine' | 'oak' | 'birch';
+export type TreeScatterSpecies = 'pine' | 'oak' | 'birch' | 'other';
+
+export type OtherTreeSpeciesId =
+  | 'willow'
+  | 'beech'
+  | 'linden'
+  | 'horseChestnut'
+  | 'plane';
 
 export interface TreeScatterBrushConfig {
   enabledSpecies: Record<TreeScatterSpecies, boolean>;
+  /** Enabled species when 'other' trees are active (Weeping Willow, Beech, Linden, Horse Chestnut, London Plane) */
+  enabledOtherTrees?: Record<OtherTreeSpeciesId, boolean>;
+  /** Unified library IDs selected in the Trees to Paint checklist (overrides enabledSpecies/enabledOtherTrees when set) */
+  enabledTreeIds?: string[];
   /** 0 = Sparse (wide airy groves), 1 = Dense (lush packed forest) */
   density: number;
   /** 0 = Similar (uniform height, width & style), 1 = Random (wild variety) */
   randomness: number;
   /** 0 = Straight (upright trunks), 1 = Gnarled (organic curves, S-curves & twists) */
   gnarl: number;
+  /** Master tree size multiplier (0.15..2.2, default 0.8) */
+  sizeScale?: number;
+  /** 0 = Same uniform height/size, 1 = Random wide size spread */
+  sizeVariation?: number;
 }
 
-export type SurfaceVineKind = 'leafyVine' | 'hangingIvy' | 'gnarledRoot' | 'mossyRoot';
+export type SurfaceVineStyleId =
+  | 'leafyVine'
+  | 'hangingIvy'
+  | 'bostonIvy'
+  | 'virginiaCreeper'
+  | 'honeysuckle'
+  | 'clematis'
+  | 'houseVine'
+  | 'climbingRose';
+
+export type SurfaceVineKind = SurfaceVineStyleId | 'gnarledRoot' | 'mossyRoot';
 
 export interface SurfaceVineStroke {
   id: string;
@@ -644,7 +674,7 @@ export interface SurfaceVineStroke {
 }
 
 export interface SurfaceVineBrushConfig {
-  vineStyle: 'leafyVine' | 'hangingIvy';
+  vineStyle: SurfaceVineStyleId;
   rootStyle: 'gnarledRoot' | 'mossyRoot';
   thickness: number;
   leafDensity: number;
@@ -654,10 +684,15 @@ export interface SurfaceVineBrushConfig {
 export type MossLichenType =
   | 'velvetCushion'
   | 'creepingCarpet'
+  | 'starMoss'
   | 'woodlandSheet'
   | 'crustoseLichen'
+  | 'goldenLichen'
+  | 'reindeerLichen'
   | 'folioseLichen'
   | 'paleSageLichen';
+
+export type MossLichenPreviewMode = 'realistic' | 'coverage' | 'moisture';
 
 export interface MossLichenBrushConfig {
   mossType: MossLichenType;
@@ -685,6 +720,18 @@ export interface MossLichenBrushConfig {
   weatheringBreakup: number;
   /** Optional subtle lichen speckle glaze overlaid onto moss types (0..1) */
   lichenDust: number;
+  /** WeedsJS Habitat Moisture (0 = dry ochre/matte lichen, 1 = lush damp emerald velvet with dewy sheen) */
+  moisture?: number;
+  /** WeedsJS Canopy Shade (0 = sunlit exposed rock/bark, 1 = deep shaded crevice colonization) */
+  shade?: number;
+  /** WeedsJS Colony Growth & Cushion Loft (0 = tight flat film, 1 = mature lush velvet cushion) */
+  growth?: number;
+  /** WeedsJS Wear / Trail Erosion (0 = pristine mat, 1 = pressed/worn natural clearings) */
+  wear?: number;
+  /** WeedsJS Mixed Colony mode: automatically blends damp moss in sheltered crevices with lichen on dry exposed crests */
+  mixedColony?: boolean;
+  /** Live habitat field view mode ('realistic' | 'coverage' | 'moisture') */
+  previewMode?: MossLichenPreviewMode;
 }
 
 export interface MossLichenStroke {
@@ -704,6 +751,12 @@ export interface MossLichenStroke {
   topBias: number;
   weatheringBreakup: number;
   lichenDust: number;
+  /** Optional WeedsJS ecological habitat overrides captured per stroke */
+  moisture?: number;
+  shade?: number;
+  growth?: number;
+  wear?: number;
+  mixedColony?: boolean;
   seed: number;
 }
 
@@ -737,10 +790,14 @@ export interface FloraScatterSettings {
   mushrooms?: MushroomScatterBrushConfig;
   flowerSlots: [string, string, string, string];
   flowerEnabledSlots?: [boolean, boolean, boolean, boolean];
+  /** Direct checklist selection of flower variant keys (e.g. 'flower:meadowBlossom', 'asset:...') */
+  flowerEnabledKeys?: string[];
   flowerPaintAll: boolean;
   activeFlowerSlot: number;
   plantSlots: [string, string, string, string];
   plantEnabledSlots?: [boolean, boolean, boolean, boolean];
+  /** Direct checklist selection of plant/bush variant keys (e.g. 'plant:bananaClump', 'bush:wildBerry', 'asset:...') */
+  plantEnabledKeys?: string[];
   plantPaintAll: boolean;
   activePlantSlot: number;
   surfaceVineBrush?: SurfaceVineBrushConfig;
@@ -748,6 +805,15 @@ export interface FloraScatterSettings {
   treePlacementMode?: 'brush' | 'dot';
   plantPlacementMode?: 'brush' | 'dot';
   rockPlacementMode?: 'brush' | 'dot';
+  /** Flower size scale (0.15..2.2) & Same-to-Random size variation (0..1) */
+  flowerSizeScale?: number;
+  flowerSizeVariation?: number;
+  /** Plant & bush size scale (0.15..2.2) & Same-to-Random size variation (0..1) */
+  plantSizeScale?: number;
+  plantSizeVariation?: number;
+  /** Custom GLB scatter size scale (0.15..2.2) & Same-to-Random size variation (0..1) */
+  customSizeScale?: number;
+  customSizeVariation?: number;
 }
 
 export interface TerrainBrushOptions {
@@ -775,10 +841,23 @@ export interface TerrainBrushOptions {
   waterStrokeId?: string;
   /** Active Grass Preset stamped into grassPresetGrid when brushing with paintGrass */
   grassPresetId?: GrassPresetId;
-  /** Dedicated custom grass style zone code (8..63) stamped into grassPresetGrid when brushing with paintGrass */
+  /** Dedicated custom grass style zone code (8..255) stamped into grassPresetGrid when brushing with paintGrass */
   grassZoneCode?: number;
+  /** Additive layering resolver: given an existing cell's zone code, returns the merged zone code so painting layers instead of replacing */
+  grassMergeCellCode?: (existingCode: number) => number;
   /** Per-stroke undertexture coverage (0..1) stamped into grassUnderlayerGrid when brushing with paintGrass */
   grassUnderlayerCoverage?: number;
+  /** Optional master size multiplier (0.15..2.2) for flower/plant/custom scatter brushes */
+  itemSizeScale?: number;
+  /** Optional Same (0) to Random (1) size variation for flower/plant/custom scatter brushes */
+  itemSizeVariation?: number;
+  /** Pinpoint 1-inch Grass Studio single-plant target placed dead-center at click coordinates */
+  pinnedGrassTarget?: {
+    varietyKind?: GrassVarietyKind;
+    extraKind?: GrassExtraPropKind;
+    sizeScale: number;
+    sizeVariation: number;
+  };
 }
 
 export interface ScatterItem {
@@ -788,6 +867,7 @@ export interface ScatterItem {
     | 'pine'
     | 'oak'
     | 'birch'
+    | 'otherTree'
     | 'deadTree'
     | 'rock'
     | 'flower'
@@ -802,6 +882,10 @@ export interface ScatterItem {
     | 'lilypad'
     | 'tallGrass'
     | 'custom';
+  /** Specific WeedsJS species when kind === 'otherTree' (willow, beech, linden, horseChestnut, plane) */
+  otherTreeSpecies?: OtherTreeSpeciesId;
+  /** Unified tree preset ID (e.g. 'ez:ezSakura', 'preset:botwAutumnMaple', 'silvan:fangorn', 'asset:...') */
+  treePresetId?: string;
   customAssetId?: string;
   /** References a built-in premade flower/plant preset ID (e.g. 'flower:meadowBlossom', 'plant:bananaClump') */
   botanicalPresetId?: string;
@@ -1262,6 +1346,8 @@ export interface PaintedRoadStroke {
   points: [number, number][];
   /** Optional relative width multiplier (1.0 = uses live DirtAndRoadConfig.defaultRoadWidth) */
   widthScale?: number;
+  /** Per-stroke snapshot of roadside plants/rocks captured when painted so future brush toggles never mutate existing roads */
+  roadsideScenery?: RoadsideScenerySlot[];
 }
 
 export interface DirtAndRoadConfig {
@@ -1318,6 +1404,17 @@ export interface DirtAndRoadConfig {
   defaultBorderAssetId?: string;
 }
 
+export interface PinnedGrassPlant {
+  id: string;
+  x: number;
+  z: number;
+  varietyKind?: GrassVarietyKind;
+  extraKind?: GrassExtraPropKind;
+  sizeScale: number;
+  sizeVariation: number;
+  seed: number;
+}
+
 export interface TerrainData {
   size: number; // 64 (or legacy 48 auto-migrated)
   heights: number[]; // (size+1)*(size+1)
@@ -1335,6 +1432,8 @@ export interface TerrainData {
   /** Optional packed 5-channel weathering/degradation grid (moss, cracks, scorch, mud, frost) */
   weathering?: number[];
   scatter: ScatterItem[];
+  /** Exact-coordinate single plants placed with Grass Studio pinpoint (1-inch) brush */
+  pinnedGrassPlants?: PinnedGrassPlant[];
   caves?: CaveGrotto[];
   mountainConfig?: MountainProfileConfig;
   proceduralConfig?: ProceduralTerrainConfig;
@@ -1705,7 +1804,16 @@ export type GrassPresetId =
   | 'prairie'
   | 'cloverGlade'
   | 'wetland'
-  | 'scratch';
+  | 'scratch'
+  | 'storybookGlade'
+  | 'pondBank'
+  | 'goldenWheat'
+  | 'springWoodland'
+  | 'primevalFerns'
+  | 'cottageMeadow'
+  | 'hazelBrambleCopse'
+  | 'willowBrookPond'
+  | 'summerHayfield';
 
 export type GrassVarietyKind =
   | 'normal'
@@ -1713,6 +1821,8 @@ export type GrassVarietyKind =
   | 'deadWeed'
   | 'indianGrass'
   | 'carex'
+  | 'blueFescue'
+  | 'variegatedSedge'
   | 'clover'
   | 'moss'
   | 'dandelions';
@@ -1724,6 +1834,10 @@ export interface GrassVarietySlot {
   density: number;
   /** Optional dispersal pattern (e.g. clumped patches vs evenly dispersed across grass) */
   distribution?: 'clumped' | 'even';
+  /** Per-variety size multiplier (0.15..2.2, default 0.78) */
+  sizeScale?: number;
+  /** 0 = Same uniform size, 1 = Random wide size spread (default 0.5) */
+  sizeVariation?: number;
 }
 
 export type GrassExtraPropKind =
@@ -1735,6 +1849,23 @@ export type GrassExtraPropKind =
   | 'rocks'
   | 'twigsLeaves'
   | 'berryTufts'
+  | 'wheatGrain'
+  | 'butterbur'
+  | 'woodAnemone'
+  | 'lavenderLupine'
+  | 'marshMarigold'
+  | 'waterLilies'
+  | 'horsetail'
+  | 'wildCarrotYarrow'
+  | 'foxgloveMullein'
+  | 'meadowsweetLoosestrife'
+  | 'chicoryBurnet'
+  | 'brackenFern'
+  | 'wildGarlic'
+  | 'hazelScrub'
+  | 'blackthornBramble'
+  | 'arrowheadRush'
+  | 'duckweedFrogbit'
   | 'custom';
 
 export interface GrassExtraPropSlot {
@@ -1743,6 +1874,10 @@ export interface GrassExtraPropSlot {
   enabled: boolean;
   /** 0.1..1.5 sparse-to-dense multiplier */
   density: number;
+  /** Per-plant size multiplier (0.15..2.2, default 0.78) */
+  sizeScale?: number;
+  /** 0 = Same uniform size, 1 = Random wide size spread (default 0.5) */
+  sizeVariation?: number;
   customAssetId?: string;
 }
 

@@ -48,6 +48,7 @@ import {
   isStorybookBluebirdHero,
 } from '../data/storybookAnimalSkills';
 import { applyHeroAssetSkillDefaults } from '../data/heroTraits';
+import { resolveActiveGrassStudioTarget } from '../three/world/floraScaleGhost';
 import { createDefaultStoryScene, HERO_START_ENTITY_ID } from '../types/maker';
 import {
   BUNDLED_DEFAULT_CHARACTER_ID_KEY,
@@ -292,18 +293,23 @@ import {
   applyLushGroundFloraToTerrain,
   applyMountainCaveToTerrain,
   applyRoadSplineToTerrain,
+  allocateFreshGrassZoneCode,
   applyTerrainBrush,
   carveWaterBodyIntoTerrain,
   commitCaveSplineStroke,
   createDefaultWaterBodies,
   createInitialTerrain,
   ensureUpgradedTerrain,
+  findMatchingGrassZoneCode,
+  freezeExistingGrassZones,
   getEnvironmentType,
   getTerrainRadius,
   IslandTerrain,
   levelBoardToWorld,
   levelWorldToBoard,
+  mergeLayeredGrassZone,
   normalizeCaveGrotto,
+  resolveGrassZoneConfig,
   type CaveSplineStrokeInput,
   type Overview2DBrushId,
   sampleTerrainHeight,
@@ -3346,6 +3352,8 @@ export function useMakerStore() {
             brush === 'scatterTree' && !lvl.canopyEngine && hasCustomDefaultTreeStyles();
           let nextGrass = lvl.grass;
           let grassZoneCode = options?.grassZoneCode ?? lvl.grass?.activeZoneCode;
+          let grassReadyBase = synchronizedBase;
+          let grassMergeCellCode: ((existingCode: number) => number) | undefined;
           if (brush === 'paintGrass') {
             const gBase = lvl.grass ?? {
               enabled: true,
@@ -3359,25 +3367,72 @@ export function useMakerStore() {
               interactiveParting: true,
               underlayerCoverage: 1.0,
             };
-            const existingZones = { ...(gBase.customStyleZones ?? {}) };
-            if (!grassZoneCode || grassZoneCode < 8) {
-              const usedCodes = Object.keys(existingZones).map((k) => Number(k));
-              grassZoneCode = usedCodes.length > 0 ? Math.min(63, Math.max(...usedCodes) + 1) : 8;
+            const frozen = freezeExistingGrassZones(synchronizedBase, gBase);
+            if (frozen.gridChanged) {
+              grassReadyBase = {
+                ...synchronizedBase,
+                grassPresetGrid: frozen.nextPresetGrid,
+                grassUnderlayerGrid: frozen.nextUnderlayerGrid,
+              };
             }
-            existingZones[grassZoneCode] = snapshotGrassZoneStyle(gBase);
+            const existingZones = frozen.nextCustomZones;
+            const brushSnap = snapshotGrassZoneStyle(gBase);
+            const matchedBrushCode = findMatchingGrassZoneCode(
+              existingZones,
+              brushSnap,
+              grassZoneCode
+            );
+            if (matchedBrushCode !== null) {
+              grassZoneCode = matchedBrushCode;
+            } else {
+              grassZoneCode = allocateFreshGrassZoneCode(
+                frozen.nextPresetGrid,
+                existingZones,
+                (grassZoneCode ?? 8) + 1
+              );
+              existingZones[grassZoneCode] = brushSnap;
+            }
+            const pureBrushCode = grassZoneCode;
+            const tempRootForResolve = { ...gBase, customStyleZones: existingZones };
+            const mergeCache = new Map<number, number>();
+            grassMergeCellCode = (prevCode: number) => {
+              if (!prevCode || prevCode === pureBrushCode) return pureBrushCode;
+              const cached = mergeCache.get(prevCode);
+              if (cached !== undefined) return cached;
+              const prevCfg = resolveGrassZoneConfig(prevCode, tempRootForResolve);
+              const mergedCfg = mergeLayeredGrassZone(prevCfg, gBase);
+              const mergedSnap = snapshotGrassZoneStyle(mergedCfg);
+              let mergedCode = findMatchingGrassZoneCode(existingZones, mergedSnap, prevCode);
+              if (mergedCode === null) {
+                mergedCode = allocateFreshGrassZoneCode(
+                  frozen.nextPresetGrid,
+                  existingZones,
+                  pureBrushCode + 1
+                );
+                existingZones[mergedCode] = mergedSnap;
+              }
+              mergeCache.set(prevCode, mergedCode);
+              return mergedCode;
+            };
             nextGrass = {
               ...gBase,
-              activeZoneCode: grassZoneCode,
+              activeZoneCode: pureBrushCode,
               customStyleZones: existingZones,
             };
           }
-          const nextTerrain = applyTerrainBrush(synchronizedBase, brush, x, z, radius, customAssetId, {
+          const pinnedGrassTarget =
+            brush === 'paintGrass' && radius <= 0.15
+              ? options?.pinnedGrassTarget ?? resolveActiveGrassStudioTarget(nextGrass ?? lvl.grass)
+              : undefined;
+          const nextTerrain = applyTerrainBrush(grassReadyBase, brush, x, z, radius, customAssetId, {
             ...options,
             worldRadius: effectiveRadius,
             grassPresetId: options?.grassPresetId ?? lvl.grass?.presetId ?? 'lawn',
             grassZoneCode,
+            grassMergeCellCode,
             grassUnderlayerCoverage:
               options?.grassUnderlayerCoverage ?? lvl.grass?.underlayerCoverage ?? 1.0,
+            ...(pinnedGrassTarget ? { pinnedGrassTarget } : {}),
           });
           // Erase all tree types inside the brush radius when using Erase Trees
           // (procedural scatter trees, custom GLB scatter trees, placed canopy/Silvan oaks, and custom GLB tree entities)
@@ -3462,6 +3517,8 @@ export function useMakerStore() {
           ? 'erase flora'
           : brush === 'eraseTrees'
           ? 'erase trees'
+          : brush === 'eraseRocks'
+          ? 'erase rocks'
           : brush === 'eraseWater'
           ? 'erase water'
           : brush === 'eraseRoad'
@@ -3500,6 +3557,7 @@ export function useMakerStore() {
 
           let nextGrass = lvl.grass;
           let grassZoneCode = options?.grassZoneCode ?? lvl.grass?.activeZoneCode;
+          let grassMergeCellCode: ((existingCode: number) => number) | undefined;
           if (brush === 'paintGrass') {
             const gBase = lvl.grass ?? {
               enabled: true,
@@ -3513,15 +3571,56 @@ export function useMakerStore() {
               interactiveParting: true,
               underlayerCoverage: 1.0,
             };
-            const existingZones = { ...(gBase.customStyleZones ?? {}) };
-            if (!grassZoneCode || grassZoneCode < 8) {
-              const usedCodes = Object.keys(existingZones).map((k) => Number(k));
-              grassZoneCode = usedCodes.length > 0 ? Math.min(63, Math.max(...usedCodes) + 1) : 8;
+            const frozen = freezeExistingGrassZones(workingTerrain, gBase);
+            if (frozen.gridChanged) {
+              workingTerrain = {
+                ...workingTerrain,
+                grassPresetGrid: frozen.nextPresetGrid,
+                grassUnderlayerGrid: frozen.nextUnderlayerGrid,
+              };
             }
-            existingZones[grassZoneCode] = snapshotGrassZoneStyle(gBase);
+            const existingZones = frozen.nextCustomZones;
+            const brushSnap = snapshotGrassZoneStyle(gBase);
+            const matchedBrushCode = findMatchingGrassZoneCode(
+              existingZones,
+              brushSnap,
+              grassZoneCode
+            );
+            if (matchedBrushCode !== null) {
+              grassZoneCode = matchedBrushCode;
+            } else {
+              grassZoneCode = allocateFreshGrassZoneCode(
+                frozen.nextPresetGrid,
+                existingZones,
+                (grassZoneCode ?? 8) + 1
+              );
+              existingZones[grassZoneCode] = brushSnap;
+            }
+            const pureBrushCode = grassZoneCode;
+            const tempRootForResolve = { ...gBase, customStyleZones: existingZones };
+            const mergeCache = new Map<number, number>();
+            grassMergeCellCode = (prevCode: number) => {
+              if (!prevCode || prevCode === pureBrushCode) return pureBrushCode;
+              const cached = mergeCache.get(prevCode);
+              if (cached !== undefined) return cached;
+              const prevCfg = resolveGrassZoneConfig(prevCode, tempRootForResolve);
+              const mergedCfg = mergeLayeredGrassZone(prevCfg, gBase);
+              const mergedSnap = snapshotGrassZoneStyle(mergedCfg);
+              let mergedCode = findMatchingGrassZoneCode(existingZones, mergedSnap, prevCode);
+              if (mergedCode === null) {
+                mergedCode = allocateFreshGrassZoneCode(
+                  workingTerrain.grassPresetGrid ?? frozen.nextPresetGrid,
+                  existingZones,
+                  pureBrushCode + 1
+                );
+                existingZones[mergedCode] = mergedSnap;
+              }
+              mergeCache.set(prevCode, mergedCode);
+              return mergedCode;
+            };
             nextGrass = {
               ...gBase,
-              activeZoneCode: grassZoneCode,
+              activeZoneCode: pureBrushCode,
               customStyleZones: existingZones,
             };
           }
@@ -3560,6 +3659,10 @@ export function useMakerStore() {
               }
             }
 
+            const pinnedGrassTarget =
+              brush === 'paintGrass' && radius <= 0.15
+                ? options?.pinnedGrassTarget ?? resolveActiveGrassStudioTarget(nextGrass ?? lvl.grass)
+                : undefined;
             workingTerrain = applyTerrainBrush(
               workingTerrain,
               brush,
@@ -3573,8 +3676,10 @@ export function useMakerStore() {
                 worldRadius: effectiveRadius,
                 grassPresetId: options?.grassPresetId ?? lvl.grass?.presetId ?? 'lawn',
                 grassZoneCode,
+                grassMergeCellCode,
                 grassUnderlayerCoverage:
                   options?.grassUnderlayerCoverage ?? lvl.grass?.underlayerCoverage ?? 1.0,
+                ...(pinnedGrassTarget ? { pinnedGrassTarget } : {}),
                 strokeDirX: lastDirX,
                 strokeDirZ: lastDirZ,
                 roadBaselineHeights,

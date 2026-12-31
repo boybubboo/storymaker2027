@@ -50,6 +50,7 @@ import {
   getSharedBotwUniforms,
 } from '../rendering/botwStyleUtils';
 import { getSharedSnowUniforms } from './snowWeatherSystem';
+import { syncGrassEcosystemLiveUniforms } from './grassEcosystemProps';
 import {
   ensureUpgradedTerrain,
   getTerrainRadius,
@@ -1482,7 +1483,11 @@ function createGrassNodeMaterial(opts: {
       .mul(smoothstep(0.22, 0.95, vHeight))
       .mul(clamp(uTipGlow.mul(1.15), 0.0, 1.55))
       .mul(mix(float(1.0), float(0.45), vSwampDeadMask));
-    const ridgeShade = float(0.94).add(float(1.0).sub(abs(vSide)).mul(0.1));
+    // WeedsJS-inspired central midrib crease + sunlit edge translucency fold (zero extra geometry cost)
+    const midRib = float(1.0).sub(smoothstep(0.02, 0.22, abs(vSide)));
+    const ridgeShade = float(0.92)
+      .add(float(1.0).sub(abs(vSide)).mul(0.08))
+      .add(midRib.mul(0.09).mul(smoothstep(0.12, 0.85, vHeight)));
     const effClimateTint = mix(vClimateTint, vec3(1.02, 0.96, 0.86), vSwampDeadMask);
     const effCrestCol = mix(uCrestColor.mul(1.08), vec3(0.88, 0.79, 0.54), vSwampDeadMask);
     const styledCol = mix(
@@ -1535,18 +1540,24 @@ function createGrassNodeMaterial(opts: {
     const cloudShade = vCloudShade;
     const directLight = uSunColor.mul(uSunIntensity).mul(wrapDiff).mul(0.68).mul(cloudShade);
 
-    // Natural matte botanical grass lighting (soft backlit translucency only, no glossy sun/rim sheen)
-    const backScatter = pow(clamp(dot(viewDir.negate(), uSunDir), 0.0, 1.0), 3.4);
-    const sssDistScale = mix(1.0, 0.42, smoothstep(10.0, 34.0, camDist));
+    // WeedsJS-inspired backlit subsurface chlorophyll translucency (thin sunlit blades glow warm golden-green!)
+    const backDot = clamp(dot(viewDir.negate(), uSunDir), 0.0, 1.0);
+    const backScatter = pow(backDot, 2.6);
+    const broadTrans = pow(backDot.mul(0.65).add(0.35), 2.2).mul(0.24);
+    const sssDistScale = mix(1.0, 0.48, smoothstep(12.0, 38.0, camDist));
+    const thinBladeMask = smoothstep(0.08, 0.92, vHeight).mul(
+      float(0.82).add(abs(vSide).mul(0.24))
+    );
+    const sssTint = mix(uCrestColor, vec3(0.95, 0.92, 0.42), 0.35);
     const sssGlow = vec3(uSunColor.r, uSunColor.g, uSunColor.b)
-      .mul(uCrestColor)
-      .mul(backScatter.mul(0.28))
-      .mul(vHeight)
-      .mul(uTipGlow)
+      .mul(sssTint)
+      .mul(backScatter.mul(0.46).add(broadTrans))
+      .mul(thinBladeMask)
+      .mul(clamp(uTipGlow.mul(1.15), 0.35, 1.45))
       .mul(sssDistScale)
       .mul(cloudShade)
-      .mul(clamp(uSunIntensity.mul(0.55), 0.15, 1.0))
-      .mul(float(1.0).sub(grassSnowAmt.mul(0.82)));
+      .mul(clamp(uSunIntensity.mul(0.55), 0.16, 1.05))
+      .mul(float(1.0).sub(grassSnowAmt.mul(0.84)));
 
     const shadowMask = clamp(float(0.52).sub(ndl.mul(0.52)), 0.0, 1.0);
     const coolShadowTint = baseCol.mul(uShadowCoolColor).mul(shadowMask).mul(uShadowLiftStrength);
@@ -2872,6 +2883,16 @@ export class StylizedGrassSystem {
 
     if (visibleNearChunks > 0) applyUniforms(this.nearUniforms);
     if (visibleFarChunks > 0) applyUniforms(this.farUniforms);
+
+    // Sync live hero position, wind speed, and sun lighting into all WeedsJS flora props!
+    syncGrassEcosystemLiveUniforms({
+      heroPos: heroPosition,
+      heroActive: heroOn,
+      windStrength: windFactor,
+      sunDir: this._sunDir,
+      sunColor: sun.color,
+      sunIntensity: sun.intensity,
+    });
   }
 
   public dispose(): void {

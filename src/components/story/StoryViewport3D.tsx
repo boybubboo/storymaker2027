@@ -43,6 +43,7 @@ import {
 } from '../../three/world/mossLichenPainter';
 import {
   EraseTargetHaloOverlay,
+  PINPOINT_MODE_MAX_RADIUS_M,
   SceneryStrokePreviewOverlay,
   classifySceneryBrushPreviewMode,
   findEraseTargets,
@@ -54,6 +55,11 @@ import {
   type SceneryPreviewMode,
   type StrokeSamplePoint,
 } from '../../three/world/sceneryStrokePreview';
+import {
+  FloraScaleGhostOverlay,
+  resolveFloraGhostSpec,
+  subscribeActiveGrassFloraFocus,
+} from '../../three/world/floraScaleGhost';
 import { computeAtmosphereState } from '../../three/island/rendererAndAtmosphere';
 import {
   applyAtmosphere,
@@ -1163,7 +1169,32 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
       stageRef.current?.sceneryEraseHaloOverlay.clear();
       onSceneryEraseTargetCountChange?.(0);
     }
-  }, [sceneryBrushActive, sceneryEraseActive, sceneryBrush, onSceneryEraseTargetCountChange]);
+    const syncStoryGhost = () => {
+      if (!sceneryBrushActive || sceneryEraseActive) {
+        stageRef.current?.sceneryFloraGhost.clear();
+      } else if (stageRef.current?.sceneryFloraGhost.group.visible) {
+        const pos = stageRef.current.sceneryFloraGhost.group.position;
+        const spec = resolveFloraGhostSpec(
+          sceneryBrush,
+          currentLevel?.terrain?.floraScatterSettings,
+          Boolean(sceneryEraseActive),
+          currentLevel?.grass,
+          sceneryBrushRadius
+        );
+        stageRef.current.sceneryFloraGhost.update(pos.x, pos.y, pos.z, spec);
+      }
+    };
+    syncStoryGhost();
+    return subscribeActiveGrassFloraFocus(syncStoryGhost);
+  }, [
+    sceneryBrushActive,
+    sceneryEraseActive,
+    sceneryBrush,
+    sceneryBrushRadius,
+    currentLevel?.terrain?.floraScatterSettings,
+    currentLevel?.grass,
+    onSceneryEraseTargetCountChange,
+  ]);
 
   const [liveDirectorHudState, setLiveDirectorHudState] = useState<{
     promptText: string;
@@ -1512,6 +1543,7 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
     sceneryBrushRingMat: THREE.MeshBasicMaterial;
     sceneryStrokeOverlay: SceneryStrokePreviewOverlay;
     sceneryEraseHaloOverlay: EraseTargetHaloOverlay;
+    sceneryFloraGhost: FloraScaleGhostOverlay;
     itemGroups: Map<
       string,
       {
@@ -2859,6 +2891,9 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
     // 3-draw-call magnetic coral-red highlight halos for Alt-Erase precision
     const sceneryEraseHaloOverlay = new EraseTargetHaloOverlay();
     scene.add(sceneryEraseHaloOverlay.group);
+    // Live 3D silhouette scale ghost for flora & rock brushes (shows exact placed size next to characters)
+    const sceneryFloraGhost = new FloraScaleGhostOverlay();
+    scene.add(sceneryFloraGhost.group);
 
     const jointIndicator = new THREE.Group();
     jointIndicator.name = 'StoryPuppetJointIndicator';
@@ -3093,6 +3128,7 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
       sceneryBrushRingMat,
       sceneryStrokeOverlay,
       sceneryEraseHaloOverlay,
+      sceneryFloraGhost,
       itemGroups: new Map<
         string,
         {
@@ -6480,6 +6516,11 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
                 topBias: mossCfg.topBias,
                 weatheringBreakup: mossCfg.weatheringBreakup,
                 lichenDust: mossCfg.lichenDust,
+                moisture: mossCfg.moisture,
+                shade: mossCfg.shade,
+                growth: mossCfg.growth,
+                wear: mossCfg.wear,
+                mixedColony: mossCfg.mixedColony,
                 seed: Math.floor(Math.random() * 900000) + 100,
               };
             }
@@ -6515,7 +6556,8 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
           );
           const previewMode = classifySceneryBrushPreviewMode(
             effectiveBrush,
-            cur.currentLevel?.terrain?.floraScatterSettings
+            cur.currentLevel?.terrain?.floraScatterSettings,
+            radius
           );
 
           // Dot placement: immediate single-click plot without any preview delay
@@ -7066,18 +7108,23 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
             : isErasingNow
             ? resolveContextualEraseBrush(curMove.sceneryDomain, baseBrush)
             : baseBrush;
+          const rawBrushR = curMove.sceneryBrushRadius ?? 8;
           const hoverMode = classifySceneryBrushPreviewMode(
             effBrush,
-            curMove.currentLevel?.terrain?.floraScatterSettings
+            curMove.currentLevel?.terrain?.floraScatterSettings,
+            rawBrushR
           );
+          const isPinpointHover = rawBrushR <= PINPOINT_MODE_MAX_RADIUS_M;
           const r =
             curMove.sceneryTool === 'add' && curMove.sceneryDomain === 'buildings'
               ? 1.8
+              : isPinpointHover
+              ? 0.22
               : hoverMode === 'dot'
               ? 0.9
               : resolveEffectiveSceneryBrushRadius(
                   effBrush,
-                  curMove.sceneryBrushRadius ?? 8,
+                  rawBrushR,
                   curMove.currentLevel
                 );
           sceneryLastHoverPt = hit;
@@ -7089,7 +7136,17 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
           refs.sceneryBrushRing.visible = true;
 
           if (!sceneryStrokeDragging) {
+            const ghostSpec = resolveFloraGhostSpec(
+              effBrush,
+              curMove.currentLevel?.terrain?.floraScatterSettings,
+              isErasingNow,
+              curMove.currentLevel?.grass,
+              rawBrushR
+            );
+            refs.sceneryFloraGhost.update(hit.x, hit.y, hit.z, ghostSpec);
             updateSceneryEraseHalos(curMove, isErasingNow, effBrush, r, [{ x: hit.x, z: hit.z }]);
+          } else {
+            refs.sceneryFloraGhost.clear();
           }
 
           if (sceneryStrokeDragging) {
@@ -7152,11 +7209,17 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
         } else {
           sceneryLastHoverPt = null;
           refs.sceneryBrushRing.visible = false;
+          refs.sceneryFloraGhost.clear();
           clearSceneryEraseHalos(curMove);
         }
-      } else if (refs.sceneryBrushRing.visible || refs.sceneryEraseHaloOverlay.group.visible) {
+      } else if (
+        refs.sceneryBrushRing.visible ||
+        refs.sceneryEraseHaloOverlay.group.visible ||
+        refs.sceneryFloraGhost.group.visible
+      ) {
         sceneryLastHoverPt = null;
         refs.sceneryBrushRing.visible = false;
+        refs.sceneryFloraGhost.clear();
         clearSceneryEraseHalos(curMove);
       }
 
@@ -16140,6 +16203,7 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
       springOverlay.dispose();
       refs.sceneryStrokeOverlay.dispose();
       refs.sceneryEraseHaloOverlay.dispose();
+      refs.sceneryFloraGhost.dispose();
       disposeObject3D(pinRig.root);
       poseAssistVisuals.dispose();
       marionetteOverlay.dispose();
