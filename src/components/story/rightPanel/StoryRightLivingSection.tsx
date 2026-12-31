@@ -10,6 +10,7 @@ import {
   Mountain,
   RotateCcw,
   Sparkles,
+  Trash2,
   TreePine,
   Wind,
 } from 'lucide-react';
@@ -36,6 +37,7 @@ export interface StoryRightLivingSectionProps {
   x?: number;
   z?: number;
   onOpenFxAssets?: () => void;
+  onDeleteHeroSetPiece?: (id: string, label?: string) => void;
 }
 
 export const StoryRightLivingSection: React.FC<StoryRightLivingSectionProps> = ({
@@ -46,6 +48,7 @@ export const StoryRightLivingSection: React.FC<StoryRightLivingSectionProps> = (
   x,
   z,
   onOpenFxAssets,
+  onDeleteHeroSetPiece,
 }) => {
   const ctrl = useLivingSceneControls();
   const snap = useLivingSceneSnapshot();
@@ -673,6 +676,16 @@ export const StoryRightLivingSection: React.FC<StoryRightLivingSectionProps> = (
             </button>
           )}
         </div>
+        {itemId && onDeleteHeroSetPiece && (
+          <button
+            type="button"
+            onClick={() => onDeleteHeroSetPiece(itemId, label)}
+            className="w-full py-1.5 px-2 rounded-lg text-[10px] font-black inline-flex items-center justify-center gap-1.5 border-2 border-[#8E3B42] bg-[#B4535A]/15 hover:bg-[#B4535A]/25 text-[#8E3B42] dark:text-[#F09A9F] transition-colors"
+          >
+            <Trash2 size={12} />
+            <span>Delete {label ?? 'Set Piece'}</span>
+          </button>
+        )}
       </div>
 
       {typeof x === 'number' && typeof z === 'number' && (

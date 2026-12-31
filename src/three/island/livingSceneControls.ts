@@ -282,6 +282,13 @@ export function toggleHiddenScatterId(id: string): void {
   updateLivingSceneControls({ hiddenScatterIds: nextIds });
 }
 
+export function removeHiddenScatterId(id: string): void {
+  if (!controlsState.hiddenScatterIds.includes(id)) return;
+  updateLivingSceneControls({
+    hiddenScatterIds: controlsState.hiddenScatterIds.filter((x) => x !== id),
+  });
+}
+
 export function subscribeLivingSceneControls(cb: () => void): () => void {
   controlListeners.add(cb);
   return () => controlListeners.delete(cb);

@@ -191,99 +191,58 @@ export const SilvanLogCraftPanel: React.FC<SilvanLogCraftPanelProps> = ({
               </button>
             </div>
           )}
-        </div>
 
-        {/* Pre-slice trunk character additions */}
-        <div className="p-3 rounded-xl bg-[#F3F5F2] dark:bg-[#161A17] border border-[#BAC4BB] dark:border-[#2C352F] space-y-2.5">
-          <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#555F56] dark:text-[#9CA69D] block">
-            Add Character Before Cutting
-          </span>
-          <div className="grid grid-cols-2 gap-1.5">
+          {/* Direct numeric cut fallback */}
+          <div className="pt-2 border-t border-[#BAC4BB]/60 dark:border-[#2C352F] space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#555F56] dark:text-[#9CA69D]">
+                Or Slice by Height
+              </span>
+              <span className="text-[10px] font-mono tabular-nums text-[#555F56] dark:text-[#9CA69D]">
+                {Math.min(startPct, endPct)}% → {Math.max(startPct, endPct)}%
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <LogSlider
+                label="Lower Cut"
+                value={logSlice.cutStartT}
+                min={0.04}
+                max={0.84}
+                step={0.01}
+                display={`${Math.round(logSlice.cutStartT * 100)}%`}
+                onChange={(v) =>
+                  onUpdateLogSlice({
+                    cutStartT: Math.min(v, logSlice.cutEndT - 0.1),
+                  })
+                }
+              />
+              <LogSlider
+                label="Upper Cut"
+                value={logSlice.cutEndT}
+                min={0.16}
+                max={0.96}
+                step={0.01}
+                display={`${Math.round(logSlice.cutEndT * 100)}%`}
+                onChange={(v) =>
+                  onUpdateLogSlice({
+                    cutEndT: Math.max(v, logSlice.cutStartT + 0.1),
+                  })
+                }
+              />
+            </div>
             <button
               type="button"
-              onClick={() => onGraftLayer('burl')}
-              className="py-1.5 px-2.5 rounded-lg bg-[#DEC37E]/15 hover:bg-[#DEC37E]/25 border border-[#DEC37E]/45 text-[#856A28] dark:text-[#DEC37E] text-[11px] font-extrabold"
+              onClick={() => onApplyManualSlice(logSlice.cutStartT, logSlice.cutEndT)}
+              className="w-full py-2 px-3 rounded-xl bg-[#DEC37E] hover:bg-[#D2B46A] text-[#1B1D19] text-xs font-extrabold inline-flex items-center justify-center gap-1.5"
             >
-              + Add Knot Burl
-            </button>
-            <button
-              type="button"
-              onClick={() => onGraftLayer('bough')}
-              className="py-1.5 px-2.5 rounded-lg bg-[#5A8770]/15 hover:bg-[#5A8770]/25 border border-[#5A8770]/40 text-[#3E6450] dark:text-[#7FA992] text-[11px] font-extrabold"
-            >
-              + Add Branch Stub
+              <Scissors size={13} />
+              <span>Slice Selected Section</span>
             </button>
           </div>
-          <div className="grid grid-cols-2 gap-3 pt-1">
-            <LogSlider
-              label="Trunk Gnarl"
-              value={silCfg.gnarl}
-              min={0.1}
-              max={1.65}
-              step={0.02}
-              accent="#DEC37E"
-              display={`${Math.round(silCfg.gnarl * 100)}%`}
-              onChange={(v) => onUpdateSilvan({ gnarl: v })}
-            />
-            <LogSlider
-              label="Grain Twist"
-              value={silCfg.twist}
-              min={0}
-              max={2.4}
-              step={0.04}
-              accent="#DEC37E"
-              display={`${Math.round(silCfg.twist * 180)}°`}
-              onChange={(v) => onUpdateSilvan({ twist: v })}
-            />
-          </div>
-        </div>
 
-        {/* Direct numeric cut fallback */}
-        <div className="p-3 rounded-xl bg-[#F3F5F2] dark:bg-[#161A17] border border-[#BAC4BB] dark:border-[#2C352F] space-y-2.5">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#555F56] dark:text-[#9CA69D]">
-              Or Slice by Height
-            </span>
-            <span className="text-[10px] font-mono tabular-nums text-[#555F56] dark:text-[#9CA69D]">
-              {Math.min(startPct, endPct)}% → {Math.max(startPct, endPct)}%
-            </span>
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <LogSlider
-              label="Lower Cut"
-              value={logSlice.cutStartT}
-              min={0.04}
-              max={0.84}
-              step={0.01}
-              display={`${Math.round(logSlice.cutStartT * 100)}%`}
-              onChange={(v) =>
-                onUpdateLogSlice({
-                  cutStartT: Math.min(v, logSlice.cutEndT - 0.1),
-                })
-              }
-            />
-            <LogSlider
-              label="Upper Cut"
-              value={logSlice.cutEndT}
-              min={0.16}
-              max={0.96}
-              step={0.01}
-              display={`${Math.round(logSlice.cutEndT * 100)}%`}
-              onChange={(v) =>
-                onUpdateLogSlice({
-                  cutEndT: Math.max(v, logSlice.cutStartT + 0.1),
-                })
-              }
-            />
-          </div>
-          <button
-            type="button"
-            onClick={() => onApplyManualSlice(logSlice.cutStartT, logSlice.cutEndT)}
-            className="w-full py-2 px-3 rounded-xl bg-[#DEC37E] hover:bg-[#D2B46A] text-[#1B1D19] text-xs font-extrabold inline-flex items-center justify-center gap-1.5"
-          >
-            <Scissors size={13} />
-            <span>Slice Selected Section</span>
-          </button>
+          <p className="text-[10px] font-semibold text-[#5A8770] dark:text-[#7FA992]">
+            Full tree tools remain active below — shape your tree before slicing both ends.
+          </p>
         </div>
       </div>
     );
@@ -343,11 +302,105 @@ export const SilvanLogCraftPanel: React.FC<SilvanLogCraftPanelProps> = ({
         </div>
       </div>
 
-      {/* Hollow Core & Wall Thickness */}
+      {/* Length, End Taper & Scale */}
       <div className="p-3 rounded-xl bg-[#F3F5F2] dark:bg-[#161A17] border border-[#BAC4BB] dark:border-[#2C352F] space-y-3">
         <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#555F56] dark:text-[#9CA69D] block">
-          Hollow Core &amp; Wall Thickness
+          Log Length, Taper &amp; Orientation
         </span>
+        <div className="grid grid-cols-2 gap-3">
+          <LogSlider
+            label="Log Length"
+            value={logSlice.lengthScale ?? 1.0}
+            min={0.4}
+            max={2.4}
+            step={0.04}
+            accent="#DEC37E"
+            display={`${(logSlice.lengthScale ?? 1.0).toFixed(2)}×`}
+            onChange={(v) => onUpdateLogSlice({ lengthScale: v }, 'log length')}
+          />
+          <LogSlider
+            label="End Taper"
+            value={logSlice.endTaper ?? 0}
+            min={-0.55}
+            max={0.55}
+            step={0.02}
+            accent="#DEC37E"
+            display={
+              Math.abs(logSlice.endTaper ?? 0) < 0.02
+                ? 'Even'
+                : `${(logSlice.endTaper ?? 0) > 0 ? '+' : ''}${Math.round((logSlice.endTaper ?? 0) * 100)}%`
+            }
+            onChange={(v) => onUpdateLogSlice({ endTaper: v }, 'log end taper')}
+          />
+          <LogSlider
+            label="End Flare"
+            value={logSlice.endFlare}
+            min={0}
+            max={0.55}
+            step={0.01}
+            accent="#DEC37E"
+            display={`${Math.round(logSlice.endFlare * 100)}%`}
+            onChange={(v) => onUpdateLogSlice({ endFlare: v }, 'log end flare')}
+          />
+          <LogSlider
+            label="Overall Scale"
+            value={treeScale}
+            min={0.35}
+            max={3.5}
+            step={0.05}
+            display={`${treeScale.toFixed(2)}×`}
+            onChange={onUpdateScale}
+          />
+          <LogSlider
+            label="Axial Roll"
+            value={logSlice.rollDeg}
+            min={-180}
+            max={180}
+            step={3}
+            display={`${Math.round(logSlice.rollDeg)}°`}
+            onChange={(v) => onUpdateLogSlice({ rollDeg: v }, 'log axial roll')}
+          />
+          <LogSlider
+            label="Gnarl &amp; Ribs"
+            value={silCfg.gnarl}
+            min={0.1}
+            max={1.65}
+            step={0.02}
+            display={`${Math.round(silCfg.gnarl * 100)}%`}
+            onChange={(v) => onUpdateSilvan({ gnarl: v })}
+          />
+        </div>
+      </div>
+
+      {/* Hollow Core & Wall Thickness */}
+      <div className="p-3 rounded-xl bg-[#F3F5F2] dark:bg-[#161A17] border border-[#BAC4BB] dark:border-[#2C352F] space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#555F56] dark:text-[#9CA69D]">
+            Interior Hollow &amp; Wall Thickness
+          </span>
+          <div className="flex items-center gap-1">
+            {(
+              [
+                { label: 'Solid', val: 0 },
+                { label: 'Carved', val: 0.36 },
+                { label: 'Tunnel', val: 0.82 },
+              ] as const
+            ).map((p) => (
+              <button
+                key={p.label}
+                type="button"
+                onClick={() => onUpdateLogSlice({ hollowness: p.val }, `log ${p.label.toLowerCase()}`, true)}
+                className={`px-1.5 py-0.5 rounded-md text-[9.5px] font-extrabold border ${
+                  Math.abs(logSlice.hollowness - p.val) < 0.14
+                    ? 'bg-[#DEC37E]/25 border-[#DEC37E] text-[#856A28] dark:text-[#DEC37E]'
+                    : 'bg-[#ECEFE9] dark:bg-[#1E2420] border-[#BAC4BB] dark:border-[#2C352F] text-[#555F56] dark:text-[#9CA69D]'
+                }`}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+        </div>
         <LogSlider
           label="Hollow Interior"
           value={logSlice.hollowness}
@@ -358,18 +411,90 @@ export const SilvanLogCraftPanel: React.FC<SilvanLogCraftPanelProps> = ({
           display={hollowLabel}
           onChange={(v) => onUpdateLogSlice({ hollowness: v }, 'log hollowness')}
         />
-        {logSlice.hollowness > 0.04 && (
+        <LogSlider
+          label="Interior Wall Thickness"
+          value={logSlice.wallThickness}
+          min={0.12}
+          max={0.48}
+          step={0.01}
+          accent="#DEC37E"
+          display={logSlice.hollowness <= 0.04 ? 'Solid (0% hollow)' : `${Math.round(logSlice.wallThickness * 100)}%`}
+          onChange={(v) =>
+            onUpdateLogSlice(
+              {
+                wallThickness: v,
+                ...(logSlice.hollowness <= 0.04 ? { hollowness: 0.6 } : {}),
+              },
+              'log wall thickness'
+            )
+          }
+        />
+      </div>
+
+      {/* Bark End Splits & Knot Control */}
+      <div className="p-3 rounded-xl bg-[#F3F5F2] dark:bg-[#161A17] border border-[#BAC4BB] dark:border-[#2C352F] space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#555F56] dark:text-[#9CA69D]">
+            Bark End Splits &amp; Knots
+          </span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => onGraftLayer('burl')}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#DEC37E]/15 hover:bg-[#DEC37E]/25 border border-[#DEC37E]/45 text-[#856A28] dark:text-[#DEC37E] text-[10px] font-extrabold"
+            >
+              <GitBranch size={10} />
+              <span>+ Burl</span>
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                onUpdateLogSlice(
+                  { splitSeed: Math.floor(Math.random() * 90000) + 100 },
+                  're-roll log splits & knots',
+                  true
+                )
+              }
+              title="Randomize bark end splits, knots & small branches"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#ECEFE9] dark:bg-[#1E2420] border border-[#BAC4BB] dark:border-[#2C352F] hover:border-[#DEC37E] text-[10px] font-bold"
+            >
+              <Dices size={10} />
+              <span>Re-Roll</span>
+            </button>
+          </div>
+        </div>
+        <LogSlider
+          label="Bark End Splits"
+          value={logSlice.endSplits}
+          min={0}
+          max={1}
+          step={0.02}
+          accent="#DEC37E"
+          display={splitsLabel}
+          onChange={(v) => onUpdateLogSlice({ endSplits: v }, 'log end splits')}
+        />
+        <div className="grid grid-cols-2 gap-3">
           <LogSlider
-            label="Bark &amp; Wall Thickness"
-            value={logSlice.wallThickness}
-            min={0.12}
-            max={0.48}
-            step={0.01}
+            label="Extra Knots"
+            value={logSlice.extraKnots ?? 0}
+            min={0}
+            max={8}
+            step={1}
             accent="#DEC37E"
-            display={`${Math.round(logSlice.wallThickness * 100)}%`}
-            onChange={(v) => onUpdateLogSlice({ wallThickness: v }, 'log wall thickness')}
+            display={`${Math.round(logSlice.extraKnots ?? 0)}`}
+            onChange={(v) => onUpdateLogSlice({ extraKnots: Math.round(v) }, 'log extra knots')}
           />
-        )}
+          <LogSlider
+            label="Knot Relief"
+            value={logSlice.knotStrength ?? 1.0}
+            min={0}
+            max={2.0}
+            step={0.05}
+            accent="#DEC37E"
+            display={`${Math.round((logSlice.knotStrength ?? 1.0) * 100)}%`}
+            onChange={(v) => onUpdateLogSlice({ knotStrength: v }, 'log knot relief')}
+          />
+        </div>
       </div>
 
       {/* Branch Trimming — Click on log branches or fine-tune each cut */}
@@ -500,103 +625,49 @@ export const SilvanLogCraftPanel: React.FC<SilvanLogCraftPanelProps> = ({
         )}
       </div>
 
-      {/* Organic Ends, Splits, Stubs & Roll */}
+      {/* Small Branch & Stub Controls */}
       <div className="p-3 rounded-xl bg-[#F3F5F2] dark:bg-[#161A17] border border-[#BAC4BB] dark:border-[#2C352F] space-y-3">
         <div className="flex items-center justify-between gap-2">
           <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#555F56] dark:text-[#9CA69D]">
-            Ends, Splits &amp; Organic Form
+            Small Branches &amp; Stubs
           </span>
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => onGraftLayer('burl')}
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#DEC37E]/15 hover:bg-[#DEC37E]/25 border border-[#DEC37E]/45 text-[#856A28] dark:text-[#DEC37E] text-[10px] font-extrabold"
-            >
-              <GitBranch size={10} />
-              <span>+ Knot</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onGraftLayer('bough')}
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#5A8770]/15 hover:bg-[#5A8770]/25 border border-[#5A8770]/45 text-[#3E6450] dark:text-[#7FA992] text-[10px] font-extrabold"
-            >
-              <GitBranch size={10} />
-              <span>+ Branch</span>
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                onUpdateLogSlice(
-                  { splitSeed: Math.floor(Math.random() * 90000) + 100 },
-                  're-roll log splits',
-                  true
-                )
-              }
-              title="Randomize end split notches & splinter pattern"
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#ECEFE9] dark:bg-[#1E2420] border border-[#BAC4BB] dark:border-[#2C352F] hover:border-[#DEC37E] text-[10px] font-bold"
-            >
-              <Dices size={10} />
-              <span>New Splits</span>
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => onGraftLayer('bough')}
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#5A8770]/15 hover:bg-[#5A8770]/25 border border-[#5A8770]/45 text-[#3E6450] dark:text-[#7FA992] text-[10px] font-extrabold"
+          >
+            <GitBranch size={10} />
+            <span>+ Graft Branch</span>
+          </button>
         </div>
 
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-3 gap-2.5">
           <LogSlider
-            label="End Flare"
-            value={logSlice.endFlare}
+            label="Small Branches"
+            value={logSlice.smallBranchCount ?? 0}
             min={0}
-            max={0.55}
-            step={0.01}
-            accent="#DEC37E"
-            display={`${Math.round(logSlice.endFlare * 100)}%`}
-            onChange={(v) => onUpdateLogSlice({ endFlare: v }, 'log end flare')}
+            max={10}
+            step={1}
+            display={`${Math.round(logSlice.smallBranchCount ?? 0)}`}
+            onChange={(v) => onUpdateLogSlice({ smallBranchCount: Math.round(v) }, 'log small branches')}
           />
           <LogSlider
-            label="End Splits"
-            value={logSlice.endSplits}
-            min={0}
-            max={1}
-            step={0.02}
-            accent="#DEC37E"
-            display={splitsLabel}
-            onChange={(v) => onUpdateLogSlice({ endSplits: v }, 'log end splits')}
-          />
-          <LogSlider
-            label="Branch Stubs"
+            label="Branch Length"
             value={logSlice.stubLength}
             min={0}
             max={1}
             step={0.02}
             display={logSlice.stubLength <= 0.02 ? 'Flush' : `${Math.round(logSlice.stubLength * 100)}%`}
-            onChange={(v) => onUpdateLogSlice({ stubLength: v }, 'log branch stubs')}
+            onChange={(v) => onUpdateLogSlice({ stubLength: v }, 'log branch length')}
           />
           <LogSlider
-            label="Axial Roll"
-            value={logSlice.rollDeg}
-            min={-180}
-            max={180}
-            step={3}
-            display={`${Math.round(logSlice.rollDeg)}°`}
-            onChange={(v) => onUpdateLogSlice({ rollDeg: v }, 'log axial roll')}
-          />
-          <LogSlider
-            label="Gnarl &amp; Ribs"
-            value={silCfg.gnarl}
-            min={0.1}
-            max={1.65}
-            step={0.02}
-            display={`${Math.round(silCfg.gnarl * 100)}%`}
-            onChange={(v) => onUpdateSilvan({ gnarl: v })}
-          />
-          <LogSlider
-            label="Log Scale"
-            value={treeScale}
-            min={0.35}
-            max={3.5}
-            step={0.05}
-            display={`${treeScale.toFixed(2)}×`}
-            onChange={onUpdateScale}
+            label="Thickness"
+            value={logSlice.stubThickness ?? 1.0}
+            min={0.4}
+            max={1.8}
+            step={0.04}
+            display={`${Math.round((logSlice.stubThickness ?? 1.0) * 100)}%`}
+            onChange={(v) => onUpdateLogSlice({ stubThickness: v }, 'log branch thickness')}
           />
         </div>
       </div>

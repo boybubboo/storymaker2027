@@ -174,6 +174,7 @@ import {
   WORLD_MAP_GRID_SIZE,
   WORLD_MAP_RADIUS,
   applyWorldMapStroke,
+  buildGrassyDirtStageWorldMapAndLevel,
   buildMovieSetWorldMapAndLevel,
   clampRegionOrigin,
   compactWorldMapForStorage,
@@ -5163,6 +5164,24 @@ export function useMakerStore() {
     [updateLevel]
   );
 
+  const deleteScatterItem = useCallback(
+    (scatterId: string, label?: string) => {
+      updateLevel(`delete ${label || 'set piece'}`, (lvl) => {
+        const baseTerrain = lvl.terrain ?? createInitialTerrain();
+        const nextScatter = baseTerrain.scatter.filter((s) => s.id !== scatterId);
+        if (nextScatter.length === baseTerrain.scatter.length) return lvl;
+        return {
+          ...lvl,
+          terrain: {
+            ...baseTerrain,
+            scatter: nextScatter,
+          },
+        };
+      });
+    },
+    [updateLevel]
+  );
+
   const scatterCanopyGrove = useCallback(
     (config: StylizedCanopyConfig, count = 10) => {
       updateLevel(`scatter ${count} stylized trees`, (lvl) => {
@@ -6345,34 +6364,137 @@ export function useMakerStore() {
     [importProjectJSON]
   );
 
-  const loadNativeBlankScene = useCallback(() => {
-    const blankLevel = createBlankLevel('Blank World', 'meadow', 'openWorld');
-    let starterStory = createDefaultStoryScene();
-    if (!startupDefaultsPrefsRef.current.useNativeCharacter && bundledDefaultCharacterId) {
-      const heroMeta = customAssetsRef.current.find((a) => a.id === bundledDefaultCharacterId);
-      if (heroMeta) {
-        starterStory = upgradeDefaultStorySceneWithCharacter(starterStory, heroMeta);
+  const addStoryPropFromAsset = useCallback(
+    (asset: CustomAssetMeta, position?: [number, number, number]): string | null => {
+      const baseProj = currentProject;
+      if (!baseProj) return null;
+      const baseScene = baseProj.storyScene ?? createDefaultStoryScene();
+      const targetLevel =
+        baseProj.levels.find((l) => l.id === selectedLevelID) ?? baseProj.levels[0] ?? null;
+
+      let spawnX = position?.[0] ?? baseScene.studioCamera?.target?.[0] ?? 0;
+      let spawnZ = position?.[2] ?? baseScene.studioCamera?.target?.[2] ?? 0;
+      let spawnY = position?.[1] ?? 0;
+      if (!position && baseScene.worldImported && targetLevel?.terrain) {
+        const sampled = sampleTerrainHeight(targetLevel.terrain, spawnX, spawnZ);
+        if (Number.isFinite(sampled)) {
+          spawnY = sampled;
+        }
       }
-    }
+      const spawnPos: [number, number, number] = [
+        Number(spawnX.toFixed(3)),
+        Number(spawnY.toFixed(3)),
+        Number(spawnZ.toFixed(3)),
+      ];
+      const newId = `story_obj_${uid()}`;
+      const newItem: StorySceneItem = {
+        id: newId,
+        kind: 'object',
+        name: asset.name,
+        subtitle: asset.treeRecipe?.silvanOak?.logSlice?.enabled ? 'Silvan Sliced Log' : 'Scene Prop',
+        customAssetId: asset.id,
+        roughness: 0.72,
+        textureStyle: 'default',
+        propPhysics: {
+          mode: 'static',
+          gravityScale: 1.0,
+          bounciness: 0.35,
+          friction: 0.65,
+        },
+        position: spawnPos,
+        rotationDeg: [0, 0, 0],
+        scale: [1, 1, 1],
+        visible: true,
+        locked: false,
+        animSlot: 'idle',
+        animSpeed: 1,
+        clipStart: 0,
+        clipDuration: 1,
+        loop: true,
+        volume: 1,
+        keyframes: [
+          {
+            id: `kf_${uid()}`,
+            time: 0,
+            kind: 'transform',
+            position: spawnPos,
+            rotationDeg: [0, 0, 0],
+            scale: [1, 1, 1],
+          },
+        ],
+      };
+
+      updateProject(`place ${asset.name} in scene`, (proj) => {
+        const prevScene = proj.storyScene ?? createDefaultStoryScene();
+        return {
+          ...proj,
+          storyScene: {
+            ...prevScene,
+            items: [...prevScene.items, newItem],
+          },
+          updatedAt: new Date().toISOString(),
+        };
+      });
+
+      window.dispatchEvent(
+        new CustomEvent('storymaker:select-story-item', { detail: { itemId: newId } })
+      );
+      return newId;
+    },
+    [currentProject, selectedLevelID, updateProject]
+  );
+
+  const startNewStory = useCallback(() => {
     const baseProj = currentProject;
     if (!baseProj) return;
-    applyProjectsState((prev) =>
-      prev.map((proj) =>
-        proj.id === baseProj.id
+    const { worldMap: stageWm, level: stageLevel } = buildGrassyDirtStageWorldMapAndLevel(uid());
+    const baseStory = createDefaultStoryScene();
+    // Position the scene & cameras on the far south (+Z) side of the 2x island so the camera
+    // looks across nearly the entire island's grassy depth toward the distant Alpine Vista
+    const cleanStory = {
+      ...baseStory,
+      items: [],
+      worldImported: true,
+      showGrid: false,
+      cameras: baseStory.cameras.map((cam, idx) =>
+        idx === 0
           ? {
-              ...proj,
-              heroCustomAssetId: undefined,
-              levels: [blankLevel],
-              storyScene: starterStory,
-              updatedAt: new Date().toISOString(),
+              ...cam,
+              position: [0, 2.6, 50] as [number, number, number],
+              target: [0, 1.35, 36] as [number, number, number],
             }
-          : proj
-      )
-    );
-    setSelectedLevelID(blankLevel.id);
+          : cam
+      ),
+      studioCamera: {
+        position: [0, 3.6, 52] as [number, number, number],
+        target: [0, 1.35, 34] as [number, number, number],
+        fov: 46,
+      },
+    };
+    clearSavedPlayProgress(baseProj.id);
+    setPlayFromPoint(null);
+    updateProject('start new story', (proj) => ({
+      ...proj,
+      heroCustomAssetId: undefined,
+      worldMap: stageWm,
+      levels: [stageLevel],
+      storyScene: cleanStory,
+      updatedAt: new Date().toISOString(),
+    }));
+    setSelectedLevelID(stageLevel.id);
     setSelectedEntityID(null);
-    clearHistory();
-  }, [applyProjectsState, bundledDefaultCharacterId, clearHistory, currentProject]);
+    setSelectedWaterBodyId(null);
+    setSelectedCaveId(null);
+    setSelectedRoadId(null);
+    setWorldEditorScope(stageLevel.id);
+    setWorldViewMode('3d');
+    setSelectedWorldLandCode(1);
+    setSelectedTab('story');
+  }, [currentProject, setSelectedTab, updateProject]);
+
+  const loadNativeBlankScene = useCallback(() => {
+    startNewStory();
+  }, [startNewStory]);
 
   const startNewGladeStory = useCallback(() => {
     const baseProj = currentProject;
@@ -7978,6 +8100,7 @@ export function useMakerStore() {
     addBuildingBlockEntity,
     addFxTemplateAtPoint,
     addCanopyTreeEntity,
+    deleteScatterItem,
     scatterCanopyGrove,
     applyDefaultTreeStylesToLevels,
     addMechanicalEntityToLevel,
@@ -8030,6 +8153,8 @@ export function useMakerStore() {
     saveCurrentAsDefaultScene,
     loadDefaultSceneNow,
     loadNativeBlankScene,
+    addStoryPropFromAsset,
+    startNewStory,
     startNewGladeStory,
     clearBundledDefaultScene,
     importSavedCharacterZip,

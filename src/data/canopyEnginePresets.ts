@@ -1125,6 +1125,12 @@ export const DEFAULT_SILVAN_LOG_SLICE = {
   rollDeg: 0,
   mossAmount: 0.62,
   splitSeed: 407,
+  lengthScale: 1.0,
+  endTaper: 0.0,
+  knotStrength: 1.0,
+  extraKnots: 0,
+  smallBranchCount: 0,
+  stubThickness: 1.0,
 } as const;
 
 export function resolveSilvanLogSlice(
@@ -1155,6 +1161,21 @@ export function resolveSilvanLogSlice(
     rollDeg: Math.max(-180, Math.min(180, raw?.rollDeg ?? DEFAULT_SILVAN_LOG_SLICE.rollDeg)),
     mossAmount: Math.max(0, Math.min(1.2, raw?.mossAmount ?? DEFAULT_SILVAN_LOG_SLICE.mossAmount)),
     splitSeed: raw?.splitSeed ?? DEFAULT_SILVAN_LOG_SLICE.splitSeed,
+    lengthScale: Math.max(0.4, Math.min(2.4, raw?.lengthScale ?? DEFAULT_SILVAN_LOG_SLICE.lengthScale)),
+    endTaper: Math.max(-0.55, Math.min(0.55, raw?.endTaper ?? DEFAULT_SILVAN_LOG_SLICE.endTaper)),
+    knotStrength: Math.max(0, Math.min(2.0, raw?.knotStrength ?? DEFAULT_SILVAN_LOG_SLICE.knotStrength)),
+    extraKnots: Math.max(0, Math.min(8, Math.round(raw?.extraKnots ?? DEFAULT_SILVAN_LOG_SLICE.extraKnots))),
+    smallBranchCount: Math.max(
+      0,
+      Math.min(10, Math.round(raw?.smallBranchCount ?? DEFAULT_SILVAN_LOG_SLICE.smallBranchCount))
+    ),
+    stubThickness: Math.max(
+      0.4,
+      Math.min(1.8, raw?.stubThickness ?? DEFAULT_SILVAN_LOG_SLICE.stubThickness)
+    ),
+    ...(raw?.mossLichenStrokes && raw.mossLichenStrokes.length > 0
+      ? { mossLichenStrokes: raw.mossLichenStrokes }
+      : {}),
   };
 }
 

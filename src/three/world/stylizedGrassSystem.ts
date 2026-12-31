@@ -927,6 +927,8 @@ interface GrassMaterialBundle {
     uGrassCoverage: { value: number };
     uCameraPos: { value: THREE.Vector3 };
     uTime: { value: number };
+    uWindPhase: { value: number };
+    uFlutterPhase: { value: number };
     uWindStrength: { value: number };
     uSunDir: { value: THREE.Vector3 };
     uSunColor: { value: THREE.Color };
@@ -1043,6 +1045,8 @@ function createGrassNodeMaterial(opts: {
 
   const uCameraPos = uniform(new THREE.Vector3(0, 12, 30));
   const uTime = uniform(0);
+  const uWindPhase = uniform(0);
+  const uFlutterPhase = uniform(0);
   const uWindStrength = uniform(0.45);
   const uSunDir = uniform(new THREE.Vector3(0.4, 0.75, 0.5).normalize());
   const uSunColor = uniform(new THREE.Color('#FFF5E0'));
@@ -1287,11 +1291,10 @@ function createGrassNodeMaterial(opts: {
             const windDir = normalize(vec2(0.84, 0.54));
             const windPerp = vec2(windDir.y.negate(), windDir.x);
             const windDrive = max(float(0.0), uWindStrength).mul(clamp(uWindWaveStrength, 0.0, 2.0));
-            const wSpeed = float(0.82).add(min(uWindStrength, 3.8).mul(0.72));
 
-            // Coherent rolling wind wave fronts sweeping across the meadow
-            const waveCoord = worldXZ.mul(0.055).sub(windDir.mul(uTime.mul(wSpeed).mul(0.62)));
-            const waveAlong = dot(worldXZ, windDir).mul(0.095).sub(uTime.mul(wSpeed).mul(1.75));
+            // Coherent rolling wind wave fronts sweeping monotonically across the meadow (integrated uWindPhase avoids gust reversal!)
+            const waveCoord = worldXZ.mul(0.055).sub(windDir.mul(uWindPhase.mul(0.62)));
+            const waveAlong = dot(worldXZ, windDir).mul(0.095).sub(uWindPhase.mul(1.75));
             const waveCross = dot(worldXZ, windPerp).mul(0.042);
             const rollingWaveTrain = sin(waveAlong.add(sin(waveCross.add(uTime.mul(0.42))).mul(1.25)))
               .mul(0.5)
@@ -1302,9 +1305,7 @@ function createGrassNodeMaterial(opts: {
             const wavePulse = smoothstep(0.18, 0.84, macroWave);
 
             const phase = worldXZ.x.mul(0.24).add(worldXZ.y.mul(0.19)).add(bladeRnd.mul(6.283));
-            const flutter = sin(
-              uTime.mul(float(2.1).add(min(uWindStrength, 3.5).mul(1.05))).add(phase)
-            );
+            const flutter = sin(uFlutterPhase.add(phase));
 
             // Smoothly saturating bend angle (radians):
             // Light breeze (~0.5-0.9): ~6°-12° gentle lean; Rain (~1.9): ~20°-26°; Storm (~3.5+): caps at ~44°-48°
@@ -1607,6 +1608,8 @@ function createGrassNodeMaterial(opts: {
       uGrassCoverage,
       uCameraPos,
       uTime,
+      uWindPhase,
+      uFlutterPhase,
       uWindStrength,
       uSunDir,
       uSunColor,
@@ -1820,6 +1823,9 @@ export class StylizedGrassSystem {
   private readonly _frustum = new THREE.Frustum();
   private readonly _projScreenMatrix = new THREE.Matrix4();
   private readonly _sunDir = new THREE.Vector3();
+  private _lastElapsedTime: number | null = null;
+  private _windPhase = 0;
+  private _flutterPhase = 0;
   private readonly _tileBox = new THREE.Box3();
 
   private worldMapCtx?: GrassWorldMapMaskContext;
@@ -2823,9 +2829,18 @@ export class StylizedGrassSystem {
     const botwU = getSharedBotwUniforms();
     const fogBundle = scene.userData?.botwFogUniforms as BotwFogUniformBundle | undefined;
 
+    const rawDt = this._lastElapsedTime === null ? 0 : elapsedTime - this._lastElapsedTime;
+    const dt = rawDt > 0 ? Math.min(0.1, rawDt) : 0;
+    this._lastElapsedTime = elapsedTime;
+    const safeWind = Math.max(0, windFactor);
+    this._windPhase += dt * (0.82 + Math.min(safeWind, 3.8) * 0.72);
+    this._flutterPhase += dt * (2.1 + Math.min(safeWind, 3.5) * 1.05);
+
     const applyUniforms = (u: GrassMaterialBundle['uniforms']) => {
       u.uCameraPos.value.copy(camera.position);
       u.uTime.value = elapsedTime;
+      u.uWindPhase.value = this._windPhase;
+      u.uFlutterPhase.value = this._flutterPhase;
       u.uWindStrength.value = windFactor;
       u.uSunDir.value.copy(this._sunDir);
       u.uSunColor.value.copy(sun.color);

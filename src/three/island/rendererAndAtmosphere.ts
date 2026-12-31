@@ -1307,6 +1307,27 @@ export function updateSkyClouds(scene: THREE.Scene, elapsed: number, wind = 0.3)
       ? (scene.userData.__makerStarTwinkle as number)
       : 0.85;
 
+  // Monotonically integrate cloud phase using dt instead of `elapsed * oscillatingWind`,
+  // which otherwise causes `elapsed * d(wind)/dt` to whip clouds wildly back and forth!
+  const prevElapsed = scene.userData.__makerCloudLastElapsed as number | undefined;
+  const rawDt = prevElapsed === undefined ? 0 : elapsed - prevElapsed;
+  const dt = rawDt > 0 ? Math.min(0.1, rawDt) : 0;
+  scene.userData.__makerCloudLastElapsed = elapsed;
+
+  const safeWind = Math.max(0, wind);
+  const skyCloudPhase =
+    ((scene.userData.__makerSkyCloudPhase as number | undefined) ?? 0) +
+    dt * (0.35 + safeWind * 0.9) * cloudSpeedMult;
+  const meshCloudTime =
+    ((scene.userData.__makerMeshCloudTime as number | undefined) ?? 0) +
+    dt * (0.4 + safeWind * 0.7) * Math.max(0, cloudSpeedMult);
+  const meshCloudOrbit =
+    ((scene.userData.__makerMeshCloudOrbit as number | undefined) ?? 0) +
+    dt * (0.35 + safeWind * 1.15) * cloudSpeedMult;
+  scene.userData.__makerSkyCloudPhase = skyCloudPhase;
+  scene.userData.__makerMeshCloudTime = meshCloudTime;
+  scene.userData.__makerMeshCloudOrbit = meshCloudOrbit;
+
   // Periodic soft internal cloud sheet-lightning pulse during storms
   let flash = 0;
   if (stormLightning && stormFactor > 0.15) {
@@ -1332,7 +1353,7 @@ export function updateSkyClouds(scene: THREE.Scene, elapsed: number, wind = 0.3)
     | undefined;
   if (skyDome && skyDome.visible && skyU) {
     if (skyU.uTime) {
-      skyU.uTime.value = elapsed * (0.35 + wind * 0.9) * cloudSpeedMult;
+      skyU.uTime.value = skyCloudPhase;
     }
     if (skyU.uAuroraTime) {
       skyU.uAuroraTime.value = elapsed * auroraSpeedMult;
@@ -1424,7 +1445,7 @@ export function updateSkyClouds(scene: THREE.Scene, elapsed: number, wind = 0.3)
       }
     | undefined;
   if (cloudU?.uTime) {
-    cloudU.uTime.value = elapsed * (0.4 + wind * 0.7) * Math.max(0.1, cloudSpeedMult);
+    cloudU.uTime.value = meshCloudTime;
   }
   if (cloudU?.uEmissiveColor && cloudU?.uEmissiveIntensity) {
     const baseEmInt = (clouds.userData.baseEmissiveIntensity as number | undefined) ?? 0.14;
@@ -1438,7 +1459,6 @@ export function updateSkyClouds(scene: THREE.Scene, elapsed: number, wind = 0.3)
     }
   }
 
-  const speedBoost = (0.35 + wind * 1.15) * cloudSpeedMult;
   const cloudRadiusScale = (clouds.userData.radiusScale as number | undefined) ?? 1.0;
   clouds.userData.__bobbingActive = true;
   for (const child of clouds.children) {
@@ -1451,7 +1471,7 @@ export function updateSkyClouds(scene: THREE.Scene, elapsed: number, wind = 0.3)
       bobPhase?: number;
     };
     if (ud.baseAngle === undefined || ud.radius === undefined || ud.baseY === undefined) continue;
-    const ang = ud.baseAngle + elapsed * (ud.driftSpeed ?? 0.008) * speedBoost;
+    const ang = ud.baseAngle + meshCloudOrbit * (ud.driftSpeed ?? 0.008);
     child.position.set(
       Math.cos(ang) * ud.radius,
       ud.baseY +

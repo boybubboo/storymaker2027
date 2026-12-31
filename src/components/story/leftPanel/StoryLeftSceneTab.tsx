@@ -89,6 +89,7 @@ export interface StoryLeftSceneTabProps {
   onToggleShowLightIcons?: () => void;
   onToggleLock: (id: string, kind: 'sceneItem' | 'light' | 'lightShaft' | 'camera') => void;
   onDeleteSceneEntity: (id: string, kind: 'sceneItem' | 'light' | 'lightShaft' | 'camera') => void;
+  onDeleteHeroSetPiece?: (id: string, label?: string) => void;
   onAttachPropToParent: (
     propId: string,
     parentItemId: string | null,
@@ -126,6 +127,7 @@ export const StoryLeftSceneTab: React.FC<StoryLeftSceneTabProps> = ({
   onToggleShowLightIcons,
   onToggleLock,
   onDeleteSceneEntity,
+  onDeleteHeroSetPiece,
   onAttachPropToParent,
   onAddLight,
   onAddLightShaft,
@@ -918,6 +920,20 @@ export const StoryLeftSceneTab: React.FC<StoryLeftSceneTabProps> = ({
                       >
                         {isHidden ? <EyeOff size={13} /> : <Eye size={13} />}
                       </button>
+                      {onDeleteHeroSetPiece && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onDeleteHeroSetPiece(sp.id, sp.label);
+                          }}
+                          title={`Delete ${sp.label}`}
+                          aria-label={`Delete ${sp.label}`}
+                          className="p-1 rounded-md text-slate-500 dark:text-[#9AA39C] hover:text-[#B4535A] shrink-0"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      )}
                     </div>
                   );
                 })}

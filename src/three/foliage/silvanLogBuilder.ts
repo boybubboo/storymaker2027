@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { SilvanLogSliceConfig, SilvanOakParams, VisualStyleId } from '../../types/maker';
 import { resolveSilvanLogSlice } from '../../data/canopyEnginePresets';
 import { getTerrainTextureAtlas } from '../rendering/proceduralTextures';
+import { buildMossLichenFilmGroup } from '../world/mossLichenPainter';
 import {
   silvanFbm3D,
   type SilvanRuntimeSkeleton,
@@ -517,6 +518,27 @@ export function buildSilvanSlicedLogGroup(options: {
   const fluteDepth = 0.24 * rootFlare;
   const seedOffset = skeleton.seed * 0.001;
   const burls = skeleton.burls;
+  const endTaper = clampNum(slice.endTaper ?? 0, -0.55, 0.55);
+  const knotStrength = clampNum(slice.knotStrength ?? 1.0, 0, 2.0);
+  const extraKnotCount = clampNum(Math.round(slice.extraKnots ?? 0), 0, 8);
+  const stubThickness = clampNum(slice.stubThickness ?? 1.0, 0.4, 1.8);
+  const smallBranchCount = clampNum(Math.round(slice.smallBranchCount ?? 0), 0, 10);
+  const lengthScale = clampNum(slice.lengthScale ?? 1.0, 0.4, 2.4);
+
+  // Procedural extra knots/burls sculpted directly along the sliced log
+  const extraKnotDefs: Array<{ u: number; theta: number; radU: number; radTheta: number; amp: number }> = [];
+  if (extraKnotCount > 0 && knotStrength > 0.01) {
+    const kRng = createMulberry32((slice.splitSeed ?? 407) * 73 + 19);
+    for (let k = 0; k < extraKnotCount; k++) {
+      extraKnotDefs.push({
+        u: 0.12 + ((k + 0.5) / extraKnotCount) * 0.76 + (kRng() - 0.5) * 0.08,
+        theta: kRng() * Math.PI * 2,
+        radU: 0.055 + kRng() * 0.045,
+        radTheta: 0.34 + kRng() * 0.24,
+        amp: (0.14 + kRng() * 0.14) * knotStrength,
+      });
+    }
+  }
 
   // Compute outer ring points & per-vertex radial directions so end caps & hollow walls match 100%
   const outerPositions = new Float32Array(rings * cols * 3);
@@ -546,7 +568,9 @@ export function buildSilvanSlicedLogGroup(options: {
     const N = frames.normals[i];
     const B = frames.binormals[i];
 
-    const rBase = evaluateSilvanTrunkRadiusAt(skeleton, params, t);
+    const rBaseRaw = evaluateSilvanTrunkRadiusAt(skeleton, params, t);
+    const taperMult = clampNum(1 - endTaper * (u - 0.5) * 1.4, 0.32, 1.75);
+    const rBase = Math.max(0.05, rBaseRaw * taperMult);
     const fluteFade = Math.exp(-t * 1.9);
     const twistAngle = 0.55 * twist * t * Math.PI * 2;
     const vCoord = frames.arcLengths[i] * 0.52;
@@ -607,8 +631,8 @@ export function buildSilvanSlicedLogGroup(options: {
       localR *= 1 + barkNoiseAmp * n;
       if (n < 0) creviceMask = Math.max(creviceMask, -n * 0.45);
 
-      // 4. Original Silvan localized burls / knots
-      if (burls && burls.length > 0) {
+      // 4. Original Silvan localized burls / knots (scaled by knotStrength)
+      if (burls && burls.length > 0 && knotStrength > 0.01) {
         for (let b = 0; b < burls.length; b++) {
           const burl = burls[b];
           const dx = _pos.x - burl.pos.x;
@@ -627,8 +651,29 @@ export function buildSilvanSlicedLogGroup(options: {
                   _pos.z * 4.5 - b * 3.7,
                   2
                 );
-            localR += burl.strength * falloff * knotRipple;
-            creviceMask = Math.max(creviceMask, falloff * 0.28);
+            localR += burl.strength * knotStrength * falloff * knotRipple;
+            creviceMask = Math.max(creviceMask, falloff * 0.28 * Math.min(1.4, knotStrength));
+          }
+        }
+      }
+
+      // 4b. Extra post-slice procedural knots / burls (raised woody collar + dark eye dimple)
+      if (extraKnotDefs.length > 0) {
+        for (let k = 0; k < extraKnotDefs.length; k++) {
+          const kn = extraKnotDefs[k];
+          const du = (u - kn.u) / kn.radU;
+          let dTh = Math.abs(theta - kn.theta);
+          if (dTh > Math.PI) dTh = Math.PI * 2 - dTh;
+          const dtNorm = dTh / kn.radTheta;
+          const d2 = du * du + dtNorm * dtNorm;
+          if (d2 < 3.6) {
+            const d = Math.sqrt(d2);
+            // Outer raised bark collar + recessed knot eye at center
+            const swell = Math.exp(-d2 * 0.85);
+            const eyeDip = Math.exp(-d2 * 5.2) * 0.42;
+            const ringWave = 0.88 + 0.22 * Math.sin(d * 7.5 + k * 2.3);
+            localR += rBase * kn.amp * (swell * ringWave - eyeDip);
+            creviceMask = Math.max(creviceMask, eyeDip * 1.45 + swell * 0.22);
           }
         }
       }
@@ -1144,7 +1189,10 @@ export function buildSilvanSlicedLogGroup(options: {
         const N = bFrames.normals[i];
         const B = bFrames.binormals[i];
         const tBough = sT[i];
-        const rStub = bough.baseRadius * THREE.MathUtils.lerp(1.06, 0.36, Math.pow(tBough, 0.85));
+        const rStub =
+          bough.baseRadius *
+          stubThickness *
+          THREE.MathUtils.lerp(1.06, 0.36, Math.pow(tBough, 0.85));
         const tipProx = Math.pow(u, 3.0);
 
         for (let j = 0; j < stubCols; j++) {
@@ -1249,6 +1297,165 @@ export function buildSilvanSlicedLogGroup(options: {
     }
   }
 
+  // 3C-2. Post-slice procedural small gnarled branch shoots along the log
+  if (smallBranchCount > 0 && slice.stubLength > 0.02) {
+    const sbRng = createMulberry32((slice.splitSeed ?? 407) * 193 + 57);
+    const sbTubSegs = isForest ? 5 : 8;
+    const sbRadSegs = isForest ? 7 : 10;
+    const sbCols = sbRadSegs + 1;
+    const sbRings = sbTubSegs + 1;
+
+    for (let sIdx = 0; sIdx < smallBranchCount; sIdx++) {
+      const uBranch = clampNum(
+        0.12 + ((sIdx + 0.5) / smallBranchCount) * 0.76 + (sbRng() - 0.5) * 0.08,
+        0.08,
+        0.92
+      );
+      const ringIdx = Math.min(rings - 1, Math.max(0, Math.round(uBranch * tubularSegments)));
+      const theta = sbRng() * Math.PI * 2;
+      const center = frames.centers[ringIdx];
+      const T = frames.tangents[ringIdx];
+      const N = frames.normals[ringIdx];
+      const B = frames.binormals[ringIdx];
+
+      const outDir = new THREE.Vector3()
+        .addScaledVector(N, Math.cos(theta))
+        .addScaledVector(B, Math.sin(theta))
+        .normalize();
+      const baseTrunkR = evaluateSilvanTrunkRadiusAt(skeleton, params, tValues[ringIdx]) *
+        clampNum(1 - endTaper * (uBranch - 0.5) * 1.4, 0.32, 1.75);
+
+      const bLen =
+        Math.max(0.28, baseTrunkR * (0.95 + sbRng() * 1.15)) *
+        clampNum(slice.stubLength, 0.08, 1.0);
+      const bBaseR = Math.max(0.032, baseTrunkR * (0.14 + sbRng() * 0.10) * stubThickness);
+      const leanAlong = (sbRng() - 0.3) * 0.55;
+      const bendSide = (sbRng() - 0.5) * 0.45;
+      const sideDir = new THREE.Vector3().crossVectors(T, outDir).normalize();
+
+      const p0 = center.clone().addScaledVector(outDir, baseTrunkR * 0.72);
+      const p1 = center
+        .clone()
+        .addScaledVector(outDir, baseTrunkR * 0.92 + bLen * 0.48)
+        .addScaledVector(T, bLen * leanAlong * 0.45)
+        .addScaledVector(sideDir, bLen * bendSide * 0.35);
+      const p2 = center
+        .clone()
+        .addScaledVector(outDir, baseTrunkR * 0.92 + bLen)
+        .addScaledVector(T, bLen * leanAlong)
+        .addScaledVector(sideDir, bLen * bendSide);
+
+      const sbCurve = new THREE.CatmullRomCurve3([p0, p1, p2], false, 'centripetal', 0.5);
+      const sbT: number[] = [];
+      for (let i = 0; i < sbRings; i++) sbT.push(i / sbTubSegs);
+      const sbFrames = buildParallelTransportFrames(sbCurve, sbT);
+
+      const sbPos = new Float32Array(sbRings * sbCols * 3);
+      const sbUv = new Float32Array(sbRings * sbCols * 2);
+      const sbCol = new Float32Array(sbRings * sbCols * 3);
+      let sp = 0;
+      let su = 0;
+      let sc = 0;
+
+      for (let i = 0; i < sbRings; i++) {
+        const u = i / sbTubSegs;
+        const cPt = sbFrames.centers[i];
+        const bT = sbFrames.tangents[i];
+        const bN = sbFrames.normals[i];
+        const bB = sbFrames.binormals[i];
+        const rNow = Math.max(0.014, bBaseR * THREE.MathUtils.lerp(1.15, 0.32, Math.pow(u, 0.85)));
+        const tipProx = Math.pow(u, 3.0);
+
+        for (let j = 0; j < sbCols; j++) {
+          const frac = j === sbRadSegs ? 0 : j / sbRadSegs;
+          const th = frac * Math.PI * 2;
+          const rx = bN.x * Math.cos(th) + bB.x * Math.sin(th);
+          const ry = bN.y * Math.cos(th) + bB.y * Math.sin(th);
+          const rz = bN.z * Math.cos(th) + bB.z * Math.sin(th);
+          const jag = slice.endSplits * tipProx * rNow * 0.4 * Math.sin(th * 4 + sIdx * 1.7);
+
+          sbPos[sp++] = cPt.x + rx * rNow + bT.x * jag;
+          sbPos[sp++] = cPt.y + ry * rNow + bT.y * jag;
+          sbPos[sp++] = cPt.z + rz * rNow + bT.z * jag;
+          sbUv[su++] = (j / sbRadSegs) * 1.5;
+          sbUv[su++] = sbFrames.arcLengths[i] * 0.9;
+          const shade = THREE.MathUtils.lerp(0.72, 0.92, u);
+          sbCol[sc++] = shade;
+          sbCol[sc++] = shade * 0.98;
+          sbCol[sc++] = shade * 0.95;
+        }
+      }
+
+      const sbIdxArr = new Uint32Array(sbTubSegs * sbRadSegs * 6);
+      let si = 0;
+      for (let i = 0; i < sbTubSegs; i++) {
+        const rowA = i * sbCols;
+        const rowB = (i + 1) * sbCols;
+        for (let j = 0; j < sbRadSegs; j++) {
+          const a = rowA + j;
+          const b0 = rowB + j;
+          const c = rowB + j + 1;
+          const d = rowA + j + 1;
+          sbIdxArr[si++] = a;
+          sbIdxArr[si++] = d;
+          sbIdxArr[si++] = b0;
+          sbIdxArr[si++] = d;
+          sbIdxArr[si++] = c;
+          sbIdxArr[si++] = b0;
+        }
+      }
+
+      const sbGeo = new THREE.BufferGeometry();
+      sbGeo.setAttribute('position', new THREE.BufferAttribute(sbPos, 3));
+      sbGeo.setAttribute('uv', new THREE.BufferAttribute(sbUv, 2));
+      sbGeo.setAttribute('color', new THREE.BufferAttribute(sbCol, 3));
+      sbGeo.setIndex(new THREE.BufferAttribute(sbIdxArr, 1));
+      sbGeo.computeVertexNormals();
+      barkParts.push(sbGeo);
+
+      // End-grain cap on small branch tip
+      const tipCenter = sbFrames.centers[sbTubSegs];
+      const tipCapPos = new Float32Array((sbRadSegs + 2) * 3);
+      const tipCapUv = new Float32Array((sbRadSegs + 2) * 2);
+      const tipCapCol = new Float32Array((sbRadSegs + 2) * 3);
+      const tipCapIdx = new Uint32Array(sbRadSegs * 3);
+      tipCapPos[0] = tipCenter.x;
+      tipCapPos[1] = tipCenter.y;
+      tipCapPos[2] = tipCenter.z;
+      tipCapUv[0] = 0.5;
+      tipCapUv[1] = 0.5;
+      tipCapCol[0] = 0.96;
+      tipCapCol[1] = 0.92;
+      tipCapCol[2] = 0.85;
+      const lastRow = sbTubSegs * sbCols;
+      for (let j = 0; j <= sbRadSegs; j++) {
+        const src = (lastRow + j) * 3;
+        const dst = (j + 1) * 3;
+        tipCapPos[dst] = sbPos[src];
+        tipCapPos[dst + 1] = sbPos[src + 1];
+        tipCapPos[dst + 2] = sbPos[src + 2];
+        const th = (j / sbRadSegs) * Math.PI * 2;
+        tipCapUv[(j + 1) * 2] = 0.5 + Math.cos(th) * 0.45;
+        tipCapUv[(j + 1) * 2 + 1] = 0.5 + Math.sin(th) * 0.45;
+        tipCapCol[dst] = 0.92;
+        tipCapCol[dst + 1] = 0.88;
+        tipCapCol[dst + 2] = 0.8;
+      }
+      for (let j = 0; j < sbRadSegs; j++) {
+        tipCapIdx[j * 3] = 0;
+        tipCapIdx[j * 3 + 1] = j + 1;
+        tipCapIdx[j * 3 + 2] = j + 2;
+      }
+      const tipCapGeo = new THREE.BufferGeometry();
+      tipCapGeo.setAttribute('position', new THREE.BufferAttribute(tipCapPos, 3));
+      tipCapGeo.setAttribute('uv', new THREE.BufferAttribute(tipCapUv, 2));
+      tipCapGeo.setAttribute('color', new THREE.BufferAttribute(tipCapCol, 3));
+      tipCapGeo.setIndex(new THREE.BufferAttribute(tipCapIdx, 1));
+      tipCapGeo.computeVertexNormals();
+      endGrainParts.push(tipCapGeo);
+    }
+  }
+
   // Merge geometry parts cleanly
   const mergedBark =
     barkParts.length === 1
@@ -1299,9 +1506,15 @@ export function buildSilvanSlicedLogGroup(options: {
     );
     const rotMat = new THREE.Matrix4().makeRotationFromQuaternion(rollQuat.multiply(alignQuat));
     transformMat.multiplyMatrices(rotMat, translateToOrigin);
+    if (Math.abs(lengthScale - 1.0) > 0.002) {
+      transformMat.premultiply(new THREE.Matrix4().makeScale(lengthScale, 1, 1));
+    }
   } else {
     // Keep upright, centered horizontally on XZ
     transformMat.makeTranslation(-midPt.x, 0, -midPt.z);
+    if (Math.abs(lengthScale - 1.0) > 0.002) {
+      transformMat.premultiply(new THREE.Matrix4().makeScale(1, lengthScale, 1));
+    }
   }
 
   mergedBark.applyMatrix4(transformMat);
@@ -1399,6 +1612,15 @@ export function buildSilvanSlicedLogGroup(options: {
     hollowTris = mergedHollowInner.index
       ? Math.round(mergedHollowInner.index.count / 3)
       : Math.round(mergedHollowInner.attributes.position.count / 3);
+  }
+
+  // Render freestyle 3D painted moss & lichen cushions conforming to the sliced log bark
+  if (slice.mossLichenStrokes && slice.mossLichenStrokes.length > 0) {
+    group.updateMatrixWorld(true);
+    const mossFilm = buildMossLichenFilmGroup([barkMesh, endGrainMesh], slice.mossLichenStrokes);
+    if (mossFilm.children.length > 0) {
+      group.add(mossFilm);
+    }
   }
 
   const barkTris = mergedBark.index

@@ -108,6 +108,7 @@ interface StoryLeftPanelProps {
   onToggleShowLightIcons?: () => void;
   onToggleLock: (id: string, kind: 'sceneItem' | 'light' | 'lightShaft' | 'camera') => void;
   onDeleteSceneEntity: (id: string, kind: 'sceneItem' | 'light' | 'lightShaft' | 'camera') => void;
+  onDeleteHeroSetPiece?: (id: string, label?: string) => void;
   onAttachPropToParent: (
     propId: string,
     parentItemId: string | null,
@@ -306,6 +307,7 @@ export const StoryLeftPanel: React.FC<StoryLeftPanelProps> = ({
   onToggleShowLightIcons,
   onToggleLock,
   onDeleteSceneEntity,
+  onDeleteHeroSetPiece,
   onAttachPropToParent,
   onAddLight,
   onAddLightShaft,
@@ -720,6 +722,7 @@ export const StoryLeftPanel: React.FC<StoryLeftPanelProps> = ({
             onToggleShowLightIcons={onToggleShowLightIcons}
             onToggleLock={onToggleLock}
             onDeleteSceneEntity={onDeleteSceneEntity}
+            onDeleteHeroSetPiece={onDeleteHeroSetPiece}
             onAttachPropToParent={onAttachPropToParent}
             onAddLight={onAddLight}
             onAddLightShaft={onAddLightShaft}

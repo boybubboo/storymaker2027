@@ -2,7 +2,7 @@ import type { CustomClipSlot, CustomMotionPreset, CustomRigSettings, MotionEasin
 import type { ObjectAttachBodyPart } from '../inventory';
 import type { GarmentTailoringSpec } from '../clothing';
 import type { StoryCharacterDefaults, StorySpringBoneChain } from '../story';
-import type { BoardPoint } from './world';
+import type { BoardPoint, MossLichenStroke } from './world';
 import type { CharacterMakerDoc } from './character';
 import type { SculptAssetData } from '../sculpt';
 
@@ -1594,6 +1594,20 @@ export interface SilvanLogSliceConfig {
   mossAmount: number;
   /** Deterministic seed for end split notches & splinter pattern */
   splitSeed?: number;
+  /** Independent axial log length multiplier after slicing (0.4..2.4, default 1.0) */
+  lengthScale?: number;
+  /** Asymmetric end-to-end taper (-0.55..0.55; negative tapers start end, positive tapers far end) */
+  endTaper?: number;
+  /** Knot & burl relief strength multiplier (0..2.0, default 1.0) */
+  knotStrength?: number;
+  /** Number of extra organic knots/burls sculpted onto the sliced log (0..8) */
+  extraKnots?: number;
+  /** Number of small gnarled branch shoots sprouting along the sliced log (0..10) */
+  smallBranchCount?: number;
+  /** Thickness multiplier for branch stubs & small branches (0.4..1.8, default 1.0) */
+  stubThickness?: number;
+  /** Freestyle 3D painted moss & lichen cushion strokes conforming to the log bark */
+  mossLichenStrokes?: MossLichenStroke[];
 }
 
 export interface SilvanOakParams {

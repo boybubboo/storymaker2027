@@ -17453,7 +17453,7 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
           refs.worldEntitiesContainer.remove(old);
         }
         const film = buildMossLichenFilmGroup(
-          [refs.worldContainer, refs.worldEntitiesContainer],
+          [refs.worldContainer, refs.worldEntitiesContainer, refs.itemsContainer],
           mossStrokes
         );
         refs.worldEntitiesContainer.add(film);

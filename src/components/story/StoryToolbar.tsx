@@ -79,6 +79,7 @@ interface StoryToolbarProps {
   onEditCharacterFromStory?: () => void;
   selectedCharacterLabel?: string | null;
   canEditSelectedCharacter?: boolean;
+  onStartNewStory?: () => void;
   onStartGladeStory?: () => void;
   onLoadSavedDefaultScene?: () => void;
   onStartBlankStory?: () => void;
@@ -221,6 +222,7 @@ export const StoryToolbar: React.FC<StoryToolbarProps> = ({
   onEditCharacterFromStory,
   selectedCharacterLabel,
   canEditSelectedCharacter = false,
+  onStartNewStory,
   onStartGladeStory,
   onLoadSavedDefaultScene,
   onStartBlankStory,
@@ -738,8 +740,21 @@ export const StoryToolbar: React.FC<StoryToolbarProps> = ({
         )}
       </div>
 
-      {/* Right-aligned Tips Toggle, Render Settings & Play Show Preview Buttons */}
+      {/* Right-aligned New Story +, Tips Toggle, Render Settings & Play Show Preview Buttons */}
       <div className="shrink-0 flex items-center gap-2 pl-2 border-l border-black/[0.09] dark:border-white/[0.08]">
+        {onStartNewStory && (
+          <button
+            type="button"
+            data-testid="story-new-story-plus-btn"
+            onClick={onStartNewStory}
+            title="Start a New Story (grass cover over textured dirt)"
+            aria-label="New Story +"
+            className="shrink-0 h-8 px-2.5 rounded-lg border border-[#3E6A52] dark:border-[#497B60] bg-[#2D5540] hover:bg-[#35634B] text-[#F5F7F2] shadow-[inset_0_1px_0_rgba(255,255,255,0.22),inset_0_-1.5px_0_rgba(0,0,0,0.28),0_1.5px_2px_rgba(0,0,0,0.2)] active:translate-y-[0.5px] flex items-center gap-1.5 text-xs font-extrabold transition-all whitespace-nowrap"
+          >
+            <span>New Story</span>
+            <Plus size={13} strokeWidth={2.8} />
+          </button>
+        )}
         <ShowTipsToggleButton
           active={showTips}
           onToggle={toggleShowTips}

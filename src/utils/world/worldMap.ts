@@ -1516,6 +1516,175 @@ export function buildMovieSetWorldMapAndLevel(levelId?: string): {
 }
 
 /**
+ * Clean default Story Mode stage: flat clearing with a natural 3D grass cover
+ * growing directly over rich textured dirt — no logs, rocks, trees, water, or props.
+ */
+export function buildGrassyDirtStageWorldMapAndLevel(levelId?: string): {
+  worldMap: WorldMapData;
+  level: GameLevel;
+} {
+  const resolvedLevelId = levelId ?? uid();
+  const worldMap = createEmptyWorldMap();
+  const wmSize = worldMap.gridSize;
+  const wmWidth = wmSize + 1;
+  const wmRadius = getWorldMapRadius(worldMap);
+  const wmStep = (2 * wmRadius) / wmSize;
+  const stageRadius = MOVIE_SET_GLADE_RADIUS * 2; // 2x larger island (~68m radius, ~136m across)
+  // Smooth, organic, imperfect island coastline (gentle lobes & coves — no sharp corners or blocky steps)
+  const organicEdgeRadius = (angle: number) =>
+    stageRadius +
+    5.6 * Math.sin(angle * 2 + 0.65) +
+    4.0 * Math.cos(angle * 3 - 0.9) +
+    2.1 * Math.sin(angle * 5 + 1.4) +
+    1.0 * Math.cos(angle * 7 - 0.35);
+
+  for (let row = 0; row <= wmSize; row++) {
+    const wz = -wmRadius + row * wmStep;
+    if (Math.abs(wz) > stageRadius + 22) continue;
+    const rowOff = row * wmWidth;
+    for (let col = 0; col <= wmSize; col++) {
+      const wx = -wmRadius + col * wmStep;
+      if (Math.abs(wx) > stageRadius + 22) continue;
+      const dist = Math.hypot(wx, wz);
+      const angle = Math.atan2(wz, wx);
+      if (dist <= organicEdgeRadius(angle) + 3.5) {
+        const idx = rowOff + col;
+        worldMap.landMask[idx] = 1;
+        worldMap.regionGrid[idx] = 1;
+      }
+    }
+  }
+
+  worldMap.regions = [
+    {
+      id: `region-${resolvedLevelId}`,
+      code: 1,
+      name: 'Story Stage',
+      colorHex: LAND_REGION_PALETTE[0],
+      levelId: resolvedLevelId,
+      origin: [0, 0],
+    },
+  ];
+  worldMap.revision = 2;
+
+  const terrain = createScratchOceanTerrain();
+  const tSize = terrain.size;
+  const tWidth = tSize + 1;
+  const tRadius = getTerrainRadius(terrain);
+  const tStep = (2 * tRadius) / tSize;
+  const cellCount = tWidth * tWidth;
+  const grassUnderlayerGrid = new Array<number>(cellCount).fill(0);
+
+  // Sculpt directly at full terrain vertex resolution with a smooth coastal slope so the
+  // shoreline contours organically into the water with zero grid stair-stepping.
+  const shoreInnerMargin = 4.5;
+  const shoreOuterMargin = 4.2;
+
+  for (let row = 0; row <= tSize; row++) {
+    const vz = -tRadius + row * tStep;
+    const rowOff = row * tWidth;
+    for (let col = 0; col <= tSize; col++) {
+      const vx = -tRadius + col * tStep;
+      const idx = rowOff + col;
+      const dist = Math.hypot(vx, vz);
+      const angle = Math.atan2(vz, vx);
+      const edgeR = organicEdgeRadius(angle);
+
+      // Soft organic micro-variation along the coastal slope so it feels hand-shaped
+      const microWobble =
+        0.55 * Math.sin(vx * 0.14 + vz * 0.11) +
+        0.35 * Math.cos(vx * 0.23 - vz * 0.19);
+      const innerR = edgeR - shoreInnerMargin + microWobble;
+      const outerR = edgeR + shoreOuterMargin + microWobble;
+
+      if (dist <= innerR) {
+        terrain.heights[idx] = IslandTerrain.baseTop;
+        terrain.layers[idx] = 0;
+      } else if (dist < outerR) {
+        const t = (dist - innerR) / Math.max(0.01, outerR - innerR);
+        // Smoothstep S-curve from flat meadow top down into sea floor
+        const sm = t * t * (3 - 2 * t);
+        const h = IslandTerrain.baseTop + (IslandTerrain.seaFloor - IslandTerrain.baseTop) * sm;
+        terrain.heights[idx] = Number(h.toFixed(3));
+        terrain.layers[idx] = h > IslandTerrain.waterLevel + 0.25 ? 0 : 1;
+      } else {
+        terrain.heights[idx] = IslandTerrain.seaFloor;
+        terrain.layers[idx] = 1;
+      }
+    }
+  }
+
+  terrain.grassUnderlayerGrid = grassUnderlayerGrid;
+  terrain.scatter = [];
+  terrain.waterBodies = [];
+  terrain.caves = [];
+  terrain.roads = [];
+  terrain.paintedRoadStrokes = [];
+  terrain.paintedWaterStrokes = [];
+  terrain.revision = 2;
+
+  const level: GameLevel = {
+    id: resolvedLevelId,
+    name: 'New Story Stage',
+    style: 'openWorld',
+    environmentType: 'openWorld',
+    visualStyle: 'painterlyPBR',
+    biome: 'meadow',
+    sky: 'golden',
+    sunAngle: 40,
+    timeOfDay: 14.5,
+    autoCycleTime: false,
+    autoCycleSeasons: false,
+    fog: 0.06,
+    cloudDensity: 0.22,
+    cloudOpacity: 0.4,
+    volumetricFogEnabled: false,
+    godRaysEnabled: false,
+    atmosphericDust: 0,
+    hasStart: true,
+    hasPortal: false,
+    completeCondition: 'reachPortal',
+    requiredCount: 0,
+    objectives: [],
+    entities: [],
+    promotedVillagePieces: [],
+    terrain,
+    grass: {
+      enabled: true,
+      quality: 'ultra',
+      grassCoverage: 1.25,
+      underlayerCoverage: 0,
+      viewDistance: 92,
+      bladeHeight: 0.28,
+      bladeWidth: 0.028,
+      windWaveStrength: 0.85,
+      tipGlow: 0.55,
+      interactiveParting: true,
+    },
+    audio: {
+      mood: 'calm',
+      coin: 'coin',
+      hit: 'hit',
+      door: 'creak',
+      portal: 'chime',
+      jump: 'jump',
+      step: 'step',
+    },
+    weather: 'none',
+    vistaPreset: 'none',
+    vistaDensity: 0,
+    vistaTreeDensity: 0,
+    vistaItems: [],
+    wind: 0.2,
+    canSwim: true,
+    notes: 'Clean story stage with grass cover over textured dirt.',
+    startPoint: { x: 0.5, y: 0.68 },
+  };
+
+  return { worldMap, level };
+}
+
+/**
  * Returns true if the level is an open-world level that already has a sculpted/painted landmass.
  */
 export function hasOpenWorldLandMass(

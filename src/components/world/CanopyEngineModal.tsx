@@ -129,6 +129,10 @@ import {
   type VertexPaintBrushSettings,
 } from '../../three/rendering/vertexPainter';
 import { MakerVertexPaintSession } from '../../three/rendering/vertexPaintViewportHelper';
+import {
+  MOSS_LICHEN_TYPE_META,
+  resolveMossLichenBrushConfig,
+} from '../../three/world/mossLichenPainter';
 import { isWebGPUFallbackAdapter } from '../../three/rendering/webglUtils';
 import { SurfaceTextureControls } from './SurfaceTextureControls';
 import { VertexPaintInspector } from './VertexPaintInspector';
@@ -140,6 +144,7 @@ import type {
   CanopyLeafShape,
   CanopyTargetTrees,
   ConiferShapeStyle,
+  CustomAssetMeta,
   EzTreeBillboardMode,
   EzTreeFoliageMode,
   EzTreeGrowthType,
@@ -148,6 +153,8 @@ import type {
   FeatureFrequency,
   FoliageTextureStyle,
   FruitDistributionMode,
+  MossLichenBrushConfig,
+  MossLichenStroke,
   SilvanLogSliceConfig,
   SilvanOakParams,
   SilvanOakSeasonId,
@@ -494,6 +501,16 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
     valueShift: 0,
     hueJitter: 22,
   });
+  const [logPaintSubMode, setLogPaintSubMode] = useState<'moss3d' | 'vertex'>('moss3d');
+  const [mossBrushCfg, setMossBrushCfg] = useState<MossLichenBrushConfig>(() =>
+    resolveMossLichenBrushConfig({
+      mossType: 'velvetCushion',
+      radius: 0.42,
+      strength: 0.92,
+      bumpStrength: 1.15,
+    })
+  );
+  const [mossEraseMode, setMossEraseMode] = useState(false);
 
   const canopyFileRef = useRef<HTMLInputElement | null>(null);
   const trunkFileRef = useRef<HTMLInputElement | null>(null);
@@ -509,6 +526,15 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
   spaceOrbitingRef.current = spaceOrbiting;
   const paintBrushRef = useRef(paintBrush);
   paintBrushRef.current = paintBrush;
+  const logPaintSubModeRef = useRef(logPaintSubMode);
+  logPaintSubModeRef.current = logPaintSubMode;
+  const mossBrushCfgRef = useRef(mossBrushCfg);
+  mossBrushCfgRef.current = mossBrushCfg;
+  const mossEraseModeRef = useRef(mossEraseMode);
+  mossEraseModeRef.current = mossEraseMode;
+  const liveMossStrokeRef = useRef<MossLichenStroke | null>(null);
+  const commitLogMossStrokeRef = useRef<(stroke: MossLichenStroke) => void>(() => {});
+  const eraseLogMossAtRef = useRef<(localPt: [number, number, number], radius: number) => void>(() => {});
   const silvanSculptModeRef = useRef(silvanSculptMode);
   silvanSculptModeRef.current = silvanSculptMode;
   const logSlicePhaseRef = useRef<SilvanLogSlicePhase>(logSlicePhase);
@@ -946,6 +972,41 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
   };
   commitBranchCutRef.current = (stubId: string, newFrac: number) => {
     setStubCut(stubId, newFrac);
+  };
+
+  commitLogMossStrokeRef.current = (stroke: MossLichenStroke) => {
+    const prev = cfgRef.current.silvanOak?.logSlice?.mossLichenStrokes ?? [];
+    updateSilvanLogSlice(
+      { mossLichenStrokes: [...prev.slice(-199), stroke] },
+      'paint 3D moss on log',
+      true
+    );
+  };
+
+  eraseLogMossAtRef.current = (localPt: [number, number, number], radius: number) => {
+    const prev = cfgRef.current.silvanOak?.logSlice?.mossLichenStrokes ?? [];
+    if (prev.length === 0) return;
+    const next = prev
+      .map((st) => {
+        const keptPts: Array<[number, number, number]> = [];
+        const keptNormals: Array<[number, number, number]> = [];
+        for (let i = 0; i < st.points.length; i++) {
+          const p = st.points[i];
+          if (Math.hypot(p[0] - localPt[0], p[1] - localPt[1], p[2] - localPt[2]) > radius + st.radius * 0.45) {
+            keptPts.push(p);
+            keptNormals.push(st.normals[i] ?? [0, 1, 0]);
+          }
+        }
+        return keptPts.length > 0 ? { ...st, points: keptPts, normals: keptNormals } : null;
+      })
+      .filter((s): s is MossLichenStroke => s !== null);
+    if (next.length !== prev.length || next.some((s, idx) => s.points.length !== prev[idx]?.points.length)) {
+      updateSilvanLogSlice(
+        { mossLichenStrokes: next.length > 0 ? next : undefined },
+        'erase 3D moss on log',
+        true
+      );
+    }
   };
 
   const resetAllStubCuts = () => {
@@ -1386,6 +1447,47 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
       return null;
     };
 
+    const raycastLogLocalHit = (
+      e: PointerEvent
+    ): { pt: [number, number, number]; normal: [number, number, number] } | null => {
+      const target = refsObj.centerTree;
+      if (!target) return null;
+      const domEl = refsObj.renderer.domElement;
+      const rect = domEl.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return null;
+      const ndc = new THREE.Vector2(
+        ((e.clientX - rect.left) / rect.width) * 2 - 1,
+        -((e.clientY - rect.top) / rect.height) * 2 + 1
+      );
+      const rc = new THREE.Raycaster();
+      rc.setFromCamera(ndc, camera);
+      target.updateMatrixWorld(true);
+      const meshes: THREE.Object3D[] = [];
+      target.traverse((obj) => {
+        if (obj instanceof THREE.Mesh && obj.visible) {
+          let cur: THREE.Object3D | null = obj;
+          while (cur) {
+            if (cur.userData?.isMossLichenFilm) return;
+            cur = cur.parent;
+          }
+          meshes.push(obj);
+        }
+      });
+      const hits = rc.intersectObjects(meshes, false);
+      if (hits.length === 0) return null;
+      const hit = hits[0];
+      const localPt = target.worldToLocal(hit.point.clone());
+      const worldN = hit.face
+        ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld).normalize()
+        : new THREE.Vector3(0, 1, 0);
+      const invMat = target.matrixWorld.clone().invert();
+      const localN = worldN.transformDirection(invMat).normalize();
+      return {
+        pt: [localPt.x, localPt.y, localPt.z],
+        normal: [localN.x, localN.y, localN.z],
+      };
+    };
+
     const onPointerDown = (e: PointerEvent) => {
       const phase = logSlicePhaseRef.current;
       const isTrimmingBranchNow =
@@ -1403,6 +1505,38 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
         paintToolRef.current === 'paint' &&
         !spaceOrbitingRef.current;
       if (!isPaintingNow || e.button !== 0 || !refsObj.centerTree) return;
+
+      // 3D Moss & Lichen Cushion Painting on crafted Silvan Sliced Log
+      if (phase === 'crafted' && logPaintSubModeRef.current === 'moss3d') {
+        const hit = raycastLogLocalHit(e);
+        if (!hit) return;
+        e.stopPropagation();
+        const bCfg = mossBrushCfgRef.current;
+        if (mossEraseModeRef.current) {
+          eraseLogMossAtRef.current(hit.pt, bCfg.radius);
+          return;
+        }
+        controls.enabled = false;
+        liveMossStrokeRef.current = {
+          id: `log_moss_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+          mossType: bCfg.mossType,
+          radius: bCfg.radius,
+          strength: bCfg.strength,
+          softness: bCfg.softness,
+          textureScale: bCfg.textureScale,
+          bumpStrength: bCfg.bumpStrength,
+          hueVariation: bCfg.hueVariation,
+          weatheringBreakup: bCfg.weatheringBreakup,
+          topBias: bCfg.topBias,
+          lichenDust: bCfg.lichenDust,
+          colors: [bCfg.primaryColor, bCfg.secondaryColor, bCfg.accentColor],
+          points: [hit.pt],
+          normals: [hit.normal],
+          seed: Math.floor(Math.random() * 900000) + 100,
+        };
+        return;
+      }
+
       const started = refsObj.paintSession.handlePointerDown({
         event: e,
         domEl: refsObj.renderer.domElement,
@@ -1469,6 +1603,19 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
     };
 
     const onPointerMove = (e: PointerEvent) => {
+      if (liveMossStrokeRef.current && refsObj.centerTree) {
+        const hit = raycastLogLocalHit(e);
+        if (hit) {
+          const pts = liveMossStrokeRef.current.points;
+          const last = pts[pts.length - 1];
+          const d = Math.hypot(hit.pt[0] - last[0], hit.pt[1] - last[1], hit.pt[2] - last[2]);
+          if (d >= Math.max(0.06, liveMossStrokeRef.current.radius * 0.22)) {
+            pts.push(hit.pt);
+            liveMossStrokeRef.current.normals.push(hit.normal);
+          }
+        }
+        return;
+      }
       const isPaintingNow =
         activeTabRef.current === 'paint' &&
         paintToolRef.current === 'paint' &&
@@ -1527,6 +1674,16 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
             refsObj.sliceOverlay.updateBranchCutPreview(null);
             commitBranchCutRef.current(hit.stubId, hit.newLengthFrac);
           }
+        }
+        return;
+      }
+
+      if (liveMossStrokeRef.current) {
+        const finished = liveMossStrokeRef.current;
+        liveMossStrokeRef.current = null;
+        controls.enabled = true;
+        if (finished.points.length > 0) {
+          commitLogMossStrokeRef.current(finished);
         }
         return;
       }
@@ -2031,8 +2188,8 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
 
   const paintCount = cfg.vertexPaintStrokes?.length ?? 0;
 
-  const handleSaveTreeAsset = async () => {
-    if (savingTreeAsset) return;
+  const handleSaveTreeAsset = async (): Promise<CustomAssetMeta | null> => {
+    if (savingTreeAsset) return null;
     setSavingTreeAsset(true);
     setSavedTreeAssetNote(null);
     const liveRefs = previewRefs.current;
@@ -2094,8 +2251,10 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
           : 'Saved to Trees!'
       );
       window.setTimeout(() => setSavedTreeAssetNote(null), 2600);
+      return savedMeta;
     } catch (err) {
       setUploadError(err instanceof Error ? err.message : 'Could not save tree asset.');
+      return null;
     } finally {
       if (builtTree) disposeObject3D(builtTree);
       if (exportGroup) disposeObject3D(exportGroup);
@@ -2601,8 +2760,8 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
               onChange={(e) => handleUploadGlb('fruit', e)}
             />
 
-            {/* Contextual Tab Navigation: Simplified 2-tab deck when slicing/crafting a Silvan Log */}
-            {isSilvanOak && logSlicePhase !== 'off' ? (
+            {/* Contextual Tab Navigation: Full 7-tab tree deck stays active while picking cuts; simplified 2-tab deck once sliced */}
+            {isSilvanOak && logSlicePhase === 'crafted' ? (
               <div className="shrink-0 px-4 pt-3 pb-2 border-b border-[#BAC4BB] dark:border-[#2C352F] grid grid-cols-2 gap-1.5">
                 <button
                   type="button"
@@ -2686,14 +2845,8 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
                   onResliceTrunk={enterLogSliceMode}
                   onExitLogMode={exitLogSliceMode}
                   onOpenMossPainter={() => {
-                    setPaintBrush((b) => ({
-                      ...b,
-                      mode: 'paint',
-                      target: 'branches',
-                      color: cfg.mossColor ?? '#5D8E34',
-                      radius: 0.45,
-                      opacity: 0.72,
-                    }));
+                    setLogPaintSubMode('moss3d');
+                    setMossEraseMode(false);
                     setPaintTool('paint');
                     setActiveTab('paint');
                   }}
@@ -2701,7 +2854,7 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
               )}
 
               {/* TAB 1: BASE & BARK */}
-              {activeTab === 'base' && !(isSilvanOak && logSlicePhase !== 'off') && (
+              {activeTab === 'base' && !(isSilvanOak && logSlicePhase === 'crafted') && (
                 <>
                   {isSilvanOak && (
                     <>
@@ -6440,55 +6593,260 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
                 </>
               )}
 
-              {/* TAB 7: EMBEDDED 3D VERTEX PAINT */}
+              {/* TAB 7: EMBEDDED 3D MOSS & VERTEX PAINT */}
               {activeTab === 'paint' && (
-                <VertexPaintInspector
-                  brush={paintBrush}
-                  onChangeBrush={setPaintBrush}
-                  interactionTool={paintTool}
-                  onChangeInteractionTool={setPaintTool}
-                  strokeCount={paintCount}
-                  canRedo={paintRedoStack.length > 0}
-                  showPartTargets
-                  partTargetLabels={{
-                    all: 'Whole Tree',
-                    leaves: 'Leaves & Canopy',
-                    branches: 'Bark & Branches',
-                  }}
-                  accentColor="#20B46A"
-                  onUndoStroke={() => {
-                    const prev = cfgRef.current.vertexPaintStrokes ?? [];
-                    if (prev.length === 0) return;
-                    const popped = prev[prev.length - 1];
-                    setPaintRedoStack((r) => [...r, popped]);
-                    setTreePaintStrokes((list) => list.slice(0, -1), 'undo tree paint stroke', true);
-                  }}
-                  onRedoStroke={() => {
-                    setPaintRedoStack((stack) => {
-                      if (stack.length === 0) return stack;
-                      const restored = stack[stack.length - 1];
-                      setTreePaintStrokes((list) => [...list, restored], 'redo tree paint stroke', true);
-                      return stack.slice(0, -1);
-                    });
-                  }}
-                  onClearAllPaint={() => {
-                    setPaintRedoStack([]);
-                    setTreePaintStrokes(() => [], 'clear tree vertex paint', true);
-                  }}
-                  onAutoDapple={() => {
-                    const centerTree = previewRefs.current?.centerTree;
-                    if (!centerTree) return;
-                    const stroke = generateOrganicDappleStroke(
-                      centerTree,
-                      paintBrush,
-                      Math.floor(Math.random() * 900000) + 100
-                    );
-                    if (stroke) {
-                      setPaintRedoStack([]);
-                      setTreePaintStrokes((list) => [...list, stroke], 'auto dapple tree leaves', true);
-                    }
-                  }}
-                />
+                <div className="space-y-3">
+                  {isLogCrafted && (
+                    <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#DCE3DA]/80 dark:bg-[#161A17] border border-[#BAC4BB] dark:border-[#2C352F]">
+                      <button
+                        type="button"
+                        data-testid="log-paint-mode-moss3d"
+                        onClick={() => setLogPaintSubMode('moss3d')}
+                        className={`py-1.5 px-2 rounded-lg text-[11px] font-extrabold transition-colors ${
+                          logPaintSubMode === 'moss3d'
+                            ? 'bg-[#5A8770] text-white'
+                            : 'text-[#555F56] dark:text-[#9CA69D] hover:text-[#1A201B] dark:hover:text-white'
+                        }`}
+                      >
+                        3D Moss Brush ({resolvedLogSlice.mossLichenStrokes?.length ?? 0})
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="log-paint-mode-vertex"
+                        onClick={() => setLogPaintSubMode('vertex')}
+                        className={`py-1.5 px-2 rounded-lg text-[11px] font-extrabold transition-colors ${
+                          logPaintSubMode === 'vertex'
+                            ? 'bg-[#5A8770] text-white'
+                            : 'text-[#555F56] dark:text-[#9CA69D] hover:text-[#1A201B] dark:hover:text-white'
+                        }`}
+                      >
+                        Color Paint ({paintCount})
+                      </button>
+                    </div>
+                  )}
+
+                  {isLogCrafted && logPaintSubMode === 'moss3d' ? (
+                    <div className="p-3 rounded-xl bg-[#F3F5F2] dark:bg-[#161A17] border border-[#BAC4BB] dark:border-[#2C352F] space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#3E6450] dark:text-[#7FA992]">
+                          3D Moss &amp; Lichen Painter
+                        </span>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => setMossEraseMode(false)}
+                            className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold border ${
+                              !mossEraseMode
+                                ? 'bg-[#5A8770] border-[#3E6450] text-white'
+                                : 'bg-[#ECEFE9] dark:bg-[#1E2420] border-[#BAC4BB] dark:border-[#2C352F] text-[#555F56] dark:text-[#9CA69D]'
+                            }`}
+                          >
+                            Paint
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setMossEraseMode(true)}
+                            className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold border ${
+                              mossEraseMode
+                                ? 'bg-[#B4535A] border-[#8E3B42] text-white'
+                                : 'bg-[#ECEFE9] dark:bg-[#1E2420] border-[#BAC4BB] dark:border-[#2C352F] text-[#555F56] dark:text-[#9CA69D]'
+                            }`}
+                          >
+                            Erase
+                          </button>
+                        </div>
+                      </div>
+
+                      <p className="text-[10.5px] text-[#555F56] dark:text-[#9CA69D] leading-snug">
+                        Click &amp; drag directly on the log bark to paint 3D velvety moss cushions. Hold <strong>Space</strong> + drag to orbit.
+                      </p>
+
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {MOSS_LICHEN_TYPE_META.map((meta) => {
+                          const active = mossBrushCfg.mossType === meta.id;
+                          return (
+                            <button
+                              key={meta.id}
+                              type="button"
+                              onClick={() => {
+                                setMossEraseMode(false);
+                                setMossBrushCfg((prev) => ({
+                                  ...prev,
+                                  mossType: meta.id,
+                                  primaryColor: meta.defaultColors[0],
+                                  secondaryColor: meta.defaultColors[1],
+                                  accentColor: meta.defaultColors[2],
+                                  textureScale: meta.defaultScale,
+                                  bumpStrength: meta.defaultBump,
+                                  weatheringBreakup: meta.defaultBreakup,
+                                  topBias: meta.defaultTopBias,
+                                  lichenDust: meta.defaultLichenDust,
+                                }));
+                              }}
+                              className={`p-2 rounded-xl border text-left transition-colors ${
+                                active
+                                  ? 'bg-[#5A8770]/20 border-[#5A8770]'
+                                  : 'bg-[#ECEFE9] dark:bg-[#1E2420] border-[#BAC4BB] dark:border-[#2C352F] hover:border-[#5A8770]/60'
+                              }`}
+                            >
+                              <div className="flex items-center gap-1.5">
+                                <span
+                                  className="w-3 h-3 rounded-full border border-black/20 shrink-0"
+                                  style={{ backgroundColor: meta.defaultColors[1] }}
+                                />
+                                <span className="text-[11px] font-extrabold truncate">{meta.label}</span>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div className="space-y-2.5 pt-1">
+                        <label className="block space-y-1">
+                          <div className="flex items-center justify-between text-[11px] font-bold">
+                            <span>Brush Radius</span>
+                            <span className="font-mono text-[10px] text-[#555F56] dark:text-[#9CA69D]">
+                              {mossBrushCfg.radius.toFixed(2)}m
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0.12}
+                            max={1.2}
+                            step={0.02}
+                            value={mossBrushCfg.radius}
+                            onChange={(e) =>
+                              setMossBrushCfg((p) => ({ ...p, radius: parseFloat(e.target.value) }))
+                            }
+                            style={{ accentColor: '#5A8770' }}
+                            className="w-full h-1.5 rounded-lg cursor-pointer"
+                          />
+                        </label>
+                        <label className="block space-y-1">
+                          <div className="flex items-center justify-between text-[11px] font-bold">
+                            <span>3D Moss Relief</span>
+                            <span className="font-mono text-[10px] text-[#555F56] dark:text-[#9CA69D]">
+                              {Math.round(mossBrushCfg.bumpStrength * 100)}%
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0.3}
+                            max={1.8}
+                            step={0.05}
+                            value={mossBrushCfg.bumpStrength}
+                            onChange={(e) =>
+                              setMossBrushCfg((p) => ({ ...p, bumpStrength: parseFloat(e.target.value) }))
+                            }
+                            style={{ accentColor: '#5A8770' }}
+                            className="w-full h-1.5 rounded-lg cursor-pointer"
+                          />
+                        </label>
+                        <label className="block space-y-1">
+                          <div className="flex items-center justify-between text-[11px] font-bold">
+                            <span>Opacity / Coverage</span>
+                            <span className="font-mono text-[10px] text-[#555F56] dark:text-[#9CA69D]">
+                              {Math.round(mossBrushCfg.strength * 100)}%
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0.2}
+                            max={1.0}
+                            step={0.02}
+                            value={mossBrushCfg.strength}
+                            onChange={(e) =>
+                              setMossBrushCfg((p) => ({ ...p, strength: parseFloat(e.target.value) }))
+                            }
+                            style={{ accentColor: '#5A8770' }}
+                            className="w-full h-1.5 rounded-lg cursor-pointer"
+                          />
+                        </label>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 pt-1">
+                        <button
+                          type="button"
+                          disabled={(resolvedLogSlice.mossLichenStrokes?.length ?? 0) === 0}
+                          onClick={() => {
+                            const prev = resolvedLogSlice.mossLichenStrokes ?? [];
+                            if (prev.length === 0) return;
+                            updateSilvanLogSlice(
+                              { mossLichenStrokes: prev.slice(0, -1) },
+                              'undo 3D moss stroke',
+                              true
+                            );
+                          }}
+                          className="flex-1 py-1.5 px-2 rounded-lg bg-[#ECEFE9] dark:bg-[#1E2420] border border-[#BAC4BB] dark:border-[#2C352F] text-[10px] font-extrabold disabled:opacity-45"
+                        >
+                          Undo Moss
+                        </button>
+                        <button
+                          type="button"
+                          disabled={(resolvedLogSlice.mossLichenStrokes?.length ?? 0) === 0}
+                          onClick={() =>
+                            updateSilvanLogSlice(
+                              { mossLichenStrokes: undefined },
+                              'clear 3D moss on log',
+                              true
+                            )
+                          }
+                          className="flex-1 py-1.5 px-2 rounded-lg bg-[#B4535A]/15 border border-[#B4535A]/45 text-[#8E3B42] dark:text-[#F09A9F] text-[10px] font-extrabold disabled:opacity-45"
+                        >
+                          Clear 3D Moss
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <VertexPaintInspector
+                      brush={paintBrush}
+                      onChangeBrush={setPaintBrush}
+                      interactionTool={paintTool}
+                      onChangeInteractionTool={setPaintTool}
+                      strokeCount={paintCount}
+                      canRedo={paintRedoStack.length > 0}
+                      showPartTargets
+                      partTargetLabels={{
+                        all: 'Whole Tree',
+                        leaves: 'Leaves & Canopy',
+                        branches: 'Bark & Branches',
+                      }}
+                      accentColor="#20B46A"
+                      onUndoStroke={() => {
+                        const prev = cfgRef.current.vertexPaintStrokes ?? [];
+                        if (prev.length === 0) return;
+                        const popped = prev[prev.length - 1];
+                        setPaintRedoStack((r) => [...r, popped]);
+                        setTreePaintStrokes((list) => list.slice(0, -1), 'undo tree paint stroke', true);
+                      }}
+                      onRedoStroke={() => {
+                        setPaintRedoStack((stack) => {
+                          if (stack.length === 0) return stack;
+                          const restored = stack[stack.length - 1];
+                          setTreePaintStrokes((list) => [...list, restored], 'redo tree paint stroke', true);
+                          return stack.slice(0, -1);
+                        });
+                      }}
+                      onClearAllPaint={() => {
+                        setPaintRedoStack([]);
+                        setTreePaintStrokes(() => [], 'clear tree vertex paint', true);
+                      }}
+                      onAutoDapple={() => {
+                        const centerTree = previewRefs.current?.centerTree;
+                        if (!centerTree) return;
+                        const stroke = generateOrganicDappleStroke(
+                          centerTree,
+                          paintBrush,
+                          Math.floor(Math.random() * 900000) + 100
+                        );
+                        if (stroke) {
+                          setPaintRedoStack([]);
+                          setTreePaintStrokes((list) => [...list, stroke], 'auto dapple tree leaves', true);
+                        }
+                      }}
+                    />
+                  )}
+                </div>
               )}
             </div>
 
@@ -6524,17 +6882,25 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
                 </button>
                 <button
                   type="button"
+                  disabled={savingTreeAsset}
                   onClick={() => {
-                    store.addCanopyTreeEntity(
-                      cfg,
-                      undefined,
-                      isLogCrafted
-                        ? treeAssetName.trim() || 'Mossy Oak Log'
-                        : activeSpeciesLabel
-                    );
-                    onClose();
+                    if (isLogCrafted) {
+                      void (async () => {
+                        const savedMeta = await handleSaveTreeAsset();
+                        if (savedMeta) {
+                          store.addStoryPropFromAsset(savedMeta);
+                          if (store.selectedTab !== 'story') {
+                            store.setSelectedTab('story');
+                          }
+                          onClose();
+                        }
+                      })();
+                    } else {
+                      store.addCanopyTreeEntity(cfg, undefined, activeSpeciesLabel);
+                      onClose();
+                    }
                   }}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#20B46A] hover:bg-[#1B9E5C] text-white text-xs font-extrabold whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#20B46A] hover:bg-[#1B9E5C] text-white text-xs font-extrabold whitespace-nowrap disabled:opacity-50"
                 >
                   <Plus size={13} />
                   <span>

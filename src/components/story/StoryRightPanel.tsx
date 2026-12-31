@@ -480,6 +480,7 @@ interface StoryRightPanelProps {
   onAddLightShaftForCharacter?: (charId: string) => void;
   onUpdateLightShaft?: (id: string, patch: Partial<StoryLightShaft>) => void;
   onDeleteLightShaft?: (id: string) => void;
+  onDeleteHeroSetPiece?: (id: string, label?: string) => void;
   onStartDrawLightShaft?: (shaftId: string) => void;
   onCancelDrawLightShaft?: () => void;
   storyAnimPreview?: StoryAnimPreviewState | null;
@@ -770,6 +771,7 @@ export const StoryRightPanel: React.FC<StoryRightPanelProps> = ({
   onAddLightShaftForCharacter,
   onUpdateLightShaft,
   onDeleteLightShaft,
+  onDeleteHeroSetPiece,
   onStartDrawLightShaft,
   onCancelDrawLightShaft,
   storyAnimPreview = null,
@@ -2155,6 +2157,7 @@ export const StoryRightPanel: React.FC<StoryRightPanelProps> = ({
             x={resolvedContext.x}
             z={resolvedContext.z}
             onOpenFxAssets={onOpenFxAssets}
+            onDeleteHeroSetPiece={onDeleteHeroSetPiece}
           />
         )}
         {!faceStudioActive &&

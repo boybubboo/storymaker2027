@@ -19,6 +19,7 @@ import {
 } from '../../ai/studioBridge';
 import { sanitizeAndApplyStoryDirectorResult } from '../../ai/appliers/storyDirector';
 import { isLocomotionSlot } from '../story/storyWalkGait';
+import { removeHiddenScatterId } from '../../three/island/livingSceneControls';
 import type { MakerStore } from '../../store/useMakerStore';
 import {
   saveLibraryAsDefault,
@@ -1843,6 +1844,34 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
     },
     [updateStoryScene]
   );
+
+  const handleDeleteHeroSetPiece = useCallback(
+    (scatterId: string, label?: string) => {
+      store.deleteScatterItem(scatterId, label);
+      removeHiddenScatterId(scatterId);
+      setModifyContext((prev) =>
+        prev?.kind === 'livingElement' &&
+        prev.element === 'heroSetPiece' &&
+        prev.id === scatterId
+          ? null
+          : prev
+      );
+    },
+    [store]
+  );
+
+  // Auto-select newly placed Story props (e.g. crafted Silvan Sliced Log from Tree Maker)
+  useEffect(() => {
+    const onSelectStoryItem = (ev: Event) => {
+      const itemId = (ev as CustomEvent<{ itemId?: string }>).detail?.itemId;
+      if (!itemId) return;
+      setLeftTab('scene');
+      setSelectedIds([itemId]);
+      setModifyContext({ kind: 'sceneItem', itemId });
+    };
+    window.addEventListener('storymaker:select-story-item', onSelectStoryItem);
+    return () => window.removeEventListener('storymaker:select-story-item', onSelectStoryItem);
+  }, []);
 
   const handleAttachPropToParent = useCallback(
     (propId: string, parentItemId: string | null, attachJoint?: StoryAttachJoint) => {
@@ -4817,6 +4846,11 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
           onEditCharacterFromStory={handleEditCharacterFromStory}
           selectedCharacterLabel={activeCharacter?.name ?? null}
           canEditSelectedCharacter={Boolean(activeCharacter)}
+          onStartNewStory={() => {
+            store.startNewStory();
+            setSelectedIds([]);
+            setModifyContext(null);
+          }}
           onStartGladeStory={() => {
             store.startNewGladeStory();
           }}
@@ -4957,6 +4991,7 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
               onToggleShowLightIcons={handleToggleLightIcons}
               onToggleLock={handleToggleLock}
               onDeleteSceneEntity={handleDeleteSceneEntity}
+              onDeleteHeroSetPiece={handleDeleteHeroSetPiece}
               onAttachPropToParent={handleAttachPropToParent}
               onAddLight={handleAddLight}
               onAddLightShaft={handleAddStandaloneLightShaft}
@@ -5921,6 +5956,7 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
               sceneState={sceneState}
               selectedIds={selectedIds}
               modifyContext={modifyContext}
+              onDeleteHeroSetPiece={handleDeleteHeroSetPiece}
               onOpenFxAssets={() => {
                 setLeftTab('assets');
               }}

@@ -1,16 +1,26 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   CloudFog,
   Compass,
   Dices,
+  Layers,
   Mountain,
+  Plus,
   RotateCcw,
   Snowflake,
+  Trash2,
+  TreePine,
   Trees,
 } from 'lucide-react';
 import {
   createDefaultStoryPanoramaVista,
+  DEFAULT_STORY_PANORAMA_MOUNTAIN_LAYERS,
+  DEFAULT_STORY_PANORAMA_TREE_ROWS,
   type StoryLookSettings,
+  type StoryPanoramaMountainLayerConfig,
+  type StoryPanoramaMountainLayers,
+  type StoryPanoramaTreeRowConfig,
+  type StoryPanoramaTreeSpecies,
   type StoryPanoramaVistaSettings,
   type StorySceneState,
 } from '../../../types/maker';
@@ -24,8 +34,16 @@ import {
 } from '../../world/DrawnWorldIcons';
 import { SliderNumericPair } from './StoryRightShared';
 
-const MOUNTAIN_SWATCHES = ['#5B6C7D', '#4A6359', '#5C8253', '#5E606B', '#A85F3B', '#55707A'];
-const TREE_SWATCHES = ['#355E3F', '#2D593A', '#426F3D', '#7A6332', '#3B6662', '#8B4D2B'];
+const MOUNTAIN_SWATCHES = ['#5A6773', '#4A6359', '#5C8253', '#5E606B', '#A85F3B', '#55707A'];
+const TREE_SWATCHES = ['#2F5B3A', '#5B8442', '#254C36', '#426F3D', '#7A6332', '#8B4D2B'];
+
+type MountainTierKey = keyof StoryPanoramaMountainLayers;
+
+const MOUNTAIN_TIER_META: Array<{ key: MountainTierKey; label: string; hint: string }> = [
+  { key: 'foothill', label: 'Foothills', hint: 'Low mossy front slopes' },
+  { key: 'midRange', label: 'Mid Peaks', hint: 'Medium rocky ridges' },
+  { key: 'alpinePeaks', label: 'Alpine Spires', hint: 'Tall snow-wrapped peaks' },
+];
 
 export interface StoryRightPanoramaVistaSectionProps {
   sceneState: StorySceneState;
@@ -38,8 +56,106 @@ export const StoryRightPanoramaVistaSection: React.FC<StoryRightPanoramaVistaSec
 }) => {
   const look = sceneState.look;
   const panorama: StoryPanoramaVistaSettings = createDefaultStoryPanoramaVista(look.panorama);
+  const mountainLayers = panorama.mountainLayers ?? DEFAULT_STORY_PANORAMA_MOUNTAIN_LAYERS;
+  const treeRows = panorama.treeRows ?? DEFAULT_STORY_PANORAMA_TREE_ROWS;
+
+  const [activeMountainTier, setActiveMountainTier] = useState<MountainTierKey>('alpinePeaks');
+  const [activeTreeRowId, setActiveTreeRowId] = useState<string>(treeRows[0]?.id ?? 'row_pine_front');
+
   const patchPanorama = (patch: Partial<StoryPanoramaVistaSettings>) =>
     onUpdateLook({ panorama: { ...panorama, ...patch } });
+
+  const patchMountainLayer = (
+    tier: MountainTierKey,
+    patch: Partial<StoryPanoramaMountainLayerConfig>
+  ) => {
+    patchPanorama({
+      mountainLayers: {
+        ...mountainLayers,
+        [tier]: { ...mountainLayers[tier], ...patch },
+      },
+    });
+  };
+
+  const patchTreeRow = (rowId: string, patch: Partial<StoryPanoramaTreeRowConfig>) => {
+    patchPanorama({
+      treeRows: treeRows.map((r) => (r.id === rowId ? { ...r, ...patch } : r)),
+    });
+  };
+
+  const addTreeRow = (species: StoryPanoramaTreeSpecies) => {
+    const id = `row_${species}_${Date.now().toString(36)}`;
+    const nextRow: StoryPanoramaTreeRowConfig = {
+      id,
+      label: species === 'pine' ? `Pine Row ${treeRows.length + 1}` : `Birch/Oak ${treeRows.length + 1}`,
+      enabled: true,
+      species,
+      depth: Math.min(1.4, 0.68 + treeRows.length * 0.1),
+      spread: 0.55,
+      density: 0.68,
+      scale: 1.05,
+      color: species === 'pine' ? '#2B5738' : '#5D8743',
+    };
+    patchPanorama({ treeRows: [...treeRows, nextRow] });
+    setActiveTreeRowId(id);
+  };
+
+  const removeTreeRow = (rowId: string) => {
+    if (treeRows.length <= 1) return;
+    const next = treeRows.filter((r) => r.id !== rowId);
+    patchPanorama({ treeRows: next });
+    if (activeTreeRowId === rowId) {
+      setActiveTreeRowId(next[0]?.id ?? '');
+    }
+  };
+
+  const activeTierCfg = mountainLayers[activeMountainTier];
+  const activeTierMeta = MOUNTAIN_TIER_META.find((m) => m.key === activeMountainTier)!;
+  const activeTreeRow = treeRows.find((r) => r.id === activeTreeRowId) ?? treeRows[0];
+
+  const enabledTreeRows = treeRows.filter((r) => r.enabled);
+  const vistaTreeMode: 'none' | 'pine' | 'birchOak' | 'mixed' =
+    enabledTreeRows.length === 0
+      ? 'none'
+      : enabledTreeRows.every((r) => r.species === 'pine')
+      ? 'pine'
+      : enabledTreeRows.every((r) => r.species === 'birchOak')
+      ? 'birchOak'
+      : 'mixed';
+
+  const applyVistaTreeMode = (mode: 'none' | 'pine' | 'birchOak' | 'mixed') => {
+    if (mode === 'none') {
+      patchPanorama({
+        treeDensity: 0,
+        treeRows: treeRows.map((r) => ({ ...r, enabled: false })),
+      });
+      return;
+    }
+    const nextDensity = panorama.treeDensity > 0.05 ? panorama.treeDensity : 0.78;
+    const pinePalette = ['#2F5B3A', '#295136', '#234632', '#1E3D30'];
+    const decidPalette = ['#5E8D45', '#4D7B3B', '#6C984C', '#436B36'];
+    const nextRows = treeRows.map((r, idx) => {
+      const targetSpecies: StoryPanoramaTreeSpecies =
+        mode === 'pine'
+          ? 'pine'
+          : mode === 'birchOak'
+          ? 'birchOak'
+          : idx % 2 === 1
+          ? 'birchOak'
+          : 'pine';
+      const color =
+        targetSpecies === 'pine'
+          ? pinePalette[idx % pinePalette.length]
+          : decidPalette[idx % decidPalette.length];
+      return {
+        ...r,
+        enabled: true,
+        species: targetSpecies,
+        color,
+      };
+    });
+    patchPanorama({ treeDensity: nextDensity, treeRows: nextRows });
+  };
 
   return (
     <div className="space-y-3 text-slate-900 dark:text-[#ECEFEA]">
@@ -106,7 +222,7 @@ export const StoryRightPanoramaVistaSection: React.FC<StoryRightPanoramaVistaSec
           </button>
           <button
             type="button"
-            onClick={() => onUpdateLook({ panorama: createDefaultStoryPanoramaVista({ enabled: false }) })}
+            onClick={() => onUpdateLook({ panorama: createDefaultStoryPanoramaVista({ enabled: true }) })}
             className={`py-1.5 px-2.5 rounded-lg text-[10px] font-extrabold inline-flex items-center justify-center gap-1 ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_DARKER}`}
           >
             <RotateCcw size={11} />
@@ -132,10 +248,10 @@ export const StoryRightPanoramaVistaSection: React.FC<StoryRightPanoramaVistaSec
           onChange={(rotationDeg) => patchPanorama({ rotationDeg })}
         />
         <SliderNumericPair
-          label="Distance"
+          label="Base Distance"
           value={panorama.distance}
           min={42}
-          max={300}
+          max={420}
           step={2}
           unit="m"
           onChange={(distance) => patchPanorama({ distance })}
@@ -151,12 +267,82 @@ export const StoryRightPanoramaVistaSection: React.FC<StoryRightPanoramaVistaSec
         />
       </div>
 
-      {/* Mountains & Snowcaps */}
+      {/* Multi-Layer Mountain Ranges (Depth, Spread & Height per tier) */}
+      <div className="p-3 rounded-2xl bg-[#E7ECE5]/85 dark:bg-[#161A17] border border-[#BAC4BB] dark:border-[#2C352F] space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 text-[11px] font-display font-extrabold uppercase tracking-wider text-[#3E6450] dark:text-[#7FA992]">
+            <Layers size={13} />
+            <span>Mountain Layers</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => patchMountainLayer(activeMountainTier, { enabled: !activeTierCfg.enabled })}
+            className={`px-2 py-0.5 rounded-lg text-[10px] font-extrabold uppercase ${EMBOSSED_TAB_BASE} ${
+              activeTierCfg.enabled ? EMBOSSED_TAB_GREEN : EMBOSSED_TAB_DARKER
+            }`}
+          >
+            {activeTierCfg.enabled ? 'Layer On' : 'Layer Off'}
+          </button>
+        </div>
+
+        <div className="grid grid-cols-3 gap-1">
+          {MOUNTAIN_TIER_META.map((t) => {
+            const selected = activeMountainTier === t.key;
+            const on = mountainLayers[t.key].enabled;
+            return (
+              <button
+                key={t.key}
+                type="button"
+                onClick={() => setActiveMountainTier(t.key)}
+                className={`px-1.5 py-1.5 rounded-lg text-[10px] font-extrabold truncate ${EMBOSSED_TAB_BASE} ${
+                  selected ? EMBOSSED_TAB_YELLOW : on ? EMBOSSED_TAB_DARK : EMBOSSED_TAB_DARKER
+                }`}
+              >
+                {t.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="text-[10px] text-slate-600 dark:text-[#9AA39C] -mt-1">
+          {activeTierMeta.hint}
+        </div>
+
+        <SliderNumericPair
+          label="Layer Depth"
+          value={Number(activeTierCfg.depth.toFixed(2))}
+          min={0.5}
+          max={2.2}
+          step={0.04}
+          unit="×"
+          onChange={(depth) => patchMountainLayer(activeMountainTier, { depth })}
+        />
+        <SliderNumericPair
+          label="Layer Spread"
+          value={Number(activeTierCfg.spread.toFixed(2))}
+          min={0.35}
+          max={2.0}
+          step={0.05}
+          unit="×"
+          onChange={(spread) => patchMountainLayer(activeMountainTier, { spread })}
+        />
+        <SliderNumericPair
+          label="Layer Height"
+          value={Number(activeTierCfg.height.toFixed(2))}
+          min={0.2}
+          max={2.2}
+          step={0.05}
+          unit="×"
+          onChange={(height) => patchMountainLayer(activeMountainTier, { height })}
+        />
+      </div>
+
+      {/* Mountains, Rock & Peak-Wrapped Snow Realism */}
       <div className="p-3 rounded-2xl bg-[#E7ECE5]/85 dark:bg-[#161A17] border border-[#BAC4BB] dark:border-[#2C352F] space-y-2.5">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 text-[11px] font-display font-extrabold uppercase tracking-wider text-[#3E6450] dark:text-[#7FA992]">
             <Mountain size={13} />
-            <span>Mountains &amp; Snowcaps</span>
+            <span>Rock &amp; Snow Texture</span>
           </div>
           <button
             type="button"
@@ -171,7 +357,7 @@ export const StoryRightPanoramaVistaSection: React.FC<StoryRightPanoramaVistaSec
         </div>
 
         <SliderNumericPair
-          label="Peak Height"
+          label="Overall Peak Scale"
           value={panorama.mountainScale}
           min={0.25}
           max={2.5}
@@ -188,16 +374,36 @@ export const StoryRightPanoramaVistaSection: React.FC<StoryRightPanoramaVistaSec
           unit="%"
           onChange={(v) => patchPanorama({ mountainDensity: v / 100 })}
         />
+        <SliderNumericPair
+          label="Rock Texture Detail"
+          value={Math.round((panorama.rockTextureStrength ?? 1.0) * 100)}
+          min={0}
+          max={150}
+          step={5}
+          unit="%"
+          onChange={(v) => patchPanorama({ rockTextureStrength: v / 100 })}
+        />
         {panorama.snowCapped && (
-          <SliderNumericPair
-            label="Snowcap Reach"
-            value={Math.round(panorama.snowAmount * 100)}
-            min={0}
-            max={100}
-            step={2}
-            unit="%"
-            onChange={(v) => patchPanorama({ snowAmount: v / 100 })}
-          />
+          <>
+            <SliderNumericPair
+              label="Peak Snow Wrap"
+              value={Math.round(panorama.snowAmount * 100)}
+              min={0}
+              max={100}
+              step={2}
+              unit="%"
+              onChange={(v) => patchPanorama({ snowAmount: v / 100 })}
+            />
+            <SliderNumericPair
+              label="Snow Texture Detail"
+              value={Math.round((panorama.snowTextureStrength ?? 1.0) * 100)}
+              min={0}
+              max={150}
+              step={5}
+              unit="%"
+              onChange={(v) => patchPanorama({ snowTextureStrength: v / 100 })}
+            />
+          </>
         )}
 
         <div className="flex items-center justify-between gap-2 pt-0.5">
@@ -227,59 +433,204 @@ export const StoryRightPanoramaVistaSection: React.FC<StoryRightPanoramaVistaSec
             />
           </div>
         </div>
+
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-bold text-slate-700 dark:text-[#CBD4CC]">
+            {panorama.presetId === 'mesaCanyon' ? 'Dusty Ledge Tint' : 'Foothill Moss Tint'}
+          </span>
+          <input
+            type="color"
+            value={panorama.foothillGreenTint ?? '#466838'}
+            onChange={(e) => patchPanorama({ foothillGreenTint: e.target.value })}
+            className="w-6 h-5 rounded cursor-pointer border-0 bg-transparent"
+          />
+        </div>
       </div>
 
-      {/* Distant Trees */}
+      {/* Multi-Row Distant Forest (Vista Tree Selection + Pine & Birch/Oak Rows) */}
       <div className="p-3 rounded-2xl bg-[#E7ECE5]/85 dark:bg-[#161A17] border border-[#BAC4BB] dark:border-[#2C352F] space-y-2.5">
-        <div className="flex items-center gap-1.5 text-[11px] font-display font-extrabold uppercase tracking-wider text-[#3E6450] dark:text-[#7FA992]">
-          <Trees size={13} />
-          <span>Distant Forest Ring</span>
-        </div>
-        <SliderNumericPair
-          label="Tree Density"
-          value={Math.round(panorama.treeDensity * 100)}
-          min={0}
-          max={100}
-          step={2}
-          unit="%"
-          onChange={(v) => patchPanorama({ treeDensity: v / 100 })}
-        />
-        <SliderNumericPair
-          label="Tree Scale"
-          value={panorama.treeScale}
-          min={0.4}
-          max={2.2}
-          step={0.05}
-          unit="×"
-          onChange={(treeScale) => patchPanorama({ treeScale })}
-        />
-        <div className="flex items-center justify-between gap-2 pt-0.5">
-          <span className="text-[11px] font-bold text-slate-700 dark:text-[#CBD4CC]">
-            Forest Tint
-          </span>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 text-[11px] font-display font-extrabold uppercase tracking-wider text-[#3E6450] dark:text-[#7FA992]">
+            <Trees size={13} />
+            <span>Vista Trees &amp; Rows ({treeRows.length})</span>
+          </div>
           <div className="flex items-center gap-1">
-            {TREE_SWATCHES.map((hex) => (
-              <button
-                key={hex}
-                type="button"
-                onClick={() => patchPanorama({ treeColor: hex })}
-                style={{ backgroundColor: hex }}
-                className={`w-4 h-4 rounded-full border ${
-                  panorama.treeColor.toLowerCase() === hex.toLowerCase()
-                    ? 'border-white ring-2 ring-[#5A8770]'
-                    : 'border-black/25'
-                }`}
-                aria-label={`Forest color ${hex}`}
-              />
-            ))}
-            <input
-              type="color"
-              value={panorama.treeColor}
-              onChange={(e) => patchPanorama({ treeColor: e.target.value })}
-              className="w-5 h-5 rounded cursor-pointer border-0 bg-transparent"
-            />
+            <button
+              type="button"
+              onClick={() => addTreeRow('pine')}
+              title="Add a new Pine tree row"
+              className={`px-1.5 py-0.5 rounded-lg text-[9.5px] font-extrabold inline-flex items-center gap-0.5 ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_DARK}`}
+            >
+              <Plus size={10} />
+              <span>Pine</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => addTreeRow('birchOak')}
+              title="Add a new Birch / Oak tree row"
+              className={`px-1.5 py-0.5 rounded-lg text-[9.5px] font-extrabold inline-flex items-center gap-0.5 ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_DARK}`}
+            >
+              <Plus size={10} />
+              <span>Birch/Oak</span>
+            </button>
           </div>
         </div>
+
+        {/* Quick Vista Tree Type Selector */}
+        <div className="grid grid-cols-4 gap-1">
+          {(
+            [
+              { id: 'pine', label: 'Pines' },
+              { id: 'birchOak', label: 'Birch/Oak' },
+              { id: 'mixed', label: 'Mixed' },
+              { id: 'none', label: 'None' },
+            ] as const
+          ).map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              data-testid={`vista-tree-mode-${opt.id}`}
+              onClick={() => applyVistaTreeMode(opt.id)}
+              className={`py-1 px-1.5 rounded-lg text-[10px] font-extrabold truncate ${EMBOSSED_TAB_BASE} ${
+                vistaTreeMode === opt.id ? EMBOSSED_TAB_GREEN : EMBOSSED_TAB_DARKER
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Row selector pills */}
+        <div className="flex flex-wrap gap-1">
+          {treeRows.map((row) => {
+            const selected = activeTreeRow?.id === row.id;
+            return (
+              <button
+                key={row.id}
+                type="button"
+                onClick={() => setActiveTreeRowId(row.id)}
+                className={`px-2 py-1 rounded-lg text-[10px] font-extrabold inline-flex items-center gap-1 ${EMBOSSED_TAB_BASE} ${
+                  selected ? EMBOSSED_TAB_YELLOW : row.enabled ? EMBOSSED_TAB_DARK : EMBOSSED_TAB_DARKER
+                }`}
+              >
+                {row.species === 'pine' ? <TreePine size={10} /> : <Trees size={10} />}
+                <span>{row.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {activeTreeRow && (
+          <div className="space-y-2 pt-1 border-t border-black/10 dark:border-white/10">
+            <div className="flex items-center justify-between gap-1.5">
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => patchTreeRow(activeTreeRow.id, { species: 'pine' })}
+                  className={`px-2 py-0.5 rounded-lg text-[10px] font-extrabold ${EMBOSSED_TAB_BASE} ${
+                    activeTreeRow.species === 'pine' ? EMBOSSED_TAB_GREEN : EMBOSSED_TAB_DARKER
+                  }`}
+                >
+                  Pines
+                </button>
+                <button
+                  type="button"
+                  onClick={() => patchTreeRow(activeTreeRow.id, { species: 'birchOak' })}
+                  className={`px-2 py-0.5 rounded-lg text-[10px] font-extrabold ${EMBOSSED_TAB_BASE} ${
+                    activeTreeRow.species === 'birchOak' ? EMBOSSED_TAB_GREEN : EMBOSSED_TAB_DARKER
+                  }`}
+                >
+                  Birch / Oak
+                </button>
+              </div>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => patchTreeRow(activeTreeRow.id, { enabled: !activeTreeRow.enabled })}
+                  className={`px-2 py-0.5 rounded-lg text-[10px] font-extrabold uppercase ${EMBOSSED_TAB_BASE} ${
+                    activeTreeRow.enabled ? EMBOSSED_TAB_GREEN : EMBOSSED_TAB_DARKER
+                  }`}
+                >
+                  {activeTreeRow.enabled ? 'On' : 'Off'}
+                </button>
+                {treeRows.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => removeTreeRow(activeTreeRow.id)}
+                    title={`Delete ${activeTreeRow.label}`}
+                    className="p-1 rounded-md text-slate-500 dark:text-[#9AA39C] hover:text-[#B4535A]"
+                  >
+                    <Trash2 size={12} />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <SliderNumericPair
+              label="Row Depth"
+              value={Number(activeTreeRow.depth.toFixed(2))}
+              min={0.42}
+              max={2.2}
+              step={0.02}
+              unit="×"
+              onChange={(depth) => patchTreeRow(activeTreeRow.id, { depth })}
+            />
+            <SliderNumericPair
+              label="Row Spread"
+              value={Number(activeTreeRow.spread.toFixed(2))}
+              min={0.15}
+              max={1.8}
+              step={0.05}
+              unit="×"
+              onChange={(spread) => patchTreeRow(activeTreeRow.id, { spread })}
+            />
+            <SliderNumericPair
+              label="Row Density"
+              value={Math.round(activeTreeRow.density * 100)}
+              min={0}
+              max={100}
+              step={2}
+              unit="%"
+              onChange={(v) => patchTreeRow(activeTreeRow.id, { density: v / 100 })}
+            />
+            <SliderNumericPair
+              label="Tree Scale"
+              value={Number(activeTreeRow.scale.toFixed(2))}
+              min={0.4}
+              max={2.2}
+              step={0.05}
+              unit="×"
+              onChange={(scale) => patchTreeRow(activeTreeRow.id, { scale })}
+            />
+            <div className="flex items-center justify-between gap-2 pt-0.5">
+              <span className="text-[11px] font-bold text-slate-700 dark:text-[#CBD4CC]">
+                Row Tint
+              </span>
+              <div className="flex items-center gap-1">
+                {TREE_SWATCHES.map((hex) => (
+                  <button
+                    key={hex}
+                    type="button"
+                    onClick={() => patchTreeRow(activeTreeRow.id, { color: hex })}
+                    style={{ backgroundColor: hex }}
+                    className={`w-4 h-4 rounded-full border ${
+                      activeTreeRow.color.toLowerCase() === hex.toLowerCase()
+                        ? 'border-white ring-2 ring-[#5A8770]'
+                        : 'border-black/25'
+                    }`}
+                    aria-label={`Tree row color ${hex}`}
+                  />
+                ))}
+                <input
+                  type="color"
+                  value={activeTreeRow.color}
+                  onChange={(e) => patchTreeRow(activeTreeRow.id, { color: e.target.value })}
+                  className="w-5 h-5 rounded cursor-pointer border-0 bg-transparent"
+                />
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Realistic Distance Fade & Horizon Valley Fog */}

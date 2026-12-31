@@ -706,6 +706,7 @@ export type StoryWeatherKind = 'none' | 'rain' | 'storm' | 'snow' | 'fireflies';
 export type StoryPanoramaPresetId =
   | 'off'
   | 'alpineSnow'
+  | 'deciduousGrove'
   | 'rollingHills'
   | 'mistyForest'
   | 'highlandRidges'
@@ -749,34 +750,156 @@ export interface StoryPanoramaVistaSettings {
   horizonFog: number;
   /** Optional explicit haze/fade color hex; empty string auto-matches sky/fog color */
   fadeColor: string;
+  /** Craggy granite rock texture & gully relief intensity (0..1.5) */
+  rockTextureStrength?: number;
+  /** Wind-swept textured snow detail & ridge wrap intensity (0..1.5) */
+  snowTextureStrength?: number;
+  /** Lush mossy alpine foothill tint transitioning into rock & snow */
+  foothillGreenTint?: string;
+  /** Multi-layered mountain ranges at independent depths, spreads & heights */
+  mountainLayers?: StoryPanoramaMountainLayers;
+  /** Multiple rows of distant pine or birch/oak trees at independent depths & spreads */
+  treeRows?: StoryPanoramaTreeRowConfig[];
 }
 
+export interface StoryPanoramaMountainLayerConfig {
+  enabled: boolean;
+  /** Distance multiplier relative to base panorama distance (0.5..2.2) */
+  depth: number;
+  /** Radial spread / band thickness multiplier (0.35..2.0) */
+  spread: number;
+  /** Independent vertical height multiplier for this mountain tier (0.2..2.2) */
+  height: number;
+}
+
+export interface StoryPanoramaMountainLayers {
+  foothill: StoryPanoramaMountainLayerConfig;
+  midRange: StoryPanoramaMountainLayerConfig;
+  alpinePeaks: StoryPanoramaMountainLayerConfig;
+}
+
+export type StoryPanoramaTreeSpecies = 'pine' | 'birchOak';
+
+export interface StoryPanoramaTreeRowConfig {
+  id: string;
+  label: string;
+  enabled: boolean;
+  species: StoryPanoramaTreeSpecies;
+  /** Distance multiplier relative to base panorama distance (0.42..1.6) */
+  depth: number;
+  /** Radial band spread multiplier (0.15..1.5) */
+  spread: number;
+  /** Row tree density (0..1) */
+  density: number;
+  /** Row tree height scale (0.4..2.2) */
+  scale: number;
+  /** Canopy tint hex */
+  color: string;
+}
+
+export const DEFAULT_STORY_PANORAMA_MOUNTAIN_LAYERS: StoryPanoramaMountainLayers = {
+  foothill: { enabled: true, depth: 0.78, spread: 0.85, height: 0.44 },
+  midRange: { enabled: true, depth: 1.08, spread: 1.0, height: 0.86 },
+  alpinePeaks: { enabled: true, depth: 1.46, spread: 1.15, height: 1.42 },
+};
+
+export const DEFAULT_STORY_PANORAMA_TREE_ROWS: StoryPanoramaTreeRowConfig[] = [
+  {
+    id: 'row_pine_front',
+    label: 'Front Pines',
+    enabled: true,
+    species: 'pine',
+    depth: 0.72,
+    spread: 0.48,
+    density: 0.8,
+    scale: 1.05,
+    color: '#2F5B3A',
+  },
+  {
+    id: 'row_pine_mid',
+    label: 'Midland Pines',
+    enabled: true,
+    species: 'pine',
+    depth: 0.78,
+    spread: 0.58,
+    density: 0.74,
+    scale: 1.12,
+    color: '#295136',
+  },
+  {
+    id: 'row_pine_ridge',
+    label: 'Highland Pines',
+    enabled: true,
+    species: 'pine',
+    depth: 0.94,
+    spread: 0.72,
+    density: 0.7,
+    scale: 1.18,
+    color: '#234632',
+  },
+  {
+    id: 'row_pine_alpine',
+    label: 'Back Peak Pines',
+    enabled: true,
+    species: 'pine',
+    depth: 1.30,
+    spread: 0.88,
+    density: 0.76,
+    scale: 1.38,
+    color: '#1E3D30',
+  },
+];
+
 export const DEFAULT_STORY_PANORAMA_VISTA: StoryPanoramaVistaSettings = {
-  enabled: false,
+  enabled: true,
   presetId: 'alpineSnow',
   seed: 1042,
   rotationDeg: 0,
-  distance: 115,
+  distance: 195,
   elevationY: -3.5,
-  mountainScale: 1.15,
-  mountainDensity: 0.78,
-  mountainColor: '#5B6C7D',
+  mountainScale: 1.3,
+  mountainDensity: 0.85,
+  mountainColor: '#5A6773',
   snowCapped: true,
-  snowAmount: 0.58,
-  snowColor: '#EDF3F8',
-  treeDensity: 0.68,
-  treeScale: 1.0,
-  treeColor: '#3B6341',
-  distanceFade: 0.62,
-  fadeFalloff: 1.0,
-  horizonFog: 0.52,
+  snowAmount: 0.62,
+  snowColor: '#F1F6FB',
+  treeDensity: 0.78,
+  treeScale: 1.05,
+  treeColor: '#315C3C',
+  distanceFade: 0.56,
+  fadeFalloff: 1.05,
+  horizonFog: 0.46,
   fadeColor: '',
+  rockTextureStrength: 1.0,
+  snowTextureStrength: 1.0,
+  foothillGreenTint: '#466838',
+  mountainLayers: DEFAULT_STORY_PANORAMA_MOUNTAIN_LAYERS,
+  treeRows: DEFAULT_STORY_PANORAMA_TREE_ROWS,
 };
 
 export function createDefaultStoryPanoramaVista(
   overrides: Partial<StoryPanoramaVistaSettings> = {}
 ): StoryPanoramaVistaSettings {
-  return { ...DEFAULT_STORY_PANORAMA_VISTA, ...overrides };
+  const baseLayers = DEFAULT_STORY_PANORAMA_MOUNTAIN_LAYERS;
+  const ovLayers = overrides.mountainLayers;
+  const mountainLayers: StoryPanoramaMountainLayers = {
+    foothill: { ...baseLayers.foothill, ...(ovLayers?.foothill ?? {}) },
+    midRange: { ...baseLayers.midRange, ...(ovLayers?.midRange ?? {}) },
+    alpinePeaks: { ...baseLayers.alpinePeaks, ...(ovLayers?.alpinePeaks ?? {}) },
+  };
+  const treeRows: StoryPanoramaTreeRowConfig[] =
+    overrides.treeRows && overrides.treeRows.length > 0
+      ? overrides.treeRows.map((row, idx) => ({
+          ...(DEFAULT_STORY_PANORAMA_TREE_ROWS[idx] ?? DEFAULT_STORY_PANORAMA_TREE_ROWS[0]),
+          ...row,
+        }))
+      : DEFAULT_STORY_PANORAMA_TREE_ROWS.map((row) => ({ ...row }));
+  return {
+    ...DEFAULT_STORY_PANORAMA_VISTA,
+    ...overrides,
+    mountainLayers,
+    treeRows,
+  };
 }
 
 export interface StoryLookSettings {
@@ -1999,6 +2122,7 @@ export function createDefaultStoryLook(): StoryLookSettings {
     customAspectHeight: 9,
     framingRuleOfThirds: false,
     framingMatteOpacity: 0.72,
+    panorama: createDefaultStoryPanoramaVista({ enabled: true }),
     cinema: createDefaultStoryCinemaRender(),
   };
 }
