@@ -28,10 +28,47 @@ const provider = new GoogleAuthProvider();
 for (const scope of GOOGLE_DRIVE_SCOPES) {
   provider.addScope(scope);
 }
+provider.setCustomParameters({ prompt: 'select_account' });
+
+const basicGoogleProvider = new GoogleAuthProvider();
+basicGoogleProvider.setCustomParameters({ prompt: 'select_account' });
 
 let isSigningIn = false;
 let cachedAccessToken: string | null = null;
 let cachedUser: User | null = null;
+
+function getFirebaseAuthErrorCode(err: unknown): string {
+  if (err && typeof err === 'object' && 'code' in err && typeof (err as { code?: unknown }).code === 'string') {
+    return (err as { code: string }).code;
+  }
+  return '';
+}
+
+export function isUserCancelledSignInError(err: unknown): boolean {
+  const code = getFirebaseAuthErrorCode(err);
+  return code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request';
+}
+
+export function formatGoogleSignInError(err: unknown): string {
+  const code = getFirebaseAuthErrorCode(err);
+  const host = typeof window !== 'undefined' ? window.location.hostname : '';
+  if (code === 'auth/unauthorized-domain') {
+    return `This domain (${host || 'current URL'}) is not authorized in Firebase Auth yet. Add it under Firebase Console → Authentication → Settings → Authorized domains.`;
+  }
+  if (code === 'auth/popup-blocked') {
+    return 'Your browser blocked the Google sign-in popup. Allow popups for this site and click Sign in with Google again.';
+  }
+  if (code === 'auth/operation-not-allowed') {
+    return 'Google sign-in is disabled in Firebase Authentication. Enable Google under Sign-in method in Firebase Console.';
+  }
+  if (code === 'auth/network-request-failed') {
+    return 'Could not reach Google sign-in. Check your internet connection or ad-blocker and try again.';
+  }
+  if (err instanceof Error && err.message) {
+    return err.message;
+  }
+  return 'Google sign-in could not complete. Please try again.';
+}
 
 export const initDriveAuth = (
   onAuthSuccess?: (user: User, token: string) => void,
@@ -67,6 +104,46 @@ export const googleDriveSignIn = async (): Promise<{
     cachedAccessToken = credential.accessToken;
     cachedUser = result.user;
     return { user: result.user, accessToken: cachedAccessToken };
+  } finally {
+    isSigningIn = false;
+  }
+};
+
+/**
+ * Signs in with Google + Drive scopes for Cloud Sync. If the Drive-scoped consent
+ * fails due to OAuth scope restrictions (not user cancel / blocked popup / unauthorized domain),
+ * falls back to standard Firebase Google sign-in so Firestore sync still connects cleanly.
+ */
+export const googleSignInForCloudSync = async (): Promise<{
+  user: User;
+  accessToken: string | null;
+}> => {
+  try {
+    isSigningIn = true;
+    try {
+      const result = await signInWithPopup(auth, provider);
+      const credential = GoogleAuthProvider.credentialFromResult(result);
+      cachedAccessToken = credential?.accessToken ?? null;
+      cachedUser = result.user;
+      return { user: result.user, accessToken: cachedAccessToken };
+    } catch (driveErr) {
+      const code = getFirebaseAuthErrorCode(driveErr);
+      const nonFallbackCodes = new Set([
+        'auth/popup-closed-by-user',
+        'auth/cancelled-popup-request',
+        'auth/popup-blocked',
+        'auth/unauthorized-domain',
+        'auth/operation-not-allowed',
+        'auth/network-request-failed',
+      ]);
+      if (nonFallbackCodes.has(code)) {
+        throw driveErr;
+      }
+      const fallbackResult = await signInWithPopup(auth, basicGoogleProvider);
+      cachedAccessToken = null;
+      cachedUser = fallbackResult.user;
+      return { user: fallbackResult.user, accessToken: null };
+    }
   } finally {
     isSigningIn = false;
   }

@@ -4,9 +4,12 @@ import { AlertTriangle, Cloud, RefreshCw, X } from 'lucide-react';
 import type { MakerStore } from '../../store/useMakerStore';
 import { auth, ensureConnectionTestOnce } from '../../utils/firebaseClient';
 import {
+  formatGoogleSignInError,
   getDriveAccessToken,
   googleDriveLogout,
   googleDriveSignIn,
+  googleSignInForCloudSync,
+  isUserCancelledSignInError,
 } from '../../utils/googleDriveAuth';
 import {
   clearCloudQuotaPause,
@@ -50,6 +53,7 @@ export interface CloudSyncContextValue {
   pendingConflicts: CloudSyncConflict[];
   signInWithGoogle: () => Promise<void>;
   reconnectDrive: () => Promise<void>;
+  clearError: () => void;
   signOut: () => Promise<void>;
   syncNow: (opts?: {
     interactiveDriveConnect?: boolean;
@@ -330,7 +334,28 @@ export const CloudSyncProvider: React.FC<{
     syncNow,
   ]);
 
+  const clearError = useCallback(() => {
+    setErrorMessage(null);
+  }, []);
+
   const signInWithGoogle = useCallback(async () => {
+    setErrorMessage(null);
+    try {
+      const { accessToken } = await googleSignInForCloudSync();
+      setDriveConnected(Boolean(accessToken));
+      setDriveNeedsReconnect(!accessToken);
+      await syncNow({ interactiveDriveConnect: false, force: true });
+    } catch (err) {
+      if (isUserCancelledSignInError(err)) {
+        setErrorMessage(null);
+      } else {
+        setErrorMessage(formatGoogleSignInError(err));
+      }
+      setStatus(auth.currentUser ? 'error' : 'signed-out');
+    }
+  }, [syncNow]);
+
+  const reconnectDrive = useCallback(async () => {
     setErrorMessage(null);
     try {
       await googleDriveSignIn();
@@ -338,15 +363,14 @@ export const CloudSyncProvider: React.FC<{
       setDriveNeedsReconnect(false);
       await syncNow({ interactiveDriveConnect: false, force: true });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Google sign-in was cancelled or blocked.';
-      setErrorMessage(msg);
+      if (isUserCancelledSignInError(err)) {
+        setErrorMessage(null);
+      } else {
+        setErrorMessage(formatGoogleSignInError(err));
+      }
       setStatus(auth.currentUser ? 'error' : 'signed-out');
     }
   }, [syncNow]);
-
-  const reconnectDrive = useCallback(async () => {
-    await signInWithGoogle();
-  }, [signInWithGoogle]);
 
   const signOut = useCallback(async () => {
     await googleDriveLogout();
@@ -401,6 +425,7 @@ export const CloudSyncProvider: React.FC<{
         pendingConflicts,
         signInWithGoogle,
         reconnectDrive,
+        clearError,
         signOut,
         syncNow,
         resolveConflicts,

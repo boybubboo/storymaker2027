@@ -7,6 +7,7 @@ import {
   Loader2,
   LogOut,
   RefreshCw,
+  X,
 } from 'lucide-react';
 import { useCloudSync } from './CloudSyncProvider';
 import { FIREBASE_PROJECT_ID, FIRESTORE_DATABASE_ID } from '../../utils/firebaseClient';
@@ -57,8 +58,10 @@ export const CloudSyncControl: React.FC<{ variant: 'editor' | 'browser' }> = ({ 
   const [signingIn, setSigningIn] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
+  const signedOutErrorOpen = Boolean(!cloud?.user && cloud?.errorMessage);
+
   useEffect(() => {
-    if (!menuOpen) return;
+    if (!menuOpen && !signedOutErrorOpen) return;
     const computePos = () => {
       const el = containerRef.current;
       if (!el) return;
@@ -72,7 +75,10 @@ export const CloudSyncControl: React.FC<{ variant: 'editor' | 'browser' }> = ({ 
       });
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMenuOpen(false);
+      if (e.key === 'Escape') {
+        setMenuOpen(false);
+        cloud?.clearError();
+      }
     };
     computePos();
     window.addEventListener('resize', computePos);
@@ -81,7 +87,7 @@ export const CloudSyncControl: React.FC<{ variant: 'editor' | 'browser' }> = ({ 
       window.removeEventListener('resize', computePos);
       window.removeEventListener('keydown', onKey);
     };
-  }, [menuOpen]);
+  }, [menuOpen, signedOutErrorOpen, cloud]);
 
   if (!cloud) return null;
 
@@ -107,6 +113,56 @@ export const CloudSyncControl: React.FC<{ variant: 'editor' | 'browser' }> = ({ 
           {signingIn ? <Loader2 size={13} className="animate-spin" /> : <GoogleGIcon size={14} />}
           <span>Sign in with Google</span>
         </button>
+
+        {cloud.errorMessage && (
+          <>
+            <div className="fixed inset-0 z-40" onClick={() => cloud.clearError()} />
+            <div
+              role="alert"
+              style={{ top: menuPos.top, right: menuPos.right }}
+              className="fixed z-50 w-[304px] rounded-2xl bg-[#F3F5F2] dark:bg-[#111412] shadow-[0_8px_24px_rgba(0,0,0,0.45)] border-2 border-rose-500/60 p-3 space-y-2.5 text-slate-900 dark:text-[#F0F2EF]"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-[11px] font-extrabold text-rose-600 dark:text-rose-300">
+                  <AlertTriangle size={14} className="shrink-0" />
+                  <span>Google Sign-In Issue</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => cloud.clearError()}
+                  aria-label="Dismiss sign-in notice"
+                  className="p-0.5 rounded-md text-slate-500 hover:text-slate-800 dark:text-[#9AA89F] dark:hover:text-white"
+                >
+                  <X size={13} />
+                </button>
+              </div>
+              <p className="text-[11px] leading-snug text-slate-700 dark:text-[#CDD4CE] break-words">
+                {cloud.errorMessage}
+              </p>
+              <div className="flex items-center justify-end gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => cloud.clearError()}
+                  className="h-7 px-2.5 rounded-lg border border-[#BAC4BB] dark:border-[#2C352F] text-[10.5px] font-bold text-slate-700 dark:text-[#9AA89F]"
+                >
+                  Dismiss
+                </button>
+                <button
+                  type="button"
+                  disabled={signingIn}
+                  onClick={() => {
+                    setSigningIn(true);
+                    void cloud.signInWithGoogle().finally(() => setSigningIn(false));
+                  }}
+                  className="h-7 px-2.5 rounded-lg bg-[#5A8770] hover:bg-[#4F7963] text-[#F4F7F4] text-[10.5px] font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  <GoogleGIcon size={12} />
+                  <span>Try Again</span>
+                </button>
+              </div>
+            </div>
+          </>
+        )}
       </div>
     );
   }
