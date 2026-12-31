@@ -42,6 +42,8 @@ const SPLINE_BRUSHES = new Set<TerrainBrush>([
   'paintRoad',
   'carveCave',
   'carveGeoloGorge',
+  'carveGeoloEdge',
+  'carveGeoloStones',
 ]);
 
 const ERASE_BRUSHES = new Set<TerrainBrush>([
@@ -267,6 +269,16 @@ export function resolveEffectiveSceneryBrushRadius(
       .__makerGeoloDrawConfig;
     return Math.max(1.8, (cfg?.width ?? base * 2) * 0.5);
   }
+  if (brush === 'carveGeoloEdge') {
+    const cfg = (window as unknown as { __makerGeoloEdgeConfig?: { setback?: number } })
+      .__makerGeoloEdgeConfig;
+    return Math.max(1.2, cfg?.setback ? cfg.setback * 1.15 : 1.8);
+  }
+  if (brush === 'carveGeoloStones') {
+    const cfg = (window as unknown as { __makerGeoloStoneConfig?: { spread?: number } })
+      .__makerGeoloStoneConfig;
+    return Math.max(1.2, (cfg?.spread ?? 4) * 0.55);
+  }
   return base;
 }
 
@@ -296,6 +308,7 @@ export function resolveSceneryBrushAccentHex(
   ) {
     return '#4ADE80';
   }
+  if (brush === 'carveGeoloEdge' || brush === 'carveGeoloStones') return '#D9A76A';
   if (domain === 'buildings') return '#F59E0B';
   return '#DEC37E';
 }
@@ -336,7 +349,11 @@ export function describeSceneryBrushAction(
     case 'carveRiver':
       return { verb: 'Drawing', target: 'Stream / River', releaseHint: 'Release to carve' };
     case 'carveGeoloGorge':
-      return { verb: 'Drawing', target: 'Stream / Gorge Spline', releaseHint: 'Release to carve' };
+      return { verb: 'Drawing', target: 'Gorge / Ravine Spline', releaseHint: 'Release to carve' };
+    case 'carveGeoloEdge':
+      return { verb: 'Drawing', target: 'Cliff / Bank Edge', releaseHint: 'Release to place wall' };
+    case 'carveGeoloStones':
+      return { verb: 'Drawing', target: 'Stone Path / Talus', releaseHint: 'Release to place rocks' };
     case 'paintWaterLake':
       return { verb: 'Painting', target: 'Lake / Pond', releaseHint: 'Release to fill' };
     case 'paintRoad':

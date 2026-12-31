@@ -14,6 +14,7 @@ import {
 import * as THREE from 'three';
 import {
   MeshBasicNodeMaterial,
+  MeshPhysicalNodeMaterial,
   MeshStandardNodeMaterial,
 } from 'three/webgpu';
 import {
@@ -2719,9 +2720,15 @@ export interface WaterBodyUniformBundle {
   uFlowDirX: { value: number };
   uFlowDirZ: { value: number };
   uSelected: { value: number };
+  uIceFreeze: { value: number };
+  uIcePack: { value: number };
+  uIceFracture: { value: number };
+  uIceSnowRim: { value: number };
+  uUnderwaterRays: { value: number };
+  uUnderwaterTint: { value: THREE.Color };
   mistMeshes?: Array<{ mesh: THREE.Mesh; yOff: number }>;
   mesh: THREE.Mesh;
-  mat: MeshStandardNodeMaterial;
+  mat: MeshPhysicalNodeMaterial;
 }
 
 export function buildWaterBodiesGroup(
@@ -2773,7 +2780,7 @@ export function buildWaterBodiesGroup(
     for (let r = 1; r <= rings; r++) {
       const t = r / rings;
       const radFrac = t === 1 ? 1 : Math.pow(t, 0.92);
-      const fade = 1 - smoothStep01(0.52, 1.0, t);
+      const fade = 1 - smoothStep01(0.72, 1.0, t);
       for (let s = 0; s <= radialSegs; s++) {
         const ang = ((s === radialSegs ? 0 : s) / radialSegs) * Math.PI * 2;
         const j = 1 + (edgeJitter(ang) - 1) * t;
@@ -3012,7 +3019,7 @@ export function buildWaterBodiesGroup(
       const rz = row.cz + row.nz * row.wR;
       for (let c = 0; c < cols; c++) {
         const u = c / widthSegs;
-        const uFade = smoothStep01(0.0, 0.28, u) * (1 - smoothStep01(0.72, 1.0, u));
+        const uFade = smoothStep01(0.0, 0.09, u) * (1 - smoothStep01(0.91, 1.0, u));
         positions.push(lx + (rx - lx) * u, 0, lz + (rz - lz) * u);
         uvs.push(u, row.dist * 0.2);
         edgeFades.push(uFade * row.capFade);
@@ -3079,16 +3086,27 @@ export function buildWaterBodiesGroup(
     const uFlowDirX = uniform(Math.cos(rad));
     const uFlowDirZ = uniform(Math.sin(rad));
     const uSelected = uniform(wb.highlighted ? 1 : 0);
+    const uIceFreeze = uniform(THREE.MathUtils.clamp(wb.iceFreeze ?? 0, 0, 1));
+    const packIdx = wb.icePackMode === 'packIce' ? 2 : wb.icePackMode === 'edge' ? 1 : 0;
+    const uIcePack = uniform(packIdx);
+    const uIceFracture = uniform(THREE.MathUtils.clamp(wb.iceFracture ?? 0.35, 0, 1));
+    const uIceSnowRim = uniform(THREE.MathUtils.clamp(wb.iceSnowRim ?? 0, 0, 1));
+    const uUnderwaterRays = uniform(THREE.MathUtils.clamp(wb.underwaterLightRays ?? 0.45, 0, 1.6));
+    const uUnderwaterTint = uniform(new THREE.Color(wb.underwaterTint ?? wb.deepMurkColor));
 
-    const mat = new MeshStandardNodeMaterial({
+    const mat = new MeshPhysicalNodeMaterial({
       color: new THREE.Color(wb.waterColor),
-      roughness: style === 'celToon' ? 0.28 : 0.16,
+      roughness: style === 'celToon' ? 0.16 : 0.055,
       metalness: 0.02,
+      ior: 1.333,
+      reflectivity: 0.92,
+      clearcoat: initSurfaceRefl > 0.02 ? Math.min(1.0, 0.45 + initSurfaceRefl * 0.55) : 0,
+      clearcoatRoughness: style === 'celToon' ? 0.14 : 0.042,
       transparent: true,
       depthWrite: false,
-      side: THREE.FrontSide,
+      side: THREE.DoubleSide,
     });
-    mat.envMapIntensity = initSurfaceRefl;
+    mat.envMapIntensity = initSurfaceRefl > 0.02 ? Math.max(1.05, initSurfaceRefl * 1.45) : 0;
 
     const uTime = asIslandFloatUniformNode(timeUniform, 0);
     const bodyNodes = createWaterSurfaceNodes({
@@ -3118,13 +3136,22 @@ export function buildWaterBodiesGroup(
       windRippleNode: uWindRipple,
       flowVecNode: vec2(uFlowDirX, uFlowDirZ).mul(uFlowSpeed),
       selectedGlowNode: uSelected,
+      iceFreezeNode: uIceFreeze,
+      icePackNode: uIcePack,
+      iceFractureNode: uIceFracture,
+      iceSnowRimNode: uIceSnowRim,
+      underwaterRaysNode: uUnderwaterRays,
+      underwaterTintNode: uUnderwaterTint,
       boundsFade: false,
       useMeshEdgeFade: true,
     });
     mat.positionNode = bodyNodes.positionNode;
     mat.normalNode = bodyNodes.normalNode;
     mat.colorNode = bodyNodes.colorNode;
+    mat.emissiveNode = bodyNodes.emissiveNode;
     mat.roughnessNode = bodyNodes.roughnessNode;
+    mat.clearcoatNode = bodyNodes.clearcoatNode;
+    mat.clearcoatRoughnessNode = bodyNodes.clearcoatRoughnessNode;
 
     const isBodyVisible = wb.visible !== false;
     const mesh = new THREE.Mesh(geo, mat);
@@ -3231,6 +3258,12 @@ export function buildWaterBodiesGroup(
       uFlowDirX,
       uFlowDirZ,
       uSelected,
+      uIceFreeze,
+      uIcePack,
+      uIceFracture,
+      uIceSnowRim,
+      uUnderwaterRays,
+      uUnderwaterTint,
       mistMeshes,
       mesh,
       mat,
@@ -3251,7 +3284,8 @@ export function buildWaterBodiesGroup(
         b.uFoliageRefl.value = THREE.MathUtils.clamp(wb.foliageReflection ?? 0.45, 0, 1.5);
         const surfRefl = THREE.MathUtils.clamp(wb.surfaceReflection ?? 0.74, 0, 1.5);
         b.uSurfaceRefl.value = surfRefl;
-        b.mat.envMapIntensity = surfRefl;
+        b.mat.envMapIntensity = surfRefl > 0.02 ? Math.max(1.05, surfRefl * 1.45) : 0;
+        b.mat.clearcoat = surfRefl > 0.02 ? Math.min(1.0, 0.45 + surfRefl * 0.55) : 0;
         b.uCaustics.value = THREE.MathUtils.clamp(wb.causticStrength ?? 0.95, 0, 1.6);
         b.uShoreFade.value = THREE.MathUtils.clamp(wb.shoreFade ?? 0.36, 0.05, 1.5);
         b.uRippleScale.value = THREE.MathUtils.clamp(wb.rippleScale ?? 1.0, 0.35, 2.5);
@@ -3269,6 +3303,12 @@ export function buildWaterBodiesGroup(
         b.uFlowDirX.value = Math.cos(rad);
         b.uFlowDirZ.value = Math.sin(rad);
         b.uSelected.value = wb.highlighted || selectedWaterBodyId === wb.id ? 1 : 0;
+        b.uIceFreeze.value = THREE.MathUtils.clamp(wb.iceFreeze ?? 0, 0, 1);
+        b.uIcePack.value = wb.icePackMode === 'packIce' ? 2 : wb.icePackMode === 'edge' ? 1 : 0;
+        b.uIceFracture.value = THREE.MathUtils.clamp(wb.iceFracture ?? 0.35, 0, 1);
+        b.uIceSnowRim.value = THREE.MathUtils.clamp(wb.iceSnowRim ?? 0, 0, 1);
+        b.uUnderwaterRays.value = THREE.MathUtils.clamp(wb.underwaterLightRays ?? 0.45, 0, 1.6);
+        b.uUnderwaterTint.value.set(wb.underwaterTint ?? wb.deepMurkColor);
         const surfY = IslandTerrain.waterLevel + (wb.waterLevelOffset ?? 0) + 0.03;
         const isBodyVisible = wb.visible !== false;
         const shouldShow = isBodyVisible && b.uOpacity.value > 0.004;

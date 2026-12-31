@@ -41,7 +41,11 @@ import {
   resolveWaterEcosystemProps,
   sampleTerrainHeight,
 } from '../../utils/terrain';
-import { asIslandFloatUniformNode } from './waterAndMaterials';
+import {
+  asIslandFloatUniformNode,
+  registerWaterDepthObstacles,
+  type WaterDepthObstacle,
+} from './waterAndMaterials';
 import {
   attachGroundAnchoredSway,
   createOrganicCattailVariantParts,
@@ -53,6 +57,7 @@ import {
 } from '../world/mossLichenPainter';
 import {
   createDragonflyBodyAndWingGeometries,
+  createMossyDriftwoodGeometry,
   createRiverPebbleGeometry,
   createSculptedWildflowerVariantGeometry,
   createStreamBoulderGeometry,
@@ -454,14 +459,30 @@ export function buildWaterEcosystemPropsGroup(
   for (const slot of cfg.ecosystemProps) {
     propMap.set(slot.kind, { enabled: slot.enabled, density: slot.density });
   }
+  const vegEnabled = cfg.vegetationEnabled !== false;
+  const BOTANICAL_PROPS = new Set<WaterEcosystemPropKind>([
+    'lilypads',
+    'duckweed',
+    'reeds',
+    'cattails',
+    'bankWeeds',
+    'wildflowers',
+    'ferns',
+    'mossyLogs',
+    'underwaterWeeds',
+    'seaweed',
+  ]);
   const getPropFromMap = (
     kind: WaterEcosystemPropKind,
     customMap?: Map<WaterEcosystemPropKind, { enabled: boolean; density: number }>
   ) => {
+    if (!vegEnabled && BOTANICAL_PROPS.has(kind)) {
+      return { enabled: false, density: 0 };
+    }
     if (!hasExplicitCfg && !customMap) {
       if (kind === 'largeRocks') return { enabled: true, density: 0.72 };
       if (kind === 'pebbles') return { enabled: true, density: 0.85 };
-      if (kind === 'underwaterWeeds') return { enabled: true, density: 0.72 };
+      if (kind === 'underwaterWeeds') return { enabled: vegEnabled, density: 0.72 };
       return { enabled: false, density: 0 };
     }
     const found = (customMap ?? propMap).get(kind);
@@ -503,6 +524,7 @@ export function buildWaterEcosystemPropsGroup(
     isPropActiveAnywhere('bankWeeds') ||
     isPropActiveAnywhere('wildflowers') ||
     isPropActiveAnywhere('ferns') ||
+    isPropActiveAnywhere('mossyLogs') ||
     isPropActiveAnywhere('pebbles') ||
     isPropActiveAnywhere('underwaterWeeds');
 
@@ -511,7 +533,10 @@ export function buildWaterEcosystemPropsGroup(
     isPropActiveAnywhere('seaweed') ||
     isPropActiveAnywhere('shells');
 
-  if (!anyFreshwaterEnabled && !anyOceanEnabled) return null;
+  if (!anyFreshwaterEnabled && !anyOceanEnabled) {
+    registerWaterDepthObstacles(terrain, []);
+    return null;
+  }
 
   const sampleCenters: {
     x: number;
@@ -519,6 +544,8 @@ export function buildWaterEcosystemPropsGroup(
     waterY: number;
     bankDist: number;
     isOcean: boolean;
+    flowDx: number;
+    flowDz: number;
     bankStyle: WaterBankStyle;
     bodyProps?: Map<WaterEcosystemPropKind, { enabled: boolean; density: number }>;
   }[] = [];
@@ -555,6 +582,9 @@ export function buildWaterEcosystemPropsGroup(
       const t = i / steps;
       const pt = curve.getPointAt(t);
       const tang = curve.getTangentAt(t);
+      const tangLen = Math.hypot(tang.x, tang.z) || 1;
+      const flowDx = tang.x / tangLen;
+      const flowDz = tang.z / tangLen;
       const nx = -tang.z;
       const nz = tang.x;
       for (let k = 0; k < 8; k++) {
@@ -562,7 +592,17 @@ export function buildWaterEcosystemPropsGroup(
         const latNorm = (nextRand() * 2 - 1) * 1.98;
         const px = pt.x + nx * latNorm * halfW + (nextRand() - 0.5) * 0.85;
         const pz = pt.z + nz * latNorm * halfW + (nextRand() - 0.5) * 0.85;
-        sampleCenters.push({ x: px, z: pz, waterY, bankDist: Math.abs(latNorm), isOcean, bankStyle, bodyProps });
+        sampleCenters.push({
+          x: px,
+          z: pz,
+          waterY,
+          bankDist: Math.abs(latNorm),
+          isOcean,
+          flowDx,
+          flowDz,
+          bankStyle,
+          bodyProps,
+        });
       }
     }
   };
@@ -615,6 +655,8 @@ export function buildWaterEcosystemPropsGroup(
           waterY,
           bankDist: radNorm,
           isOcean: treatAsReef,
+          flowDx: 0,
+          flowDz: 0,
           bankStyle: bStyle,
           bodyProps: bProps,
         });
@@ -658,6 +700,8 @@ export function buildWaterEcosystemPropsGroup(
           waterY: oceanY,
           bankDist: depth < 0.35 ? 0.95 : 0.4,
           isOcean: true,
+          flowDx: 0,
+          flowDz: 0,
           bankStyle: defaultBankStyle,
         });
         oceanSamples++;
@@ -665,7 +709,12 @@ export function buildWaterEcosystemPropsGroup(
     }
   }
 
-  if (sampleCenters.length === 0) return null;
+  if (sampleCenters.length === 0) {
+    registerWaterDepthObstacles(terrain, []);
+    return null;
+  }
+
+  const waterDepthObstacles: WaterDepthObstacle[] = [];
 
   type BasicXform = {
     x: number;
@@ -693,6 +742,7 @@ export function buildWaterEcosystemPropsGroup(
   const shoreCloverList: BasicXform[] = [];
   const wildflowerList: BasicXform[] = [];
   const fernList: BasicXform[] = [];
+  const mossyLogList: BasicXform[] = [];
   const pebbleList: BasicXform[] = [];
   const bankEdgePebbleList: BasicXform[] = [];
   const bankOverhangTuftList: BasicXform[] = [];
@@ -701,8 +751,16 @@ export function buildWaterEcosystemPropsGroup(
   const seaweedList: BasicXform[] = [];
   const shellList: BasicXform[] = [];
 
-  // Light natural mineral tints that multiply cleanly over the procedural granite/sandstone/moss stone textures
-  const rockColors = ['#D2C8B8', '#D8DDD8', '#C4B7A1', '#CEB69A', '#B5BEC2', '#C5CCC0'];
+  // Mineral tints keyed by cfg.rockStyle
+  const rockColorsByStyle: Record<string, string[]> = {
+    mossyRiverCobble: ['#D2C8B8', '#D8DDD8', '#C4B7A1', '#CEB69A', '#B5BEC2', '#C5CCC0'],
+    limestoneShelf: ['#EAE4D3', '#DED7C2', '#D4CCB6', '#F0EBDC'],
+    slateOutcrop: ['#6E7680', '#5E6670', '#7C848E', '#676E77'],
+    sandstoneBoulders: ['#D8AE7B', '#C99862', '#DFBC8E', '#BA8B59'],
+    frostedGranite: ['#D6E5EE', '#C4D7E3', '#E4F0F6', '#B8CBD8'],
+    cleanPebbles: ['#C7BFB0', '#B6B1A6', '#D4CEC2', '#A8A399'],
+  };
+  const rockColors = rockColorsByStyle[cfg.rockStyle ?? 'mossyRiverCobble'] ?? rockColorsByStyle.mossyRiverCobble;
   const baseBedCol = new THREE.Color(cfg.bedTintColor || '#8B877E');
   const overhangGrassTints = ['#EEF4DE', '#E4EDD0', '#FFFFFF', '#DCE7C4', '#EFEAD2'];
   const pebbleColors = [
@@ -736,6 +794,7 @@ export function buildWaterEcosystemPropsGroup(
     const pBWeed = getPropFromMap('bankWeeds', s.bodyProps);
     const pFlw = getPropFromMap('wildflowers', s.bodyProps);
     const pFern = getPropFromMap('ferns', s.bodyProps);
+    const pLogs = getPropFromMap('mossyLogs', s.bodyProps);
     const pPeb = getPropFromMap('pebbles', s.bodyProps);
     const pUWeed = getPropFromMap('underwaterWeeds', s.bodyProps);
     const pCoral = getPropFromMap('coral', s.bodyProps);
@@ -833,19 +892,38 @@ export function buildWaterEcosystemPropsGroup(
       if (nextRand() < 0.2 * pRock.density) {
         const isBankBoulder = depth < 0.45 && s.bankDist > 0.55;
         const baseR = isBankBoulder ? 0.38 + nextRand() * 0.58 : 0.24 + nextRand() * 0.36;
+        const y = groundY + baseR * 0.06;
+        const sx = baseR * (0.95 + nextRand() * 0.55);
+        const sy = baseR * (0.56 + nextRand() * 0.32);
+        const sz = baseR * (0.85 + nextRand() * 0.55);
+        const ry = nextRand() * Math.PI * 2;
         rockList.push({
           x: s.x,
-          y: groundY + baseR * 0.06,
+          y,
           z: s.z,
-          sx: baseR * (0.95 + nextRand() * 0.55),
-          sy: baseR * (0.56 + nextRand() * 0.32),
-          sz: baseR * (0.85 + nextRand() * 0.55),
-          ry: nextRand() * Math.PI * 2,
+          sx,
+          sy,
+          sz,
+          ry,
           rx: (nextRand() - 0.5) * 0.22,
           rz: (nextRand() - 0.5) * 0.22,
           waterY: s.waterY + 0.03,
           col: rockColors[Math.floor(nextRand() * rockColors.length)],
         });
+        if (depth > -0.35 && depth < 1.35) {
+          waterDepthObstacles.push({
+            x: s.x,
+            z: s.z,
+            rx: sx * 0.92,
+            rz: sz * 0.92,
+            ry,
+            topY: y + sy * 0.72,
+            waterY: s.waterY + 0.03,
+            flowDx: s.flowDx,
+            flowDz: s.flowDz,
+            wakeStrength: depth > 0.02 ? 0.96 : 0.72,
+          });
+        }
       }
     }
 
@@ -931,9 +1009,55 @@ export function buildWaterEcosystemPropsGroup(
       }
     }
 
+    if (pLogs.enabled && !s.isOcean && depth > -0.58 && depth < 0.42 && mossyLogList.length < 44) {
+      if (nextRand() < 0.045 * pLogs.density) {
+        const epsG = 0.55;
+        const hX = sampleTerrainHeight(terrain, s.x + epsG, s.z) - sampleTerrainHeight(terrain, s.x - epsG, s.z);
+        const hZ = sampleTerrainHeight(terrain, s.x, s.z + epsG) - sampleTerrainHeight(terrain, s.x, s.z - epsG);
+        const contourYaw = Math.atan2(hZ, -hX) + (nextRand() - 0.5) * 0.75;
+        const sc = 0.82 + nextRand() * 0.68;
+        const y = groundY + 0.04;
+        const sx = sc;
+        const sy = sc * (0.85 + nextRand() * 0.25);
+        const sz = sc * (0.85 + nextRand() * 0.25);
+        mossyLogList.push({
+          x: s.x,
+          y,
+          z: s.z,
+          sx,
+          sy,
+          sz,
+          ry: contourYaw,
+          rx: (nextRand() - 0.5) * 0.14,
+          rz: (nextRand() - 0.5) * 0.16,
+          col: '#FFFFFF',
+        });
+        if (depth > -0.25 && depth < 0.85) {
+          waterDepthObstacles.push({
+            x: s.x,
+            z: s.z,
+            rx: sx * 0.72,
+            rz: sz * 0.28,
+            ry: contourYaw,
+            topY: y + sy * 0.42,
+            waterY: s.waterY + 0.03,
+            flowDx: s.flowDx,
+            flowDz: s.flowDz,
+            wakeStrength: 0.84,
+          });
+        }
+      }
+    }
+
     // --- OVERHANGING BANK GRASS TUFTS (draping slightly over the lowered dirt shelf edge toward water) ---
     const tuftChance =
-      s.bankStyle === 'mossyForest' ? 0.92 : s.bankStyle === 'stonyBrook' ? 0.32 : 0.72;
+      !vegEnabled
+        ? 0
+        : s.bankStyle === 'mossyForest'
+        ? 0.92
+        : s.bankStyle === 'stonyBrook'
+        ? 0.32
+        : 0.72;
     const tuftCap = s.bankStyle === 'mossyForest' ? 460 : 360;
     if (!s.isOcean && depth > -0.44 && depth < -0.09 && bankOverhangTuftList.length < tuftCap) {
       if (nextRand() < tuftChance) {
@@ -1306,7 +1430,7 @@ export function buildWaterEcosystemPropsGroup(
 
   const rockMossCfg = Math.max(0, Math.min(1.6, cfg.rockMossLichen ?? 0.95));
   const rockWaterlineCfg = Math.max(0, Math.min(1.5, cfg.boulderWaterline ?? 1.0));
-  const rockSpecularCfg = Math.max(0, Math.min(1.0, cfg.rockSpecular ?? 0.18));
+  const rockSpecularCfg = Math.max(0, Math.min(1.0, cfg.rockSpecular ?? 0.1));
   const rockMossScaleCfg = Math.max(0.45, Math.min(3.2, cfg.rockMossScale ?? 1.65));
   const rockMossBumpCfg = Math.max(0, Math.min(1.8, cfg.rockMossBump ?? 1.15));
   const rockMossTypeCfg = cfg.rockMossType ?? 'velvetCushion';
@@ -1342,17 +1466,18 @@ export function buildWaterEcosystemPropsGroup(
     if (!stoneMap) {
       return new THREE.MeshStandardMaterial({
         color: '#FFFFFF',
-        roughness: baseMatteRoughness,
-        metalness: 0.02,
+        roughness: Math.max(0.78, baseMatteRoughness),
+        metalness: 0.0,
+        envMapIntensity: 0.08,
       });
     }
     const mat = new MeshPhysicalNodeMaterial({
       color: '#FFFFFF',
       vertexColors: false,
-      roughness: baseMatteRoughness,
-      metalness: 0.015,
-      diffuseRoughness: 0.92,
-      envMapIntensity: 0.08 + rockSpecularCfg * 0.42,
+      roughness: Math.max(0.78, baseMatteRoughness),
+      metalness: 0.0,
+      diffuseRoughness: 0.94,
+      envMapIntensity: 0.03 + rockSpecularCfg * 0.12,
       side: THREE.FrontSide,
     });
     mat.userData.isRiverRockMat = true;
@@ -1535,14 +1660,14 @@ export function buildWaterEcosystemPropsGroup(
       })();
     }
 
-    // Matte stone roughness + velvety matte moss + tunable specular waterline
+    // Matte stone roughness + velvety matte moss + gentle damp-satin waterline
     mat.roughnessNode = Fn(() => {
       const stone = sampleTriplanarRgb(stoneMap, positionLocal.mul(scaleNode));
       const lum = stone.r.mul(0.299).add(stone.g.mul(0.587)).add(stone.b.mul(0.114));
       const uSpec = clamp(uRockSpecular, float(0.0), float(1.0));
       const dryRough = clamp(
-        mix(float(baseMatteRoughness), float(0.54), uSpec).add(lum.sub(0.5).mul(0.12)),
-        float(0.40),
+        mix(float(baseMatteRoughness), float(0.74), uSpec).add(lum.sub(0.5).mul(0.08)),
+        float(0.68),
         float(0.99)
       );
       let rOut = dryRough;
@@ -1551,7 +1676,8 @@ export function buildWaterEcosystemPropsGroup(
         rOut = mix(rOut, float(0.97), mossMask);
       }
       if (useWaterline) {
-        const wetRough = mix(float(0.84), float(0.24), uSpec);
+        const wetGain = clamp(uRockWaterline, float(0.0), float(1.0));
+        const wetRough = mix(float(0.62), float(0.24), wetGain);
         rOut = mix(rOut, wetRough, evalWetBand());
       }
       return rOut;
@@ -1559,13 +1685,14 @@ export function buildWaterEcosystemPropsGroup(
 
     mat.specularIntensityNode = Fn(() => {
       const uSpec = clamp(uRockSpecular, float(0.0), float(1.0));
-      let specOut = mix(float(0.05), float(0.76), uSpec);
+      let specOut = mix(float(0.02), float(0.16), uSpec);
       if (hasMossLayer) {
         const { mossMask } = evalMossField();
-        specOut = mix(specOut, float(0.02), mossMask);
+        specOut = mix(specOut, float(0.01), mossMask);
       }
       if (useWaterline) {
-        const wetSpec = mix(float(0.07), float(0.92), uSpec);
+        const wetGain = clamp(uRockWaterline, float(0.0), float(1.0));
+        const wetSpec = mix(float(0.14), float(0.52), wetGain);
         specOut = mix(specOut, wetSpec, evalWetBand());
       }
       return specOut;
@@ -1637,13 +1764,25 @@ export function buildWaterEcosystemPropsGroup(
     );
   }
   if (wildflowerList.length > 0) {
-    const flowerBuckets: Array<typeof wildflowerList> = [[], [], []];
-    wildflowerList.forEach((it, idx) => flowerBuckets[idx % 3].push(it));
+    const flowerBuckets: Array<typeof wildflowerList> = [[], [], [], []];
+    const preferIris =
+      cfg.foliagePalette === 'woodlandFernsIrises' ||
+      cfg.presetId === 'creek' ||
+      cfg.presetId === 'stream' ||
+      cfg.presetId === 'naturalBrook' ||
+      cfg.presetId === 'river' ||
+      cfg.presetId === 'waterfall' ||
+      cfg.presetId === 'rainPond';
+    wildflowerList.forEach((it, idx) => {
+      // Favor Variant 3 (Yellow Flag Iris) for woodland creeks & brooks!
+      const vIdx = preferIris ? (idx % 5 < 3 ? 3 : idx % 3) : idx % 4;
+      flowerBuckets[vIdx].push(it);
+    });
     flowerBuckets.forEach((list, vIdx) => {
       if (list.length === 0) return;
       addInstanced(
         `WaterShoreWildflowers_v${vIdx}`,
-        createSculptedWildflowerVariantGeometry(vIdx as 0 | 1 | 2),
+        createSculptedWildflowerVariantGeometry(vIdx as 0 | 1 | 2 | 3),
         makeSwayMat(true, 0.075, 1.9, 0.62, 0.44),
         list
       );
@@ -1655,6 +1794,19 @@ export function buildWaterEcosystemPropsGroup(
       createRibbonTuftGeometry(9, 0.62, 0.072, 0.42, 7, 1),
       makeSwayMat(false, 0.07, 1.5, 0.72, 0.62),
       fernList
+    );
+  }
+  if (mossyLogList.length > 0) {
+    addInstanced(
+      'WaterMossyDriftwoodLogs',
+      createMossyDriftwoodGeometry(),
+      new THREE.MeshStandardMaterial({
+        color: '#FFFFFF',
+        vertexColors: true,
+        roughness: 0.88,
+        metalness: 0.02,
+      }),
+      mossyLogList
     );
   }
 
@@ -1707,16 +1859,22 @@ export function buildWaterEcosystemPropsGroup(
     pebbleList.forEach((it, idx) => pebBuckets[idx % 2].push(it));
     pebBuckets.forEach((list, vIdx) => {
       if (list.length === 0) return;
+      const geo = createRiverPebbleGeometry(vIdx as 0 | 1);
+      const waterHeights = new Float32Array(list.length);
+      for (let i = 0; i < list.length; i++) {
+        waterHeights[i] = list[i].waterY ?? IslandTerrain.waterLevel;
+      }
+      geo.setAttribute('aWaterY', new THREE.InstancedBufferAttribute(waterHeights, 1));
       addInstanced(
         `RiverbedPebbles_v${vIdx}`,
-        createRiverPebbleGeometry(vIdx as 0 | 1),
+        geo,
         makeTriplanarRockMat(
           rockTex?.stoneMap ?? null,
           rockTex?.stoneNormalMap ?? null,
           0.72,
-          0.86,
+          0.88,
           0,
-          false
+          true
         ),
         list
       );
@@ -1763,13 +1921,13 @@ export function buildWaterEcosystemPropsGroup(
   }
 
   group.userData.updateRockUniforms = (nextCfg?: WaterMakerConfig) => {
-    const nextSpec = Math.max(0, Math.min(1.0, nextCfg?.rockSpecular ?? 0.18));
+    const nextSpec = Math.max(0, Math.min(1.0, nextCfg?.rockSpecular ?? 0.1));
     uRockMossAmt.value = Math.max(0, Math.min(1.6, nextCfg?.rockMossLichen ?? 0.95));
     uRockWaterline.value = Math.max(0, Math.min(1.5, nextCfg?.boulderWaterline ?? 1.0));
     uRockSpecular.value = nextSpec;
     uRockMossScale.value = Math.max(0.45, Math.min(3.2, nextCfg?.rockMossScale ?? 1.65));
     uRockMossBump.value = Math.max(0, Math.min(1.8, nextCfg?.rockMossBump ?? 1.15));
-    const nextEnv = 0.08 + nextSpec * 0.42;
+    const nextEnv = 0.03 + nextSpec * 0.12;
     group.traverse((obj) => {
       const m = (obj as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
       if (m && m.userData?.isRiverRockMat) {
@@ -1778,5 +1936,6 @@ export function buildWaterEcosystemPropsGroup(
     });
   };
 
+  registerWaterDepthObstacles(terrain, group.children.length > 0 ? waterDepthObstacles : []);
   return group.children.length > 0 ? group : null;
 }

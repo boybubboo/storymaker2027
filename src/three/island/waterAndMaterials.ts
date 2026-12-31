@@ -30,7 +30,6 @@ import {
   positionWorld,
   pow,
   reflect,
-  screenUV,
   select,
   sin,
   smoothstep,
@@ -42,7 +41,6 @@ import {
   vec2,
   vec3,
   vec4,
-  viewportSharedTexture,
 } from 'three/tsl';
 import {
   applyDegradeLayersTsl,
@@ -156,6 +154,12 @@ export interface WaterSurfaceNodesParams {
   windRippleNode: any;
   flowVecNode: any;
   selectedGlowNode?: any;
+  iceFreezeNode?: any;
+  icePackNode?: any;
+  iceFractureNode?: any;
+  iceSnowRimNode?: any;
+  underwaterRaysNode?: any;
+  underwaterTintNode?: any;
   boundsFade?: boolean;
   useMeshEdgeFade?: boolean;
 }
@@ -234,14 +238,30 @@ export function createWaterSurfaceNodes(params: WaterSurfaceNodesParams) {
     windRippleNode,
     flowVecNode,
     selectedGlowNode,
+    iceFreezeNode = float(0.0),
+    icePackNode = float(0.0),
+    iceFractureNode = float(0.35),
+    iceSnowRimNode = float(0.0),
+    underwaterRaysNode = float(0.45),
+    underwaterTintNode = vec3(0.07, 0.23, 0.26),
     boundsFade = false,
     useMeshEdgeFade = false,
   } = params;
 
+  const evalIceFactor = (wpXZ: any) => {
+    const globalFreeze = smoothstep(0.03, 0.26, snowU.uSnowCoverage);
+    const localFreeze = clamp(iceFreezeNode, 0.0, 1.0);
+    return max(globalFreeze, localFreeze);
+  };
+
   // WateryJS-inspired dual-scale rotated capillary grain + Gerstner swell + interactive ripples + raindrop rings
   const evalWaveNormalAndJacobian = (wpXZ: any, tVal: any, withCapillary: boolean) => {
-    const iceFreeze = smoothstep(0.03, 0.26, snowU.uSnowCoverage);
-    const liquidWaveFactor = float(1.0).sub(iceFreeze.mul(0.97));
+    const iceFreeze = evalIceFactor(wpXZ);
+    const packModeF = clamp(icePackNode, 0.0, 2.0);
+    // When packIce (mode=2) or iceEdge (mode=1) is active, water still ripples gently in open gaps
+    const isPartialIce = smoothstep(0.5, 1.2, packModeF);
+    const calmRatio = mix(float(0.97), float(0.48), isPartialIce);
+    const liquidWaveFactor = float(1.0).sub(iceFreeze.mul(calmRatio));
     const speedScaleV = max(0.0, waveSpeedNode).mul(1.05);
     const flowP = wpXZ.sub(flowVecNode.mul(tVal.mul(0.68)));
     const detailGain = mix(0.6, 1.15, sharedU.uWaterDetailLevel);
@@ -260,7 +280,7 @@ export function createWaterSurfaceNodes(params: WaterSurfaceNodesParams) {
         .add(flowP.y.mul(gc.dz))
         .mul(gc.freq)
         .add(tVal.mul(gc.speed).mul(speedScaleV));
-      const slopeBase = gc.amp * gc.freq * 1.05;
+      const slopeBase = gc.amp * gc.freq * 1.85;
       const c = cos(ph);
       const s = sin(ph);
       dHx.addAssign(c.mul(gc.dx * slopeBase));
@@ -271,8 +291,8 @@ export function createWaterSurfaceNodes(params: WaterSurfaceNodesParams) {
     // Interactive 2D wave-equation ripple slope normals (characters wading, splashes)
     const rippleSampleUv = fract(wpXZ.div(rippleState.uExtent));
     const rippleTexel = rippleState.textureNode.sample(rippleSampleUv);
-    const rNx = rippleTexel.g.sub(0.5).mul(0.9).mul(rippleState.uStrength).mul(liquidWaveFactor);
-    const rNz = rippleTexel.b.sub(0.5).mul(0.9).mul(rippleState.uStrength).mul(liquidWaveFactor);
+    const rNx = rippleTexel.g.sub(0.5).mul(1.15).mul(rippleState.uStrength).mul(liquidWaveFactor);
+    const rNz = rippleTexel.b.sub(0.5).mul(1.15).mul(rippleState.uStrength).mul(liquidWaveFactor);
     const rHeight = abs(rippleTexel.r.sub(0.5)).mul(2.0).mul(liquidWaveFactor);
 
     // Subtle crystalline ice micro-facets when frozen
@@ -284,28 +304,49 @@ export function createWaterSurfaceNodes(params: WaterSurfaceNodesParams) {
 
     if (withCapillary) {
       const camDistXZ = length(vec2(cameraPosition.x, cameraPosition.z).sub(wpXZ));
-      const distAtten = float(1.0).sub(smoothstep(18.0, 95.0, camDistXZ));
+      const distAtten = float(1.0).sub(smoothstep(24.0, 110.0, camDistXZ));
       const rScale = clamp(rippleScaleNode, 0.35, 2.5);
-      const tGrain = tVal.mul(max(0.15, speedScaleV));
+      const tGrain = tVal.mul(max(0.18, speedScaleV));
 
-      // WateryJS `still.js` / `light.js`: sample periodic FFT capillary slopes at two rotated,
-      // incommensurate scales (1x and 2.37x rotated by ~37 deg) so ripples NEVER visibly tile
-      const flowShiftA = flowVecNode.mul(tVal.mul(0.24));
-      const uvA = wpXZ
-        .mul(float(0.21).mul(rScale))
-        .sub(flowShiftA)
-        .add(vec2(tGrain.mul(0.045), tGrain.mul(-0.032)));
+      // WateryJS `still.js` / `water-surface.js`: tight inch-scale capillary frequencies (0.48x, 1.16x rotated, 2.35x micro)
+      // paired with dual-phase staggered flow advection so streams never smear or stretch over time
+      const flowSpeedMag = length(flowVecNode);
+      const flowDirSafe = flowVecNode.div(max(float(0.001), flowSpeedMag));
+      const hasFlow = smoothstep(0.01, 0.08, flowSpeedMag);
+      const flowCycleSpeed = clamp(flowSpeedMag.mul(0.24), 0.0, 0.85);
+      const fPhase0 = fract(tVal.mul(flowCycleSpeed));
+      const fPhase1 = fract(fPhase0.add(0.5));
+      const fBlend = abs(fPhase0.mul(2.0).sub(1.0));
+      const shift0 = flowDirSafe.mul(fPhase0.sub(0.5).mul(1.15).mul(hasFlow));
+      const shift1 = flowDirSafe.mul(fPhase1.sub(0.5).mul(1.15).mul(hasFlow));
+
+      const stillDriftA = vec2(tGrain.mul(0.044), tGrain.mul(-0.031));
+      const baseUvA = wpXZ.mul(float(0.48).mul(rScale)).add(stillDriftA);
+      const gA0 = texture(wateryGrainTex, baseUvA.sub(shift0.mul(0.48)));
+      const gA1 = texture(wateryGrainTex, baseUvA.sub(shift1.mul(0.48)));
+      const gA = mix(gA0, gA1, fBlend);
+
       const rotP = vec2(
         wpXZ.x.mul(0.8).sub(wpXZ.y.mul(0.6)),
         wpXZ.x.mul(0.6).add(wpXZ.y.mul(0.8))
       );
-      const uvB = rotP
-        .mul(float(0.497).mul(rScale))
-        .sub(vec2(flowShiftA.x.mul(0.8).sub(flowShiftA.y.mul(0.6)), flowShiftA.x.mul(0.6).add(flowShiftA.y.mul(0.8))).mul(1.42))
-        .add(vec2(tGrain.mul(-0.068), tGrain.mul(0.054)));
+      const rotShift0 = vec2(
+        shift0.x.mul(0.8).sub(shift0.y.mul(0.6)),
+        shift0.x.mul(0.6).add(shift0.y.mul(0.8))
+      );
+      const rotShift1 = vec2(
+        shift1.x.mul(0.8).sub(shift1.y.mul(0.6)),
+        shift1.x.mul(0.6).add(shift1.y.mul(0.8))
+      );
+      const baseUvB = rotP.mul(float(1.16).mul(rScale)).add(vec2(tGrain.mul(-0.068), tGrain.mul(0.052)));
+      const gB0 = texture(wateryGrainTex, baseUvB.sub(rotShift0.mul(1.16)));
+      const gB1 = texture(wateryGrainTex, baseUvB.sub(rotShift1.mul(1.16)));
+      const gB = mix(gB0, gB1, fBlend);
 
-      const gA = texture(wateryGrainTex, uvA);
-      const gB = texture(wateryGrainTex, uvB);
+      const baseUvC = wpXZ.mul(float(2.35).mul(rScale)).add(vec2(tGrain.mul(0.084), tGrain.mul(0.058)));
+      const gC0 = texture(wateryGrainTex, baseUvC.sub(shift0.mul(1.9)));
+      const gC1 = texture(wateryGrainTex, baseUvC.sub(shift1.mul(1.9)));
+      const gC = mix(gC0, gC1, fBlend);
 
       // Un-rotate layer B slope back into world XZ
       const sBx = gB.r.sub(0.5).mul(2.0);
@@ -315,19 +356,21 @@ export function createWaterSurfaceNodes(params: WaterSurfaceNodesParams) {
 
       const sAx = gA.r.sub(0.5).mul(2.0);
       const sAz = gA.g.sub(0.5).mul(2.0);
+      const sCx = gC.r.sub(0.5).mul(2.0);
+      const sCz = gC.g.sub(0.5).mul(2.0);
 
       const syncOn = clamp(atmosphereSyncNode, 0.0, 1.0);
       const weatherRain = clamp(snowU.uRainDropRate, 0.0, 1.0).mul(syncOn);
 
-      const capAmp = float(0.11)
-        .mul(float(0.24).add(clamp(rippleGain, 0.0, 1.8).mul(0.76)).add(weatherRain.mul(0.26)))
+      const capAmp = float(0.28)
+        .mul(float(0.36).add(clamp(rippleGain, 0.0, 1.8).mul(0.76)).add(weatherRain.mul(0.28)))
         .mul(rippleActive.mul(0.85).add(0.15))
         .mul(distAtten)
         .mul(detailGain)
         .mul(liquidWaveFactor);
 
-      totalDx.addAssign(sAx.mul(0.62).add(sBWorldX.mul(0.38)).mul(capAmp));
-      totalDz.addAssign(sAz.mul(0.62).add(sBWorldZ.mul(0.38)).mul(capAmp));
+      totalDx.addAssign(sAx.mul(0.46).add(sBWorldX.mul(0.34)).add(sCx.mul(0.20)).mul(capAmp));
+      totalDz.addAssign(sAz.mul(0.46).add(sBWorldZ.mul(0.34)).add(sCz.mul(0.20)).mul(capAmp));
 
       // WateryJS concentric falling raindrop rings (manual slider OR live Glade Weather rain)
       const rainAmt = clamp(max(clamp(rainRipplesNode, 0.0, 1.0), weatherRain), 0.0, 1.0);
@@ -382,8 +425,10 @@ export function createWaterSurfaceNodes(params: WaterSurfaceNodesParams) {
   };
 
   const positionNode = Fn(() => {
-    const iceFreeze = smoothstep(0.03, 0.26, snowU.uSnowCoverage);
-    const liquidWaveFactor = float(1.0).sub(iceFreeze.mul(0.97));
+    const wpXZV = vec2(positionWorld.x, positionWorld.z);
+    const iceFreeze = evalIceFactor(wpXZV);
+    const isPartialIceV = smoothstep(0.5, 1.2, clamp(icePackNode, 0.0, 2.0));
+    const liquidWaveFactor = float(1.0).sub(iceFreeze.mul(mix(float(0.97), float(0.48), isPartialIceV)));
     const rippleGainV = clamp(windRippleNode, 0.0, 2.0);
     const rippleActiveV = smoothstep(0.0, 0.05, rippleGainV);
     const ampScaleV = rippleGainV.mul(0.75).mul(liquidWaveFactor);
@@ -427,26 +472,19 @@ export function createWaterSurfaceNodes(params: WaterSurfaceNodesParams) {
     return transformNormalToView(wave.normalWorld);
   })();
 
-  const colorNode = Fn(() => {
-    const iceFreeze = smoothstep(0.03, 0.26, snowU.uSnowCoverage);
-    const liquidWaveFactor = float(1.0).sub(iceFreeze.mul(0.97));
-
-    const wp = positionWorld;
-    const wpXZ = vec2(wp.x, wp.z);
-    const waveEval = evalWaveNormalAndJacobian(wpXZ, timeNode, true);
-    const waveN = waveEval.normalWorld;
-
+  const evalWaterDepthSample = (wpXZ: any) => {
     const meshRadiusNode = float(terrainWorldRadius);
     const meshDiameterNode = float(terrainWorldRadius * 2.0);
     const terrainUv = wpXZ.add(meshRadiusNode).div(meshDiameterNode);
-
-    // Hardware bilinear depth map lookup (bed elevation below water surface)
     const texRes = float(waterDepthTexSize);
     const depthUv = clamp(terrainUv, vec2(0.0), vec2(1.0))
       .mul(texRes.sub(1.0))
       .add(0.5)
       .div(texRes);
-    const sampledTerrainY = texture(waterDepthTex, depthUv).r;
+    const depthSample = texture(waterDepthTex, depthUv);
+    const sampledTerrainY = depthSample.r;
+    const obstacleWake = clamp(depthSample.g, 0.0, 1.0);
+    const bankSlope = clamp(depthSample.b, 0.0, 1.0);
 
     let terrainY = sampledTerrainY;
     if (boundsFade) {
@@ -458,224 +496,311 @@ export function createWaterSurfaceNodes(params: WaterSurfaceNodesParams) {
     }
 
     const waterDepth = max(0.0, surfaceYNode.sub(terrainY));
-    const depthNorm = clamp(waterDepth.div(max(0.35, maxDepthNode)), 0.0, 1.0);
-    const viewDir = normalize(cameraPosition.sub(wp));
-    const ndv = clamp(dot(waveN, viewDir), 0.0, 1.0);
-    const sunDirN = normalize(sharedU.uSunDir);
-
-    // 1. WateryJS Beer-Lambert optical absorption & silt-cloud scatter
-    // Optical path length accounts for grazing view angle (slanted ray travels through more water)
-    const clarityClamped = clamp(clarityNode, 0.0, 1.0);
-    const murkClamped = clamp(murkinessNode, 0.0, 1.0);
-    const pathLen = waterDepth.div(max(float(0.32), ndv));
-    const murkRate = float(0.38)
-      .add(murkClamped.mul(1.38))
-      .mul(float(1.24).sub(clarityClamped.mul(0.68)));
-    const transmittance = exp(pathLen.negate().mul(vec3(0.46, 0.19, 0.11)).mul(murkRate));
-
-    // Soft organic silt cloud modulation (WateryJS `examples/light.js` cloud scatter)
-    const siltCloud = texture(wateryGrainTex, wpXZ.mul(0.065).sub(flowVecNode.mul(timeNode.mul(0.04)))).b;
-    const shallowCol = mix(baseColorNode, baseColorNode.mul(vec3(1.14, 1.18, 1.12)), 0.35);
-    const beerColor = mix(
-      deepColorNode,
-      mix(baseColorNode, shallowCol, transmittance.g),
-      clamp(transmittance.r.mul(0.42).add(transmittance.b.mul(0.58)), 0.0, 1.0)
+    const depthNorm = clamp(waterDepth.div(max(0.28, maxDepthNode)), 0.0, 1.0);
+    const shoreFadeDist = clamp(shoreFadeNode, 0.04, 1.5);
+    const effectiveShoreFade = min(
+      shoreFadeDist,
+      max(float(0.045), maxDepthNode.mul(0.28))
     );
-    const siltTint = mix(
-      beerColor,
-      deepColorNode,
-      clamp(murkClamped.mul(float(0.45).add(siltCloud.mul(0.28))), 0.0, 0.82)
+    const shoreSoft = smoothstep(0.0, effectiveShoreFade, waterDepth);
+    return { waterDepth, depthNorm, shoreFadeDist, shoreSoft, obstacleWake, bankSlope };
+  };
+
+  const evalMeshEdgeFeather = (wpXZ: any) => {
+    if (!useMeshEdgeFade) return float(1.0);
+    const edgeAttr = attribute('aEdgeFade', 'float');
+    const edgeGrain = texture(wateryGrainTex, wpXZ.mul(0.22)).b;
+    return smoothstep(0.0, 0.20, edgeAttr.add(edgeGrain.sub(0.5).mul(0.16))).mul(
+      smoothstep(0.0, 0.05, edgeAttr)
     );
-    const opticalCol = mix(
-      shallowCol,
-      mix(siltTint, deepColorNode, smoothstep(0.34, 1.0, depthNorm)),
-      smoothstep(0.05, 0.52, depthNorm)
+  };
+
+  const evalIceOverlayFactors = (
+    wpXZ: any,
+    waterDepth: any,
+    iceFreeze: any,
+    packMode: any
+  ) => {
+    const bankProximity = float(1.0).sub(smoothstep(0.04, 1.95, waterDepth));
+    const deepGlacialIce = vec3(0.54, 0.77, 0.91);
+    const paleFrostIce = vec3(0.83, 0.92, 0.99);
+    const baseIceCol = mix(deepGlacialIce, paleFrostIce, bankProximity.mul(0.72).add(0.2));
+
+    const fracScale = mix(float(0.65), float(1.85), clamp(iceFractureNode, 0.0, 1.0));
+    const driftShift = flowVecNode.mul(timeNode.mul(0.075));
+    const iceXZ = wpXZ.sub(driftShift.mul(smoothstep(1.3, 1.9, packMode)));
+
+    const nIce1 = sin(iceXZ.x.mul(0.42).mul(fracScale).add(cos(iceXZ.y.mul(0.37).mul(fracScale)).mul(1.6)))
+      .mul(cos(iceXZ.y.mul(0.46).mul(fracScale).sub(iceXZ.x.mul(0.29).mul(fracScale))))
+      .mul(0.5)
+      .add(0.5);
+    const nIce2 = sin(iceXZ.x.mul(1.38).mul(fracScale).sub(iceXZ.y.mul(1.14).mul(fracScale)).add(nIce1.mul(3.4)))
+      .mul(cos(iceXZ.x.mul(0.94).mul(fracScale).add(iceXZ.y.mul(1.52).mul(fracScale)).sub(nIce1.mul(2.6))))
+      .mul(0.5)
+      .add(0.5);
+    const crackWidth = mix(float(0.025), float(0.072), clamp(iceFractureNode, 0.0, 1.0));
+    const crackLine1 = float(1.0).sub(smoothstep(0.0, crackWidth, abs(nIce1.sub(0.5))));
+    const crackLine2 = float(1.0).sub(smoothstep(0.0, crackWidth.mul(1.15), abs(nIce2.sub(0.48)))).mul(0.72);
+    const frostVeins = clamp(crackLine1.add(crackLine2), 0.0, 1.0);
+
+    const edgeReach = mix(float(0.28), float(2.2), iceFreeze);
+    const edgeMask = smoothstep(edgeReach, edgeReach.mul(0.35), waterDepth.add(nIce1.sub(0.5).mul(0.45)));
+    const floeField = nIce1.mul(0.64).add(nIce2.mul(0.36));
+    const packThreshold = mix(float(0.76), float(0.22), iceFreeze);
+    const packFloeMask = max(
+      smoothstep(packThreshold.sub(0.06), packThreshold.add(0.05), floeField),
+      smoothstep(0.35, 0.05, waterDepth)
+    );
+    const isEdgeMode = smoothstep(0.3, 0.85, packMode).mul(float(1.0).sub(smoothstep(1.2, 1.75, packMode)));
+    const isPackMode = smoothstep(1.25, 1.85, packMode);
+    const localIceMask = mix(
+      mix(iceFreeze, edgeMask.mul(iceFreeze), isEdgeMode),
+      packFloeMask.mul(iceFreeze),
+      isPackMode
     );
 
-    // 2. WateryJS seamless shoreFade & Snell screen-space bed refraction
-    const shoreFadeDist = clamp(shoreFadeNode, 0.05, 1.5);
-    const shoreSoft = smoothstep(0.0, shoreFadeDist, waterDepth);
-    const refrStrength = clamp(refractionStrengthNode, 0.0, 1.5);
-    const refractScale = clamp(waterDepth.mul(0.014), float(0.001), float(0.028))
-      .mul(refrStrength)
-      .mul(shoreSoft)
+    const snowRimAmt = max(smoothstep(0.15, 0.72, snowU.uSnowCoverage), clamp(iceSnowRimNode, 0.0, 1.0));
+    const driftField = sin(iceXZ.x.mul(0.17).add(cos(iceXZ.y.mul(0.15)).mul(1.4)))
+      .mul(cos(iceXZ.y.mul(0.19).sub(iceXZ.x.mul(0.12))))
+      .mul(0.5)
+      .add(0.5);
+    const snowDriftOnIce = smoothstep(0.52, 0.84, driftField.mul(0.72).add(nIce1.mul(0.28))).mul(snowRimAmt);
+    const bankSnowRim = float(1.0)
+      .sub(smoothstep(0.02, 0.72, waterDepth))
+      .mul(float(0.68).add(nIce2.mul(0.32)))
+      .mul(max(snowRimAmt, smoothstep(0.1, 0.6, iceFreeze).mul(0.5)));
+    const snowCoatMask = clamp(max(snowDriftOnIce.mul(0.78), bankSnowRim.mul(0.92)), 0.0, 0.94);
+
+    return { baseIceCol, frostVeins, localIceMask, snowCoatMask };
+  };
+
+  /**
+   * Shared WateryJS foam supply & 6-tier draining bubble-cap mask (shoreline + boulder collars + downstream wakes + whitecaps).
+   */
+  const evalWaterFoamFactors = (
+    wpXZ: any,
+    waterDepth: any,
+    shoreFadeDist: any,
+    shoreSoft: any,
+    obstacleWake: any,
+    bankSlope: any,
+    meshEdgeFeather: any,
+    waveEval: { whitecap: any; rippleHeight: any },
+    liquidWaveFactor: any
+  ) => {
+    const foamGain = clamp(foamAmountNode, 0.0, 1.5);
+    const foamZeroGate = smoothstep(0.0, 0.04, foamGain);
+    const breakupAmt = clamp(foamBreakupNode, 0.0, 1.0);
+    const flowSpeedMag = length(flowVecNode);
+
+    const foamDrift = flowVecNode.mul(timeNode.mul(0.18)).add(vec2(timeNode.mul(0.022), timeNode.mul(-0.017)));
+    const fUvMacro = wpXZ.mul(0.34).sub(foamDrift.mul(0.72));
+    const fUvMicro = vec2(
+      wpXZ.x.mul(0.8).sub(wpXZ.y.mul(0.6)),
+      wpXZ.x.mul(0.6).add(wpXZ.y.mul(0.8))
+    )
+      .mul(0.78)
+      .sub(foamDrift.mul(1.15));
+
+    const grainMacro = texture(wateryGrainTex, fUvMacro);
+    const grainMicro = texture(wateryGrainTex, fUvMicro);
+    const capsMacro = texture(wateryFoamCapsTex, fUvMacro.mul(1.55));
+    const capsMicro = texture(wateryFoamCapsTex, fUvMicro.mul(1.85));
+
+    // Tighten bank foam reach on steep canyon walls, widen gently on shallow gravel bars
+    const shoreReach = mix(float(0.24), float(0.11), bankSlope);
+    const shorePocket = float(1.0)
+      .sub(smoothstep(0.02, shoreReach.add(grainMacro.b.mul(0.20)), waterDepth))
+      .mul(smoothstep(0.006, max(float(0.024), shoreFadeDist.mul(0.18)), waterDepth));
+    const lapPulse = sin(timeNode.mul(1.65).mul(liquidWaveFactor).add(grainMacro.b.mul(6.28)))
+      .mul(0.5)
+      .add(0.5);
+    const shoreSupply = shorePocket
+      .mul(float(0.58).add(lapPulse.mul(0.42)))
+      .mul(float(0.54).add(grainMacro.b.mul(0.62)));
+
+    // River boulder & log whitewater collars + downstream wake ribbons from waterDepthTex.g
+    const wakeGain = float(0.74).add(clamp(flowSpeedMag, 0.0, 2.5).mul(0.36));
+    const wakeSupply = obstacleWake
+      .mul(wakeGain)
+      .mul(float(0.50).add(grainMacro.b.mul(0.56)))
+      .mul(float(0.76).add(grainMicro.b.mul(0.34)))
+      .mul(liquidWaveFactor.mul(0.78).add(0.22));
+
+    const flowAeration = smoothstep(1.25, 2.75, flowSpeedMag)
+      .mul(smoothstep(0.54, 0.88, grainMacro.b.mul(0.62).add(grainMicro.b.mul(0.38))))
+      .mul(0.56)
       .mul(liquidWaveFactor);
-    const refractUv = clamp(
-      screenUV.add(vec2(waveN.x, waveN.z).mul(refractScale)),
-      vec2(0.002),
-      vec2(0.998)
-    );
-    const refractedBg = viewportSharedTexture(refractUv).rgb;
-    const bedTransmission = clamp(
-      transmittance.g
-        .mul(float(0.28).add(clarityClamped.mul(0.72)))
-        .mul(float(1.0).sub(murkClamped.mul(0.72)))
-        .mul(liquidWaveFactor),
-      0.0,
-      0.92
-    );
-    // Tint refracted riverbed naturally via Beer-Lambert RGB transmittance
-    const bedColorFilter = mix(
-      mix(deepColorNode, baseColorNode, 0.62),
-      vec3(1.0),
-      clamp(transmittance.mul(vec3(0.88, 0.96, 1.0)), vec3(0.0), vec3(1.0))
-    );
-    const refractedFloor = refractedBg.mul(bedColorFilter);
-    const waterBodyCol = mix(opticalCol, refractedFloor, bedTransmission);
 
-    // 3. WateryJS Snell-refracted organic noise caustics (`waterBedFocus` depth curve)
-    const flowShift = flowVecNode.mul(timeNode.mul(0.32));
-    const causticLight = vec3(0.0).toVar();
+    const rawFoamSupply = max(
+      max(shoreSupply, wakeSupply),
+      max(waveEval.whitecap.mul(0.88), max(waveEval.rippleHeight.mul(0.62), flowAeration))
+    )
+      .mul(foamGain)
+      .mul(foamZeroGate)
+      .mul(meshEdgeFeather);
+
+    const poreField = grainMacro.a.mul(0.56).add(grainMicro.a.mul(0.44));
+    const bubbleLace = max(capsMacro.r, capsMicro.r.mul(0.88));
+    const bubbleLit = max(capsMacro.g, capsMicro.g.mul(0.86));
+    const bubbleShade = max(capsMacro.b, capsMicro.b.mul(0.86));
+
+    const foamThreshold = mix(float(0.20), float(0.54), breakupAmt);
+    const drainedMask = smoothstep(
+      foamThreshold.sub(0.14),
+      foamThreshold.add(0.28),
+      rawFoamSupply.mul(float(0.68).add(poreField.mul(0.56))).add(bubbleLace.mul(rawFoamSupply).mul(0.56))
+    );
+    const totalFoam = clamp(drainedMask.mul(shoreSoft.mul(0.85).add(0.15)), 0.0, 1.0);
+
+    return { rawFoamSupply, totalFoam, bubbleLit, bubbleShade };
+  };
+
+  /**
+   * WateryJS `waterBedFocus` signed caustic irradiance:
+   * positive crisp filaments brighten refracted bed, negative troughs preserve dark rich shadow contrast.
+   */
+  const evalWaterBedCausticFlux = (
+    wp: any,
+    wpXZ: any,
+    waterDepth: any,
+    shoreSoft: any,
+    waveN: any,
+    sunDirN: any,
+    murkClamped: any,
+    clarityClamped: any,
+    liquidWaveFactor: any,
+    iceFreeze: any
+  ) => {
+    const fluxOut = float(0.0).toVar();
     const causticGain = clamp(causticStrengthNode, 0.0, 1.6);
     If(
       waterDepth
-        .lessThan(5.2)
+        .lessThan(4.8)
         .and(causticGain.greaterThan(0.01))
         .and(sharedU.uWaterDetailLevel.greaterThan(0.25))
         .and(iceFreeze.lessThan(0.85)),
       () => {
+        const refrGain = clamp(refractionStrengthNode, 0.0, 1.5);
+        const flowShift = flowVecNode.mul(timeNode.mul(0.28));
         const sunElev = max(float(0.28), sunDirN.y);
         const clampedBedD = min(waterDepth, float(3.0));
-        // Snell-refracted bed coordinates bent by sun angle and live capillary normal
         const refractedXZ = wpXZ
-          .sub(vec2(sunDirN.x, sunDirN.z).div(sunElev).mul(clampedBedD.mul(0.38)))
-          .add(vec2(waveN.x, waveN.z).mul(min(waterDepth, float(1.8)).mul(0.52)));
+          .sub(vec2(sunDirN.x, sunDirN.z).div(sunElev).mul(clampedBedD.mul(0.34)))
+          .add(vec2(waveN.x, waveN.z).mul(min(waterDepth, float(1.8)).mul(0.52).mul(float(0.4).add(refrGain.mul(0.6)))));
 
-        const cDrift = timeNode.mul(max(0.2, waveSpeedNode)).mul(0.085);
-        const cUv1 = refractedXZ.mul(0.26).sub(flowShift.mul(0.45)).add(vec2(cDrift, cDrift.mul(-0.72)));
+        const cDrift = timeNode.mul(max(0.2, waveSpeedNode)).mul(0.105);
+        const cUv1 = refractedXZ.mul(0.36).sub(flowShift.mul(0.45)).add(vec2(cDrift, cDrift.mul(-0.72)));
         const rotRefr = vec2(
           refractedXZ.x.mul(0.8).sub(refractedXZ.y.mul(0.6)),
           refractedXZ.x.mul(0.6).add(refractedXZ.y.mul(0.8))
         );
-        const cUv2 = rotRefr.mul(0.39).sub(flowShift.mul(0.58)).add(vec2(cDrift.mul(-0.88), cDrift.mul(0.64)));
+        const cUv2 = rotRefr.mul(0.54).sub(flowShift.mul(0.58)).add(vec2(cDrift.mul(-0.88), cDrift.mul(0.64)));
 
         const cSample1 = texture(wateryGrainTex, cUv1);
         const cSample2 = texture(wateryGrainTex, cUv2);
-        // Organic bright caustic filament ridges where the two refracted wave-slope fields focus
-        const ridge1 = float(1.0).sub(clamp(abs(cSample1.b.sub(0.5)).mul(2.4), 0.0, 1.0));
-        const ridge2 = float(1.0).sub(clamp(abs(cSample2.b.sub(0.52)).mul(2.4), 0.0, 1.0));
-        const causticFilaments = pow(clamp(ridge1.mul(ridge2), 0.0, 1.0), 3.2)
-          .mul(1.35)
-          .add(pow(clamp(min(ridge1, ridge2), 0.0, 1.0), 5.0).mul(0.55));
+        const ridge1 = float(1.0).sub(clamp(abs(cSample1.b.sub(0.5)).mul(2.5), 0.0, 1.0));
+        const ridge2 = float(1.0).sub(clamp(abs(cSample2.b.sub(0.52)).mul(2.5), 0.0, 1.0));
+        const filaments = pow(clamp(ridge1.mul(ridge2), 0.0, 1.0), 2.8)
+          .mul(1.55)
+          .add(pow(clamp(min(ridge1, ridge2), 0.0, 1.0), 4.4).mul(0.65));
+        const troughShade = ridge1.add(ridge2).mul(0.5).sub(0.48);
 
         const causticCamDist = length(cameraPosition.sub(wp));
-        const causticDistFade = float(1.0).sub(smoothstep(55.0, 150.0, causticCamDist));
-        // WateryJS `waterBedFocus`: ramps cleanly off shore, peaks in clear shallows, softens deep
-        const nearFocus = smoothstep(0.025, 0.24, waterDepth);
+        const causticDistFade = float(1.0).sub(smoothstep(55.0, 145.0, causticCamDist));
+        const nearFocus = smoothstep(0.015, 0.14, waterDepth);
         const deepFocus = exp(waterDepth.negate().mul(float(0.42).add(murkClamped.mul(0.95))));
+        const syncOnCol = clamp(atmosphereSyncNode, 0.0, 1.0);
+        const rainOvercast = clamp(snowU.uRainWetness, 0.0, 1.0).mul(syncOnCol);
+        const sunVis = float(1.0).sub(sharedU.uNightFactor.mul(0.84)).mul(float(1.0).sub(rainOvercast.mul(0.62)));
+
         const causticMask = nearFocus
           .mul(deepFocus)
           .mul(causticDistFade)
           .mul(shoreSoft)
-          .mul(float(1.0).sub(sharedU.uNightFactor.mul(0.82)))
+          .mul(sunVis)
           .mul(float(1.0).sub(murkClamped.mul(0.68)))
           .mul(float(0.35).add(clarityClamped.mul(0.75)))
           .mul(liquidWaveFactor);
 
-        causticLight.assign(
-          sharedU.uSunColor
-            .mul(causticFilaments)
-            .mul(causticMask)
-            .mul(0.54)
-            .mul(causticGain)
+        fluxOut.assign(
+          clamp(
+            filaments.sub(0.18).add(troughShade.mul(0.36)).mul(causticMask).mul(causticGain).mul(0.92),
+            float(-0.34),
+            float(1.52)
+          )
         );
       }
     );
+    return fluxOut;
+  };
 
-    const syncOnCol = clamp(atmosphereSyncNode, 0.0, 1.0);
-    const rainOvercast = clamp(snowU.uRainWetness, 0.0, 1.0).mul(syncOnCol);
-    // Soften sunlit bed caustics when rain clouds cover the glade
-    const syncedCausticLight = causticLight.mul(float(1.0).sub(rainOvercast.mul(0.55)));
+  const colorNode = Fn(() => {
+    const wp = positionWorld;
+    const wpXZ = vec2(wp.x, wp.z);
+    const iceFreeze = evalIceFactor(wpXZ);
+    const packMode = clamp(icePackNode, 0.0, 2.0);
+    const isPartialIceCol = smoothstep(0.5, 1.2, packMode);
+    const liquidWaveFactor = float(1.0).sub(iceFreeze.mul(mix(float(0.97), float(0.48), isPartialIceCol)));
+    const waveEval = evalWaveNormalAndJacobian(wpXZ, timeNode, true);
+    const waveN = waveEval.normalWorld;
 
-    // 4. WateryJS Physical Schlick Fresnel + GGX Solar Micro-Glints + Golden-Hour / Moonlit Shimmer
+    const { waterDepth, depthNorm, shoreFadeDist, shoreSoft, obstacleWake, bankSlope } =
+      evalWaterDepthSample(wpXZ);
+    const viewDir = normalize(cameraPosition.sub(wp));
+    const ndv = clamp(dot(waveN, viewDir), 0.0, 1.0);
+
+    const sunDirN = normalize(sharedU.uSunDir);
+
+    // 1. WateryJS Beer-Lambert optical absorption, depth color transition & silt-cloud pigment
+    const clarityClamped = clamp(clarityNode, 0.0, 1.0);
+    const murkClamped = clamp(murkinessNode, 0.0, 1.0);
+    const pathLen = waterDepth.div(max(float(0.32), ndv));
+    const murkRate = float(0.66)
+      .add(murkClamped.mul(1.62))
+      .mul(float(1.24).sub(clarityClamped.mul(0.48)));
+    const transmittance = exp(pathLen.negate().mul(vec3(0.66, 0.27, 0.16)).mul(murkRate));
+
+    const siltCloud = texture(wateryGrainTex, wpXZ.mul(0.065).sub(flowVecNode.mul(timeNode.mul(0.04)))).b;
+    const shallowCol = mix(baseColorNode, baseColorNode.mul(vec3(0.94, 1.08, 1.10)), 0.36);
+    const beerColor = mix(
+      deepColorNode,
+      mix(baseColorNode, shallowCol, transmittance.g),
+      clamp(transmittance.r.mul(0.34).add(transmittance.b.mul(0.66)), 0.0, 1.0)
+    );
+    const siltTint = mix(
+      beerColor,
+      deepColorNode,
+      clamp(murkClamped.mul(float(0.46).add(siltCloud.mul(0.28))), 0.0, 0.86)
+    );
+    const opticalCol = mix(
+      shallowCol,
+      mix(siltTint, deepColorNode, smoothstep(0.16, 0.88, depthNorm)),
+      smoothstep(0.02, 0.36, depthNorm)
+    );
+
+    // Animated shallow-bed caustic filaments & refracted light lace
+    const causticFluxC = evalWaterBedCausticFlux(
+      wp,
+      wpXZ,
+      waterDepth,
+      shoreSoft,
+      waveN,
+      sunDirN,
+      murkClamped,
+      clarityClamped,
+      liquidWaveFactor,
+      iceFreeze
+    );
+    const causticHighlight = max(float(0.0), causticFluxC);
+    const causticTrough = max(float(0.0), causticFluxC.negate());
+    const causticBody = opticalCol
+      .mul(float(1.0).sub(causticTrough.mul(0.42)))
+      .add(mix(shallowCol, vec3(0.56, 0.96, 0.98), 0.52).mul(causticHighlight.mul(0.36)));
+
     const reflGain = clamp(surfaceReflectionNode, 0.0, 1.5);
     const reflZeroGate = smoothstep(0.0, 0.05, reflGain);
-    const reflDir = normalize(reflect(viewDir.negate(), waveN));
-    const reflElev = clamp(reflDir.y, 0.0, 1.0);
-    const reflMid = mix(sharedU.uSkyHorizon, sharedU.uSkyMid, smoothstep(0.0, 0.36, reflElev));
-    const skyReflBase = mix(reflMid, sharedU.uSkyZenith, smoothstep(0.28, 0.92, reflElev));
-
-    // GGX micro-facet sun specular glint (WateryJS `water-surface.js` crisp liquid glints)
-    const halfVec = normalize(viewDir.add(sunDirN));
-    const ndh = clamp(dot(waveN, halfVec), 0.0, 1.0);
-    const glintRough = mix(float(0.028), float(0.095), clamp(murkClamped.mul(0.45), 0.0, 0.6));
-    const a2 = glintRough.mul(glintRough);
-    const ggxDenom = ndh.mul(ndh).mul(a2.sub(1.0)).add(1.0);
-    const ggxSparkle = min(
-      float(3.4),
-      a2.div(max(float(0.0004), ggxDenom.mul(ggxDenom).mul(3.14159)))
-    ).mul(0.22);
-    const broadGlint = pow(max(0.0, dot(reflDir, sunDirN)), 52.0).mul(0.28);
-
-    // Glade Atmosphere Sync: warm honey-amber golden hour glints at low sun & soft moonlit silver at night
-    const goldenHour = smoothstep(0.01, 0.22, sunDirN.y)
-      .mul(float(1.0).sub(smoothstep(0.26, 0.62, sunDirN.y)))
-      .mul(float(1.0).sub(sharedU.uNightFactor))
-      .mul(syncOnCol);
-    const glintWarmCol = mix(sharedU.uSunColor, vec3(1.0, 0.72, 0.34), goldenHour.mul(0.68));
-    const glintDayFactor = float(1.0)
-      .sub(sharedU.uNightFactor.mul(0.88))
-      .mul(float(1.0).sub(rainOvercast.mul(0.48)))
-      .mul(float(1.0).add(goldenHour.mul(0.42)));
-    const sunGlintBoost = clamp(sunGlintNode, 0.0, 1.8)
-      .mul(reflGain)
-      .mul(reflZeroGate)
-      .mul(glintDayFactor)
-      .mul(shoreSoft);
-    const moonGlintBoost = clamp(sunGlintNode, 0.0, 1.8)
-      .mul(reflGain)
-      .mul(reflZeroGate)
-      .mul(sharedU.uNightFactor)
-      .mul(syncOnCol)
-      .mul(float(1.0).sub(rainOvercast.mul(0.6)))
-      .mul(shoreSoft)
-      .mul(0.42);
-    const sunGlintCol = glintWarmCol
-      .mul(ggxSparkle.add(broadGlint))
-      .mul(sunGlintBoost)
-      .add(vec3(0.68, 0.82, 1.0).mul(ggxSparkle.mul(0.85).add(broadGlint.mul(0.45))).mul(moonGlintBoost));
-
-    // Subtle grazing-only woodland canopy tint (shifts warmly to autumn amber when Fall is active!)
-    const foliageReflAmt = clamp(foliageReflectionNode, 0.0, 1.5).mul(reflZeroGate);
-    const canopyUv = wpXZ.mul(0.09).add(vec2(waveN.x, waveN.z).mul(2.1));
-    const canopyGrain = texture(wateryGrainTex, canopyUv).b;
-    const canopyHorizonMask = float(1.0).sub(smoothstep(0.05, 0.48, reflElev));
-    const grazingMask = pow(float(1.0).sub(ndv), 1.8);
-    const canopyCov = clamp(
-      smoothstep(0.32, 0.78, canopyGrain)
-        .mul(canopyHorizonMask)
-        .mul(grazingMask)
-        .mul(foliageReflAmt)
-        .mul(0.55),
-      0.0,
-      0.52
-    );
-    const summerCanopy = mix(vec3(0.06, 0.14, 0.08), vec3(0.18, 0.28, 0.13), canopyGrain);
-    const autumnCanopy = mix(vec3(0.24, 0.12, 0.05), vec3(0.46, 0.28, 0.09), canopyGrain);
-    const fallBlend = clamp(snowU.uFallAmount, 0.0, 1.0).mul(syncOnCol);
-    const woodlandReflTint = mix(summerCanopy, autumnCanopy, fallBlend).mul(
-      float(1.0).sub(sharedU.uNightFactor.mul(0.78))
-    );
-    const envReflCol = mix(skyReflBase, woodlandReflTint, canopyCov);
-
-    // Schlick Fresnel (IOR 1.333 -> F0 = 0.02)
-    const fresnel = float(0.02).add(float(0.98).mul(pow(float(1.0).sub(ndv), 5.0)));
-
-    // Gentle backlit shallow subsurface scatter (warm golden-jade glow at sunset, turquoise midday)
-    const backLight = pow(clamp(dot(viewDir.negate(), sunDirN), 0.0, 1.0), 3.0);
-    const sssMask = smoothstep(0.06, 0.65, float(1.0).sub(depthNorm))
-      .mul(float(0.28).add(backLight.mul(0.72)))
-      .mul(float(1.0).sub(sharedU.uNightFactor.mul(0.86)))
-      .mul(float(1.0).sub(rainOvercast.mul(0.4)))
-      .mul(shoreSoft);
-    const sssBaseCol = mix(
-      mix(baseColorNode, vec3(0.14, 0.56, 0.54), 0.5),
-      vec3(0.58, 0.44, 0.2),
-      goldenHour.mul(0.48)
-    );
-    const sssScatter = sssBaseCol.mul(sssMask).mul(0.24);
-
-    const waterWithOptics = waterBodyCol.add(syncedCausticLight).add(sssScatter);
+    const fresnel = float(0.04).add(float(0.96).mul(pow(float(1.0).sub(ndv), 3.8)));
     const reflMixAmt = clamp(
       fresnel.mul(mix(0.88, 0.56, clarityClamped.mul(float(1.0).sub(depthNorm)))),
       0.0,
@@ -683,183 +808,363 @@ export function createWaterSurfaceNodes(params: WaterSurfaceNodesParams) {
     )
       .mul(clamp(reflGain, 0.0, 1.25))
       .mul(reflZeroGate);
-    const reflectedWater = mix(waterWithOptics, envReflCol, reflMixAmt).add(sunGlintCol);
+    const bodyDepthShade = mix(float(0.86), float(0.64), depthNorm);
+    const waterDiffuseBody = causticBody
+      .mul(bodyDepthShade)
+      .mul(float(1.0).sub(reflMixAmt.mul(0.48)));
 
-    // 5. WateryJS Cellular Draining Bubble-Cap Foam (replaces hard-edged sine stripe rings!)
-    const meshEdgeFeather = useMeshEdgeFade
-      ? (() => {
-          const edgeAttr = attribute('aEdgeFade', 'float');
-          const edgeGrain = texture(wateryGrainTex, wpXZ.mul(0.22)).b;
-          return smoothstep(0.04, 0.52, edgeAttr.add(edgeGrain.sub(0.5).mul(0.32))).mul(
-            smoothstep(0.0, 0.08, edgeAttr)
-          );
-        })()
-      : float(1.0);
-
-    const foamGain = clamp(foamAmountNode, 0.0, 1.5);
-    const foamZeroGate = smoothstep(0.0, 0.04, foamGain);
-    const breakupAmt = clamp(foamBreakupNode, 0.0, 1.0);
-
-    // Sample WateryJS cellular foam density (B), clear draining pores (A), and multi-scale bubble caps (RGBA)
-    const foamDrift = flowVecNode.mul(timeNode.mul(0.16)).add(vec2(timeNode.mul(0.022), timeNode.mul(-0.017)));
-    const fUvMacro = wpXZ.mul(0.28).sub(foamDrift.mul(0.7));
-    const fUvMicro = vec2(
-      wpXZ.x.mul(0.8).sub(wpXZ.y.mul(0.6)),
-      wpXZ.x.mul(0.6).add(wpXZ.y.mul(0.8))
-    )
-      .mul(0.64)
-      .sub(foamDrift.mul(1.1));
-
-    const grainMacro = texture(wateryGrainTex, fUvMacro);
-    const grainMicro = texture(wateryGrainTex, fUvMicro);
-    const capsMacro = texture(wateryFoamCapsTex, fUvMacro.mul(1.45));
-    const capsMicro = texture(wateryFoamCapsTex, fUvMicro.mul(1.65));
-
-    // Organic shoreline contact pocket mask (zero uniform stripes — modulated by macro foam cloud)
-    const shorePocket = float(1.0)
-      .sub(smoothstep(0.04, float(0.45).add(grainMacro.b.mul(0.55)), waterDepth))
-      .mul(smoothstep(0.01, max(float(0.06), shoreFadeDist.mul(0.35)), waterDepth));
-
-    // Gentle lapping surge right in the shallow zone (modulated organically, never concentric stripes)
-    const lapPulse = sin(timeNode.mul(1.65).mul(liquidWaveFactor).add(grainMacro.b.mul(6.28)))
-      .mul(0.5)
-      .add(0.5);
-    const shoreSupply = shorePocket
-      .mul(float(0.58).add(lapPulse.mul(0.42)))
-      .mul(float(0.52).add(grainMacro.b.mul(0.65)));
-
-    // Combine shoreline froth + Jacobian crest whitecaps + wade/splash ripples + rapid flow aeration
-    const flowAeration = smoothstep(0.65, 2.2, length(flowVecNode))
-      .mul(smoothstep(0.56, 0.88, grainMacro.b.mul(0.65).add(grainMicro.b.mul(0.35))))
-      .mul(0.42)
-      .mul(liquidWaveFactor);
-    const rawFoamSupply = max(
-      shoreSupply,
-      max(waveEval.whitecap.mul(0.76), max(waveEval.rippleHeight.mul(0.55), flowAeration))
-    )
-      .mul(foamGain)
-      .mul(foamZeroGate)
-      .mul(meshEdgeFeather);
-
-    // WateryJS `examples/light.js` draining foam breakup:
-    // Clear bubble pores (grain.a) + lacy bubble-cap webs (caps.r/a) tear thin foam into delicate lace
-    const poreField = grainMacro.a.mul(0.58).add(grainMicro.a.mul(0.42));
-    const bubbleLace = max(capsMacro.r, capsMicro.r.mul(0.88));
-    const bubbleLit = max(capsMacro.g, capsMicro.g.mul(0.85));
-    const bubbleShade = max(capsMacro.b, capsMicro.b.mul(0.85));
-
-    // High breakup -> lacy draining web with clear dark water pores; low breakup -> creamier surf froth
-    const foamThreshold = mix(float(0.18), float(0.52), breakupAmt);
-    const drainedMask = smoothstep(
-      foamThreshold.sub(0.16),
-      foamThreshold.add(0.34),
-      rawFoamSupply.mul(float(0.62).add(poreField.mul(0.58))).add(bubbleLace.mul(rawFoamSupply).mul(0.52))
+    // 2. WateryJS 6-Tier Spatially Packed Bubble-Cap Foam (shoreline, boulder collars, wakes & rapids)
+    const meshEdgeFeather = evalMeshEdgeFeather(wpXZ);
+    const foamEval = evalWaterFoamFactors(
+      wpXZ,
+      waterDepth,
+      shoreFadeDist,
+      shoreSoft,
+      obstacleWake,
+      bankSlope,
+      meshEdgeFeather,
+      waveEval,
+      liquidWaveFactor
     );
-    const totalFoam = clamp(drainedMask.mul(shoreSoft.mul(0.82).add(0.18)), 0.0, 1.0);
+    const { rawFoamSupply, totalFoam, bubbleLit, bubbleShade } = foamEval;
 
-    // Subsurface pale aeration halo right under open lacy foam (WateryJS light.js)
-    const aerationGlow = clamp(rawFoamSupply.mul(0.48), 0.0, 0.42).mul(float(1.0).sub(totalFoam.mul(0.5)));
+    const aerationGlow = clamp(rawFoamSupply.mul(0.34), 0.0, 0.30).mul(float(1.0).sub(totalFoam.mul(0.55)));
     const aeratedWater = mix(
-      reflectedWater,
-      mix(shallowCol, vec3(0.78, 0.92, 0.92), 0.55),
+      waterDiffuseBody,
+      mix(shallowCol.mul(0.82), vec3(0.34, 0.78, 0.84), 0.48),
       aerationGlow
     );
 
-    // 3D-lit frothy bubble color: shallow-tinted interior + subtle cool underside shadow + sunlit bubble rims
     const foamBaseCol = mix(
-      mix(shallowCol, vec3(0.92, 0.96, 0.97), 0.72),
-      vec3(0.99, 0.99, 0.98),
-      clamp(bubbleLit.mul(0.75).add(totalFoam.mul(0.35)), 0.0, 1.0)
+      mix(shallowCol, vec3(0.94, 0.98, 1.0), 0.84),
+      vec3(1.0, 1.0, 1.0),
+      clamp(bubbleLit.mul(0.84).add(totalFoam.mul(0.30)), 0.0, 1.0)
     );
     const foamShadedCol = foamBaseCol
       .mul(float(1.0).sub(bubbleShade.mul(0.16)))
-      .mul(mix(vec3(1.0), sharedU.uSunColor, 0.16))
-      .mul(float(1.0).sub(sharedU.uNightFactor.mul(0.58)));
+      .mul(mix(vec3(1.0), sharedU.uSunColor, 0.14));
 
-    let shadedWater = mix(aeratedWater, foamShadedCol, totalFoam.mul(0.86));
+    let diffuseWater = mix(aeratedWater, foamShadedCol, totalFoam.mul(0.94));
     if (selectedGlowNode) {
       const orangeHighlight = vec3(0.98, 0.42, 0.04);
-      shadedWater = mix(shadedWater, orangeHighlight, clamp(selectedGlowNode.mul(0.76), 0.0, 0.85)).add(
-        vec3(0.24, 0.08, 0.01).mul(selectedGlowNode)
-      );
+      diffuseWater = mix(diffuseWater, orangeHighlight, clamp(selectedGlowNode.mul(0.76), 0.0, 0.85));
     }
 
-    const outRgb = min(shadedWater, vec3(1.65)).toVar();
+    const outRgb = min(diffuseWater, vec3(1.38)).toVar();
 
-    // 6. Seamless optical alpha: WateryJS `shoreFade` dissolves shallow edge invisibly onto damp pebbles
-    const opacityZeroGate = smoothstep(0.0, 0.04, opacityNode);
-    const opticalOpacity = float(1.0).sub(
-      transmittance.g.mul(float(0.38).add(clarityClamped.mul(0.46))).mul(float(1.0).sub(murkClamped.mul(0.65)))
-    );
-    const surfaceAlpha = clamp(
-      mix(opticalOpacity, float(1.0), fresnel.mul(0.55).mul(reflZeroGate)),
-      0.14,
+    // 3. True Forward Optical Transparency:
+    //    - Crystal clear shallow edges reveal real 3D cobbles, pebbles, submerged boulders & terrain caustics
+    //    - Exponential Beer-Lambert absorption smoothly deepens opacity into deep pools & murky bogs
+    //    - Grazing Fresnel reflection & crisp white foam bubbles remain luminous and solid
+    const opacityFactor = clamp(opacityNode, 0.0, 1.0);
+    const opacityZeroGate = smoothstep(0.0, 0.04, opacityFactor);
+    const absorbFrac = clamp(
+      float(1.0).sub(transmittance.g.mul(0.54).add(transmittance.r.mul(0.28)).add(transmittance.b.mul(0.18))),
+      0.0,
       1.0
     );
+    const shallowAlpha = mix(
+      float(0.14),
+      float(0.58),
+      clamp(murkClamped.mul(0.78).add(float(1.0).sub(clarityClamped).mul(0.46)), 0.0, 1.0)
+    );
+    const deepAlpha = mix(
+      float(0.74),
+      float(0.96),
+      clamp(depthNorm.mul(0.56).add(murkClamped.mul(0.44)), 0.0, 1.0)
+    );
+    const beerAlpha = mix(
+      shallowAlpha,
+      deepAlpha,
+      smoothstep(0.02, 0.86, absorbFrac.mul(0.64).add(depthNorm.mul(0.36)))
+    ).mul(mix(float(0.35), float(1.0), opacityFactor));
+    const fresnelOpacity = fresnel.mul(0.68).mul(reflZeroGate).mul(opacityFactor);
+    const liquidAlpha = clamp(max(beerAlpha, fresnelOpacity), 0.0, 0.96);
+    const foamSolidAlpha = clamp(totalFoam.mul(1.12).add(aerationGlow.mul(0.55)), 0.0, 0.98);
     const outAlpha = clamp(
-      opacityNode
-        .mul(surfaceAlpha)
-        .mul(shoreSoft)
-        .mul(meshEdgeFeather)
-        .add(totalFoam.mul(0.35).mul(shoreSoft).mul(meshEdgeFeather).mul(opacityZeroGate)),
+      max(liquidAlpha, foamSolidAlpha).mul(shoreSoft).mul(meshEdgeFeather).mul(opacityZeroGate),
       0.0,
       1.0
     ).toVar();
 
-    // 7. Winter Frozen River & Stream Ice Sheet (glacial translucent ice, crystalline stress fractures & snow drift banks)
+    // 4. WateryJS Snell's Window TIR & underwater teal depth when camera dips below surfaceY
+    const isUnderWater = smoothstep(0.05, -0.25, cameraPosition.y.sub(surfaceYNode));
+    If(isUnderWater.greaterThan(0.01), () => {
+      const ndvUnder = clamp(abs(dot(waveN, viewDir)), 0.0, 1.0);
+      const snellWindow = smoothstep(0.54, 0.72, ndvUnder);
+      const tirTint = mix(underwaterTintNode, vec3(0.45, 0.85, 0.96), snellWindow.mul(0.65));
+      outRgb.assign(mix(outRgb, tirTint, isUnderWater.mul(0.78)));
+      outAlpha.assign(mix(outAlpha, mix(float(0.78), float(0.24), snellWindow), isUnderWater.mul(0.85)));
+    });
+
+    // 5. Frozen Ice & Snow Rim diffuse surface
     If(iceFreeze.greaterThan(0.002), () => {
-      const bankProximity = float(1.0).sub(smoothstep(0.04, 1.95, waterDepth));
-      const deepGlacialIce = vec3(0.58, 0.78, 0.91);
-      const paleFrostIce = vec3(0.81, 0.91, 0.98);
-      const baseIceCol = mix(deepGlacialIce, paleFrostIce, bankProximity.mul(0.75).add(0.18));
-
-      const nIce1 = sin(wpXZ.x.mul(0.42).add(cos(wpXZ.y.mul(0.37)).mul(1.6)))
-        .mul(cos(wpXZ.y.mul(0.46).sub(wpXZ.x.mul(0.29))))
-        .mul(0.5)
-        .add(0.5);
-      const nIce2 = sin(wpXZ.x.mul(1.38).sub(wpXZ.y.mul(1.14)).add(nIce1.mul(3.4)))
-        .mul(cos(wpXZ.x.mul(0.94).add(wpXZ.y.mul(1.52)).sub(nIce1.mul(2.6))))
-        .mul(0.5)
-        .add(0.5);
-      const crackLine1 = float(1.0).sub(smoothstep(0.0, 0.048, abs(nIce1.sub(0.5))));
-      const crackLine2 = float(1.0).sub(smoothstep(0.0, 0.055, abs(nIce2.sub(0.48)))).mul(0.65);
-      const frostVeins = clamp(crackLine1.add(crackLine2), 0.0, 1.0);
-
-      const driftField = sin(wpXZ.x.mul(0.17).add(cos(wpXZ.y.mul(0.15)).mul(1.4)))
-        .mul(cos(wpXZ.y.mul(0.19).sub(wpXZ.x.mul(0.12))))
-        .mul(0.5)
-        .add(0.5);
-      const snowDriftOnIce = smoothstep(0.54, 0.84, driftField.mul(0.72).add(nIce1.mul(0.28))).mul(
-        smoothstep(0.15, 0.72, snowU.uSnowCoverage)
+      const { baseIceCol, frostVeins, localIceMask, snowCoatMask } = evalIceOverlayFactors(
+        wpXZ,
+        waterDepth,
+        iceFreeze,
+        packMode
       );
-      const bankSnowRim = float(1.0)
-        .sub(smoothstep(0.02, 0.68, waterDepth))
-        .mul(float(0.68).add(nIce2.mul(0.32)));
-      const snowCoatMask = clamp(max(snowDriftOnIce.mul(0.76), bankSnowRim.mul(0.92)), 0.0, 0.94);
-
       const snowTintRgb = vec3(snowU.uSnowTint.r, snowU.uSnowTint.g, snowU.uSnowTint.b);
-      const iceWithVeins = mix(baseIceCol, vec3(0.94, 0.98, 1.0), frostVeins.mul(0.62));
-      const glossyIceRefl = mix(
-        iceWithVeins,
-        envReflCol,
-        clamp(fresnel.mul(0.56).add(0.14), 0.0, 0.72)
-      );
-      const frozenSurfaceCol = mix(glossyIceRefl, snowTintRgb, snowCoatMask);
-
-      outRgb.assign(mix(outRgb, min(frozenSurfaceCol, vec3(1.45)), iceFreeze));
-      const frozenAlpha = clamp(smoothstep(0.0, 0.16, waterDepth).mul(meshEdgeFeather).mul(0.96), 0.0, 0.97);
-      outAlpha.assign(mix(outAlpha, max(outAlpha, frozenAlpha), iceFreeze));
+      const iceWithVeins = mix(baseIceCol, vec3(0.94, 0.98, 1.0), frostVeins.mul(0.68));
+      const frozenDiffuse = mix(iceWithVeins, snowTintRgb, snowCoatMask);
+      outRgb.assign(mix(outRgb, min(frozenDiffuse, vec3(1.25)), localIceMask));
+      const frozenAlpha = clamp(smoothstep(0.0, 0.14, waterDepth).mul(meshEdgeFeather).mul(0.96), 0.0, 0.97);
+      outAlpha.assign(mix(outAlpha, max(outAlpha, frozenAlpha), localIceMask));
     });
 
     return vec4(outRgb as unknown as THREE.Vector3, outAlpha as unknown as number);
   })();
 
-  const roughnessNode = Fn(() => {
+  // Dedicated Emissive Optics: Sky/Woodland Schlick Fresnel + Multi-Lobe GGX Solar Sparkles + Backlit SSS + Caustic Sheen + Snell Window Shafts
+  const emissiveNode = Fn(() => {
+    const wp = positionWorld;
+    const wpXZ = vec2(wp.x, wp.z);
+    const waveEvalE = evalWaveNormalAndJacobian(wpXZ, timeNode, true);
+    const waveN = waveEvalE.normalWorld;
+    const iceFreeze = evalIceFactor(wpXZ);
+    const packMode = clamp(icePackNode, 0.0, 2.0);
+    const isPartialIce = smoothstep(0.5, 1.2, packMode);
+    const liquidWaveFactor = float(1.0).sub(iceFreeze.mul(mix(float(0.97), float(0.48), isPartialIce)));
+
+    const { waterDepth, depthNorm, shoreFadeDist, shoreSoft, obstacleWake, bankSlope } =
+      evalWaterDepthSample(wpXZ);
+    const meshEdgeFeather = evalMeshEdgeFeather(wpXZ);
+    const clarityClamped = clamp(clarityNode, 0.0, 1.0);
+    const murkClamped = clamp(murkinessNode, 0.0, 1.0);
+    const viewDir = normalize(cameraPosition.sub(wp));
+    const ndv = clamp(dot(waveN, viewDir), 0.0, 1.0);
+    const sunDirN = normalize(sharedU.uSunDir);
+
+    const syncOnCol = clamp(atmosphereSyncNode, 0.0, 1.0);
+    const rainOvercast = clamp(snowU.uRainWetness, 0.0, 1.0).mul(syncOnCol);
+    const opacityVisGate = smoothstep(0.0, 0.14, opacityNode);
+
+    // Suppress reflection/glints slightly over solid opaque white foam caps so bubbles keep clean matte-foam contrast
+    const foamEvalE = evalWaterFoamFactors(
+      wpXZ,
+      waterDepth,
+      shoreFadeDist,
+      shoreSoft,
+      obstacleWake,
+      bankSlope,
+      meshEdgeFeather,
+      waveEvalE,
+      liquidWaveFactor
+    );
+    const openWaterVis = float(1.0).sub(clamp(foamEvalE.totalFoam.mul(0.86), 0.0, 0.90));
+
+    // Sunlit cyan-emerald caustic shimmer dancing across shallow riffles
+    const causticFluxE = evalWaterBedCausticFlux(
+      wp,
+      wpXZ,
+      waterDepth,
+      shoreSoft,
+      waveN,
+      sunDirN,
+      murkClamped,
+      clarityClamped,
+      liquidWaveFactor,
+      iceFreeze
+    );
+    const causticSheen = mix(sharedU.uSunColor, vec3(0.48, 0.95, 0.98), 0.48)
+      .mul(max(float(0.0), causticFluxE))
+      .mul(0.28)
+      .mul(openWaterVis)
+      .mul(opacityVisGate);
+
+    // Physical Schlick Fresnel sky & woodland canopy reflection
     const reflGain = clamp(surfaceReflectionNode, 0.0, 1.5);
-    return mix(float(0.85), float(0.12), smoothstep(0.0, 0.25, reflGain));
+    const reflZeroGate = smoothstep(0.0, 0.05, reflGain);
+    const reflDir = normalize(reflect(viewDir.negate(), waveN));
+    const reflElev = clamp(reflDir.y, 0.0, 1.0);
+    const reflMid = mix(sharedU.uSkyHorizon, sharedU.uSkyMid, smoothstep(0.0, 0.36, reflElev));
+    const skyReflBase = mix(reflMid, sharedU.uSkyZenith, smoothstep(0.28, 0.92, reflElev));
+
+    const foliageReflAmt = clamp(foliageReflectionNode, 0.0, 1.5).mul(reflZeroGate);
+    const canopyUv = wpXZ.mul(0.09).add(vec2(waveN.x, waveN.z).mul(2.4));
+    const canopyGrain = texture(wateryGrainTex, canopyUv).b;
+    const canopyHorizonMask = float(1.0).sub(smoothstep(0.05, 0.52, reflElev));
+    const grazingMask = pow(float(1.0).sub(ndv), 1.65);
+    const canopyCov = clamp(
+      smoothstep(0.34, 0.78, canopyGrain)
+        .mul(canopyHorizonMask)
+        .mul(grazingMask)
+        .mul(foliageReflAmt)
+        .mul(0.58),
+      0.0,
+      0.54
+    );
+    const summerCanopy = mix(vec3(0.05, 0.14, 0.09), vec3(0.14, 0.30, 0.15), canopyGrain);
+    const autumnCanopy = mix(vec3(0.24, 0.12, 0.05), vec3(0.46, 0.28, 0.09), canopyGrain);
+    const fallBlend = clamp(snowU.uFallAmount, 0.0, 1.0).mul(syncOnCol);
+    const woodlandReflTint = mix(summerCanopy, autumnCanopy, fallBlend).mul(
+      float(1.0).sub(sharedU.uNightFactor.mul(0.78))
+    );
+    const envReflCol = mix(skyReflBase, woodlandReflTint, canopyCov)
+      .mul(float(1.0).sub(sharedU.uNightFactor.mul(0.72)))
+      .mul(float(1.0).sub(rainOvercast.mul(0.32)));
+
+    const fresnel = float(0.06).add(float(0.94).mul(pow(float(1.0).sub(ndv), 3.4)));
+    const reflMixAmt = clamp(
+      fresnel.mul(mix(0.94, 0.66, clarityClamped.mul(float(1.0).sub(depthNorm)))),
+      0.0,
+      0.92
+    )
+      .mul(clamp(reflGain, 0.0, 1.25))
+      .mul(reflZeroGate)
+      .mul(shoreSoft)
+      .mul(openWaterVis)
+      .mul(opacityVisGate);
+
+    // Multi-Lobe Liquid Solar Specular:
+    // 1) Crisp dancing pinpoint capillary glints (accentuated wave tilt catches sun cleanly)
+    // 2) Broad silky liquid sheen across wave crests
+    const sparkleN = normalize(vec3(waveN.x.mul(1.95), waveN.y, waveN.z.mul(1.95)));
+    const halfVec = normalize(viewDir.add(sunDirN));
+    const ndhSparkle = clamp(dot(sparkleN, halfVec), 0.0, 1.0);
+    const ndhBroad = clamp(dot(waveN, halfVec), 0.0, 1.0);
+
+    const r1 = mix(float(0.045), float(0.11), clamp(murkClamped.mul(0.45), 0.0, 0.6));
+    const a1Sq = r1.mul(r1);
+    const d1 = ndhSparkle.mul(ndhSparkle).mul(a1Sq.sub(1.0)).add(1.0);
+    const ggxSparkle = min(
+      float(3.8),
+      a1Sq.div(max(float(0.0005), d1.mul(d1).mul(3.14159)))
+    ).mul(0.66);
+
+    const r2 = float(0.24);
+    const a2Sq = r2.mul(r2);
+    const d2 = ndhBroad.mul(ndhBroad).mul(a2Sq.sub(1.0)).add(1.0);
+    const ggxSheen = min(
+      float(1.6),
+      a2Sq.div(max(float(0.002), d2.mul(d2).mul(3.14159)))
+    ).mul(0.46);
+    const broadGlint = pow(max(0.0, dot(reflDir, sunDirN)), 16.0).mul(0.48);
+
+    const goldenHour = smoothstep(0.01, 0.22, sunDirN.y)
+      .mul(float(1.0).sub(smoothstep(0.26, 0.62, sunDirN.y)))
+      .mul(float(1.0).sub(sharedU.uNightFactor))
+      .mul(syncOnCol);
+    const glintWarmCol = mix(vec3(1.0, 0.99, 0.96), mix(sharedU.uSunColor, vec3(1.0, 0.72, 0.34), goldenHour.mul(0.68)), 0.55);
+    const glintDayFactor = float(1.0)
+      .sub(sharedU.uNightFactor.mul(0.88))
+      .mul(float(1.0).sub(rainOvercast.mul(0.48)))
+      .mul(float(1.0).add(goldenHour.mul(0.42)));
+    const sunGlintBoost = clamp(sunGlintNode, 0.0, 1.8)
+      .mul(float(0.38).add(reflGain.mul(0.65)))
+      .mul(reflZeroGate)
+      .mul(glintDayFactor)
+      .mul(shoreSoft)
+      .mul(openWaterVis)
+      .mul(opacityVisGate);
+    const moonGlintBoost = clamp(sunGlintNode, 0.0, 1.8)
+      .mul(float(0.38).add(reflGain.mul(0.65)))
+      .mul(reflZeroGate)
+      .mul(sharedU.uNightFactor)
+      .mul(syncOnCol)
+      .mul(float(1.0).sub(rainOvercast.mul(0.6)))
+      .mul(shoreSoft)
+      .mul(openWaterVis)
+      .mul(opacityVisGate)
+      .mul(0.45);
+    const sunGlintCol = glintWarmCol
+      .mul(ggxSparkle.add(ggxSheen).add(broadGlint))
+      .mul(sunGlintBoost)
+      .add(vec3(0.68, 0.82, 1.0).mul(ggxSparkle.mul(0.85).add(broadGlint.mul(0.45))).mul(moonGlintBoost));
+
+    // Gentle backlit shallow subsurface scatter
+    const backLight = pow(clamp(dot(viewDir.negate(), sunDirN), 0.0, 1.0), 3.0);
+    const sssMask = smoothstep(0.05, 0.65, float(1.0).sub(depthNorm))
+      .mul(float(0.24).add(backLight.mul(0.76)))
+      .mul(float(1.0).sub(sharedU.uNightFactor.mul(0.86)))
+      .mul(float(1.0).sub(rainOvercast.mul(0.4)))
+      .mul(shoreSoft)
+      .mul(liquidWaveFactor)
+      .mul(openWaterVis)
+      .mul(opacityVisGate);
+    const sssBaseCol = mix(
+      mix(baseColorNode, vec3(0.10, 0.56, 0.58), 0.55),
+      vec3(0.58, 0.44, 0.2),
+      goldenHour.mul(0.48)
+    );
+    const sssScatter = sssBaseCol.mul(sssMask).mul(0.26);
+
+    const opticalEmissive = causticSheen
+      .add(sssScatter)
+      .add(envReflCol.mul(reflMixAmt))
+      .add(sunGlintCol)
+      .mul(meshEdgeFeather)
+      .toVar();
+
+    if (selectedGlowNode) {
+      opticalEmissive.addAssign(vec3(0.24, 0.08, 0.01).mul(selectedGlowNode));
+    }
+
+    const isUnderWater = smoothstep(0.05, -0.25, cameraPosition.y.sub(surfaceYNode));
+    If(isUnderWater.greaterThan(0.01), () => {
+      const raysAmt = clamp(underwaterRaysNode, 0.0, 1.6);
+      const rayUv = wpXZ.mul(0.19).sub(flowVecNode.mul(timeNode.mul(0.08)));
+      const rayTex1 = texture(wateryGrainTex, rayUv).b;
+      const rayTex2 = texture(wateryGrainTex, rayUv.mul(1.72).add(vec2(timeNode.mul(0.03), timeNode.mul(-0.025)))).b;
+      const shaftMask = pow(clamp(rayTex1.mul(rayTex2).mul(1.45), 0.0, 1.0), 1.6).mul(raysAmt);
+      const ndvUnder = clamp(abs(dot(waveN, viewDir)), 0.0, 1.0);
+      const snellCone = smoothstep(0.54, 0.72, ndvUnder);
+      const snellSkyRim = skyReflBase.mul(snellCone.mul(0.55));
+      const subSurfaceGlow = vec3(0.32, 0.72, 0.68).mul(shaftMask).add(snellSkyRim);
+      opticalEmissive.assign(mix(opticalEmissive, subSurfaceGlow, isUnderWater.mul(0.8)));
+    });
+
+    If(iceFreeze.greaterThan(0.002), () => {
+      const { localIceMask, snowCoatMask } = evalIceOverlayFactors(
+        wpXZ,
+        waterDepth,
+        iceFreeze,
+        packMode
+      );
+      const iceSpecular = envReflCol
+        .mul(clamp(fresnel.mul(0.56).add(0.10), 0.0, 0.68))
+        .mul(float(1.0).sub(snowCoatMask));
+      opticalEmissive.assign(mix(opticalEmissive, iceSpecular, localIceMask));
+    });
+
+    return min(opticalEmissive, vec3(2.8));
   })();
 
-  return { positionNode, normalNode, colorNode, roughnessNode };
+  const roughnessNode = Fn(() => {
+    const reflGain = clamp(surfaceReflectionNode, 0.0, 1.5);
+    const liquidRough = mix(float(0.76), float(0.055), smoothstep(0.0, 0.22, reflGain));
+    const iceFreeze = evalIceFactor(vec2(positionWorld.x, positionWorld.z));
+    return mix(liquidRough, float(0.32), iceFreeze.mul(0.75));
+  })();
+
+  const clearcoatNode = Fn(() => {
+    const wpXZ = vec2(positionWorld.x, positionWorld.z);
+    const { shoreSoft } = evalWaterDepthSample(wpXZ);
+    const meshEdgeFeather = evalMeshEdgeFeather(wpXZ);
+    const reflGain = clamp(surfaceReflectionNode, 0.0, 1.5);
+    const reflActive = smoothstep(0.02, 0.25, reflGain);
+    const iceFreeze = evalIceFactor(wpXZ);
+    const liquidCoat = float(1.0).mul(reflActive).mul(shoreSoft).mul(meshEdgeFeather);
+    return mix(liquidCoat, float(0.28).mul(shoreSoft), iceFreeze);
+  })();
+
+  const clearcoatRoughnessNode = Fn(() => {
+    const reflGain = clamp(surfaceReflectionNode, 0.0, 1.5);
+    const liquidCoatRough = mix(float(0.38), float(0.042), smoothstep(0.02, 0.3, reflGain));
+    const iceFreeze = evalIceFactor(vec2(positionWorld.x, positionWorld.z));
+    return mix(liquidCoatRough, float(0.26), iceFreeze);
+  })();
+
+  return {
+    positionNode,
+    normalNode,
+    colorNode,
+    emissiveNode,
+    roughnessNode,
+    clearcoatNode,
+    clearcoatRoughnessNode,
+  };
 }
 
 export function xformTerrainUvTsl(uvNode: any, params: THREE.Vector4, rotRad: number) {
@@ -2754,17 +3059,17 @@ export function createTerrainMaterial(
       );
     });
 
-    // Apply per-texture specular / reflectivity controls (Melted/Icy Snow, Reflective Rocks, Wet Sand, Smooth River Pebbles)
-    const snowSpecRough = mix(float(0.95), float(0.24), clamp(uSnowStyle.x.mul(0.75).add(uSnowStyle.y.mul(0.35)), 0.0, 1.0));
-    const rockSpecRough = mix(float(0.94), float(0.28), clamp(uRockStyle.y, 0.0, 1.0));
-    const sandSpecRough = mix(float(0.92), float(0.36), clamp(uSandStyle.z, 0.0, 1.0));
-    const pebbleSpecRough = mix(float(0.92), float(0.38), clamp(uPebblesStyle.x, 0.0, 1.0));
+    // Apply per-texture specular / reflectivity controls (Melted/Icy Snow, Natural Matte Rocks, Sand, Smooth River Pebbles)
+    const snowSpecRough = mix(float(0.96), float(0.52), clamp(uSnowStyle.x.mul(0.75).add(uSnowStyle.y.mul(0.35)), 0.0, 1.0));
+    const rockSpecRough = mix(float(0.96), float(0.64), clamp(uRockStyle.y, 0.0, 1.0));
+    const sandSpecRough = mix(float(0.94), float(0.66), clamp(uSandStyle.z, 0.0, 1.0));
+    const pebbleSpecRough = mix(float(0.94), float(0.64), clamp(uPebblesStyle.x, 0.0, 1.0));
     finalRough.assign(mix(finalRough, snowSpecRough, clamp(vW0.w, 0.0, 1.0)));
     finalRough.assign(mix(finalRough, rockSpecRough, clamp(vW0.z, 0.0, 1.0)));
     finalRough.assign(mix(finalRough, sandSpecRough, clamp(vW0.y, 0.0, 1.0)));
     finalRough.assign(mix(finalRough, pebbleSpecRough, clamp(vW1.y, 0.0, 1.0)));
 
-    // Muddy dirt damp-vs-dry roughness contrast: dusty matte clod crests (0.95) vs subtly damp muddy hollows (0.48..0.66)
+    // Muddy dirt damp-vs-dry roughness contrast: dusty matte clod crests (0.96) vs subtly damp muddy hollows (0.70..0.82)
     const anyDirtRoughW = clamp(vW1.z.add(vW2.y), 0.0, 1.0);
     const uvDirtRough = xformTerrainUvTsl(vec2(wp.x, wp.z).mul(0.20), pathUv, pathRot);
     const dUvDirtRoughX = dFdx(uvDirtRough);
@@ -2773,11 +3078,15 @@ export function createTerrainMaterial(
       const dirtH = texture(atlas.dirtBump, uvDirtRough).grad(dUvDirtRoughX, dUvDirtRoughY).r;
       const dampPatch = smoothstep(0.32, 0.76, tNoise2DTsl(vec2(wp.x, wp.z).mul(0.14).add(vec2(5.3, 8.7))));
       const mudHollowMask = float(1.0).sub(smoothstep(0.18, 0.54, dirtH)).mul(float(0.45).add(dampPatch.mul(0.55)));
-      const dirtRoughVal = mix(float(0.95), float(0.48), clamp(mudHollowMask, 0.0, 0.88));
+      const dirtRoughVal = mix(float(0.96), float(0.70), clamp(mudHollowMask, 0.0, 0.85));
       finalRough.assign(mix(finalRough, dirtRoughVal, anyDirtRoughW));
     });
 
-    // Persistent capillary shoreline moisture sheen on wet mud, moist sand, and waterside pebbles (grass stays matte!)
+    // Subtle matte-damp shoreline moisture only right beside actual water level (zero mirror glare spots on tilted banks!)
+    const shoreWaterProx = max(
+      smoothstep(uShoreWaterY.add(0.42), uShoreWaterY.sub(0.06), wp.y),
+      smoothstep(-0.85, -1.42, wp.y)
+    );
     const shoreGrassBlock = float(1.0).sub(smoothstep(0.34, 0.72, clamp(vW0.x.add(vW2.z), 0.0, 1.0)));
     const shoreMudSandW = clamp(vW1.z.add(vW2.y).add(vW0.y.mul(0.85)), 0.0, 1.0);
     const shoreWetJitter = tNoise2DTsl(vec2(wp.x, wp.z).mul(1.85).add(vec2(4.1, 11.7))).sub(0.5).mul(0.34);
@@ -2787,6 +3096,7 @@ export function createTerrainMaterial(
         .mul(2.1)
         .add(vW2.y.mul(0.36))
         .mul(shoreGrassBlock)
+        .mul(shoreWaterProx)
         .mul(clamp(uShoreConfig.x, 0.0, 1.5))
         .mul(smoothstep(0.0, 0.08, uShoreConfig.x))
         .mul(smoothstep(0.0, 0.06, clamp(uShoreMarginDepth, 0.0, 2.2)))
@@ -2796,8 +3106,8 @@ export function createTerrainMaterial(
     );
     If(shoreMarginWet.greaterThan(0.01), () => {
       const sheenMicro = smoothstep(0.28, 0.78, tNoise2DTsl(vec2(wp.x, wp.z).mul(2.6).add(vec2(7.2, 3.9))));
-      const wetShoreRough = mix(float(0.34), float(0.14), sheenMicro);
-      finalRough.assign(mix(finalRough, wetShoreRough, shoreMarginWet.mul(0.92)));
+      const wetShoreRough = mix(float(0.84), float(0.64), sheenMicro);
+      finalRough.assign(mix(finalRough, wetShoreRough, shoreMarginWet.mul(0.62)));
     });
 
     const slopeAmt = clamp(float(1.0).sub(abs(wn.y)), 0.0, 1.0);
@@ -2926,13 +3236,44 @@ export function createTerrainMaterial(
   };
 }
 
+export interface WaterDepthObstacle {
+  x: number;
+  z: number;
+  rx: number;
+  rz: number;
+  ry: number;
+  topY: number;
+  waterY: number;
+  flowDx: number;
+  flowDz: number;
+  wakeStrength?: number;
+}
+
+const TERRAIN_WATER_OBSTACLES = new WeakMap<object, WaterDepthObstacle[]>();
+
+export function registerWaterDepthObstacles(
+  terrain: TerrainData | null | undefined,
+  obstacles: WaterDepthObstacle[]
+): void {
+  if (!terrain) return;
+  const key: object = terrain.heights ?? terrain;
+  TERRAIN_WATER_OBSTACLES.set(key, obstacles);
+}
+
+export function getWaterDepthObstacles(
+  terrain: TerrainData | null | undefined
+): WaterDepthObstacle[] {
+  if (!terrain) return [];
+  const key: object = terrain.heights ?? terrain;
+  return TERRAIN_WATER_OBSTACLES.get(key) ?? [];
+}
+
 export function packFloatRgbaToHalfFloat(src: Float32Array, dst: Uint16Array): void {
   const len = src.length;
   for (let i = 0; i < len; i += 4) {
-    const h = THREE.DataUtils.toHalfFloat(src[i]);
-    dst[i] = h;
-    dst[i + 1] = h;
-    dst[i + 2] = h;
+    dst[i] = THREE.DataUtils.toHalfFloat(src[i]);
+    dst[i + 1] = THREE.DataUtils.toHalfFloat(src[i + 1]);
+    dst[i + 2] = THREE.DataUtils.toHalfFloat(src[i + 2]);
     dst[i + 3] = 15360; // 1.0 in IEEE 754 binary16
   }
 }
@@ -2947,6 +3288,7 @@ export function populateWaterDepthTexture(
   const worldRadius = getTerrainRadius(terrain);
   const worldDiameter = worldRadius * 2;
   const maxIdx = size - 1;
+  const texelWorld = worldDiameter / Math.max(1, maxIdx);
   let rStart = 0;
   let rEnd = maxIdx;
   let cStart = 0;
@@ -2964,6 +3306,7 @@ export function populateWaterDepthTexture(
     rEnd = Math.min(maxIdx, Math.ceil(((maxZ + pad + worldRadius) / worldDiameter) * maxIdx));
   }
 
+  const slopeStep = Math.max(0.35, texelWorld);
   for (let row = rStart; row <= rEnd; row++) {
     const wz = -worldRadius + (row / maxIdx) * worldDiameter;
     const rowOff = row * size;
@@ -2971,15 +3314,105 @@ export function populateWaterDepthTexture(
       const wx = -worldRadius + (col / maxIdx) * worldDiameter;
       const idx = (rowOff + col) * 4;
       const h = sampleTerrainHeight(terrain, wx, wz);
+      const hx = sampleTerrainHeight(terrain, wx + slopeStep, wz) - h;
+      const hz = sampleTerrainHeight(terrain, wx, wz + slopeStep) - h;
+      const grad = Math.hypot(hx, hz) / slopeStep;
+      const slopeNorm = Math.max(0, Math.min(1, (grad - 0.25) / 1.15));
+
       data[idx] = h;
-      data[idx + 1] = h;
-      data[idx + 2] = h;
+      data[idx + 1] = 0;
+      data[idx + 2] = slopeNorm;
       data[idx + 3] = 1.0;
-      if (halfData) {
-        const hh = THREE.DataUtils.toHalfFloat(h);
-        halfData[idx] = hh;
-        halfData[idx + 1] = hh;
-        halfData[idx + 2] = hh;
+    }
+  }
+
+  // Stamp submerged/emergent river boulders & driftwood logs into waterDepthTex:
+  // R raises effective ground near obstacle collar -> crisp tight zero-refraction contact rim;
+  // G stamps upstream bow-wave collar + downstream lacy V-wake foam ribbon!
+  const obstacles = getWaterDepthObstacles(terrain);
+  for (let oi = 0; oi < obstacles.length; oi++) {
+    const ob = obstacles[oi];
+    const rMax = Math.max(ob.rx, ob.rz);
+    const wakeReach = rMax * 2.4 + 0.65;
+    const obCStart = Math.max(cStart, Math.floor(((ob.x - wakeReach + worldRadius) / worldDiameter) * maxIdx));
+    const obCEnd = Math.min(cEnd, Math.ceil(((ob.x + wakeReach + worldRadius) / worldDiameter) * maxIdx));
+    const obRStart = Math.max(rStart, Math.floor(((ob.z - wakeReach + worldRadius) / worldDiameter) * maxIdx));
+    const obREnd = Math.min(rEnd, Math.ceil(((ob.z + wakeReach + worldRadius) / worldDiameter) * maxIdx));
+    if (obCStart > obCEnd || obRStart > obREnd) continue;
+
+    const cosY = Math.cos(ob.ry);
+    const sinY = Math.sin(ob.ry);
+    const invRx = 1 / Math.max(0.18, ob.rx);
+    const invRz = 1 / Math.max(0.18, ob.rz);
+    const hasFlow = Math.hypot(ob.flowDx, ob.flowDz) > 0.05;
+    const fLen = Math.max(0.001, Math.hypot(ob.flowDx, ob.flowDz));
+    const fDx = ob.flowDx / fLen;
+    const fDz = ob.flowDz / fLen;
+    const pDx = -fDz;
+    const pDz = fDx;
+    const wStr = ob.wakeStrength ?? 0.92;
+    const collarHeight = Math.min(ob.topY, ob.waterY + 0.14);
+
+    for (let row = obRStart; row <= obREnd; row++) {
+      const wz = -worldRadius + (row / maxIdx) * worldDiameter;
+      const dz = wz - ob.z;
+      const rowOff = row * size;
+      for (let col = obCStart; col <= obCEnd; col++) {
+        const wx = -worldRadius + (col / maxIdx) * worldDiameter;
+        const dx = wx - ob.x;
+
+        // Rotated ellipse normalized radius
+        const lx = dx * cosY - dz * sinY;
+        const lz = dx * sinY + dz * cosY;
+        const eDist = Math.hypot(lx * invRx, lz * invRz);
+
+        const idx = (rowOff + col) * 4;
+        if (eDist < 1.32) {
+          const domeBlend = eDist <= 0.85 ? 1.0 : Math.max(0, 1.0 - (eDist - 0.85) / 0.47);
+          const smoothDome = domeBlend * domeBlend * (3 - 2 * domeBlend);
+          const stampedY = collarHeight - (1.0 - smoothDome) * 0.28;
+          if (stampedY > data[idx]) {
+            data[idx] = stampedY;
+          }
+          // Tight aerated collar ring around emergent/shallow stone perimeter (peaks right around eDist = 0.82..1.18)
+          const ringDelta = (eDist - 0.96) / 0.28;
+          const collarFoam = Math.exp(-ringDelta * ringDelta) * wStr;
+          if (collarFoam > data[idx + 1]) {
+            data[idx + 1] = Math.min(1.0, collarFoam);
+          }
+        }
+
+        if (hasFlow) {
+          const along = dx * fDx + dz * fDz;
+          const cross = Math.abs(dx * pDx + dz * pDz);
+          // Downstream bubbly wake behind rock + subtle upstream bow cushion
+          if (along > -rMax * 0.3 && along < wakeReach) {
+            const wakeAlongT = Math.max(0, along) / wakeReach;
+            const wakeHalfW = rMax * (0.72 + wakeAlongT * 0.48);
+            const crossNorm = cross / Math.max(0.15, wakeHalfW);
+            if (crossNorm < 1.0) {
+              const bowBoost = along < rMax * 0.35 ? 0.92 : 0.72;
+              const edgeCarve = Math.exp(-Math.pow((crossNorm - 0.58) / 0.38, 2)) * 0.55 + (1 - crossNorm) * 0.45;
+              const fadeDown = Math.pow(Math.max(0, 1 - wakeAlongT), 1.35);
+              const wakeVal = fadeDown * edgeCarve * bowBoost * wStr;
+              if (wakeVal > data[idx + 1]) {
+                data[idx + 1] = Math.min(1.0, wakeVal);
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  if (halfData) {
+    for (let row = rStart; row <= rEnd; row++) {
+      const rowOff = row * size;
+      for (let col = cStart; col <= cEnd; col++) {
+        const idx = (rowOff + col) * 4;
+        halfData[idx] = THREE.DataUtils.toHalfFloat(data[idx]);
+        halfData[idx + 1] = THREE.DataUtils.toHalfFloat(data[idx + 1]);
+        halfData[idx + 2] = THREE.DataUtils.toHalfFloat(data[idx + 2]);
         halfData[idx + 3] = 15360;
       }
     }

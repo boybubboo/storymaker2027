@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { vec3 } from 'three/tsl';
 import {
   cliffLine,
   compile,
@@ -104,15 +105,33 @@ function getNodeStoneMaterial(
     const maps = getSharedMaps();
     if (
       opts.isGorge &&
+      opts.surface !== 'slate' &&
       (rock === 'gohrisch' || rock === 'limestone' || rock === 'sandstone')
     ) {
+      const gorgeSurf = getSurfaceMapBundle(
+        rock === 'limestone' ? 'travertine' : 'dune'
+      );
       const mat = geoloGorgeMaterial(rock, {
+        map: gorgeSurf.map as never,
+        normalRoughness: gorgeSurf.normalRoughness as never,
         weather: maps.weather as never,
         fractures: maps.fractures as never,
         laminae: maps.laminae as never,
         pores: maps.pores as never,
         waterDistance: Boolean(opts.hasWaterDistance),
-      }) as unknown as THREE.Material;
+      }) as unknown as THREE.MeshStandardMaterial;
+      const nodeMat = mat as unknown as { colorNode?: { mul?: (v: unknown) => unknown } };
+      if (nodeMat.colorNode && typeof nodeMat.colorNode.mul === 'function') {
+        const stoneTint =
+          rock === 'limestone'
+            ? vec3(0.72, 0.70, 0.66)
+            : rock === 'sandstone'
+              ? vec3(0.74, 0.68, 0.62)
+              : vec3(0.64, 0.61, 0.56);
+        (nodeMat as { colorNode: unknown }).colorNode = nodeMat.colorNode.mul(stoneTint);
+      }
+      mat.envMapIntensity = 0.14;
+      mat.metalness = 0.0;
       materialCache.set(cacheKey, mat);
       return mat;
     }
@@ -131,15 +150,18 @@ function getNodeStoneMaterial(
       joints: Boolean(opts.hasJoints),
       waterDistance: Boolean(opts.hasWaterDistance),
       waterline: opts.waterline ?? null,
-    }) as unknown as THREE.Material;
+    }) as unknown as THREE.MeshStandardMaterial;
+    mat.envMapIntensity = 0.16;
+    mat.metalness = 0.0;
     materialCache.set(cacheKey, mat);
     return mat;
   } catch (err) {
     console.warn('[GeoloJS] WebGPU material fallback:', err);
     const fallback = new THREE.MeshStandardMaterial({
       vertexColors: true,
-      roughness: 0.9,
-      metalness: 0.02,
+      roughness: 0.92,
+      metalness: 0.0,
+      envMapIntensity: 0.12,
       side: THREE.DoubleSide,
     });
     materialCache.set(cacheKey, fallback);
@@ -154,7 +176,8 @@ function getVertexColorMaterial(roughness = 0.92): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({
     vertexColors: true,
     roughness,
-    metalness: 0.02,
+    metalness: 0.0,
+    envMapIntensity: 0.12,
     side: THREE.DoubleSide,
   });
   materialCache.set(key, mat);
@@ -409,6 +432,77 @@ function buildSafeGorgeStations(
   };
 }
 
+/**
+ * Projects a freehand polyline onto its dominant chord axis so GeoloJS `cliffLine`
+ * receives strictly monotonic `s` stations and orthogonal `crest` offsets (`along(crest) === s`).
+ */
+function buildSafeCliffLineStations(
+  pathPoints: [number, number][],
+  terrain: TerrainData | undefined,
+  baseY: number,
+  height: number,
+  setback: number,
+  seed: number
+): {
+  originX: number;
+  originZ: number;
+  stations: { id: string; toe: [number, number, number]; crest: [number, number, number] }[];
+} | null {
+  const pts = resamplePolyline(pathPoints, 2.2, 14);
+  if (pts.length < 2) return null;
+  const originX = pts[0][0];
+  const originZ = pts[0][1];
+  const endX = pts[pts.length - 1][0];
+  const endZ = pts[pts.length - 1][1];
+  const chordX = endX - originX;
+  const chordZ = endZ - originZ;
+  const chordLen = Math.hypot(chordX, chordZ);
+  if (chordLen < 1.0) return null;
+  const ax = chordX / chordLen;
+  const az = chordZ / chordLen;
+  // Perpendicular horizontal normal so dot(normal, chordAxis) === 0
+  const nx = -az;
+  const nz = ax;
+
+  const projected: Array<{ s: number; u: number; wx: number; wz: number }> = [];
+  let lastS = -0.15;
+  for (let i = 0; i < pts.length; i++) {
+    const dx = pts[i][0] - originX;
+    const dz = pts[i][1] - originZ;
+    const s = dx * ax + dz * az;
+    const u = dx * nx + dz * nz;
+    if (i === 0) {
+      projected.push({ s: 0, u: 0, wx: originX, wz: originZ });
+      lastS = 0;
+    } else if (i === pts.length - 1) {
+      const finalS = Math.max(lastS + 0.25, s);
+      projected.push({ s: finalS, u, wx: pts[i][0], wz: pts[i][1] });
+    } else if (s > lastS + 0.22 && s < chordLen - 0.18) {
+      projected.push({ s, u, wx: pts[i][0], wz: pts[i][1] });
+      lastS = s;
+    }
+  }
+
+  if (projected.length < 2) return null;
+  const stations = projected.map((st, i) => {
+    const lx = st.s * ax + st.u * nx;
+    const lz = st.s * az + st.u * nz;
+    const localGround = sampleTerrainHeight(terrain, st.wx, st.wz);
+    const toeY = (Number.isFinite(localGround) ? localGround - baseY : 0) - 0.35;
+    const localH = height * (0.86 + 0.22 * Math.sin(i * 1.4 + seed));
+    return {
+      id: `cl_p_${i}`,
+      toe: [lx, toeY, lz] as [number, number, number],
+      crest: [lx + nx * setback, toeY + localH + 0.35, lz + nz * setback] as [
+        number,
+        number,
+        number,
+      ],
+    };
+  });
+  return { originX, originZ, stations };
+}
+
 function buildFeatureGroup(
   feat: GeoloPlacedFeature,
   terrain: TerrainData | undefined
@@ -531,13 +625,16 @@ function buildFeatureGroup(
         scree: Math.max(0, Math.min(96, Math.round(feat.scree ?? 24))),
       });
 
-      const mat = getNodeStoneMaterial((feat.gorgeMaterial ?? 'gohrisch') as GeoloRock, {
-        surface: feat.stoneSurface,
-        moss: feat.moss,
-        isGorge: true,
-        hasOcclusion: true,
-        hasJoints: true,
-      });
+      const mat = getNodeStoneMaterial(
+        feat.stoneSurface === 'slate' ? 'granite' : ((feat.gorgeMaterial ?? 'gohrisch') as GeoloRock),
+        {
+          surface: feat.stoneSurface,
+          moss: feat.moss,
+          isGorge: feat.stoneSurface !== 'slate',
+          hasOcclusion: true,
+          hasJoints: true,
+        }
+      );
 
       for (const sec of result.sections) {
         if (sec.rock.indices.length > 0) {
@@ -546,13 +643,13 @@ function buildFeatureGroup(
         }
         if (sec.bed.indices.length > 0) {
           const bedGeo = ensureNormalsAndGeo(sec.bed);
-          const bedMat = getVertexColorMaterial(0.84);
+          const bedMat = getVertexColorMaterial(0.92);
           group.add(configureMesh(new THREE.Mesh(bedGeo, bedMat), feat, `GorgeBed_${sec.id}`));
         }
       }
 
-      // Sink bed slightly below carved heightmap center so walls seat solidly
-      const sinkY = feat.carved ? -(feat.depth ?? 2.2) * 0.25 : -(feat.depth ?? 2.2);
+      // Sink bed deeply into carved banks so rock walls emerge organically out of the stream edges
+      const sinkY = feat.carved ? -(feat.depth ?? 2.2) * 0.78 : -(feat.depth ?? 2.2);
       const anchorGround = hasCustomPath ? sampleTerrainHeight(terrain, anchorX, anchorZ) : safeBaseY;
       group.position.set(
         anchorX,
@@ -569,15 +666,41 @@ function buildFeatureGroup(
       const h = Math.max(1.2, feat.height ?? 3.8);
       const setback = Math.max(0.2, feat.setback ?? 1.4);
       const curve = feat.curve ?? 0.3;
-      const pts = buildCurvedPath(length, curve, 5);
-      const stations = pts.map(([px, pz], i) => {
-        const localH = h * (0.86 + 0.24 * Math.sin(i * 1.4 + feat.seed));
-        return {
-          id: `cl_${i}`,
-          toe: [px, -0.35, pz] as [number, number, number],
-          crest: [px, localH, pz - setback] as [number, number, number],
-        };
-      });
+      const hasCustomPath = Array.isArray(feat.pathPoints) && feat.pathPoints.length >= 2;
+      const customStations = hasCustomPath
+        ? buildSafeCliffLineStations(feat.pathPoints!, terrain, safeBaseY, h, setback, feat.seed)
+        : null;
+
+      let anchorX = feat.x;
+      let anchorZ = feat.z;
+      let anchorYaw = feat.yaw;
+      let anchorScale = Math.max(0.2, feat.scale);
+      let stations: {
+        id: string;
+        toe: [number, number, number];
+        crest: [number, number, number];
+      }[];
+
+      if (customStations) {
+        stations = customStations.stations;
+        anchorX = customStations.originX;
+        anchorZ = customStations.originZ;
+        anchorYaw = 0;
+        anchorScale = 1;
+      } else {
+        const pts = buildCurvedPath(length, curve, 5);
+        stations = pts.map(([px, pz], i) => {
+          const localH = h * (0.86 + 0.24 * Math.sin(i * 1.4 + feat.seed));
+          return {
+            id: `cl_${i}`,
+            toe: [px, -0.35, pz] as [number, number, number],
+            crest: [px, localH, pz - setback] as [number, number, number],
+          };
+        });
+      }
+
+      const anchorGround = hasCustomPath ? sampleTerrainHeight(terrain, anchorX, anchorZ) : safeBaseY;
+      const safeAnchorY = Number.isFinite(anchorGround) ? anchorGround : safeBaseY;
 
       const res = cliffLine({
         id: feat.id,
@@ -586,7 +709,7 @@ function buildFeatureGroup(
         seed: feat.seed,
         depth: Math.max(0.4, feat.depth ?? 1.6),
         erosion: Math.max(0, Math.min(1, feat.erosion ?? 0.45)),
-        waterLevel: feat.waterLevel ?? IslandTerrain.waterLevel - safeBaseY,
+        waterLevel: feat.waterLevel ?? IslandTerrain.waterLevel - safeAnchorY,
         lod: feat.lod,
       });
 
@@ -611,9 +734,9 @@ function buildFeatureGroup(
         moss: feat.moss,
       });
       group.add(configureMesh(new THREE.Mesh(geo, mat), feat, 'GeoloCliffLine'));
-      group.position.set(feat.x, safeBaseY, feat.z);
-      group.rotation.y = feat.yaw;
-      group.scale.setScalar(Math.max(0.2, feat.scale));
+      group.position.set(anchorX, safeAnchorY, anchorZ);
+      group.rotation.y = anchorYaw;
+      group.scale.setScalar(anchorScale);
       return group;
     }
 
@@ -621,7 +744,14 @@ function buildFeatureGroup(
       const length = Math.max(4, feat.length ?? 14);
       const h = Math.max(1.5, feat.height ?? 4.2);
       const curve = feat.curve ?? 0.22;
-      const path = buildCurvedPath(length, curve, 6);
+      const hasCustomPath = Array.isArray(feat.pathPoints) && feat.pathPoints.length >= 2;
+      const resampled = hasCustomPath ? resamplePolyline(feat.pathPoints!, 2.0, 18) : [];
+      const useCustom = resampled.length >= 2;
+      const anchorX = useCustom ? resampled[0][0] : feat.x;
+      const anchorZ = useCustom ? resampled[0][1] : feat.z;
+      const path: [number, number][] = useCustom
+        ? resampled.map(([wx, wz]) => [wx - anchorX, wz - anchorZ])
+        : buildCurvedPath(length, curve, 6);
       const dipRad = ((feat.dipAngle ?? 26) * Math.PI) / 180;
       const dip: [number, number, number] = [
         Math.sin(dipRad) * 0.45,
@@ -648,17 +778,25 @@ function buildFeatureGroup(
           : 'slate',
         moss: feat.moss,
       });
+      const anchorGround = useCustom ? sampleTerrainHeight(terrain, anchorX, anchorZ) : safeBaseY;
       group.add(configureMesh(new THREE.Mesh(geo, mat), feat, 'GeoloSlateFace'));
-      group.position.set(feat.x, safeBaseY, feat.z);
-      group.rotation.y = feat.yaw;
-      group.scale.setScalar(Math.max(0.2, feat.scale));
+      group.position.set(anchorX, Number.isFinite(anchorGround) ? anchorGround : safeBaseY, anchorZ);
+      group.rotation.y = useCustom ? 0 : feat.yaw;
+      group.scale.setScalar(useCustom ? 1 : Math.max(0.2, feat.scale));
       return group;
     }
 
     if (feat.category === 'soilProfile') {
       const length = Math.max(4, feat.length ?? 12);
       const h = Math.max(1.2, feat.height ?? 2.8);
-      const path = buildCurvedPath(length, feat.curve ?? 0.16, 8);
+      const hasCustomPath = Array.isArray(feat.pathPoints) && feat.pathPoints.length >= 2;
+      const resampled = hasCustomPath ? resamplePolyline(feat.pathPoints!, 2.0, 18) : [];
+      const useCustom = resampled.length >= 2;
+      const anchorX = useCustom ? resampled[0][0] : feat.x;
+      const anchorZ = useCustom ? resampled[0][1] : feat.z;
+      const path: [number, number][] = useCustom
+        ? resampled.map(([wx, wz]) => [wx - anchorX, wz - anchorZ])
+        : buildCurvedPath(length, feat.curve ?? 0.16, 8);
       const res = soilProfile({
         id: feat.id,
         seed: feat.seed,
@@ -671,10 +809,15 @@ function buildFeatureGroup(
       });
       const geo = ensureNormalsAndGeo(res);
       const mat = getVertexColorMaterial(0.95);
+      const anchorGround = useCustom ? sampleTerrainHeight(terrain, anchorX, anchorZ) : safeBaseY;
       group.add(configureMesh(new THREE.Mesh(geo, mat), feat, 'GeoloSoilProfile'));
-      group.position.set(feat.x, safeBaseY - 0.15, feat.z);
-      group.rotation.y = feat.yaw;
-      group.scale.setScalar(Math.max(0.2, feat.scale));
+      group.position.set(
+        anchorX,
+        (Number.isFinite(anchorGround) ? anchorGround : safeBaseY) - 0.15,
+        anchorZ
+      );
+      group.rotation.y = useCustom ? 0 : feat.yaw;
+      group.scale.setScalar(useCustom ? 1 : Math.max(0.2, feat.scale));
       return group;
     }
 
@@ -719,15 +862,61 @@ function buildFeatureGroup(
 
     if (feat.category === 'stoneScatter') {
       const spread = Math.max(2, feat.spread ?? 7);
-      const localTerrain = makeFlatGrid(spread + 2, () => 0, 8);
+      const hasCustomPath = Array.isArray(feat.pathPoints) && feat.pathPoints.length >= 2;
+      const resampledPath = hasCustomPath ? resamplePolyline(feat.pathPoints!, 2.0, 20) : [];
+      const useCustomPath = resampledPath.length >= 2;
+      const anchorX = feat.x;
+      const anchorZ = feat.z;
+      const anchorGround = useCustomPath ? sampleTerrainHeight(terrain, anchorX, anchorZ) : safeBaseY;
+      const safeAnchorY = Number.isFinite(anchorGround) ? anchorGround : safeBaseY;
+
+      let gridHalfSpan = spread + 2;
+      let relLine: [number, number][] | null = null;
+      if (useCustomPath) {
+        relLine = resampledPath.map(([wx, wz]) => [wx - anchorX, wz - anchorZ] as [number, number]);
+        let maxR = 2;
+        for (const [rx, rz] of relLine) {
+          maxR = Math.max(maxR, Math.abs(rx), Math.abs(rz));
+        }
+        gridHalfSpan = Math.min(80, maxR + Math.max(3.5, spread));
+      }
+
+      const localTerrain = makeFlatGrid(
+        gridHalfSpan,
+        useCustomPath
+          ? (lx, lz) => sampleTerrainHeight(terrain, anchorX + lx, anchorZ + lz) - safeAnchorY
+          : () => 0,
+        useCustomPath ? 24 : 8
+      );
       const kind = feat.stoneKind ?? 'boulder';
       const rock = feat.rock ?? 'granite';
-      const count = Math.max(1, Math.min(42, Math.round(feat.count ?? 12)));
+      const count = Math.max(1, Math.min(64, Math.round(feat.count ?? 12)));
       const minD = Math.max(0.12, feat.minDia ?? 0.45);
       const maxD = Math.max(minD + 0.1, feat.maxDia ?? 1.45);
 
-      const sectionSpec =
-        feat.scatterMode === 'talusFan'
+      const sectionSpec = useCustomPath && relLine
+        ? {
+            id: feat.id,
+            line: relLine,
+            width:
+              feat.scatterMode === 'talusFan'
+                ? Math.max(2.6, spread * 0.85)
+                : feat.scatterMode === 'cluster'
+                  ? Math.max(2.2, spread * 0.72)
+                  : Math.max(1.2, spread * 0.45),
+            kind: kind as never,
+            rock: rock as never,
+            count,
+            diameter: [minD, maxD] as [number, number],
+            settings: {
+              weathering: feat.weathering ?? 0.45,
+              age: feat.age ?? 0.6,
+              transport: feat.transport ?? (feat.scatterMode === 'lining' ? 0.5 : 0.35),
+              toolMarks: feat.toolMarks ?? false,
+              embed: 0.16,
+            },
+          }
+        : feat.scatterMode === 'talusFan'
           ? {
               id: feat.id,
               area: [
@@ -810,9 +999,9 @@ function buildFeatureGroup(
       }
 
       // Snap center gently onto terrain slope
-      group.position.set(feat.x, safeBaseY, feat.z);
-      group.rotation.y = feat.yaw;
-      group.scale.setScalar(Math.max(0.2, feat.scale));
+      group.position.set(anchorX, safeAnchorY, anchorZ);
+      group.rotation.y = useCustomPath ? 0 : feat.yaw;
+      group.scale.setScalar(useCustomPath ? 1 : Math.max(0.2, feat.scale));
       return group;
     }
   } catch (err) {
@@ -1051,9 +1240,97 @@ export function carveGeoloCliffEdgeIntoTerrain(
   const heights = terrain.heights.slice();
   const layers = terrain.layers.slice();
 
+  const hasCustomPath = Array.isArray(feat.pathPoints) && feat.pathPoints.length >= 2;
+  const raiseH = Math.max(0.8, (feat.height ?? 3.6) * (hasCustomPath ? 1 : feat.scale) * 0.72);
+
+  if (hasCustomPath) {
+    const pts = feat.pathPoints!;
+    const cum: number[] = [0];
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    for (let i = 0; i < pts.length; i++) {
+      minX = Math.min(minX, pts[i][0]);
+      maxX = Math.max(maxX, pts[i][0]);
+      minZ = Math.min(minZ, pts[i][1]);
+      maxZ = Math.max(maxZ, pts[i][1]);
+      if (i > 0) {
+        cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+      }
+    }
+    const pad = 16;
+    const totalLen = Math.max(0.001, cum[cum.length - 1]);
+    const sampledGroundAtPts = pts.map(([px, pz]) => sampleTerrainHeight(terrain, px, pz));
+
+    for (let iz = 0; iz <= size; iz++) {
+      const wz = (iz / size) * 2 * r - r;
+      if (wz < minZ - pad || wz > maxZ + pad) continue;
+      for (let ix = 0; ix <= size; ix++) {
+        const wx = (ix / size) * 2 * r - r;
+        if (wx < minX - pad || wx > maxX + pad) continue;
+
+        let bestDist = Infinity;
+        let bestS = 0;
+        let bestSignedBack = 0;
+        let bestGround = 0;
+
+        for (let i = 0; i < pts.length - 1; i++) {
+          const ax = pts[i][0];
+          const az = pts[i][1];
+          const bx = pts[i + 1][0];
+          const bz = pts[i + 1][1];
+          const abx = bx - ax;
+          const abz = bz - az;
+          const ab2 = abx * abx + abz * abz;
+          const len = Math.sqrt(Math.max(1e-6, ab2));
+          const tSeg = ab2 > 1e-6 ? clamp(((wx - ax) * abx + (wz - az) * abz) / ab2, 0, 1) : 0;
+          const px = ax + abx * tSeg;
+          const pz = az + abz * tSeg;
+          const d = Math.hypot(wx - px, wz - pz);
+          if (d < bestDist) {
+            bestDist = d;
+            bestS = cum[i] + len * tSeg;
+            // Same outward normal (-dz, dx) used by cliffLine setback & crest
+            const nx = -abz / len;
+            const nz = abx / len;
+            bestSignedBack = (wx - px) * nx + (wz - pz) * nz;
+            bestGround = sampledGroundAtPts[i] * (1 - tSeg) + sampledGroundAtPts[i + 1] * tSeg;
+          }
+        }
+
+        if (bestDist > 15 || bestSignedBack < -3.5 || bestSignedBack > 14) continue;
+        const u = bestS / totalLen;
+        const endFade = Math.max(0.25, smoothstep(0, 0.08, u) * (1 - smoothstep(0.92, 1, u)));
+        const stepMask =
+          smoothstep(-0.8, 2.2, bestSignedBack) * (1 - smoothstep(7.5, 13.5, bestSignedBack));
+        const frontCut = 1 - smoothstep(-0.5, 1.2, Math.abs(bestSignedBack + 1.2));
+        const idx = iz * stride + ix;
+
+        if (stepMask > 0.01) {
+          const target = bestGround + raiseH;
+          heights[idx] =
+            heights[idx] * (1 - stepMask * endFade) +
+            Math.max(heights[idx], target) * (stepMask * endFade);
+          if (Math.abs(bestSignedBack) < 2.2 && endFade > 0.35) {
+            layers[idx] = feat.category === 'soilProfile' ? 6 : 2;
+          }
+        } else if (frontCut > 0.2) {
+          heights[idx] -= frontCut * endFade * 0.35;
+        }
+      }
+    }
+
+    return {
+      ...terrain,
+      heights,
+      layers,
+      revision: terrain.revision + 1,
+    };
+  }
+
   const length = Math.max(6, feat.length ?? 20) * Math.max(0.3, feat.scale);
   const halfLen = length * 0.52;
-  const raiseH = Math.max(0.8, (feat.height ?? 3.6) * feat.scale * 0.72);
   const curve = feat.curve ?? 0.25;
   const cosY = Math.cos(-feat.yaw);
   const sinY = Math.sin(-feat.yaw);
@@ -1096,5 +1373,76 @@ export function carveGeoloCliffEdgeIntoTerrain(
     heights,
     layers,
     revision: terrain.revision + 1,
+  };
+}
+
+/**
+ * Builds a paired GeoloJS rock/slate canyon wall feature hugging a painted water channel stroke.
+ * Returns null for `terrainSoil` and `iceShelf` which render purely through sculpted terrain & water frost.
+ */
+export function buildGeoloWaterSidesFeature(
+  strokePts: [number, number][],
+  strokeId: string,
+  sideWallMaterial: string | undefined,
+  width = 5.5,
+  wallHeight = 2.6,
+  moss = 0.65
+): GeoloPlacedFeature | null {
+  if (!strokePts || strokePts.length < 2) return null;
+  if (
+    sideWallMaterial !== 'geoloLimestone' &&
+    sideWallMaterial !== 'geoloGohrisch' &&
+    sideWallMaterial !== 'geoloSandstone' &&
+    sideWallMaterial !== 'slateWall'
+  ) {
+    return null;
+  }
+
+  const mid = strokePts[Math.floor(strokePts.length / 2)];
+  const gorgeMat =
+    sideWallMaterial === 'geoloLimestone'
+      ? 'limestone'
+      : sideWallMaterial === 'geoloSandstone'
+        ? 'sandstone'
+        : 'gohrisch';
+  const isSlate = sideWallMaterial === 'slateWall';
+  const totalSpan = strokePts.reduce(
+    (acc, p, i) => (i === 0 ? 0 : acc + Math.hypot(p[0] - strokePts[i - 1][0], p[1] - strokePts[i - 1][1])),
+    0
+  );
+
+  return {
+    id: `water-side-${strokeId}`,
+    label: isSlate
+      ? 'Slate Water Sides'
+      : gorgeMat === 'limestone'
+        ? 'Limestone Water Sides'
+        : gorgeMat === 'sandstone'
+          ? 'Sandstone Water Sides'
+          : 'Gohrisch Water Sides',
+    category: 'gorge',
+    x: mid[0],
+    yOffset: -Math.max(0.54, wallHeight * 0.28),
+    z: mid[1],
+    yaw: 0,
+    scale: 1,
+    seed: 42,
+    lod: 'near',
+    rock: isSlate ? 'granite' : gorgeMat,
+    stoneSurface: isSlate ? 'slate' : 'none',
+    moss,
+    weathering: 0.45,
+    gorgeMaterial: gorgeMat,
+    length: Math.max(8, Math.round(totalSpan)),
+    width: Math.max(2.4, width * 1.12),
+    depth: Math.max(1.8, wallHeight * 0.72),
+    wallHeight: Math.max(1.6, wallHeight),
+    meander: 0,
+    rockfall: true,
+    recess: 'none',
+    chock: false,
+    scree: 36,
+    carved: true,
+    pathPoints: strokePts.map(([px, pz]) => [px, pz] as [number, number]),
   };
 }

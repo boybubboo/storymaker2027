@@ -682,6 +682,7 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
   const lastCavesSigRef = useRef<string>('');
   const lastSurfaceVinesSigRef = useRef<string>('');
   const lastGeoloFeaturesSigRef = useRef<string>('');
+  const lastWaterfallsSigRef = useRef<string>('');
   const lastMossLichenSigRef = useRef<string>('');
   const lastTerrainRevRef = useRef<number>(-1);
   const lastWorldMapRevRef = useRef<number>(-1);
@@ -5123,6 +5124,10 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
           wmc.swampMist ? 1 : 0,
           wmc.bedTintColor ?? '',
           wmc.bankTintColor ?? '',
+          wmc.vegetationEnabled === false ? 0 : 1,
+          wmc.foliagePalette ?? '',
+          wmc.rockStyle ?? '',
+          wmc.sideWallMaterial ?? '',
           (wmc.ecosystemProps ?? [])
             .filter((p) => p.kind !== 'fish')
             .map((p) => `${p.kind}:${p.enabled ? 1 : 0}:${p.density.toFixed(2)}`)
@@ -5150,7 +5155,10 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
       .map((s) => `${s.id}:${s.kind}:${s.points.length}:${s.radius.toFixed(2)}:${s.hangLength.toFixed(2)}`)
       .join('|');
     const geoloFeaturesSig = (level.terrain?.geoloFeatures ?? [])
-      .map((f) => `${f.id}:${f.seed}:${f.yaw.toFixed(3)}:${f.scale.toFixed(2)}:${f.x.toFixed(1)}:${f.z.toFixed(1)}:${f.rock}:${f.stoneSurface ?? ''}:${f.carved ? 1 : 0}`)
+      .map((f) => `${f.id}:${f.seed}:${f.yaw.toFixed(3)}:${f.scale.toFixed(2)}:${f.x.toFixed(1)}:${f.z.toFixed(1)}:${f.rock}:${f.stoneSurface ?? ''}:${f.carved ? 1 : 0}:${f.pathPoints?.length ?? 0}`)
+      .join('|');
+    const waterfallsSig = (level.terrain?.waterfalls ?? [])
+      .map((w) => `${w.id}:${w.x.toFixed(1)}:${w.y.toFixed(1)}:${w.z.toFixed(1)}:${w.width.toFixed(1)}:${w.height.toFixed(1)}:${w.yaw.toFixed(2)}:${w.frozen ? 1 : 0}:${(w.freezeAmount ?? 0).toFixed(2)}:${w.icicleCount ?? 0}:${w.visible === false ? 0 : 1}`)
       .join('|');
     const mossLichenSig = (level.terrain?.mossLichenStrokes ?? [])
       .map((s) => `${s.id}:${s.mossType}:${s.points.length}:${s.radius.toFixed(2)}`)
@@ -5252,6 +5260,15 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
       ) {
         refs.islandHandles.updateGeoloFeaturesInPlace(level.terrain);
         lastGeoloFeaturesSigRef.current = geoloFeaturesSig;
+        didInPlaceUpdate = true;
+      }
+
+      if (
+        lastWaterfallsSigRef.current !== waterfallsSig &&
+        refs.islandHandles.updateWaterfallsInPlace
+      ) {
+        refs.islandHandles.updateWaterfallsInPlace(level.terrain);
+        lastWaterfallsSigRef.current = waterfallsSig;
         didInPlaceUpdate = true;
       }
 
@@ -5370,6 +5387,7 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
     lastCavesSigRef.current = cavesSig;
     lastSurfaceVinesSigRef.current = surfaceVinesSig;
     lastGeoloFeaturesSigRef.current = geoloFeaturesSig;
+    lastWaterfallsSigRef.current = waterfallsSig;
     lastMossLichenSigRef.current = mossLichenSig;
     lastTerrainRevRef.current = curTerrainRev;
     lastWorldMapRevRef.current = curWorldMapRev;

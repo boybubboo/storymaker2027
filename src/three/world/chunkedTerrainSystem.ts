@@ -868,8 +868,8 @@ export class ChunkedTerrainSystem {
         const h = this.sampleHeightApprox(wx, wz);
         const idx = (rowOff + col) * 4;
         outData[idx] = h;
-        outData[idx + 1] = h;
-        outData[idx + 2] = h;
+        outData[idx + 1] = 0;
+        outData[idx + 2] = 0;
         outData[idx + 3] = 1.0;
       }
     }

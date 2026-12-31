@@ -495,7 +495,9 @@ export type TerrainBrush =
   | 'eraseRocks'
   | 'eraseFlora'
   | 'eraseCave'
-  | 'carveGeoloGorge';
+  | 'carveGeoloGorge'
+  | 'carveGeoloEdge'
+  | 'carveGeoloStones';
 
 export type TerrainBrushFalloff = 'smooth' | 'dome' | 'peak' | 'plateau';
 
@@ -1041,12 +1043,74 @@ export interface WaterBodyConfig {
   bankStyle?: WaterBankStyle;
   /** Optional explicit swamp mist toggle for murky mires & bogs */
   swampMist?: boolean;
+  /** Per-water ice freeze cover (0 = liquid water .. 1 = solid frozen ice) */
+  iceFreeze?: number;
+  /** Ice breakup style: 'sheet' = solid glacial ice, 'edge' = frozen shore rim, 'packIce' = fractured drifting floes */
+  icePackMode?: 'sheet' | 'edge' | 'packIce';
+  /** 0..1 ice fracture / crystal crack line density */
+  iceFracture?: number;
+  /** 0..1 frost & snow dust coat along icy banks */
+  iceSnowRim?: number;
+  /** Underwater depth tint & sun-ray beam intensity when viewing from under lilies / below water */
+  underwaterTint?: string;
+  underwaterFogDensity?: number;
+  underwaterLightRays?: number;
+  /** Optional 3D rock/slate/ice bank wall material paired with this water body */
+  sideWallMaterial?: WaterSideWallMaterial;
+  sideWallHeight?: number;
+  /** Master botanical vegetation toggle (when false, suppresses plants/flowers/ferns/reeds/lilypads while keeping stones/pebbles) */
+  vegetationEnabled?: boolean;
+  /** Curated foliage palette theme ID */
+  foliagePalette?: WaterFoliagePaletteId;
+  /** Curated shoreline rock/cobble mineral look */
+  rockStyle?: WaterRockStyleId;
   /** True when this water body is currently highlighted in orange for scoped slider edits */
   highlighted?: boolean;
   /** Whether this water body is visible in the scene (default true) */
   visible?: boolean;
   /** Optional per-water-body ecosystem prop configuration */
   ecosystemProps?: WaterEcosystemPropSlot[];
+}
+
+export type WaterSideWallMaterial =
+  | 'terrainSoil'
+  | 'geoloLimestone'
+  | 'geoloGohrisch'
+  | 'geoloSandstone'
+  | 'slateWall'
+  | 'iceShelf';
+
+export type WaterFoliagePaletteId =
+  | 'woodlandFernsIrises'
+  | 'lilypadMarsh'
+  | 'mossyRapids'
+  | 'coastalMangrove'
+  | 'winterFrost'
+  | 'bareMineral';
+
+export type WaterRockStyleId =
+  | 'mossyRiverCobble'
+  | 'limestoneShelf'
+  | 'slateOutcrop'
+  | 'sandstoneBoulders'
+  | 'frostedGranite'
+  | 'cleanPebbles';
+
+export interface UserWaterfallConfig {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  width: number;
+  height: number;
+  flowSpeed?: number;
+  mistStrength?: number;
+  frozen?: boolean;
+  freezeAmount?: number;
+  icicleCount?: number;
+  visible?: boolean;
 }
 
 export type WaterEcosystemPresetId =
@@ -1058,7 +1122,24 @@ export type WaterEcosystemPresetId =
   | 'river'
   | 'pond'
   | 'lake'
-  | 'oceanReef';
+  | 'oceanReef'
+  | 'rapids'
+  | 'waterfall'
+  | 'spillway'
+  | 'underLilies'
+  | 'rainPond'
+  | 'surf'
+  | 'waveRide'
+  | 'beach'
+  | 'lagoon'
+  | 'mangroves'
+  | 'openSea'
+  | 'boatChannel'
+  | 'iceEdge'
+  | 'icicles'
+  | 'glacier'
+  | 'packIce'
+  | 'frozenFalls';
 
 export type WaterSoilType =
   | 'grass'
@@ -1075,7 +1156,9 @@ export type WaterSurfaceStyle =
   | 'flowing'
   | 'rapids'
   | 'murkySwamp'
-  | 'oceanSwell';
+  | 'oceanSwell'
+  | 'icy'
+  | 'spillway';
 
 export type WaterEcosystemPropKind =
   | 'lilypads'
@@ -1225,6 +1308,27 @@ export interface WaterMakerConfig {
   flowSpeed: number;
   /** Drifting low-lying swamp mist over murky water */
   swampMist: boolean;
+  /** Per-water ice freeze cover (0 = liquid .. 1 = solid frozen ice) */
+  iceFreeze?: number;
+  /** Ice breakup mode ('sheet' | 'edge' | 'packIce') */
+  icePackMode?: 'sheet' | 'edge' | 'packIce';
+  /** 0..1 ice fracture / crystal crack line density */
+  iceFracture?: number;
+  /** 0..1 frost & snow dust coat along icy banks */
+  iceSnowRim?: number;
+  /** Underwater depth tint & sun-ray shafts for sub-surface views */
+  underwaterTint?: string;
+  underwaterFogDensity?: number;
+  underwaterLightRays?: number;
+  /** Optional 3D sides/walls material carved/placed alongside splines */
+  sideWallMaterial?: WaterSideWallMaterial;
+  sideWallHeight?: number;
+  /** Master botanical vegetation toggle */
+  vegetationEnabled?: boolean;
+  /** Curated botanical foliage palette preset */
+  foliagePalette?: WaterFoliagePaletteId;
+  /** Curated shoreline rock & stone style */
+  rockStyle?: WaterRockStyleId;
   /** Fish species style ('minnows' tiny native stream fish, 'koi' storybook orange/green, or 'mixed') */
   fishSpecies?: 'minnows' | 'koi' | 'mixed';
   /** Tickable ecosystem props & wildlife with per-item density */
@@ -1478,6 +1582,8 @@ export interface TerrainData {
   mossLichenStrokes?: MossLichenStroke[];
   /** Optional GeoloJS procedural geological formations, gorges, riverbanks, cliff-lines, slate walls, soil profiles, outcrops, and stone scatters */
   geoloFeatures?: GeoloPlacedFeature[];
+  /** User-placed 3D waterfalls & frozen ice falls */
+  waterfalls?: UserWaterfallConfig[];
   /** True when created from scratch or synced from WorldMapData (removes circular shore cutoff) */
   freeformWorld?: boolean;
   /** Half-extent in meters for Lands larger than the default 156m island window */

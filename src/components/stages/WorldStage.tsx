@@ -126,6 +126,7 @@ import type {
   ViewportTool,
   VistaPropItem,
   VistaPropKind,
+  WaterMakerConfig,
   WorldDomainId,
 } from '../../types/maker';
 import { HERO_START_ENTITY_ID } from '../../types/maker';
@@ -154,6 +155,7 @@ import {
 } from '../../three/rendering/curveGuide';
 import {
   createDefaultWaterBodies,
+  createDefaultWaterMakerConfig,
   createInitialTerrain,
   createSideScrollerPresetConfig,
   getEnvironmentType,
@@ -161,6 +163,8 @@ import {
   getSideScrollerThemeLayers,
   levelBoardToWorld,
   levelWorldToBoard,
+  rebuildPaintedWaterOnTerrain,
+  resolveStrokeWaterConfig,
   resolveTexturePaletteSettings,
   sampleTerrainHeight,
   uid,
@@ -326,6 +330,161 @@ export const WorldStage: React.FC<{ store: MakerStore }> = ({ store }) => {
   const [stageMenuOpen, setStageMenuOpen] = useState(false);
   const [activeGladeShot, setActiveGladeShot] = useState<'gladeWide' | 'nigelLog' | 'tinyRock' | null>(null);
   const stageMenuRef = useRef<HTMLDivElement | null>(null);
+
+  const WATER_LOOK_STRIP_PRESETS: Array<{
+    id: 'clearBrook' | 'deepRiver' | 'mossyStone';
+    label: string;
+    swatch: string;
+    hint: string;
+    patch: Partial<WaterMakerConfig>;
+  }> = [
+    {
+      id: 'clearBrook',
+      label: 'Clear Brook',
+      swatch: '#2FA99B',
+      hint: 'Crystal shallow turquoise water over matte pebbles with crisp sunlight glints & caustics.',
+      patch: {
+        waterColor: '#2FA99B',
+        deepColor: '#0F414B',
+        clarity: 0.94,
+        murkiness: 0.06,
+        opacity: 0.78,
+        surfaceReflection: 0.84,
+        sunGlint: 1.15,
+        causticStrength: 1.08,
+        foamAmount: 0.56,
+        shoreFade: 0.22,
+        rockMossLichen: 0.88,
+        rockSpecular: 0.08,
+        shoreWetness: 0.82,
+      },
+    },
+    {
+      id: 'deepRiver',
+      label: 'Deep River',
+      swatch: '#217E9C',
+      hint: 'Rich emerald-blue river depth with crisp sky reflections, lively sparkles, and lacy whitecaps.',
+      patch: {
+        waterColor: '#217E9C',
+        deepColor: '#08293D',
+        clarity: 0.74,
+        murkiness: 0.24,
+        opacity: 0.88,
+        surfaceReflection: 0.96,
+        sunGlint: 1.25,
+        causticStrength: 0.88,
+        foamAmount: 0.74,
+        shoreFade: 0.34,
+        rockMossLichen: 0.92,
+        rockSpecular: 0.1,
+        shoreWetness: 0.92,
+      },
+    },
+    {
+      id: 'mossyStone',
+      label: 'Mossy Stone',
+      swatch: '#4A7C59',
+      hint: 'Storybook forest creek with lush velvet-moss cobbles, warm matte banks, and soft dappled sheen.',
+      patch: {
+        waterColor: '#2B8A7C',
+        deepColor: '#0E312B',
+        clarity: 0.82,
+        murkiness: 0.16,
+        opacity: 0.82,
+        surfaceReflection: 0.74,
+        sunGlint: 0.95,
+        causticStrength: 0.94,
+        foamAmount: 0.48,
+        shoreFade: 0.28,
+        rockMossLichen: 1.28,
+        rockSpecular: 0.05,
+        rockStyle: 'mossyRiverCobble',
+        shoreWetness: 0.74,
+      },
+    },
+  ];
+
+  const applyWaterLookPreset = (look: (typeof WATER_LOOK_STRIP_PRESETS)[number]) => {
+    store.updateLevel(
+      `apply water look: ${look.label}`,
+      (lvl) => {
+        const base = lvl.terrain ?? createInitialTerrain();
+        const curCfg: WaterMakerConfig = {
+          ...createDefaultWaterMakerConfig(),
+          ...(base.waterMakerConfig ?? {}),
+        };
+        const nextCfg: WaterMakerConfig = { ...curCfg, ...look.patch };
+        const curStrokes = base.paintedWaterStrokes ?? [];
+        const curBodies = base.waterBodies ?? [];
+        const hasHlStrokes = curStrokes.some((s) => s.highlighted);
+        const hasHlBodies = curBodies.some((wb) => wb.highlighted);
+        const selId = store.selectedWaterBodyId;
+        const hasSelTarget = Boolean(
+          selId &&
+            (curBodies.some((wb) => wb.id === selId) ||
+              curStrokes.some((s) => `water-stroke-${s.id}` === selId))
+        );
+        const scoped = hasHlStrokes || hasHlBodies || hasSelTarget;
+
+        const nextStrokes = curStrokes.map((st) => {
+          const locked = resolveStrokeWaterConfig(st, curCfg);
+          const matchesTarget =
+            !scoped ||
+            Boolean(st.highlighted) ||
+            (!hasHlStrokes && !hasHlBodies && selId === `water-stroke-${st.id}`);
+          return matchesTarget
+            ? { ...st, config: { ...locked, ...look.patch } }
+            : st.config
+              ? st
+              : { ...st, config: locked };
+        });
+
+        const nextBodies = curBodies.map((wb) => {
+          const matchesTarget =
+            !scoped ||
+            Boolean(wb.highlighted) ||
+            (!hasHlStrokes && !hasHlBodies && selId === wb.id);
+          if (!matchesTarget) return wb;
+          return {
+            ...wb,
+            waterColor: look.patch.waterColor ?? wb.waterColor,
+            deepMurkColor: look.patch.deepColor ?? wb.deepMurkColor,
+            clarity: look.patch.clarity ?? wb.clarity,
+            murkiness: look.patch.murkiness ?? wb.murkiness,
+            opacity: look.patch.opacity ?? wb.opacity,
+            surfaceReflection: look.patch.surfaceReflection ?? wb.surfaceReflection,
+            sunGlint: look.patch.sunGlint ?? wb.sunGlint,
+            causticStrength: look.patch.causticStrength ?? wb.causticStrength,
+            foamAmount: look.patch.foamAmount ?? wb.foamAmount,
+            shoreFade: look.patch.shoreFade ?? wb.shoreFade,
+            ...(look.patch.rockStyle ? { rockStyle: look.patch.rockStyle } : {}),
+          };
+        });
+
+        let nextTerrain = {
+          ...base,
+          waterMakerConfig: nextCfg,
+          waterBodies: nextBodies,
+          paintedWaterStrokes: nextStrokes,
+          revision: (base.revision ?? 0) + 1,
+        };
+        if (nextStrokes.length > 0 && 'rockStyle' in look.patch) {
+          const rebuilt = rebuildPaintedWaterOnTerrain(nextTerrain);
+          nextTerrain = {
+            ...rebuilt,
+            waterMakerConfig: nextCfg,
+            waterBodies: rebuilt.waterBodies ?? nextBodies,
+            paintedWaterStrokes: rebuilt.paintedWaterStrokes ?? nextStrokes,
+          };
+        }
+        return {
+          ...lvl,
+          terrain: nextTerrain,
+        };
+      },
+      true
+    );
+  };
 
   useEffect(() => {
     if (!stageMenuOpen) return;
@@ -5462,6 +5621,69 @@ export const WorldStage: React.FC<{ store: MakerStore }> = ({ store }) => {
             />
           </div>
         )}
+
+        {/* WATER LOOK QUICK-TOGGLE BAR */}
+        {store.activeWorldDomain === 'water' &&
+          store.worldViewMode === '3d' &&
+          !isWorldMapScope &&
+          !immerseActive &&
+          (Boolean(store.selectedWaterBodyId) ||
+            brush === 'carveRiver' ||
+            brush === 'paintWaterLake' ||
+            (currentLevel.terrain?.paintedWaterStrokes?.length ?? 0) > 0 ||
+            (currentLevel.terrain?.waterBodies?.length ?? 0) > 0) && (() => {
+            const curCfg = {
+              ...createDefaultWaterMakerConfig(),
+              ...(currentLevel.terrain?.waterMakerConfig ?? {}),
+            };
+            const curBodies = currentLevel.terrain?.waterBodies ?? [];
+            const selBody =
+              curBodies.find((wb) => wb.highlighted) ??
+              curBodies.find((wb) => wb.id === store.selectedWaterBodyId) ??
+              null;
+            const activeCol = (selBody?.waterColor ?? curCfg.waterColor ?? '').toLowerCase();
+            return (
+              <div
+                className={`pointer-events-auto inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl max-w-full ${SKEUO_CHROME_BAR}`}
+              >
+                <span className="text-[10px] font-black uppercase tracking-wider text-[#DEC37E] px-1 shrink-0">
+                  Look
+                </span>
+                <div className="w-[1px] h-4 bg-[#2C352F] shrink-0" />
+                {WATER_LOOK_STRIP_PRESETS.map((look) => {
+                  const isActive =
+                    activeCol === look.swatch.toLowerCase() ||
+                    (look.id === 'mossyStone' &&
+                      activeCol === '#2b8a7c' &&
+                      (curCfg.rockMossLichen ?? 0) >= 1.15);
+                  return (
+                    <SkeuoHoverTip
+                      key={look.id}
+                      title={look.label}
+                      description={look.hint}
+                      placement="top"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => applyWaterLookPreset(look)}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-black border transition-colors shrink-0 ${
+                          isActive
+                            ? 'bg-[#DEC37E] text-[#1B1D19] border-[#2C352F]'
+                            : 'bg-[#161A17] text-[#EEF0EC] border-[#2C352F] hover:bg-white/10'
+                        }`}
+                      >
+                        <span
+                          className="w-2.5 h-2.5 rounded-xs border border-black/40 shrink-0"
+                          style={{ backgroundColor: look.swatch }}
+                        />
+                        <span>{look.label}</span>
+                      </button>
+                    </SkeuoHoverTip>
+                  );
+                })}
+              </div>
+            );
+          })()}
 
         {/* PRIMARY HEFTY SKEUOMORPHIC BOTTOM BAR */}
         {effectiveBuildStep === 'paintWorld' || effectiveBuildStep === 'paintLands' ? (

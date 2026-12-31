@@ -70,12 +70,18 @@ import {
   sampleTerrainHeight,
   uid,
 } from '../../utils/terrain';
-import { carveGeoloGorgeIntoTerrain } from '../../three/world/geoloBridge';
+import {
+  carveGeoloCliffEdgeIntoTerrain,
+  carveGeoloGorgeIntoTerrain,
+} from '../../three/world/geoloBridge';
 import type {
+  GeoloCliffLineKind,
   GeoloGorgeMaterial,
   GeoloLod,
   GeoloPlacedFeature,
   GeoloRock,
+  GeoloSoilPreset,
+  GeoloStoneKind,
   GeoloStoneSurface,
   PaintedWaterStroke,
 } from '../../types/maker';
@@ -4727,19 +4733,19 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
         ).__makerGeoloDrawConfig;
 
         const cfg = winCfg ?? {
-          gorgeMat: 'limestone' as GeoloGorgeMaterial,
-          width: Math.max(3.5, radius * 2),
-          depth: 1.5,
-          wallHeight: 2.5,
-          rockfall: false,
-          recess: 'none' as const,
-          chock: false,
-          scree: 44,
+          gorgeMat: 'gohrisch' as GeoloGorgeMaterial,
+          width: Math.max(4.5, radius * 2),
+          depth: 2.8,
+          wallHeight: 7.5,
+          rockfall: true,
+          recess: 'left' as const,
+          chock: true,
+          scree: 24,
           carve: true,
-          fillWater: true,
-          rock: 'limestone' as GeoloRock,
+          fillWater: false,
+          rock: 'gohrisch' as GeoloRock,
           stoneSurface: 'none' as const,
-          moss: 0.65,
+          moss: 0.45,
           seed: 42,
           lod: 'mid' as GeoloLod,
         };
@@ -4760,12 +4766,9 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
         if (totalSpan < 2.0) return;
 
         const midPt = pathPts[Math.floor(pathPts.length / 2)];
-        const isStreamLike = cfg.wallHeight <= 3.2 && cfg.depth <= 2.0;
         const feat: GeoloPlacedFeature = {
-          id: `geo_${isStreamLike ? 'stream' : 'gorge'}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
-          label: isStreamLike
-            ? `${cfg.gorgeMat === 'gohrisch' ? 'Gohrisch' : cfg.gorgeMat === 'limestone' ? 'Limestone' : 'Sandstone'} Stream`
-            : `${cfg.gorgeMat === 'gohrisch' ? 'Gohrisch' : cfg.gorgeMat === 'limestone' ? 'Limestone' : 'Sandstone'} Gorge`,
+          id: `geo_gorge_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+          label: `${cfg.gorgeMat === 'gohrisch' ? 'Gohrisch' : cfg.gorgeMat === 'limestone' ? 'Limestone' : 'Sandstone'} Gorge`,
           category: 'gorge',
           x: midPt[0],
           yOffset: 0,
@@ -4792,70 +4795,207 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
           pathPoints: pathPts,
         };
 
-        store.updateLevel(
-          isStreamLike ? 'draw stream spline' : 'draw gorge spline',
-          (lvl) => {
-            let next = lvl.terrain ?? createInitialTerrain();
-            if (cfg.fillWater) {
-              const waterCfg = next.waterMakerConfig ?? createDefaultWaterMakerConfig();
-              const avgGround =
-                pathPts.reduce((sum, [px, pz]) => sum + sampleTerrainHeight(next, px, pz), 0) /
-                pathPts.length;
-              const streamSurfaceOffset = Math.max(
-                -0.4,
-                Math.min(12.0, Math.round((avgGround - 0.16 - IslandTerrain.waterLevel) * 20) / 20)
-              );
-              const existingStrokes: PaintedWaterStroke[] = (next.paintedWaterStrokes ?? []).map(
-                (st) => ({
-                  ...st,
-                  points: st.points.map((p) => [p[0], p[1]] as [number, number]),
-                })
-              );
-              existingStrokes.push({
-                id: uid(),
-                mode: 'channel',
-                points: pathPts.map((p) => [p[0], p[1]] as [number, number]),
-                widthScale: 1,
-                config: {
-                  ...waterCfg,
-                  defaultWidth: Math.max(1.5, cfg.width * 0.48),
-                  depth: Math.max(0.55, Math.min(2.2, cfg.depth * 0.72)),
-                  waterLevelOffset: streamSurfaceOffset,
-                  autoHugGround: true,
-                  ecosystemProps: resolveWaterEcosystemProps(waterCfg).map((p) => ({ ...p })),
-                },
-              });
-              const preH =
-                next.waterPreSculptHeights &&
-                next.waterPreSculptHeights.length === next.heights.length
-                  ? next.waterPreSculptHeights
-                  : [...next.heights];
-              const preL =
-                next.waterPreSculptLayers &&
-                next.waterPreSculptLayers.length === next.layers.length
-                  ? next.waterPreSculptLayers
-                  : [...next.layers];
-              next = rebuildPaintedWaterOnTerrain({
-                ...next,
-                waterMakerConfig: waterCfg,
-                paintedWaterStrokes: existingStrokes,
-                waterPreSculptHeights: preH,
-                waterPreSculptLayers: preL,
-              });
-            }
-            if (cfg.carve) {
-              next = carveGeoloGorgeIntoTerrain(next, feat);
-            }
-            return {
-              ...lvl,
-              terrain: {
-                ...next,
-                geoloFeatures: [...(next.geoloFeatures ?? []), feat],
-                revision: next.revision + 1,
-              },
+        store.updateLevel('draw gorge spline', (lvl) => {
+          let next = lvl.terrain ?? createInitialTerrain();
+          if (cfg.carve) {
+            next = carveGeoloGorgeIntoTerrain(next, feat);
+          }
+          return {
+            ...lvl,
+            terrain: {
+              ...next,
+              geoloFeatures: [...(next.geoloFeatures ?? []), feat],
+              revision: next.revision + 1,
+            },
+          };
+        });
+        return;
+      }
+
+      if (brush === 'carveGeoloEdge') {
+        if (points.length < 2) return;
+        const winEdge = (
+          window as unknown as {
+            __makerGeoloEdgeConfig?: {
+              edgeCategory: 'cliffLine' | 'slateFace' | 'soilProfile';
+              cliffKind: GeoloCliffLineKind;
+              edgeHeight: number;
+              setback: number;
+              edgeErosion: number;
+              dipAngle: number;
+              soilPreset: GeoloSoilPreset;
+              carveEdge: boolean;
+              rock: GeoloRock;
+              stoneSurface: GeoloStoneSurface | 'none';
+              moss: number;
+              seed: number;
+              lod: GeoloLod;
             };
           }
+        ).__makerGeoloEdgeConfig;
+
+        const cfg = winEdge ?? {
+          edgeCategory: 'cliffLine' as const,
+          cliffKind: 'sandstone' as GeoloCliffLineKind,
+          edgeHeight: 3.6,
+          setback: 1.4,
+          edgeErosion: 0.45,
+          dipAngle: 26,
+          soilPreset: 'forestBrownEarth' as GeoloSoilPreset,
+          carveEdge: true,
+          rock: 'sandstone' as GeoloRock,
+          stoneSurface: 'none' as const,
+          moss: 0.4,
+          seed: 42,
+          lod: 'mid' as GeoloLod,
+        };
+
+        const pathPts: [number, number][] = [];
+        for (const p of points) {
+          const prev = pathPts[pathPts.length - 1];
+          if (!prev || Math.hypot(p.x - prev[0], p.z - prev[1]) >= 0.7) {
+            pathPts.push([Math.round(p.x * 100) / 100, Math.round(p.z * 100) / 100]);
+          }
+        }
+        if (pathPts.length < 2) return;
+        const totalSpan = pathPts.reduce(
+          (acc, p, i) =>
+            i === 0 ? 0 : acc + Math.hypot(p[0] - pathPts[i - 1][0], p[1] - pathPts[i - 1][1]),
+          0
         );
+        if (totalSpan < 1.5) return;
+
+        const midPt = pathPts[Math.floor(pathPts.length / 2)];
+        const feat: GeoloPlacedFeature = {
+          id: `geo_${cfg.edgeCategory}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+          label:
+            cfg.edgeCategory === 'slateFace'
+              ? 'Slate Wall Spline'
+              : cfg.edgeCategory === 'soilProfile'
+                ? 'Soil Bank Cut'
+                : `${cfg.cliffKind[0].toUpperCase()}${cfg.cliffKind.slice(1)} Bank Edge`,
+          category: cfg.edgeCategory,
+          x: midPt[0],
+          yOffset: 0,
+          z: midPt[1],
+          yaw: 0,
+          scale: 1,
+          seed: cfg.seed,
+          lod: cfg.lod,
+          rock: cfg.edgeCategory === 'slateFace' ? 'granite' : cfg.rock,
+          stoneSurface: cfg.stoneSurface,
+          moss: cfg.moss,
+          weathering: 0.45,
+          cliffLineKind: cfg.cliffKind,
+          length: Math.round(totalSpan),
+          height: cfg.edgeHeight,
+          setback: cfg.setback,
+          curve: 0,
+          erosion: cfg.edgeErosion,
+          dipAngle: cfg.dipAngle,
+          soilPreset: cfg.soilPreset,
+          slumps: true,
+          sheer: false,
+          rough: 0.5,
+          joint: 0.5,
+          plate: 0.7,
+          carved: cfg.carveEdge,
+          pathPoints: pathPts,
+        };
+
+        store.updateLevel('draw edge spline', (lvl) => {
+          let next = lvl.terrain ?? createInitialTerrain();
+          if (cfg.carveEdge) {
+            next = carveGeoloCliffEdgeIntoTerrain(next, feat);
+          }
+          return {
+            ...lvl,
+            terrain: {
+              ...next,
+              geoloFeatures: [...(next.geoloFeatures ?? []), feat],
+              revision: next.revision + 1,
+            },
+          };
+        });
+        return;
+      }
+
+      if (brush === 'carveGeoloStones') {
+        if (points.length < 2) return;
+        const winStone = (
+          window as unknown as {
+            __makerGeoloStoneConfig?: {
+              stoneKind: GeoloStoneKind;
+              scatterMode: 'cluster' | 'talusFan' | 'lining';
+              stoneCount: number;
+              stoneSpread: number;
+              rock: GeoloRock;
+              stoneSurface: GeoloStoneSurface | 'none';
+              moss: number;
+              seed: number;
+              lod: GeoloLod;
+            };
+          }
+        ).__makerGeoloStoneConfig;
+
+        const cfg = winStone ?? {
+          stoneKind: 'boulder' as GeoloStoneKind,
+          scatterMode: 'lining' as const,
+          stoneCount: 16,
+          stoneSpread: 4,
+          rock: 'granite' as GeoloRock,
+          stoneSurface: 'none' as const,
+          moss: 0.45,
+          seed: 42,
+          lod: 'mid' as GeoloLod,
+        };
+
+        const pathPts: [number, number][] = [];
+        for (const p of points) {
+          const prev = pathPts[pathPts.length - 1];
+          if (!prev || Math.hypot(p.x - prev[0], p.z - prev[1]) >= 0.7) {
+            pathPts.push([Math.round(p.x * 100) / 100, Math.round(p.z * 100) / 100]);
+          }
+        }
+        if (pathPts.length < 2) return;
+        const midPt = pathPts[Math.floor(pathPts.length / 2)];
+        const feat: GeoloPlacedFeature = {
+          id: `geo_stones_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+          label: `${cfg.stoneKind[0].toUpperCase()}${cfg.stoneKind.slice(1)} Path`,
+          category: 'stoneScatter',
+          x: midPt[0],
+          yOffset: 0,
+          z: midPt[1],
+          yaw: 0,
+          scale: 1,
+          seed: cfg.seed,
+          lod: cfg.lod,
+          rock: cfg.rock,
+          stoneSurface: cfg.stoneSurface,
+          moss: cfg.moss,
+          weathering: 0.45,
+          stoneKind: cfg.stoneKind,
+          scatterMode: cfg.scatterMode,
+          count: cfg.stoneCount,
+          spread: cfg.stoneSpread,
+          minDia: cfg.stoneKind === 'pebble' || cfg.stoneKind === 'chip' ? 0.16 : 0.45,
+          maxDia: cfg.stoneKind === 'pebble' || cfg.stoneKind === 'chip' ? 0.45 : 1.35,
+          age: 0.6,
+          transport: cfg.scatterMode === 'lining' ? 0.55 : 0.35,
+          pathPoints: pathPts,
+        };
+
+        store.updateLevel('draw stone path spline', (lvl) => {
+          const next = lvl.terrain ?? createInitialTerrain();
+          return {
+            ...lvl,
+            terrain: {
+              ...next,
+              geoloFeatures: [...(next.geoloFeatures ?? []), feat],
+              revision: next.revision + 1,
+            },
+          };
+        });
         return;
       }
 

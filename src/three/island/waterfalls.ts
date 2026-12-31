@@ -232,6 +232,10 @@ export interface OutdoorWaterfallSpec {
   foamColorHex?: string;
   flowSpeed?: number;
   plungeRadius?: number;
+  frozen?: boolean;
+  freezeAmount?: number;
+  icicleCount?: number;
+  mistStrength?: number;
 }
 
 export function buildOutdoorWaterfallRig(
@@ -291,11 +295,17 @@ export function buildOutdoorWaterfallRig(
   sheetGeo.setIndex(indices);
   sheetGeo.computeVertexNormals();
 
+  const freezeAmt = spec.frozen ? Math.max(0.85, spec.freezeAmount ?? 1.0) : Math.max(0, Math.min(1, spec.freezeAmount ?? 0));
+  const effectiveFlowSpeed = (spec.flowSpeed ?? 1.05) * (1 - freezeAmt * 0.94);
+
   const wfMat = createWaterfallTslMaterial(timeUniform, {
-    baseColorHex: spec.baseColorHex ?? (style === 'celToon' ? '#36BDF2' : '#2FA9D6'),
-    foamColorHex: spec.foamColorHex ?? '#EFFBFF',
-    flowSpeed: spec.flowSpeed ?? 1.05,
-    opacity: 0.9,
+    baseColorHex:
+      freezeAmt > 0.35
+        ? '#AEE2F4'
+        : spec.baseColorHex ?? (style === 'celToon' ? '#36BDF2' : '#2FA9D6'),
+    foamColorHex: freezeAmt > 0.35 ? '#F5FCFF' : spec.foamColorHex ?? '#EFFBFF',
+    flowSpeed: Math.max(0.03, effectiveFlowSpeed),
+    opacity: freezeAmt > 0.35 ? 0.94 : 0.9,
   });
 
   const rigPivot = new THREE.Group();
@@ -306,11 +316,11 @@ export function buildOutdoorWaterfallRig(
   sheetMesh.renderOrder = 3;
   rigPivot.add(sheetMesh);
 
-  // Moss-topped granite crest boulders framing the waterfall spill lip cleanly
+  // Moss-topped granite crest boulders framing the waterfall spill lip cleanly (frosted when frozen)
   const rockGeo = createFacetedRockGeometry(1.0, 1.0, 0.9, 1.0, 31);
   const wetGraniteMat = new THREE.MeshStandardMaterial({
-    color: '#4E5860',
-    roughness: 0.46,
+    color: freezeAmt > 0.35 ? '#96B2C4' : '#4E5860',
+    roughness: freezeAmt > 0.35 ? 0.28 : 0.46,
     flatShading: true,
   });
   for (const side of [-1, 1]) {
@@ -322,16 +332,47 @@ export function buildOutdoorWaterfallRig(
     rock.receiveShadow = true;
     rigPivot.add(rock);
   }
+
+  // Hanging translucent crystalline icicles along the waterfall crest & side ledges when frozen
+  if (freezeAmt > 0.18) {
+    const icicleTotal = Math.max(6, Math.min(28, spec.icicleCount ?? Math.round(spec.width * 2.6)));
+    const icicleGeo = new THREE.ConeGeometry(0.14, 1.0, 6, 1);
+    icicleGeo.rotateX(Math.PI); // Point downward
+    const icicleMat = new THREE.MeshPhysicalMaterial({
+      color: '#D4F2FF',
+      emissive: '#3D82A8',
+      emissiveIntensity: 0.14,
+      roughness: 0.1,
+      metalness: 0.05,
+      transmission: 0.42,
+      transparent: true,
+      opacity: 0.92,
+      flatShading: true,
+    });
+    for (let i = 0; i < icicleTotal; i++) {
+      const t = (i + 0.5) / icicleTotal;
+      const hash = Math.abs(Math.sin(i * 12.9898 + spec.width * 7.13) * 43758.5453) % 1;
+      const hash2 = Math.abs(Math.cos(i * 78.233 + 1.9) * 19341.21) % 1;
+      const len = dropH * (0.16 + hash * 0.46) * (0.45 + freezeAmt * 0.65);
+      const radScale = 0.65 + hash2 * 1.15;
+      const icicle = new THREE.Mesh(icicleGeo, icicleMat);
+      const xOff = (t - 0.5) * spec.width * 1.06;
+      const zOff = 0.28 + Math.sin(t * Math.PI) * 0.26 + (hash - 0.5) * 0.18;
+      icicle.scale.set(radScale, len, radScale);
+      icicle.position.set(xOff, dropH - len * 0.48, zOff);
+      rigPivot.add(icicle);
+    }
+  }
   g.add(rigPivot);
 
-  // Churning Plunge-Pool Foam Disc resting cleanly on water surface
+  // Churning Plunge-Pool Foam Disc (or crystalline ice shelf collar when frozen)
   const plungeR = spec.plungeRadius ?? Math.max(3.6, spec.width * 0.95);
   const foamGeo = new THREE.CircleGeometry(plungeR, 28);
   foamGeo.rotateX(-Math.PI / 2);
   const foamMat = createWaterfallPlungeFoamMaterial(
     timeUniform,
-    spec.foamColorHex ?? '#EFFBFF',
-    spec.flowSpeed ?? 1.05
+    freezeAmt > 0.35 ? '#E6F8FF' : spec.foamColorHex ?? '#EFFBFF',
+    Math.max(0.04, effectiveFlowSpeed)
   );
   const foamDisc = new THREE.Mesh(foamGeo, foamMat);
   foamDisc.position.set(botV.x, botV.y + 0.08, botV.z);
@@ -339,24 +380,70 @@ export function buildOutdoorWaterfallRig(
   g.add(foamDisc);
 
   // Soft curved rising mist veil wrapping the base of the cascade
-  const mistGeo = new THREE.CylinderGeometry(
-    plungeR * 0.68,
-    plungeR * 0.96,
-    Math.min(4.6, dropH * 0.45),
-    18,
-    1,
-    true,
-    -Math.PI * 0.45,
-    Math.PI * 0.9
-  );
-  const mistMat = createWaterfallMistMaterial(timeUniform, spec.flowSpeed ?? 1.05);
-  const mistMesh = new THREE.Mesh(mistGeo, mistMat);
-  mistMesh.position.set(botV.x, botV.y + Math.min(2.2, dropH * 0.22), botV.z);
-  mistMesh.rotation.y = yaw;
-  mistMesh.renderOrder = 5;
-  g.add(mistMesh);
+  const mistMult = spec.mistStrength ?? 1.0;
+  if (mistMult > 0.05 && freezeAmt < 0.85) {
+    const mistGeo = new THREE.CylinderGeometry(
+      plungeR * 0.68,
+      plungeR * 0.96,
+      Math.min(4.6, dropH * 0.45),
+      18,
+      1,
+      true,
+      -Math.PI * 0.45,
+      Math.PI * 0.9
+    );
+    const mistMat = createWaterfallMistMaterial(timeUniform, Math.max(0.15, effectiveFlowSpeed) * mistMult);
+    const mistMesh = new THREE.Mesh(mistGeo, mistMat);
+    mistMesh.position.set(botV.x, botV.y + Math.min(2.2, dropH * 0.22), botV.z);
+    mistMesh.rotation.y = yaw;
+    mistMesh.renderOrder = 5;
+    g.add(mistMesh);
+  }
 
   return g;
+}
+
+/**
+ * Builds user-placed waterfalls & frozen ice falls created from Lock -> Water.
+ */
+export function buildUserWaterfallsGroup(
+  terrain: TerrainData,
+  timeUniform: { value: number },
+  style: VisualStyleId
+): THREE.Group | null {
+  const list = (terrain.waterfalls ?? []).filter((w) => w.visible !== false);
+  if (list.length === 0) return null;
+
+  const group = new THREE.Group();
+  group.name = 'UserWaterfalls';
+  for (const wf of list) {
+    const h = Math.max(2.0, wf.height || 5.5);
+    const w = Math.max(1.2, wf.width || 3.5);
+    const yaw = wf.yaw ?? 0;
+    const dx = Math.sin(yaw) * Math.max(1.1, h * 0.34);
+    const dz = Math.cos(yaw) * Math.max(1.1, h * 0.34);
+    const botY = wf.y;
+    const topY = botY + h;
+    group.add(
+      buildOutdoorWaterfallRig(
+        {
+          id: wf.id,
+          topPos: [wf.x, topY, wf.z],
+          bottomPos: [wf.x + dx, botY, wf.z + dz],
+          width: w,
+          flowSpeed: wf.flowSpeed ?? 1.05,
+          mistStrength: wf.mistStrength ?? 1.0,
+          frozen: wf.frozen,
+          freezeAmount: wf.freezeAmount ?? (wf.frozen ? 1 : 0),
+          icicleCount: wf.icicleCount,
+          plungeRadius: Math.max(2.4, w * 0.92),
+        },
+        timeUniform,
+        style
+      )
+    );
+  }
+  return group;
 }
 
 /**

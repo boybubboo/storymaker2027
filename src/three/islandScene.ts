@@ -1,6 +1,7 @@
 export * from '../features/world/environment/islandAtmosphere';
 import * as THREE from 'three';
 import {
+  MeshPhysicalNodeMaterial,
   MeshStandardNodeMaterial,
 } from 'three/webgpu';
 import {
@@ -134,6 +135,7 @@ import {
   buildWaterBodiesGroup,
 } from './island/cavesAndWaterBodies';
 import {
+  buildUserWaterfallsGroup,
   buildWorldWaterfallsGroup,
 } from './island/waterfalls';
 import {
@@ -423,16 +425,19 @@ export function buildIslandMesh(
   // Rich clear blue water material — Beer-Lambert absorption, shallow caustics, Gerstner ripples & planar sky Fresnel
   const pureWaterBlue = new THREE.Color(biome.water).lerp(new THREE.Color('#2078EC'), 0.58);
   const oceanDeepBlue = pureWaterBlue.clone().multiply(new THREE.Color(0.36, 0.54, 0.84));
-  const waterMat = new MeshStandardNodeMaterial({
+  const waterMat = new MeshPhysicalNodeMaterial({
     color: pureWaterBlue,
-    emissive: new THREE.Color('#0E3B7D'),
-    emissiveIntensity: 0.16,
-    roughness: style === 'celToon' ? 0.28 : 0.12,
-    metalness: 0.08,
+    roughness: style === 'celToon' ? 0.16 : 0.055,
+    metalness: 0.02,
+    ior: 1.333,
+    reflectivity: 0.92,
+    clearcoat: 1.0,
+    clearcoatRoughness: style === 'celToon' ? 0.14 : 0.042,
     transparent: true,
-    opacity: 0.94,
+    opacity: 1.0,
     depthWrite: false,
   });
+  waterMat.envMapIntensity = 1.25;
   void waterNormal;
 
   const uOceanSurfaceY = uniform(
@@ -444,6 +449,22 @@ export function buildIslandMesh(
   );
   const uOceanAtmosphereSync = uniform(
     terrain.waterMakerConfig?.atmosphereSync !== false ? 1.0 : 0.0
+  );
+  const uOceanIceFreeze = uniform(
+    THREE.MathUtils.clamp(terrain.waterMakerConfig?.iceFreeze ?? 0, 0, 1)
+  );
+  const uOceanIcePack = uniform(
+    terrain.waterMakerConfig?.icePackMode === 'packIce'
+      ? 2
+      : terrain.waterMakerConfig?.icePackMode === 'edge'
+      ? 1
+      : 0
+  );
+  const uOceanIceFracture = uniform(
+    THREE.MathUtils.clamp(terrain.waterMakerConfig?.iceFracture ?? 0.35, 0, 1)
+  );
+  const uOceanIceSnowRim = uniform(
+    THREE.MathUtils.clamp(terrain.waterMakerConfig?.iceSnowRim ?? 0, 0, 1)
   );
 
   const oceanNodes = createWaterSurfaceNodes({
@@ -472,13 +493,20 @@ export function buildIslandMesh(
     waveSpeedNode: float(1.0),
     windRippleNode: float(0.65).add(windUniform.mul(0.55)),
     flowVecNode: vec2(0.18, 0.12),
+    iceFreezeNode: uOceanIceFreeze,
+    icePackNode: uOceanIcePack,
+    iceFractureNode: uOceanIceFracture,
+    iceSnowRimNode: uOceanIceSnowRim,
     boundsFade: true,
     useMeshEdgeFade: false,
   });
   waterMat.positionNode = oceanNodes.positionNode;
   waterMat.normalNode = oceanNodes.normalNode;
   waterMat.colorNode = oceanNodes.colorNode;
+  waterMat.emissiveNode = oceanNodes.emissiveNode;
   waterMat.roughnessNode = oceanNodes.roughnessNode;
+  waterMat.clearcoatNode = oceanNodes.clearcoatNode;
+  waterMat.clearcoatRoughnessNode = oceanNodes.clearcoatRoughnessNode;
 
   const water = new THREE.Mesh(waterGeo, waterMat);
   water.position.y = uOceanSurfaceY.value;
@@ -500,6 +528,10 @@ export function buildIslandMesh(
     uOceanMaxDepth.value = nextDepth;
     uOceanOpacity.value = nextOpacity;
     uOceanAtmosphereSync.value = cfg?.atmosphereSync !== false ? 1.0 : 0.0;
+    uOceanIceFreeze.value = THREE.MathUtils.clamp(cfg?.iceFreeze ?? 0, 0, 1);
+    uOceanIcePack.value = cfg?.icePackMode === 'packIce' ? 2 : cfg?.icePackMode === 'edge' ? 1 : 0;
+    uOceanIceFracture.value = THREE.MathUtils.clamp(cfg?.iceFracture ?? 0.35, 0, 1);
+    uOceanIceSnowRim.value = THREE.MathUtils.clamp(cfg?.iceSnowRim ?? 0, 0, 1);
     water.position.y = nextY;
     water.visible = nextVisible && nextOpacity > 0.004;
   };
@@ -622,6 +654,13 @@ export function buildIslandMesh(
   if (waterfallsGroup) {
     islandGroup.add(waterfallsGroup);
   }
+  const userWaterfallsContainer = new THREE.Group();
+  userWaterfallsContainer.name = 'UserWaterfallsContainer';
+  const initialUserWaterfalls = buildUserWaterfallsGroup(terrain, timeUniform, style);
+  if (initialUserWaterfalls) {
+    userWaterfallsContainer.add(initialUserWaterfalls);
+  }
+  islandGroup.add(userWaterfallsContainer);
 
   // Procedural Dirt, Shore & Trail Pebble Scatter
   let dirtPebbleMesh = buildDirtPebblesGroup(terrain, terrain.dirtAndRoadConfig);
@@ -659,6 +698,8 @@ export function buildIslandMesh(
     : buildRiverbedEcosystemGroup(terrain, timeUniform);
   if (riverbedEcosystemGroup) {
     islandGroup.add(riverbedEcosystemGroup);
+    populateWaterDepthTexture(terrain, waterDepthTexData, waterDepthTexSize, undefined, waterDepthTexHalfData);
+    waterDepthTex.needsUpdate = true;
   }
 
   // Scattered autumn ground leaves (single GPU InstancedMesh, shown in Fall season or when weather === 'leaves')
@@ -865,6 +906,7 @@ export function buildIslandMesh(
         riverbedEcosystemGroup = nextRiverbed;
         islandGroup.add(nextRiverbed);
       }
+      handles.refreshWaterDepthInPlace?.(nextTerrain);
 
       // Refresh river/lake/reef fish strictly against the updated terrain heights
       if (riverFish && riverFish.length > 0) {
@@ -1264,6 +1306,9 @@ export function buildIslandMesh(
         riverbedEcosystemGroup = nextRiverbed;
         islandGroup.add(nextRiverbed);
       }
+      if (!isWorldMapMode) {
+        handles.refreshWaterDepthInPlace?.(nextTerrain);
+      }
     },
     updateRiverRockUniforms: (cfg?: WaterMakerConfig) => {
       riverbedEcosystemGroup?.userData?.updateRockUniforms?.(cfg);
@@ -1286,6 +1331,18 @@ export function buildIslandMesh(
       }
       if (nextTerrain?.geoloFeatures && nextTerrain.geoloFeatures.length > 0) {
         geoloContainer.add(buildGeoloFeaturesGroup(nextTerrain));
+      }
+    },
+    updateWaterfallsInPlace: (nextTerrain) => {
+      if (userWaterfallsContainer.children.length > 0) {
+        disposeObject3D(userWaterfallsContainer);
+        userWaterfallsContainer.clear();
+      }
+      if (nextTerrain) {
+        const built = buildUserWaterfallsGroup(nextTerrain, timeUniform, style);
+        if (built) {
+          userWaterfallsContainer.add(built);
+        }
       }
     },
     volumetricAtmosphere,

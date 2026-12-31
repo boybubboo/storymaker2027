@@ -4,6 +4,7 @@ import {
   detectBridgesForRoadStroke,
   type BridgePieceKind,
 } from '../utils/terrain/roadBridges';
+import { buildGeoloWaterSidesFeature } from '../three/world/geoloBridge';
 import {
   ActionRegistry,
   buildMedievalDemoVillageLevel,
@@ -3687,6 +3688,52 @@ export function useMakerStore() {
                 waterStrokeId,
               }
             );
+          }
+
+          if (brush === 'carveRiver' && waterStrokeId) {
+            const committedStroke = (workingTerrain.paintedWaterStrokes ?? []).find(
+              (s) => s.id === waterStrokeId
+            );
+            const sideMat =
+              committedStroke?.config?.sideWallMaterial ??
+              workingTerrain.waterMakerConfig?.sideWallMaterial;
+            if (committedStroke && committedStroke.points.length >= 2) {
+              const sideFeat = buildGeoloWaterSidesFeature(
+                committedStroke.points,
+                committedStroke.id,
+                sideMat,
+                committedStroke.config?.defaultWidth ??
+                  workingTerrain.waterMakerConfig?.defaultWidth ??
+                  5.5,
+                committedStroke.config?.sideWallHeight ??
+                  workingTerrain.waterMakerConfig?.sideWallHeight ??
+                  2.6
+              );
+              if (sideFeat) {
+                const restGeolo = (workingTerrain.geoloFeatures ?? []).filter(
+                  (f) => f.id !== sideFeat.id
+                );
+                workingTerrain = {
+                  ...workingTerrain,
+                  geoloFeatures: [...restGeolo, sideFeat],
+                  revision: workingTerrain.revision + 1,
+                };
+              }
+            }
+          } else if (brush === 'eraseWater' && (workingTerrain.geoloFeatures?.length ?? 0) > 0) {
+            const activeStrokeIds = new Set(
+              (workingTerrain.paintedWaterStrokes ?? []).map((s) => `water-side-${s.id}`)
+            );
+            const keptGeolo = workingTerrain.geoloFeatures!.filter(
+              (f) => !f.id.startsWith('water-side-') || activeStrokeIds.has(f.id)
+            );
+            if (keptGeolo.length !== workingTerrain.geoloFeatures!.length) {
+              workingTerrain = {
+                ...workingTerrain,
+                geoloFeatures: keptGeolo,
+                revision: workingTerrain.revision + 1,
+              };
+            }
           }
 
           let nextEntities = lvl.entities;

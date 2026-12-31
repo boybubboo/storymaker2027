@@ -84,12 +84,12 @@ const TAB_ITEMS: {
   {
     id: 'gorge',
     label: 'Gorge',
-    sub: 'carve',
-    tipTitle: 'Gorge & Stream Bed',
+    sub: 'dry carve',
+    tipTitle: 'Dry Gorge & Canyon',
     tipDesc:
-      'Carves a winding channel straight into your terrain heightmap and wraps the walls in detailed **3D GeoloJS rock**.',
+      'Carves a dry winding ravine or canyon straight into your terrain and frames the walls in **3D GeoloJS rock**.',
     tipHint:
-      'Pick **Forest Stream** inside for a shallow brook bed, then add moving water in **Lock → Water → Carve River**.',
+      'Looking for flowing creeks, brooks, or waterfalls? Use **Lock → Water → Draw Spline** so water, foam, banks & foliage stay together.',
   },
   {
     id: 'edges',
@@ -171,9 +171,10 @@ export const TerrainGeoloSection: React.FC<{
   const [gorgeRecess, setGorgeRecess] = useState<'none' | 'left' | 'right'>('left');
   const [gorgeScree, setGorgeScree] = useState(24);
   const [gorgeCarve, setGorgeCarve] = useState(true);
-  const [gorgeFillWater, setGorgeFillWater] = useState(false);
 
   const isSplineArmed = activeTool === 'terrain' && brush === 'carveGeoloGorge';
+  const isEdgeSplineArmed = activeTool === 'terrain' && brush === 'carveGeoloEdge';
+  const isStoneSplineArmed = activeTool === 'terrain' && brush === 'carveGeoloStones';
 
   useEffect(() => {
     (window as unknown as Record<string, unknown>).__makerGeoloDrawConfig = {
@@ -186,7 +187,7 @@ export const TerrainGeoloSection: React.FC<{
       chock: gorgeChock,
       scree: gorgeScree,
       carve: gorgeCarve,
-      fillWater: gorgeFillWater,
+      fillWater: false,
       rock,
       stoneSurface,
       moss,
@@ -203,7 +204,6 @@ export const TerrainGeoloSection: React.FC<{
     gorgeChock,
     gorgeScree,
     gorgeCarve,
-    gorgeFillWater,
     rock,
     stoneSurface,
     moss,
@@ -253,6 +253,62 @@ export const TerrainGeoloSection: React.FC<{
   const [stoneAge, setStoneAge] = useState(0.6);
   const [stoneTransport, setStoneTransport] = useState(0.3);
   const [stoneToolMarks, setStoneToolMarks] = useState(false);
+
+  useEffect(() => {
+    (window as unknown as Record<string, unknown>).__makerGeoloEdgeConfig = {
+      edgeCategory: edgeMode === 'slateFace' ? 'slateFace' : 'cliffLine',
+      cliffKind,
+      edgeHeight,
+      setback: edgeSetback,
+      edgeErosion,
+      dipAngle: slateDip,
+      soilPreset,
+      carveEdge: edgeCarve,
+      rock,
+      stoneSurface,
+      moss,
+      seed,
+      lod,
+    };
+  }, [
+    edgeMode,
+    cliffKind,
+    edgeHeight,
+    edgeSetback,
+    edgeErosion,
+    slateDip,
+    soilPreset,
+    edgeCarve,
+    rock,
+    stoneSurface,
+    moss,
+    seed,
+    lod,
+  ]);
+
+  useEffect(() => {
+    (window as unknown as Record<string, unknown>).__makerGeoloStoneConfig = {
+      stoneKind,
+      scatterMode,
+      stoneCount,
+      stoneSpread,
+      rock,
+      stoneSurface,
+      moss,
+      seed,
+      lod,
+    };
+  }, [
+    stoneKind,
+    scatterMode,
+    stoneCount,
+    stoneSpread,
+    rock,
+    stoneSurface,
+    moss,
+    seed,
+    lod,
+  ]);
 
   if (!level) return null;
 
@@ -345,23 +401,22 @@ export const TerrainGeoloSection: React.FC<{
     });
   };
 
-  const applyGorgePreset = (preset: 'stream' | 'canyon') => {
-    if (preset === 'stream') {
+  const applyGorgePreset = (preset: 'shallowRavine' | 'canyon') => {
+    if (preset === 'shallowRavine') {
       setGorgeMat('limestone');
       setRock('limestone');
       setGorgeLen(34);
-      setGorgeWidth(5.0);
-      setGorgeDepth(1.5);
-      setGorgeWallH(2.5);
-      setGorgeMeander(0.5);
-      setGorgeScree(44);
+      setGorgeWidth(5.5);
+      setGorgeDepth(1.8);
+      setGorgeWallH(3.2);
+      setGorgeMeander(0.45);
+      setGorgeScree(38);
       setGorgeCarve(true);
-      setGorgeFillWater(true);
       setGorgeRockfall(false);
       setGorgeChock(false);
       setGorgeRecess('none');
-      setMoss(0.65);
-      if (isSplineArmed) setBrushRadius?.(2.5);
+      setMoss(0.6);
+      if (isSplineArmed) setBrushRadius?.(2.75);
     } else {
       setGorgeMat('gohrisch');
       setRock('gohrisch');
@@ -372,7 +427,6 @@ export const TerrainGeoloSection: React.FC<{
       setGorgeMeander(0.35);
       setGorgeScree(28);
       setGorgeCarve(true);
-      setGorgeFillWater(false);
       setGorgeRockfall(true);
       setGorgeChock(true);
       setGorgeRecess('left');
@@ -392,15 +446,34 @@ export const TerrainGeoloSection: React.FC<{
     }
   };
 
+  const toggleDrawEdgeSpline = () => {
+    if (!setTool || !setBrush) return;
+    if (isEdgeSplineArmed) {
+      setTool('move');
+    } else {
+      setTool('terrain');
+      setBrush('carveGeoloEdge');
+      setBrushRadius?.(Math.max(1.2, edgeSetback * 1.15));
+    }
+  };
+
+  const toggleDrawStoneSpline = () => {
+    if (!setTool || !setBrush) return;
+    if (isStoneSplineArmed) {
+      setTool('move');
+    } else {
+      setTool('terrain');
+      setBrush('carveGeoloStones');
+      setBrushRadius?.(Math.max(1.4, stoneSpread * 0.55));
+    }
+  };
+
   const handlePlaceGorge = () => {
     const view = getCurrentViewTarget();
-    const isStreamLike = gorgeWallH <= 3.2 && gorgeDepth <= 2.0;
     addFeature(
       {
-        id: makeId(isStreamLike ? 'stream' : 'gorge'),
-        label: isStreamLike
-          ? `${gorgeMat === 'gohrisch' ? 'Gohrisch' : gorgeMat === 'limestone' ? 'Limestone' : 'Sandstone'} Stream Bed`
-          : `${gorgeMat === 'gohrisch' ? 'Gohrisch' : gorgeMat === 'limestone' ? 'Limestone' : 'Sandstone'} Gorge`,
+        id: makeId('gorge'),
+        label: `${gorgeMat === 'gohrisch' ? 'Gohrisch' : gorgeMat === 'limestone' ? 'Limestone' : 'Sandstone'} Gorge`,
         category: 'gorge',
         x: view.x,
         yOffset: 0,
@@ -693,25 +766,25 @@ export const TerrainGeoloSection: React.FC<{
           {/* GORGE TAB */}
           {tab === 'gorge' && (
             <div className="space-y-2">
-              {/* Quick Shape Presets: Stream Bed vs Canyon Gorge */}
+              {/* Quick Dry Shape Presets: Shallow Ravine vs Deep Canyon */}
               <div className="grid grid-cols-2 gap-1.5">
                 <SkeuoHoverTip
-                  title="Forest Stream Preset"
-                  description="Loads a **gentle, winding, shallow brook bed** lined with mossy limestone rock and river scree stones."
-                  tip="After clicking **Carve in View**, open **Lock → Water → Carve River** to fill the carved bed with flowing water."
+                  title="Shallow Ravine Preset"
+                  description="Loads a **gentle dry rocky gully** lined with mossy limestone walls and loose scree stones."
+                  tip="To carve a creek with moving water, switch to **Lock → Water → River** so water, banks & irises sync cleanly."
                   placement="left"
                 >
                   <button
                     type="button"
-                    onClick={() => applyGorgePreset('stream')}
+                    onClick={() => applyGorgePreset('shallowRavine')}
                     className={`w-full py-1.5 px-2 rounded-xl border text-left transition-colors ${
-                      gorgeWallH <= 3.2 && gorgeDepth <= 2.0
-                        ? 'border-[#0EA5E9] bg-[#0EA5E9]/15 text-[#0369A1] dark:text-[#7DD3FC]'
+                      gorgeWallH <= 3.6 && gorgeDepth <= 2.2
+                        ? 'border-[#5A8770] bg-[#5A8770]/15 text-[#2E5440] dark:text-[#9FD1B5]'
                         : 'border-transparent bg-[#F3F5F2] dark:bg-[#111412] text-[#555F56] dark:text-[#CBD4CC]'
                     }`}
                   >
-                    <div className="text-[10px] font-extrabold leading-tight">Forest Stream</div>
-                    <div className="text-[8px] opacity-80 leading-tight">Shallow winding bed</div>
+                    <div className="text-[10px] font-extrabold leading-tight">Shallow Ravine</div>
+                    <div className="text-[8px] opacity-80 leading-tight">Gentle dry rock gully</div>
                   </button>
                 </SkeuoHoverTip>
                 <SkeuoHoverTip
@@ -838,12 +911,6 @@ export const TerrainGeoloSection: React.FC<{
                     <span>Carve terrain</span>
                   </label>
                 </SkeuoHoverTip>
-                <SkeuoHoverTip title="Fill with Water" description="When checked, drawing a stream spline **automatically pours flowing water** right into the carved rocky bed in one step." placement="left">
-                  <label className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#0EA5E9]/10 border border-[#0EA5E9]/40 cursor-pointer">
-                    <input type="checkbox" checked={gorgeFillWater} onChange={(e) => setGorgeFillWater(e.target.checked)} className="accent-[#0EA5E9]" />
-                    <span className="text-[#0369A1] dark:text-[#7DD3FC]">Fill with water</span>
-                  </label>
-                </SkeuoHoverTip>
                 <SkeuoHoverTip title="Rockfall" description="Adds tumbled boulders spilling down from one bank into the channel." placement="left">
                   <label className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#F3F5F2] dark:bg-[#111412] cursor-pointer">
                     <input type="checkbox" checked={gorgeRockfall} onChange={(e) => setGorgeRockfall(e.target.checked)} className="accent-[#CF8B57]" />
@@ -872,13 +939,9 @@ export const TerrainGeoloSection: React.FC<{
               {setTool && setBrush ? (
                 <div className="space-y-1.5">
                   <SkeuoHoverTip
-                    title={isSplineArmed ? 'Spline Drawing Active' : 'Draw Stream / Gorge Spline'}
-                    description="Click this, then **left-click & drag a curve directly on the 3D ground** to trace the exact path of your stream or gorge. Release to carve!"
-                    tip={
-                      gorgeFillWater
-                        ? '**Fill with water** is ON — releasing automatically fills your drawn bed with flowing water.'
-                        : 'Right-click drag still orbits the camera while armed. Click again (or **Done**) to exit.'
-                    }
+                    title={isSplineArmed ? 'Spline Drawing Active' : 'Draw Gorge Spline'}
+                    description="Click this, then **left-click & drag a curve directly on the 3D ground** to trace the path of a dry canyon or rocky ravine."
+                    tip="Need moving water, creeks, or waterfalls? Use **Lock → Water → Draw Spline** so banks, foam, ice & foliage stay unified."
                     placement="left"
                   >
                     <button
@@ -888,34 +951,30 @@ export const TerrainGeoloSection: React.FC<{
                       className={`w-full inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl text-xs font-extrabold transition-all border-2 ${
                         isSplineArmed
                           ? 'bg-[#DEC37E] text-[#171C18] border-[#3B2E0D] shadow-[inset_0_2px_0_rgba(255,255,255,0.65),0_3px_0_rgba(10,20,14,0.45)]'
-                          : 'bg-[#0EA5E9] hover:opacity-95 text-white border-[#0369A1]'
+                          : 'bg-[#CF8B57] hover:opacity-95 text-white border-[#9A5B2A]'
                       }`}
                     >
                       <PenTool size={13} />
                       <span>
                         {isSplineArmed
                           ? 'Drawing Active — Drag on Stage (Click to Stop)'
-                          : gorgeWallH <= 3.2 && gorgeDepth <= 2.0
-                            ? gorgeFillWater
-                              ? 'Draw Stream + Water Spline'
-                              : 'Draw Stream Bed Spline'
-                            : 'Draw Gorge Spline'}
+                          : 'Draw Gorge Spline'}
                       </span>
                     </button>
                   </SkeuoHoverTip>
 
                   <SkeuoHoverTip
                     title="Quick Stamp in View"
-                    description="Instantly drops a straight/meandering preset right at the center of your camera without drawing a spline."
+                    description="Instantly drops a straight/meandering dry gorge preset right at the center of your camera without drawing a spline."
                     placement="left"
                   >
                     <button
                       type="button"
                       onClick={handlePlaceGorge}
-                      className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-xl bg-[#F3F5F2] dark:bg-[#111412] border border-[#BAC4BB]/60 dark:border-white/[0.1] hover:border-[#0EA5E9] text-[10px] font-bold text-[#3C463E] dark:text-[#CBD4CC]"
+                      className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-xl bg-[#F3F5F2] dark:bg-[#111412] border border-[#BAC4BB]/60 dark:border-white/[0.1] hover:border-[#CF8B57] text-[10px] font-bold text-[#3C463E] dark:text-[#CBD4CC]"
                     >
-                      <Waves size={11} />
-                      <span>Or Stamp Preset in View</span>
+                      <Mountain size={11} />
+                      <span>Or Stamp Gorge in View</span>
                     </button>
                   </SkeuoHoverTip>
                 </div>
@@ -923,16 +982,16 @@ export const TerrainGeoloSection: React.FC<{
                 <SkeuoHoverTip
                   title="Carve in Viewfinder"
                   description="Aim your Story camera at the spot you want, then click here to **carve the terrain** and place the matching 3D GeoloJS rock walls and bed."
-                  tip="Want flowing water in it? Open **Lock → Water → Carve River** or **Add River** afterward."
+                  tip="Need water & river foliage? Open **Lock → Water** instead."
                   placement="left"
                 >
                   <button
                     type="button"
                     onClick={handlePlaceGorge}
-                    className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-[#0EA5E9] hover:opacity-95 text-white text-xs font-extrabold transition-opacity"
+                    className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-[#CF8B57] hover:opacity-95 text-white text-xs font-extrabold transition-opacity"
                   >
-                    <Waves size={13} />
-                    <span>{gorgeWallH <= 3.2 && gorgeDepth <= 2.0 ? 'Carve Stream Bed in View' : 'Carve Gorge in View'}</span>
+                    <Mountain size={13} />
+                    <span>Carve Gorge in View</span>
                     <span className="text-[9px] font-semibold opacity-80">GeoloJS</span>
                   </button>
                 </SkeuoHoverTip>
@@ -941,7 +1000,7 @@ export const TerrainGeoloSection: React.FC<{
               <p className="text-[9px] leading-snug text-[#555F56] dark:text-[#98A69B] px-0.5">
                 {isSplineArmed
                   ? 'Drag a smooth path across the ground and release to carve. Right-click drag to orbit.'
-                  : 'Draw any curve directly on the stage — sharp bends soften automatically so rock walls never fold.'}
+                  : 'Use **Lock → Water** for creeks, rivers & waterfalls with matching banks and foliage.'}
               </p>
             </div>
           )}
@@ -1135,24 +1194,76 @@ export const TerrainGeoloSection: React.FC<{
                 </div>
               )}
 
-              <SkeuoHoverTip
-                title={`Place ${edgeMode === 'cliffLine' ? 'Bank Cut' : edgeMode === 'slateFace' ? 'Slate Wall' : 'Outcrop'}`}
-                description="Drops this edge right at your Story viewfinder target. If **Raise bank terrace** is checked, it also shapes the ground behind it."
-                tip="Rotate it 30° at a time in **Placed Geology** below to line it up along your stream."
-                placement="left"
-              >
-                <button
-                  type="button"
-                  onClick={handlePlaceEdge}
-                  className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-[#CF8B57] hover:opacity-95 text-white text-xs font-extrabold transition-opacity"
+              {setTool && setBrush && edgeMode !== 'outcrop' ? (
+                <div className="space-y-1.5">
+                  <SkeuoHoverTip
+                    title={
+                      isEdgeSplineArmed
+                        ? 'Drawing Edge Spline'
+                        : edgeMode === 'slateFace'
+                          ? 'Draw Slate Wall Spline'
+                          : 'Draw Bank Edge Spline'
+                    }
+                    description="Click this, then **left-click & drag along a hillside or stream shore** to sculpt a curved bank cut or slate wall right where you draw."
+                    tip="With **Raise bank terrace** checked, it lifts the ground smoothly behind the wall."
+                    placement="left"
+                  >
+                    <button
+                      type="button"
+                      data-testid="geolo-draw-edge-spline-btn"
+                      onClick={toggleDrawEdgeSpline}
+                      className={`w-full inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl text-xs font-extrabold transition-all border-2 ${
+                        isEdgeSplineArmed
+                          ? 'bg-[#DEC37E] text-[#171C18] border-[#3B2E0D] shadow-[inset_0_2px_0_rgba(255,255,255,0.65),0_3px_0_rgba(10,20,14,0.45)]'
+                          : 'bg-[#CF8B57] hover:opacity-95 text-white border-[#9A5B2A]'
+                      }`}
+                    >
+                      <PenTool size={13} />
+                      <span>
+                        {isEdgeSplineArmed
+                          ? 'Drawing Active — Drag on Stage (Click to Stop)'
+                          : edgeMode === 'slateFace'
+                            ? 'Draw Slate Wall Spline'
+                            : 'Draw Bank Edge Spline'}
+                      </span>
+                    </button>
+                  </SkeuoHoverTip>
+
+                  <SkeuoHoverTip
+                    title="Quick Stamp in View"
+                    description="Drops this edge straight at your camera center without drawing a spline."
+                    placement="left"
+                  >
+                    <button
+                      type="button"
+                      onClick={handlePlaceEdge}
+                      className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-xl bg-[#F3F5F2] dark:bg-[#111412] border border-[#BAC4BB]/60 dark:border-white/[0.1] hover:border-[#CF8B57] text-[10px] font-bold text-[#3C463E] dark:text-[#CBD4CC]"
+                    >
+                      <Scissors size={11} />
+                      <span>Or Stamp {edgeMode === 'slateFace' ? 'Slate Wall' : 'Bank Cut'} in View</span>
+                    </button>
+                  </SkeuoHoverTip>
+                </div>
+              ) : (
+                <SkeuoHoverTip
+                  title={`Place ${edgeMode === 'cliffLine' ? 'Bank Cut' : edgeMode === 'slateFace' ? 'Slate Wall' : 'Outcrop'}`}
+                  description="Drops this edge right at your Story viewfinder target. If **Raise bank terrace** is checked, it also shapes the ground behind it."
+                  tip="Rotate it 30° at a time in **Placed Geology** below to line it up along your stream."
+                  placement="left"
                 >
-                  <Scissors size={13} />
-                  <span>
-                    Place {edgeMode === 'cliffLine' ? 'Bank Cut' : edgeMode === 'slateFace' ? 'Slate Wall' : 'Outcrop'} in View
-                  </span>
-                  <span className="text-[9px] font-semibold opacity-80">GeoloJS</span>
-                </button>
-              </SkeuoHoverTip>
+                  <button
+                    type="button"
+                    onClick={handlePlaceEdge}
+                    className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-[#CF8B57] hover:opacity-95 text-white text-xs font-extrabold transition-opacity"
+                  >
+                    <Scissors size={13} />
+                    <span>
+                      Place {edgeMode === 'cliffLine' ? 'Bank Cut' : edgeMode === 'slateFace' ? 'Slate Wall' : 'Outcrop'} in View
+                    </span>
+                    <span className="text-[9px] font-semibold opacity-80">GeoloJS</span>
+                  </button>
+                </SkeuoHoverTip>
+              )}
             </div>
           )}
 
@@ -1462,22 +1573,66 @@ export const TerrainGeoloSection: React.FC<{
                 <span>Chisel / tool marks</span>
               </label>
 
-              <SkeuoHoverTip
-                title="Scatter Stones in View"
-                description="Drops your chosen stones right where your camera is aiming."
-                tip="Switch to **Bank Lining** + higher **River Wear** to frame a stream bank beautifully."
-                placement="left"
-              >
-                <button
-                  type="button"
-                  onClick={handlePlaceStone}
-                  className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-[#5A8770] hover:opacity-95 text-[#F4F7F4] text-xs font-extrabold transition-opacity"
+              {setTool && setBrush ? (
+                <div className="space-y-1.5">
+                  <SkeuoHoverTip
+                    title={isStoneSplineArmed ? 'Drawing Stone Path' : 'Draw Stone Path Spline'}
+                    description="Click this, then **left-click & drag along a stream bank, trail, or cliff base** to scatter GeoloJS stones & boulders along that exact curve."
+                    tip="Pick **Bank Lining** above and higher **River Wear** to lay smooth mossy cobbles beside water!"
+                    placement="left"
+                  >
+                    <button
+                      type="button"
+                      data-testid="geolo-draw-stone-spline-btn"
+                      onClick={toggleDrawStoneSpline}
+                      className={`w-full inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl text-xs font-extrabold transition-all border-2 ${
+                        isStoneSplineArmed
+                          ? 'bg-[#DEC37E] text-[#171C18] border-[#3B2E0D] shadow-[inset_0_2px_0_rgba(255,255,255,0.65),0_3px_0_rgba(10,20,14,0.45)]'
+                          : 'bg-[#5A8770] hover:opacity-95 text-[#F4F7F4] border-[#3E6450]'
+                      }`}
+                    >
+                      <PenTool size={13} />
+                      <span>
+                        {isStoneSplineArmed
+                          ? 'Drawing Active — Drag on Stage (Click to Stop)'
+                          : 'Draw Stone Path Spline'}
+                      </span>
+                    </button>
+                  </SkeuoHoverTip>
+
+                  <SkeuoHoverTip
+                    title="Scatter Stones in View"
+                    description="Drops a cluster or talus fan straight at your camera target without drawing a path."
+                    placement="left"
+                  >
+                    <button
+                      type="button"
+                      onClick={handlePlaceStone}
+                      className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-xl bg-[#F3F5F2] dark:bg-[#111412] border border-[#BAC4BB]/60 dark:border-white/[0.1] hover:border-[#5A8770] text-[10px] font-bold text-[#3C463E] dark:text-[#CBD4CC]"
+                    >
+                      <Sparkles size={11} />
+                      <span>Or Scatter Stones in View</span>
+                    </button>
+                  </SkeuoHoverTip>
+                </div>
+              ) : (
+                <SkeuoHoverTip
+                  title="Scatter Stones in View"
+                  description="Drops your chosen stones right where your camera is aiming."
+                  tip="Switch to **Bank Lining** + higher **River Wear** to frame a stream bank beautifully."
+                  placement="left"
                 >
-                  <Sparkles size={13} />
-                  <span>Scatter GeoloJS Stones</span>
-                  <span className="text-[9px] font-semibold opacity-80">in view</span>
-                </button>
-              </SkeuoHoverTip>
+                  <button
+                    type="button"
+                    onClick={handlePlaceStone}
+                    className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-[#5A8770] hover:opacity-95 text-[#F4F7F4] text-xs font-extrabold transition-opacity"
+                  >
+                    <Sparkles size={13} />
+                    <span>Scatter GeoloJS Stones</span>
+                    <span className="text-[9px] font-semibold opacity-80">in view</span>
+                  </button>
+                </SkeuoHoverTip>
+              )}
             </div>
           )}
 

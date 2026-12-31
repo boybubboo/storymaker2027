@@ -522,7 +522,7 @@ export function stoneMaterial(rock,{
     if(above!==null){
       wet=smoothstep(-.05,.26,above.add(medium.r.sub(.5).mul(.16))).oneMinus()
       color=color.mul(wet.mul(-.42).add(1))
-      rough=mix(rough,float(.23),wet)
+      rough=mix(rough,float(.58),wet)
     }
     const exposure=smoothstep(.18,.92,n.y)
     const bank=above===null?float(0):smoothstep(.15,1.17,above).oneMinus()
@@ -568,7 +568,7 @@ export function stoneMaterial(rock,{
   }
   mat.colorNode=color.mul(elbe?visibility.mul(.364).add(.758):visibility.mul(.202).add(.84))
   if(occlusion)mat.aoNode=visibility.mul(.64).add(.36)
-  mat.roughnessNode=rough.clamp(.18,1)
+  mat.roughnessNode=rough.clamp(.52,1)
   const diagnostic={moisture:wet,lichen:crust,moss:matte,roughness:rough,accessibility:visibility,grain:variation,joints:fissure.add(seep.mul(.4))}
   if(diagnostic[debug]) mat.outputNode=vec4(vec3(diagnostic[debug]),1)
   mat.roughness=lithologies[rock].roughness
@@ -738,14 +738,14 @@ export function gorgeMaterial(rock,{map,normalRoughness,weather,fractures,pores,
     const green=mix(vec3(.022,.035,.012),vec3(.115,.148,.037),smoothstep(.29,.65,variation))
     color=mix(color,green.mul(grain.b.mul(1.46).add(.36)),moss)
     color=color.mul(wet.mul(elbe?-.32:-.36).add(1))
-    rough=mix(rough,float(.266),wet)
+    rough=mix(rough,float(.60),wet)
   }
   const perturb=rotate(detail,local,world)
   const tangent=perturb.sub(n.mul(perturb.dot(n)))
   mat.normalNode=cameraViewMatrix.transformDirection(n.add(tangent.mul(moss.mul(-.46).add(1))).normalize())
   mat.colorNode=color.mul(ao.mul(dry?.45:.43).add(dry?.59:.617))
   mat.aoNode=ao.mul(.74).add(.26)
-  mat.roughnessNode=rough.add(moss.mul(.24)).clamp(.19,1)
+  mat.roughnessNode=rough.add(moss.mul(.24)).clamp(.54,1)
   const channel={moisture:wet,moss,accessibility:ao,grain:variation,joints:crack,roughness:rough}
   if(Object.hasOwn(channel,debug))mat.outputNode=vec4(vec3(channel[debug]),1)
   return mat

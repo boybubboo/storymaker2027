@@ -25,7 +25,20 @@ export type WateryOpticalPresetId =
   | 'turquoiseLagoon'
   | 'peatMoor'
   | 'glacialTarn'
-  | 'oceanSwell';
+  | 'oceanSwell'
+  | 'rapids'
+  | 'waterfallPool'
+  | 'spillway'
+  | 'underLilies'
+  | 'rainyPool'
+  | 'coastalSurf'
+  | 'sunnyBeach'
+  | 'mangroveShallows'
+  | 'iceEdge'
+  | 'iciclesPool'
+  | 'glacierSheet'
+  | 'packIce'
+  | 'frozenFalls';
 
 export interface WateryOpticalPreset {
   id: WateryOpticalPresetId;
@@ -69,6 +82,124 @@ export const WATERY_OPTICAL_PRESETS: WateryOpticalPreset[] = [
       foamBreakup: 0.72,
       rainRipples: 0.0,
       swampMist: false,
+      iceFreeze: 0,
+      icePackMode: 'sheet',
+      iceFracture: 0.2,
+      iceSnowRim: 0,
+      underwaterLightRays: 0.45,
+      underwaterFogDensity: 0.2,
+      underwaterTint: '#16464A',
+    },
+  },
+  {
+    id: 'rapids',
+    label: 'Whitewater Rapids',
+    tagline: 'Churning aerated whitewater froth over river boulders',
+    swatchShallow: '#43B4B8',
+    swatchDeep: '#144B57',
+    patch: {
+      wateryPresetId: 'rapids',
+      waterColor: '#43B4B8',
+      deepColor: '#144B57',
+      clarity: 0.76,
+      murkiness: 0.12,
+      opacity: 0.85,
+      shoreFade: 0.28,
+      causticStrength: 0.95,
+      refractionStrength: 0.9,
+      surfaceStyle: 'rapids',
+      windRipple: 1.32,
+      rippleScale: 1.35,
+      waveSpeed: 1.85,
+      flowSpeed: 2.55,
+      surfaceReflection: 0.8,
+      foliageReflection: 0.26,
+      sunGlint: 1.22,
+      foamAmount: 1.38,
+      foamBreakup: 0.54,
+      rainRipples: 0.0,
+      swampMist: false,
+      iceFreeze: 0,
+      icePackMode: 'sheet',
+      iceFracture: 0.2,
+      iceSnowRim: 0,
+      underwaterLightRays: 0.35,
+      underwaterFogDensity: 0.22,
+      underwaterTint: '#134955',
+    },
+  },
+  {
+    id: 'waterfallPool',
+    label: 'Waterfall Plunge',
+    tagline: 'Deep emerald plunge basin ringed by frothy mist ripples',
+    swatchShallow: '#40AEAB',
+    swatchDeep: '#0B3644',
+    patch: {
+      wateryPresetId: 'waterfallPool',
+      waterColor: '#40AEAB',
+      deepColor: '#0B3644',
+      clarity: 0.8,
+      murkiness: 0.18,
+      opacity: 0.84,
+      shoreFade: 0.32,
+      causticStrength: 1.1,
+      refractionStrength: 0.88,
+      surfaceStyle: 'rapids',
+      windRipple: 1.05,
+      rippleScale: 1.2,
+      waveSpeed: 1.48,
+      flowSpeed: 1.65,
+      surfaceReflection: 0.82,
+      foliageReflection: 0.4,
+      sunGlint: 1.18,
+      foamAmount: 1.26,
+      foamBreakup: 0.58,
+      rainRipples: 0.15,
+      swampMist: false,
+      iceFreeze: 0,
+      icePackMode: 'sheet',
+      iceFracture: 0.15,
+      iceSnowRim: 0,
+      underwaterLightRays: 0.65,
+      underwaterFogDensity: 0.26,
+      underwaterTint: '#0D3B49',
+    },
+  },
+  {
+    id: 'spillway',
+    label: 'Spillway Chute',
+    tagline: 'Fast glass-sheeted weir flow with crisp parallel streaks',
+    swatchShallow: '#4EAEC0',
+    swatchDeep: '#103D54',
+    patch: {
+      wateryPresetId: 'spillway',
+      waterColor: '#4EAEC0',
+      deepColor: '#103D54',
+      clarity: 0.88,
+      murkiness: 0.1,
+      opacity: 0.82,
+      shoreFade: 0.24,
+      causticStrength: 1.15,
+      refractionStrength: 0.96,
+      surfaceStyle: 'spillway',
+      windRipple: 0.82,
+      rippleScale: 1.42,
+      waveSpeed: 1.95,
+      flowSpeed: 2.8,
+      surfaceReflection: 0.92,
+      foliageReflection: 0.22,
+      sunGlint: 1.38,
+      foamAmount: 1.18,
+      foamBreakup: 0.48,
+      rainRipples: 0.0,
+      swampMist: false,
+      iceFreeze: 0,
+      icePackMode: 'sheet',
+      iceFracture: 0.1,
+      iceSnowRim: 0,
+      underwaterLightRays: 0.5,
+      underwaterFogDensity: 0.18,
+      underwaterTint: '#114157',
     },
   },
   {
@@ -99,6 +230,87 @@ export const WATERY_OPTICAL_PRESETS: WateryOpticalPreset[] = [
       foamBreakup: 0.78,
       rainRipples: 0.0,
       swampMist: false,
+      iceFreeze: 0,
+      icePackMode: 'sheet',
+      iceFracture: 0.15,
+      iceSnowRim: 0,
+      underwaterLightRays: 0.4,
+      underwaterFogDensity: 0.35,
+      underwaterTint: '#153129',
+    },
+  },
+  {
+    id: 'underLilies',
+    label: 'Under Lilies',
+    tagline: 'Dappled jade sub-surface sunbeams drifting beneath floating pads',
+    swatchShallow: '#4D9B7E',
+    swatchDeep: '#0D2926',
+    patch: {
+      wateryPresetId: 'underLilies',
+      waterColor: '#4D9B7E',
+      deepColor: '#0D2926',
+      clarity: 0.84,
+      murkiness: 0.22,
+      opacity: 0.74,
+      shoreFade: 0.46,
+      causticStrength: 1.24,
+      refractionStrength: 0.7,
+      surfaceStyle: 'glassy',
+      windRipple: 0.22,
+      rippleScale: 0.86,
+      waveSpeed: 0.34,
+      flowSpeed: 0.06,
+      surfaceReflection: 0.68,
+      foliageReflection: 0.88,
+      sunGlint: 0.76,
+      foamAmount: 0.12,
+      foamBreakup: 0.85,
+      rainRipples: 0.0,
+      swampMist: false,
+      iceFreeze: 0,
+      icePackMode: 'sheet',
+      iceFracture: 0.1,
+      iceSnowRim: 0,
+      underwaterLightRays: 1.25,
+      underwaterFogDensity: 0.24,
+      underwaterTint: '#184A3E',
+    },
+  },
+  {
+    id: 'rainyPool',
+    label: 'Rainy Pool',
+    tagline: 'Active raindrop ring interference across dark slate-teal water',
+    swatchShallow: '#467E8A',
+    swatchDeep: '#122733',
+    patch: {
+      wateryPresetId: 'rainyPool',
+      waterColor: '#467E8A',
+      deepColor: '#122733',
+      clarity: 0.62,
+      murkiness: 0.38,
+      opacity: 0.88,
+      shoreFade: 0.4,
+      causticStrength: 0.38,
+      refractionStrength: 0.64,
+      surfaceStyle: 'rippling',
+      windRipple: 0.66,
+      rippleScale: 1.15,
+      waveSpeed: 0.74,
+      flowSpeed: 0.14,
+      surfaceReflection: 0.92,
+      foliageReflection: 0.48,
+      sunGlint: 0.65,
+      foamAmount: 0.34,
+      foamBreakup: 0.74,
+      rainRipples: 0.92,
+      swampMist: false,
+      iceFreeze: 0,
+      icePackMode: 'sheet',
+      iceFracture: 0.1,
+      iceSnowRim: 0,
+      underwaterLightRays: 0.2,
+      underwaterFogDensity: 0.42,
+      underwaterTint: '#142B36',
     },
   },
   {
@@ -129,6 +341,124 @@ export const WATERY_OPTICAL_PRESETS: WateryOpticalPreset[] = [
       foamBreakup: 0.68,
       rainRipples: 0.0,
       swampMist: false,
+      iceFreeze: 0,
+      icePackMode: 'sheet',
+      iceFracture: 0.1,
+      iceSnowRim: 0,
+      underwaterLightRays: 1.05,
+      underwaterFogDensity: 0.14,
+      underwaterTint: '#0D5578',
+    },
+  },
+  {
+    id: 'sunnyBeach',
+    label: 'Sunny Beach',
+    tagline: 'Warm sunlit sandbar shallows with lacy receding shore foam',
+    swatchShallow: '#4AD0CE',
+    swatchDeep: '#0F5C82',
+    patch: {
+      wateryPresetId: 'sunnyBeach',
+      waterColor: '#4AD0CE',
+      deepColor: '#0F5C82',
+      clarity: 0.96,
+      murkiness: 0.05,
+      opacity: 0.76,
+      shoreFade: 0.52,
+      causticStrength: 1.4,
+      refractionStrength: 0.86,
+      surfaceStyle: 'rippling',
+      windRipple: 0.54,
+      rippleScale: 0.94,
+      waveSpeed: 0.86,
+      flowSpeed: 0.38,
+      surfaceReflection: 0.82,
+      foliageReflection: 0.1,
+      sunGlint: 1.38,
+      foamAmount: 0.92,
+      foamBreakup: 0.72,
+      rainRipples: 0.0,
+      swampMist: false,
+      iceFreeze: 0,
+      icePackMode: 'sheet',
+      iceFracture: 0.1,
+      iceSnowRim: 0,
+      underwaterLightRays: 0.95,
+      underwaterFogDensity: 0.12,
+      underwaterTint: '#116388',
+    },
+  },
+  {
+    id: 'coastalSurf',
+    label: 'Coastal Surf',
+    tagline: 'Rolling shorebreak crests with airy lacy sea-foam trails',
+    swatchShallow: '#38A8BF',
+    swatchDeep: '#0B3B63',
+    patch: {
+      wateryPresetId: 'coastalSurf',
+      waterColor: '#38A8BF',
+      deepColor: '#0B3B63',
+      clarity: 0.72,
+      murkiness: 0.18,
+      opacity: 0.87,
+      shoreFade: 0.58,
+      causticStrength: 0.88,
+      refractionStrength: 0.92,
+      surfaceStyle: 'oceanSwell',
+      windRipple: 1.18,
+      rippleScale: 0.9,
+      waveSpeed: 1.42,
+      flowSpeed: 0.84,
+      surfaceReflection: 0.88,
+      foliageReflection: 0.1,
+      sunGlint: 1.34,
+      foamAmount: 1.35,
+      foamBreakup: 0.56,
+      rainRipples: 0.0,
+      swampMist: false,
+      iceFreeze: 0,
+      icePackMode: 'sheet',
+      iceFracture: 0.1,
+      iceSnowRim: 0,
+      underwaterLightRays: 0.58,
+      underwaterFogDensity: 0.24,
+      underwaterTint: '#0C416A',
+    },
+  },
+  {
+    id: 'mangroveShallows',
+    label: 'Mangroves',
+    tagline: 'Warm tea-olive tidal shallows threaded between roots',
+    swatchShallow: '#5E8A6E',
+    swatchDeep: '#1A342B',
+    patch: {
+      wateryPresetId: 'mangroveShallows',
+      waterColor: '#5E8A6E',
+      deepColor: '#1A342B',
+      clarity: 0.56,
+      murkiness: 0.44,
+      opacity: 0.88,
+      shoreFade: 0.5,
+      causticStrength: 0.54,
+      refractionStrength: 0.52,
+      surfaceStyle: 'glassy',
+      windRipple: 0.26,
+      rippleScale: 0.84,
+      waveSpeed: 0.36,
+      flowSpeed: 0.16,
+      surfaceReflection: 0.82,
+      foliageReflection: 0.78,
+      sunGlint: 0.84,
+      foamAmount: 0.22,
+      foamBreakup: 0.8,
+      rainRipples: 0.0,
+      swampMist: false,
+      iceFreeze: 0,
+      icePackMode: 'sheet',
+      iceFracture: 0.1,
+      iceSnowRim: 0,
+      underwaterLightRays: 0.62,
+      underwaterFogDensity: 0.38,
+      underwaterTint: '#1D392E',
     },
   },
   {
@@ -159,6 +489,13 @@ export const WATERY_OPTICAL_PRESETS: WateryOpticalPreset[] = [
       foamBreakup: 0.82,
       rainRipples: 0.0,
       swampMist: true,
+      iceFreeze: 0,
+      icePackMode: 'sheet',
+      iceFracture: 0.1,
+      iceSnowRim: 0,
+      underwaterLightRays: 0.12,
+      underwaterFogDensity: 0.72,
+      underwaterTint: '#222618',
     },
   },
   {
@@ -189,6 +526,13 @@ export const WATERY_OPTICAL_PRESETS: WateryOpticalPreset[] = [
       foamBreakup: 0.74,
       rainRipples: 0.0,
       swampMist: false,
+      iceFreeze: 0,
+      icePackMode: 'edge',
+      iceFracture: 0.32,
+      iceSnowRim: 0.28,
+      underwaterLightRays: 0.6,
+      underwaterFogDensity: 0.22,
+      underwaterTint: '#163B57',
     },
   },
   {
@@ -219,6 +563,198 @@ export const WATERY_OPTICAL_PRESETS: WateryOpticalPreset[] = [
       foamBreakup: 0.62,
       rainRipples: 0.0,
       swampMist: false,
+      iceFreeze: 0,
+      icePackMode: 'sheet',
+      iceFracture: 0.1,
+      iceSnowRim: 0,
+      underwaterLightRays: 0.55,
+      underwaterFogDensity: 0.3,
+      underwaterTint: '#0A2C4C',
+    },
+  },
+  {
+    id: 'iceEdge',
+    label: 'Ice Edge',
+    tagline: 'Crystalline frost shelves encroaching from cold banks into open water',
+    swatchShallow: '#8EC9DC',
+    swatchDeep: '#13314A',
+    patch: {
+      wateryPresetId: 'iceEdge',
+      waterColor: '#77BACE',
+      deepColor: '#13314A',
+      clarity: 0.78,
+      murkiness: 0.16,
+      opacity: 0.88,
+      shoreFade: 0.28,
+      causticStrength: 0.62,
+      refractionStrength: 0.64,
+      surfaceStyle: 'icy',
+      windRipple: 0.24,
+      rippleScale: 1.18,
+      waveSpeed: 0.38,
+      flowSpeed: 0.22,
+      surfaceReflection: 0.96,
+      foliageReflection: 0.18,
+      sunGlint: 1.42,
+      foamAmount: 0.28,
+      foamBreakup: 0.72,
+      rainRipples: 0.0,
+      swampMist: false,
+      iceFreeze: 0.62,
+      icePackMode: 'edge',
+      iceFracture: 0.48,
+      iceSnowRim: 0.68,
+      underwaterLightRays: 0.48,
+      underwaterFogDensity: 0.24,
+      underwaterTint: '#173A57',
+    },
+  },
+  {
+    id: 'iciclesPool',
+    label: 'Icicles & Frost',
+    tagline: 'Mirror-cold glacial basin with frosted banks and sparkling rime',
+    swatchShallow: '#9AD4E8',
+    swatchDeep: '#173B59',
+    patch: {
+      wateryPresetId: 'iciclesPool',
+      waterColor: '#88C8DC',
+      deepColor: '#173B59',
+      clarity: 0.86,
+      murkiness: 0.1,
+      opacity: 0.89,
+      shoreFade: 0.24,
+      causticStrength: 0.72,
+      refractionStrength: 0.68,
+      surfaceStyle: 'icy',
+      windRipple: 0.16,
+      rippleScale: 1.32,
+      waveSpeed: 0.24,
+      flowSpeed: 0.12,
+      surfaceReflection: 1.04,
+      foliageReflection: 0.14,
+      sunGlint: 1.56,
+      foamAmount: 0.22,
+      foamBreakup: 0.8,
+      rainRipples: 0.0,
+      swampMist: false,
+      iceFreeze: 0.48,
+      icePackMode: 'edge',
+      iceFracture: 0.62,
+      iceSnowRim: 0.85,
+      underwaterLightRays: 0.56,
+      underwaterFogDensity: 0.2,
+      underwaterTint: '#1B4463',
+    },
+  },
+  {
+    id: 'glacierSheet',
+    label: 'Glacier Sheet',
+    tagline: 'Solid blue-white frozen surface laced with crystal fracture veins',
+    swatchShallow: '#BEE7F4',
+    swatchDeep: '#356C8F',
+    patch: {
+      wateryPresetId: 'glacierSheet',
+      waterColor: '#A9DCF0',
+      deepColor: '#2E6285',
+      clarity: 0.48,
+      murkiness: 0.28,
+      opacity: 0.96,
+      shoreFade: 0.2,
+      causticStrength: 0.24,
+      refractionStrength: 0.3,
+      surfaceStyle: 'icy',
+      windRipple: 0.08,
+      rippleScale: 1.4,
+      waveSpeed: 0.08,
+      flowSpeed: 0.02,
+      surfaceReflection: 1.08,
+      foliageReflection: 0.1,
+      sunGlint: 1.62,
+      foamAmount: 0.14,
+      foamBreakup: 0.85,
+      rainRipples: 0.0,
+      swampMist: false,
+      iceFreeze: 0.98,
+      icePackMode: 'sheet',
+      iceFracture: 0.72,
+      iceSnowRim: 0.92,
+      underwaterLightRays: 0.22,
+      underwaterFogDensity: 0.3,
+      underwaterTint: '#2E6285',
+    },
+  },
+  {
+    id: 'packIce',
+    label: 'Pack Ice Floes',
+    tagline: 'Fractured drifting ice plates bobbing in dark frigid current',
+    swatchShallow: '#B4DFEE',
+    swatchDeep: '#0D2940',
+    patch: {
+      wateryPresetId: 'packIce',
+      waterColor: '#6EB4C9',
+      deepColor: '#0D2940',
+      clarity: 0.68,
+      murkiness: 0.22,
+      opacity: 0.92,
+      shoreFade: 0.3,
+      causticStrength: 0.45,
+      refractionStrength: 0.56,
+      surfaceStyle: 'icy',
+      windRipple: 0.44,
+      rippleScale: 1.1,
+      waveSpeed: 0.55,
+      flowSpeed: 0.35,
+      surfaceReflection: 0.98,
+      foliageReflection: 0.12,
+      sunGlint: 1.48,
+      foamAmount: 0.44,
+      foamBreakup: 0.68,
+      rainRipples: 0.0,
+      swampMist: false,
+      iceFreeze: 0.78,
+      icePackMode: 'packIce',
+      iceFracture: 0.88,
+      iceSnowRim: 0.74,
+      underwaterLightRays: 0.35,
+      underwaterFogDensity: 0.28,
+      underwaterTint: '#11334E',
+    },
+  },
+  {
+    id: 'frozenFalls',
+    label: 'Frozen Falls',
+    tagline: 'Glacial plunge basin beneath frozen cascades & ice-rimmed pools',
+    swatchShallow: '#AEE1F2',
+    swatchDeep: '#1B496B',
+    patch: {
+      wateryPresetId: 'frozenFalls',
+      waterColor: '#8ED0E4',
+      deepColor: '#1B496B',
+      clarity: 0.74,
+      murkiness: 0.16,
+      opacity: 0.92,
+      shoreFade: 0.26,
+      causticStrength: 0.58,
+      refractionStrength: 0.52,
+      surfaceStyle: 'icy',
+      windRipple: 0.28,
+      rippleScale: 1.28,
+      waveSpeed: 0.45,
+      flowSpeed: 0.42,
+      surfaceReflection: 1.05,
+      foliageReflection: 0.12,
+      sunGlint: 1.54,
+      foamAmount: 0.56,
+      foamBreakup: 0.72,
+      rainRipples: 0.0,
+      swampMist: false,
+      iceFreeze: 0.82,
+      icePackMode: 'edge',
+      iceFracture: 0.68,
+      iceSnowRim: 0.96,
+      underwaterLightRays: 0.42,
+      underwaterFogDensity: 0.24,
+      underwaterTint: '#1D4D70',
     },
   },
 ];
@@ -346,7 +882,7 @@ function normalizeField(arr: Float32Array): { min: number; max: number; std: num
  * B  = organic broadband foam density,
  * A  = variable-sized draining clear bubble pores with raised capillary rims.
  */
-function buildWateryGrainTexture(size = 256, seed = 41927): THREE.DataTexture {
+function buildWateryGrainTexture(size = 256, seed = 6138): THREE.DataTexture {
   const count = size * size;
   const rng = createRng(seed);
 
@@ -368,24 +904,23 @@ function buildWateryGrainTexture(size = 256, seed = 41927): THREE.DataTexture {
       const k = Math.sqrt(k2);
       const idx = iy * size + ix;
 
-      // Capillary spectrum: peaks in mid-high frequencies (k ~ 5..36) for crisp liquid facets
-      const envLow = 1 - Math.exp(-k2 / 14);
-      const envHigh = Math.exp(-k2 / (half * half * 0.42));
-      const amp = (envLow * envHigh) / Math.pow(k, 1.55);
+      // WateryJS capillary wave spectrum: crisp mid-high facets with natural facet edges
+      const envLow = 1 - Math.exp(-k2 / 12);
+      const envHigh = Math.exp(-k2 / (half * half * 0.46));
+      const amp = (envLow * envHigh) / Math.pow(k, 1.48);
       const aRe = gaussianRand(rng) * amp;
       const aIm = gaussianRand(rng) * amp;
 
-      // Derivative in Fourier space: d/dx -> i * kx * H(k)
       dxRe[idx] = -kx * aIm;
       dxIm[idx] = kx * aRe;
       dzRe[idx] = -ky * aIm;
       dzIm[idx] = ky * aRe;
 
-      // Organic stretched foam cloud spectrum (slightly anisotropic, rich mid-band)
-      const kFoam = Math.sqrt(kx * kx * 0.72 + ky * ky * 1.35);
+      // Anisotropic stretched organic foam cloud spectrum (matches WateryJS stretched foam pockets)
+      const kFoam = Math.sqrt(kx * kx * 0.68 + ky * ky * 1.42);
       const foamAmp =
-        ((1 - Math.exp(-(kFoam * kFoam) / 6)) * Math.exp(-(kFoam * kFoam) / (half * half * 0.16))) /
-        Math.pow(Math.max(1, kFoam), 1.38);
+        ((1 - Math.exp(-(kFoam * kFoam) / 5.5)) * Math.exp(-(kFoam * kFoam) / (half * half * 0.18))) /
+        Math.pow(Math.max(1, kFoam), 1.35);
       foamRe[idx] = gaussianRand(rng) * foamAmp;
       foamIm[idx] = gaussianRand(rng) * foamAmp;
     }
@@ -398,21 +933,21 @@ function buildWateryGrainTexture(size = 256, seed = 41927): THREE.DataTexture {
   const dxStats = normalizeField(dxRe);
   const dzStats = normalizeField(dzRe);
   const foamStats = normalizeField(foamRe);
-  const slopeNorm = Math.max(dxStats.std, dzStats.std) * 2.85;
+  // Crisp WateryJS slope gain so capillary ripples catch specular sparkles clearly
+  const slopeNorm = Math.max(dxStats.std, dzStats.std) * 2.42;
 
-  // 2. Draining bubble pores with capillary meniscus rims (WateryJS `makeWaterGrain` alpha channel)
-  // Start around neutral froth (0.68), carve clear bubble windows (0.04) with bright capillary rims (0.96)
+  // 2. WateryJS `makeWaterGrain`: power-law draining bubble pores with crisp capillary meniscus rims
   const pores = new Float32Array(count);
-  pores.fill(0.66);
+  pores.fill(0.68);
 
-  const poreCount = 130;
+  const poreCount = 195;
   for (let p = 0; p < poreCount; p++) {
     const cx = rng() * size;
     const cy = rng() * size;
-    // Skewed power-law size distribution: many small bubbles, a few big draining holes
+    // Skewed power-law size curve: many tiny draining pores + distinct medium & large clear bubble windows
     const u = rng();
-    const radius = 2.6 + Math.pow(u, 2.35) * (size * 0.068);
-    const rimRadius = radius * 1.34;
+    const radius = 1.65 + 2.8 * Math.pow(u, 3) + 14.5 * Math.pow(u, 11);
+    const rimRadius = radius * 1.32;
     const rMax = Math.ceil(rimRadius + 1);
 
     for (let dy = -rMax; dy <= rMax; dy++) {
@@ -428,15 +963,13 @@ function buildWateryGrainTexture(size = 256, seed = 41927): THREE.DataTexture {
 
         const idx = py * size + px;
         if (dist < radius) {
-          // Clear drained interior
           const t = dist / radius;
-          const carve = t * t * t; // sharp meniscus drop toward center
-          pores[idx] = Math.min(pores[idx], 0.05 + carve * 0.52);
+          const carve = t * t * t;
+          pores[idx] = Math.min(pores[idx], 0.02 + carve * 0.54);
         } else {
-          // Raised capillary meniscus rim around the popped pore
           const t = (dist - radius) / (rimRadius - radius);
           const rim = Math.sin(t * Math.PI);
-          pores[idx] = Math.min(1.0, pores[idx] + rim * 0.24);
+          pores[idx] = Math.min(1.0, pores[idx] + rim * 0.28);
         }
       }
     }
@@ -446,9 +979,8 @@ function buildWateryGrainTexture(size = 256, seed = 41927): THREE.DataTexture {
   for (let i = 0; i < count; i++) {
     const sx = Math.max(-1, Math.min(1, dxRe[i] / slopeNorm));
     const sz = Math.max(-1, Math.min(1, dzRe[i] / slopeNorm));
-    const foamN = 1 / (1 + Math.exp(-(foamRe[i] / (foamStats.std * 1.15))));
-    // Modulate foam density gently by high-freq slope magnitude for fine frothy grit
-    const microGrit = Math.min(1, Math.hypot(sx, sz) * 0.35);
+    const foamN = 1 / (1 + Math.exp(-(foamRe[i] / (foamStats.std * 1.05))));
+    const microGrit = Math.min(1, Math.hypot(sx, sz) * 0.36);
     const foamVal = Math.max(0, Math.min(1, foamN * 0.86 + microGrit * 0.14));
 
     rgba[i * 4 + 0] = Math.round((sx * 0.5 + 0.5) * 255);
@@ -469,13 +1001,12 @@ function buildWateryGrainTexture(size = 256, seed = 41927): THREE.DataTexture {
 }
 
 /**
- * Generates WateryJS's multi-scale projected bubble-cap foam DataTexture (`makeCaps`).
- * R = bubble cap openness / lacy foam mask
- * G = sunlit bubble rim highlight
- * B = shadowed bubble underside rim
- * A = bubble coverage
+ * Generates WateryJS's 256x256 6-tier spatially packed projected bubble-cap foam DataTexture (`makeCaps`).
+ * Smaller bubbles pack naturally into the interstices between larger bubbles using a toroidal signed room field,
+ * creating crisp lacy river/ocean bubble webs instead of blurry overlapping blobs.
+ * R = lacy bubble ring openness, G = sunlit upper rim highlight, B = underside occlusion, A = coverage.
  */
-function buildWateryFoamCapsTexture(size = 256, seed = 88317): THREE.DataTexture {
+function buildWateryFoamCapsTexture(size = 256, seed = 5491): THREE.DataTexture {
   const count = size * size;
   const rng = createRng(seed);
   const half = size >> 1;
@@ -484,58 +1015,81 @@ function buildWateryFoamCapsTexture(size = 256, seed = 88317): THREE.DataTexture
   const litField = new Float32Array(count);
   const shadeField = new Float32Array(count);
   const covField = new Float32Array(count);
+  // Minimum remaining clearance to any previously placed bubble (spatial packing room field)
+  const roomField = new Float32Array(count);
+  roomField.fill(size * 0.5);
 
-  // Light direction across bubble caps (upper-left sun, diagonal)
   const lx = 0.72;
   const ly = -0.69;
 
-  // Three bubble tiers: coarse foam domes, medium bubbles, and fine airy micro-froth
-  const tiers = [
-    { count: 72, minR: 6.5, maxR: 13.5, openW: 0.78, rimW: 0.85 },
-    { count: 190, minR: 3.1, maxR: 6.6, openW: 0.92, rimW: 0.95 },
-    { count: 420, minR: 1.4, maxR: 3.2, openW: 0.68, rimW: 0.72 },
+  // WateryJS 6-tier nested bubble radii & target packing coverage
+  const tiers: Array<{ minR: number; maxR: number; targetFrac: number; openW: number; rimW: number }> = [
+    { minR: 5.8, maxR: 8.6, targetFrac: 0.095, openW: 0.86, rimW: 0.9 },
+    { minR: 3.6, maxR: 5.4, targetFrac: 0.12, openW: 0.92, rimW: 0.95 },
+    { minR: 2.2, maxR: 3.4, targetFrac: 0.15, openW: 0.95, rimW: 0.96 },
+    { minR: 1.45, maxR: 2.1, targetFrac: 0.2, openW: 0.88, rimW: 0.9 },
+    { minR: 0.95, maxR: 1.4, targetFrac: 0.28, openW: 0.78, rimW: 0.82 },
+    { minR: 0.68, maxR: 0.94, targetFrac: 0.36, openW: 0.66, rimW: 0.72 },
   ];
 
+  const texArea = size * size;
   for (const tier of tiers) {
-    for (let b = 0; b < tier.count; b++) {
+    const avgR = (tier.minR + tier.maxR) * 0.5;
+    const avgBubbleArea = Math.PI * avgR * avgR;
+    const targetCount = Math.round((texArea * tier.targetFrac) / Math.max(1.5, avgBubbleArea));
+    let placed = 0;
+    const maxAttempts = Math.min(targetCount * 3, 28000);
+
+    for (let attempt = 0; attempt < maxAttempts && placed < targetCount; attempt++) {
       const cx = rng() * size;
       const cy = rng() * size;
-      const r = tier.minR + Math.pow(rng(), 1.45) * (tier.maxR - tier.minR);
-      const rPad = Math.ceil(r + 1.5);
-      const bubbleOpacity = 0.58 + rng() * 0.42;
+      const ix = ((Math.floor(cx) % size) + size) % size;
+      const iy = ((Math.floor(cy) % size) + size) % size;
+      const r = tier.minR + Math.pow(rng(), 1.35) * (tier.maxR - tier.minR);
 
-      for (let dy = -rPad; dy <= rPad; dy++) {
+      // Respect non-overlapping packing room (slight 16% film pinch allowed for natural soap-raft cells)
+      if (roomField[iy * size + ix] < r * 0.84) continue;
+      placed++;
+
+      const rPad = Math.ceil(r + 1.25);
+      const roomPad = Math.ceil(r * 1.18 + 1.6);
+      const bubbleOpacity = 0.62 + rng() * 0.38;
+
+      for (let dy = -roomPad; dy <= roomPad; dy++) {
         const py = ((Math.floor(cy) + dy) % size + size) % size;
         const fdy = py - cy;
         const wdy = fdy > half ? fdy - size : fdy < -half ? fdy + size : fdy;
-        for (let dx = -rPad; dx <= rPad; dx++) {
+        for (let dx = -roomPad; dx <= roomPad; dx++) {
           const px = ((Math.floor(cx) + dx) % size + size) % size;
           const fdx = px - cx;
           const wdx = fdx > half ? fdx - size : fdx < -half ? fdx + size : fdx;
           const dist = Math.hypot(wdx, wdy);
-          if (dist > r) continue;
-
-          const u = dist / r; // 0 at bubble center, 1 at rim
           const idx = py * size + px;
 
-          // Thin lacy bubble ring peaking near u = 0.78..0.95, hollower translucent dome center
-          const ring = Math.exp(-Math.pow((u - 0.82) / 0.22, 2));
+          if (dist < roomField[idx] + r) {
+            roomField[idx] = Math.min(roomField[idx], Math.max(0, dist - r));
+          }
+          if (dist > r || Math.abs(dx) > rPad || Math.abs(dy) > rPad) continue;
+
+          const u = dist / r;
+          // Crisp glassy meniscus ring peaking tightly near u=0.80 with translucent film dome inside
+          const ring = Math.exp(-Math.pow((u - 0.8) / 0.19, 2));
           const dome = Math.sqrt(Math.max(0, 1 - u * u));
           const nx = wdx / Math.max(0.001, r);
           const ny = wdy / Math.max(0.001, r);
           const directional = nx * lx + ny * ly;
 
-          const openContrib = (ring * 0.76 + dome * 0.28) * tier.openW * bubbleOpacity;
+          const openContrib = (ring * 0.84 + dome * 0.22) * tier.openW * bubbleOpacity;
           const litContrib =
-            Math.max(0, directional * 0.85 + 0.25) * (ring * 0.82 + dome * 0.35) * tier.rimW * bubbleOpacity;
+            Math.max(0, directional * 0.9 + 0.24) * (ring * 0.88 + dome * 0.3) * tier.rimW * bubbleOpacity;
           const shadeContrib =
-            Math.max(0, -directional * 0.9 + 0.15) * ring * tier.rimW * bubbleOpacity;
-          const covContrib = (ring * 0.85 + dome * 0.45) * bubbleOpacity;
+            Math.max(0, -directional * 0.92 + 0.16) * ring * tier.rimW * bubbleOpacity;
+          const covContrib = (ring * 0.88 + dome * 0.38) * bubbleOpacity;
 
           openField[idx] = Math.max(openField[idx], openContrib);
           litField[idx] = Math.max(litField[idx], litContrib);
           shadeField[idx] = Math.max(shadeField[idx], shadeContrib);
-          covField[idx] = Math.min(1, covField[idx] + covContrib * 0.65);
+          covField[idx] = Math.min(1, Math.max(covField[idx], covContrib * 0.92));
         }
       }
     }
@@ -566,15 +1120,15 @@ let cachedWateryFoamCapsTex: THREE.DataTexture | null = null;
 /** Lazily-built shared WateryJS capillary slope + foam-pore grain texture */
 export function getWateryGrainTexture(): THREE.DataTexture {
   if (!cachedWateryGrainTex) {
-    cachedWateryGrainTex = buildWateryGrainTexture(256, 41927);
+    cachedWateryGrainTex = buildWateryGrainTexture(256, 6138);
   }
   return cachedWateryGrainTex;
 }
 
-/** Lazily-built shared WateryJS multi-scale bubble-cap foam texture */
+/** Lazily-built shared WateryJS 256x256 6-tier packed bubble-cap foam texture */
 export function getWateryFoamCapsTexture(): THREE.DataTexture {
   if (!cachedWateryFoamCapsTex) {
-    cachedWateryFoamCapsTex = buildWateryFoamCapsTexture(256, 88317);
+    cachedWateryFoamCapsTex = buildWateryFoamCapsTexture(256, 5491);
   }
   return cachedWateryFoamCapsTex;
 }

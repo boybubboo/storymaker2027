@@ -282,6 +282,7 @@ export interface IslandSceneHandles {
   updateGrassEcosystemInPlace?: (nextLevel: GameLevel) => void;
   updateSurfaceVinesInPlace?: (strokes?: SurfaceVineStroke[]) => void;
   updateGeoloFeaturesInPlace?: (terrain?: TerrainData) => void;
+  updateWaterfallsInPlace?: (terrain?: TerrainData) => void;
   volumetricAtmosphere?: VolumetricAtmosphereSystem;
 }
 

@@ -540,8 +540,9 @@ function createWildflowerLeaf(
  * - Variant 0: Oxeye Daisy clump (14 cupped ribbed white petals + golden domed pollen center)
  * - Variant 1: Sky-Blue Cupped Anemones + Nodding Fluted Bluebell Trumpet
  * - Variant 2: Layered Coral-Rose Wildflowers + Cream Buttercup companion
+ * - Variant 3: Yellow Flag Iris clump (tall sword leaves + golden 3-fall blooms)
  */
-export function createSculptedWildflowerVariantGeometry(variant: 0 | 1 | 2): THREE.BufferGeometry {
+export function createSculptedWildflowerVariantGeometry(variant: 0 | 1 | 2 | 3): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
   const tmpUp = new THREE.Vector3(0, 1, 0);
 
@@ -728,7 +729,7 @@ export function createSculptedWildflowerVariantGeometry(variant: 0 | 1 | 2): THR
     petGeo.setAttribute('color', new THREE.Float32BufferAttribute(petCol, 3));
     petGeo.computeVertexNormals();
     parts.push(petGeo);
-  } else {
+  } else if (variant === 2) {
     // --- VARIANT 2: WILD PINK BLOSSOMS + BUTTERCUP COMPANION ---
     const roses: Array<[number, number, number, number, number, number]> = [
       [0.01, -0.01, 0.36, 0.05, -0.035, 1.04],
@@ -836,6 +837,226 @@ export function createSculptedWildflowerVariantGeometry(variant: 0 | 1 | 2): THR
     petGeo.setAttribute('color', new THREE.Float32BufferAttribute(petCol, 3));
     petGeo.computeVertexNormals();
     parts.push(petGeo);
+  } else {
+    // --- VARIANT 3: YELLOW FLAG IRIS (Iris pseudacorus) SWORD BLADES + 3-FALL BLOOMS ---
+    // 7 tall upright arching sword-shaped iris leaves from basal fan
+    for (let l = 0; l < 7; l++) {
+      const yaw = (l - 3) * 0.28 + Math.sin(l * 2.1) * 0.14;
+      const spreadX = (l - 3) * 0.016;
+      const spreadZ = ((l % 3) - 1) * 0.018;
+      const bladeH = 0.44 + (l % 3) * 0.11;
+      const segs = 4;
+      const pos: number[] = [];
+      const col: number[] = [];
+      const cLeafBase = new THREE.Color('#27542A');
+      const cLeafTip = new THREE.Color('#5A9342');
+      const tmpC = new THREE.Color();
+      const cosY = Math.cos(yaw);
+      const sinY = Math.sin(yaw);
+
+      const addTri = (
+        ax: number, ay: number, az: number, ca: THREE.Color,
+        bx: number, by: number, bz: number, cb: THREE.Color,
+        cx: number, cy: number, cz: number, cc: THREE.Color
+      ) => {
+        pos.push(ax, ay, az, bx, by, bz, cx, cy, cz);
+        col.push(ca.r, ca.g, ca.b, cb.r, cb.g, cb.b, cc.r, cc.g, cc.b);
+      };
+
+      let prevLX = spreadX - 0.014 * cosY;
+      let prevLY = 0;
+      let prevLZ = spreadZ + 0.014 * sinY;
+      let prevRX = spreadX + 0.014 * cosY;
+      let prevRY = 0;
+      let prevRZ = spreadZ - 0.014 * sinY;
+      let prevCol = cLeafBase.clone();
+
+      for (let s = 1; s <= segs; s++) {
+        const t = s / segs;
+        const y = t * bladeH;
+        const archOut = Math.pow(t, 1.85) * 0.14;
+        const cx = spreadX + Math.sin(yaw) * archOut;
+        const cz = spreadZ + Math.cos(yaw) * archOut;
+        const hw = Math.max(0.001, 0.016 * (1 - t * 0.88));
+        const curCol = cLeafBase.clone().lerp(cLeafTip, t);
+        const curLX = cx - hw * cosY;
+        const curLZ = cz + hw * sinY;
+        const curRX = cx + hw * cosY;
+        const curRZ = cz - hw * sinY;
+        addTri(prevLX, prevLY, prevLZ, prevCol, prevRX, prevRY, prevRZ, prevCol, curLX, y, curLZ, curCol);
+        addTri(prevRX, prevRY, prevRZ, prevCol, curRX, y, curRZ, curCol, curLX, y, curLZ, curCol);
+        prevLX = curLX; prevLY = y; prevLZ = curLZ;
+        prevRX = curRX; prevRY = y; prevRZ = curRZ;
+        prevCol = curCol;
+      }
+      const bladeGeo = new THREE.BufferGeometry();
+      bladeGeo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      bladeGeo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+      bladeGeo.computeVertexNormals();
+      parts.push(bladeGeo);
+    }
+
+    // 3 upright flower stalks bearing classic 3-fall golden Yellow Flag Iris blooms
+    const irisBlooms: Array<[number, number, number, number, number, number]> = [
+      [0.0, 0.0, 0.66, 0.04, 0.03, 1.12],
+      [-0.06, 0.05, 0.56, -0.05, 0.04, 0.96],
+      [0.07, -0.04, 0.51, 0.05, -0.04, 0.90],
+    ];
+    const cIrisBeard = new THREE.Color('#B45309');
+    const cIrisGold = new THREE.Color('#FACC15');
+    const cIrisTip = new THREE.Color('#FEF08A');
+    const petPos: number[] = [];
+    const petCol: number[] = [];
+
+    for (let i = 0; i < irisBlooms.length; i++) {
+      const [ox, oz, h, cx, cz, sc] = irisBlooms[i];
+      const curve = buildStem(ox, oz, h, cx, cz, 0.0056 * sc, '#396E32');
+      const tip = curve.getPoint(1.0);
+      const tan = curve.getTangent(1.0).normalize();
+      const quat = new THREE.Quaternion().setFromUnitVectors(tmpUp, tan);
+
+      const spathe = new THREE.ConeGeometry(0.014 * sc, 0.042 * sc, 5);
+      spathe.translate(0, -0.014 * sc, 0);
+      spathe.applyQuaternion(quat);
+      spathe.translate(tip.x, tip.y, tip.z);
+      parts.push(prepColorGeo(spathe, '#4B7D3B'));
+      spathe.dispose();
+
+      // 3 wide drooping "falls" (distinctive iris lower petals)
+      for (let p = 0; p < 3; p++) {
+        const ang = (p / 3) * Math.PI * 2 + i * 0.55;
+        appendCuppedPetal(petPos, petCol, {
+          ang,
+          rStart: 0.006 * sc,
+          length: 0.064 * sc,
+          maxHalfW: 0.024 * sc,
+          liftRad: -0.25,
+          curlRad: -0.62,
+          cupDepth: 0.009 * sc,
+          yBase: 0.004 * sc,
+          roundness: 0.85,
+          colBase: cIrisBeard,
+          colMid: cIrisGold,
+          colTip: cIrisTip,
+          headQuat: quat,
+          headPos: tip,
+        });
+      }
+      // 3 smaller upright "standards" between the falls
+      for (let p = 0; p < 3; p++) {
+        const ang = ((p + 0.5) / 3) * Math.PI * 2 + i * 0.55;
+        appendCuppedPetal(petPos, petCol, {
+          ang,
+          rStart: 0.004 * sc,
+          length: 0.04 * sc,
+          maxHalfW: 0.011 * sc,
+          liftRad: 0.92,
+          curlRad: 0.25,
+          cupDepth: 0.005 * sc,
+          yBase: 0.008 * sc,
+          roundness: 0.72,
+          colBase: cIrisGold,
+          colMid: cIrisGold,
+          colTip: cIrisTip,
+          headQuat: quat,
+          headPos: tip,
+        });
+      }
+    }
+    const petGeo = new THREE.BufferGeometry();
+    petGeo.setAttribute('position', new THREE.Float32BufferAttribute(petPos, 3));
+    petGeo.setAttribute('color', new THREE.Float32BufferAttribute(petCol, 3));
+    petGeo.computeVertexNormals();
+    parts.push(petGeo);
+  }
+
+  return mergePartsSafe(parts);
+}
+
+/**
+ * Half-submerged weathered driftwood log draped with lush moss cushions along the top ridge.
+ */
+export function createMossyDriftwoodGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const curve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-0.68, -0.04, 0.05),
+    new THREE.Vector3(-0.22, 0.02, -0.03),
+    new THREE.Vector3(0.24, 0.05, 0.04),
+    new THREE.Vector3(0.68, -0.02, -0.02),
+  ]);
+  const trunkGeo = new THREE.TubeGeometry(curve, 14, 0.145, 9, false);
+  const tPos = trunkGeo.attributes.position as THREE.BufferAttribute;
+  const tCols = new Float32Array(tPos.count * 3);
+  const cBarkDark = new THREE.Color('#3B2A1C');
+  const cBarkMid = new THREE.Color('#5A4330');
+  const cBarkBleach = new THREE.Color('#786452');
+  const tmpC = new THREE.Color();
+
+  for (let i = 0; i < tPos.count; i++) {
+    const x = tPos.getX(i);
+    const y = tPos.getY(i);
+    const z = tPos.getZ(i);
+    const endTaper = 1 - Math.pow(Math.abs(x) / 0.72, 2.2) * 0.28;
+    const ridge = Math.sin(Math.atan2(z, y) * 7.0 + x * 4.5) * 0.012;
+    tPos.setXYZ(i, x, y * endTaper + ridge, z * endTaper + ridge * 0.6);
+    const dampT = THREE.MathUtils.clamp((y + 0.12) / 0.26, 0, 1);
+    tmpC.copy(cBarkDark).lerp(cBarkMid, dampT * 0.85).lerp(cBarkBleach, Math.max(0, dampT - 0.55) * 0.7);
+    tCols[i * 3] = tmpC.r;
+    tCols[i * 3 + 1] = tmpC.g;
+    tCols[i * 3 + 2] = tmpC.b;
+  }
+  trunkGeo.setAttribute('color', new THREE.BufferAttribute(tCols, 3));
+  trunkGeo.computeVertexNormals();
+  const trunkNI = trunkGeo.toNonIndexed();
+  trunkGeo.dispose();
+  for (const a of Object.keys(trunkNI.attributes)) {
+    if (a !== 'position' && a !== 'normal' && a !== 'color') trunkNI.deleteAttribute(a);
+  }
+  parts.push(trunkNI);
+
+  // Stub broken branch fork
+  const branchCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0.06, 0.04, 0.02),
+    new THREE.Vector3(0.18, 0.14, 0.14),
+    new THREE.Vector3(0.28, 0.22, 0.24),
+  ]);
+  const branchGeo = new THREE.TubeGeometry(branchCurve, 6, 0.055, 6, false);
+  parts.push(prepColorGeo(branchGeo, '#4B3828'));
+  branchGeo.dispose();
+
+  // Soft velvet moss cushions resting along top ridge of driftwood
+  const mossSpots: Array<[number, number, number, number, number, number]> = [
+    [-0.32, 0.11, -0.01, 0.24, 0.065, 0.13],
+    [0.02, 0.14, 0.02, 0.28, 0.075, 0.14],
+    [0.34, 0.12, 0.03, 0.22, 0.06, 0.12],
+  ];
+  const cMossDeep = new THREE.Color('#2E5A27');
+  const cMossLush = new THREE.Color('#5A8E3D');
+  for (const [mx, my, mz, sx, sy, sz] of mossSpots) {
+    const pad = new THREE.SphereGeometry(1.0, 9, 6);
+    pad.scale(sx, sy, sz);
+    const pPos = pad.attributes.position as THREE.BufferAttribute;
+    const pCols = new Float32Array(pPos.count * 3);
+    for (let i = 0; i < pPos.count; i++) {
+      const py = pPos.getY(i);
+      const px = pPos.getX(i);
+      const lump = Math.sin(px * 18.0 + pPos.getZ(i) * 16.0) * 0.012;
+      pPos.setY(i, py + lump);
+      const topF = THREE.MathUtils.clamp(py / Math.max(0.01, sy) * 0.5 + 0.5, 0, 1);
+      tmpC.copy(cMossDeep).lerp(cMossLush, topF);
+      pCols[i * 3] = tmpC.r;
+      pCols[i * 3 + 1] = tmpC.g;
+      pCols[i * 3 + 2] = tmpC.b;
+    }
+    pad.setAttribute('color', new THREE.BufferAttribute(pCols, 3));
+    pad.translate(mx, my, mz);
+    pad.computeVertexNormals();
+    const padNI = pad.toNonIndexed();
+    pad.dispose();
+    for (const a of Object.keys(padNI.attributes)) {
+      if (a !== 'position' && a !== 'normal' && a !== 'color') padNI.deleteAttribute(a);
+    }
+    parts.push(padNI);
   }
 
   return mergePartsSafe(parts);
