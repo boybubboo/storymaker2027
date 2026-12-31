@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ArrowDownToLine,
   ArrowUpFromLine,
@@ -42,6 +42,7 @@ import {
   generateProceduralTerrainFromConfig,
   normalizeProceduralConfig,
 } from '../../utils/world/proceduralTerrain';
+import { TerrainGeoloSection } from './TerrainGeoloSection';
 
 interface SculptBrushDef {
   id: TerrainBrush;
@@ -106,6 +107,7 @@ const PAINT_BRUSHES: { id: TerrainBrush; label: string; swatch: string }[] = [
   { id: 'paintCobble', label: 'Cobble', swatch: '#8E8B82' },
   { id: 'paintRock', label: 'Rock', swatch: '#6F737A' },
   { id: 'paintSnow', label: 'Snow', swatch: '#EBF2FA' },
+  { id: 'eraseTexture', label: 'Erase', swatch: '#C95E5E' },
 ];
 
 const WEATHER_BRUSHES: { id: TerrainBrush; label: string; swatch: string; desc: string }[] = [
@@ -250,11 +252,26 @@ function PrimaryBrushIcon({ id, size = 15 }: { id: TerrainBrush; size?: number }
   }
 }
 
+type TerrainWorkspaceTab = 'sculpt' | 'paint' | 'world' | 'geology' | 'grass';
+
+const WORKSPACE_TABS: {
+  id: TerrainWorkspaceTab;
+  label: string;
+  icon: React.ReactNode;
+}[] = [
+  { id: 'sculpt', label: 'Sculpt', icon: <Mountain size={14} /> },
+  { id: 'paint', label: 'Paint', icon: <Paintbrush size={14} /> },
+  { id: 'world', label: 'World', icon: <Wand2 size={14} /> },
+  { id: 'geology', label: 'Geology', icon: <Layers size={14} /> },
+  { id: 'grass', label: 'Grass', icon: <Sprout size={14} /> },
+];
+
 export const TerrainEditorModal: React.FC<{
   store: MakerStore;
   onClose: () => void;
 }> = ({ store, onClose }) => {
   const level = store.currentLevel;
+  const [workspaceTab, setWorkspaceTab] = useState<TerrainWorkspaceTab>('sculpt');
 
   const activeScatterAssetId = useMemo(
     () => store.terrainScatterAssetId || store.customAssets[0]?.id || '',
@@ -340,6 +357,43 @@ export const TerrainEditorModal: React.FC<{
         </div>
       </div>
 
+      {/* Compact Workspace Icon-Rail Tab Strip */}
+      {isOpenWorld && (
+        <nav
+          aria-label="Terrain workspaces"
+          className="shrink-0 grid grid-cols-5 gap-1 px-3 py-2 bg-[#E7ECE5]/75 dark:bg-[#0E110F] border-b border-[#BAC4BB]/70 dark:border-white/[0.08]"
+        >
+          {WORKSPACE_TABS.map((wt) => {
+            const active = workspaceTab === wt.id;
+            const geoloCount =
+              wt.id === 'geology' ? (level.terrain?.geoloFeatures?.length ?? 0) : 0;
+            return (
+              <button
+                key={wt.id}
+                type="button"
+                onClick={() => setWorkspaceTab(wt.id)}
+                className={`relative flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 rounded-xl transition-colors ${
+                  active
+                    ? 'bg-[#1A201B] text-[#EEF0EC] dark:bg-[#5A8770]/25 dark:text-[#EEF0EC] shadow-xs'
+                    : 'text-[#5F6960] dark:text-[#8E9690] hover:bg-[#DDE4DB]/70 dark:hover:bg-white/[0.05] hover:text-[#1A201B] dark:hover:text-[#EEF0EC]'
+                }`}
+              >
+                <span className={active ? 'text-[#DEC37E] dark:text-[#9FC7B2]' : ''}>
+                  {wt.icon}
+                </span>
+                <span className="text-[10px] font-bold leading-none">
+                  {wt.label}
+                  {geoloCount > 0 ? ` · ${geoloCount}` : ''}
+                </span>
+                {active && (
+                  <span className="absolute bottom-0.5 left-3 right-3 h-[2px] rounded-full bg-[#DEC37E] dark:bg-[#7FA992]" />
+                )}
+              </button>
+            );
+          })}
+        </nav>
+      )}
+
       {/* Body */}
       <div className="flex-1 min-h-0 overflow-y-auto maker-scroll p-4 space-y-4">
         {!isOpenWorld ? (
@@ -367,29 +421,33 @@ export const TerrainEditorModal: React.FC<{
           </div>
         ) : (
           <>
-            {/* Sculpt Mode Active Banner */}
-            <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#E7ECE5] dark:bg-[#161A17] border border-[#BAC4BB]/70 dark:border-[#2C352F]">
-              <div className="text-[11px] font-bold text-[#1A201B] dark:text-[#EEF0EC]">
-                {store.worldTool === 'terrain'
-                  ? `Active: ${getTerrainBrushLabel(activeBrush)} Brush`
-                  : 'Brush paused (Move / Select mode)'}
+            {/* Sculpt Mode Active Banner (contextual for Sculpt & Paint tabs) */}
+            {(workspaceTab === 'sculpt' || workspaceTab === 'paint') && (
+              <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#E7ECE5] dark:bg-[#161A17] border border-[#BAC4BB]/70 dark:border-[#2C352F]">
+                <div className="text-[11px] font-bold text-[#1A201B] dark:text-[#EEF0EC] truncate">
+                  {store.worldTool === 'terrain'
+                    ? `Active: ${getTerrainBrushLabel(activeBrush)} Brush`
+                    : 'Brush paused (Move / Select mode)'}
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    store.setWorldTool(store.worldTool === 'terrain' ? 'move' : 'terrain')
+                  }
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold transition-colors whitespace-nowrap ${
+                    store.worldTool === 'terrain'
+                      ? 'bg-[#5A8770]/18 text-[#3E6450] dark:text-[#7FA992]'
+                      : 'bg-[#DEC37E] text-[#1B1D19]'
+                  }`}
+                >
+                  {store.worldTool === 'terrain' ? 'Sculpting On' : 'Resume Brush'}
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() =>
-                  store.setWorldTool(store.worldTool === 'terrain' ? 'move' : 'terrain')
-                }
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold transition-colors whitespace-nowrap ${
-                  store.worldTool === 'terrain'
-                    ? 'bg-[#5A8770]/18 text-[#3E6450] dark:text-[#7FA992]'
-                    : 'bg-[#DEC37E] text-[#1B1D19]'
-                }`}
-              >
-                {store.worldTool === 'terrain' ? 'Sculpting On' : 'Resume Brush'}
-              </button>
-            </div>
+            )}
 
-            {/* Primary Heightmap Sculpting Brushes */}
+            {/* SCULPT TAB: Primary Heightmap Sculpting Brushes */}
+            {workspaceTab === 'sculpt' && (
+              <>
             <section className="space-y-2">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#5F6960] dark:text-[#9CA69D]">
@@ -677,8 +735,12 @@ export const TerrainEditorModal: React.FC<{
                 </div>
               </div>
             </section>
+              </>
+            )}
 
-            {/* Surface Paint (Feathered Multi-Material Splatting) */}
+            {/* PAINT TAB: Surface Paint, Weathering, Scatter & Quick Brush Controls */}
+            {workspaceTab === 'paint' && (
+              <>
             <section className="space-y-2">
               <div className="flex items-center gap-1.5">
                 <Paintbrush size={12} className="text-[#856A28] dark:text-[#DEC37E]" />
@@ -888,8 +950,48 @@ export const TerrainEditorModal: React.FC<{
               )}
             </section>
 
-            {/* Procedural World Generator & Triplanar Cliff Shader */}
-            {(() => {
+            {/* Compact Brush Size & Strength Bar for Paint / Weather / Scatter */}
+            <section className="p-3 rounded-2xl bg-[#E7ECE5] dark:bg-[#161A17] border border-[#BAC4BB]/70 dark:border-[#2C352F] grid grid-cols-2 gap-3">
+              <label className="space-y-1">
+                <div className="flex justify-between text-[11px] font-bold">
+                  <span>Brush Size</span>
+                  <span className="tabular-nums text-[#856A28] dark:text-[#DEC37E]">
+                    {store.terrainBrushRadius.toFixed(1)}m
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={2}
+                  max={24}
+                  step={0.5}
+                  value={store.terrainBrushRadius}
+                  onChange={(e) => store.setTerrainBrushRadius(Number(e.target.value))}
+                  className="w-full accent-[#DEC37E]"
+                />
+              </label>
+              <label className="space-y-1">
+                <div className="flex justify-between text-[11px] font-bold">
+                  <span>Strength</span>
+                  <span className="tabular-nums text-[#3E6450] dark:text-[#7FA992]">
+                    {Math.round(store.terrainBrushStrength * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0.1}
+                  max={1.5}
+                  step={0.05}
+                  value={store.terrainBrushStrength}
+                  onChange={(e) => store.setTerrainBrushStrength(Number(e.target.value))}
+                  className="w-full accent-[#5A8770]"
+                />
+              </label>
+            </section>
+              </>
+            )}
+
+            {/* WORLD TAB: Procedural World Generator & Triplanar Cliff Shader */}
+            {workspaceTab === 'world' && (() => {
               const pCfg = normalizeProceduralConfig(level.terrain?.proceduralConfig);
               const patchProcedural = (
                 label: string,
@@ -1137,8 +1239,13 @@ export const TerrainEditorModal: React.FC<{
               );
             })()}
 
-            {/* Quick Meadow Grass & Chunked Terrain LOD Control */}
-            {(() => {
+            {/* GEOLOGY TAB: GeoloJS Geology, Carving, Banks, Landforms, Soil & Stones */}
+            {workspaceTab === 'geology' && (
+              <TerrainGeoloSection store={store} embedded />
+            )}
+
+            {/* GRASS TAB: Meadow Grass & Chunked Terrain LOD Control */}
+            {workspaceTab === 'grass' && (() => {
               const g = resolveGrassConfig(level.grass);
               const activeQ: GrassQuality = g.enabled ? g.quality : 'off';
               return (
@@ -1221,7 +1328,13 @@ export const TerrainEditorModal: React.FC<{
       {/* Footer Hint */}
       <div className="shrink-0 px-4 py-2.5 bg-[#E7ECE5] dark:bg-[#0E110F] border-t border-[#BAC4BB]/70 dark:border-white/[0.08] flex items-center gap-2 text-[11px] font-semibold text-[#5F6960] dark:text-[#9CA69D]">
         <Layers size={12} className="shrink-0 text-[#856A28] dark:text-[#DEC37E]" />
-        <span>Left-drag terrain to sculpt · Right-drag or drag sky to orbit</span>
+        <span>
+          {workspaceTab === 'geology'
+            ? 'Places at viewfinder target · Right-drag to orbit · Undo supported'
+            : workspaceTab === 'world' || workspaceTab === 'grass'
+              ? 'Updates live in World Builder & Story Mode'
+              : 'Left-drag terrain to sculpt · Right-drag or drag sky to orbit'}
+        </span>
       </div>
     </aside>
   );

@@ -494,7 +494,8 @@ export type TerrainBrush =
   | 'eraseTrees'
   | 'eraseRocks'
   | 'eraseFlora'
-  | 'eraseCave';
+  | 'eraseCave'
+  | 'carveGeoloGorge';
 
 export type TerrainBrushFalloff = 'smooth' | 'dome' | 'peak' | 'plateau';
 
@@ -1475,11 +1476,173 @@ export interface TerrainData {
   surfaceVines?: SurfaceVineStroke[];
   /** Hand-painted realistic conformal moss & lichen weathering strokes on trees, rocks, and cave walls */
   mossLichenStrokes?: MossLichenStroke[];
+  /** Optional GeoloJS procedural geological formations, gorges, riverbanks, cliff-lines, slate walls, soil profiles, outcrops, and stone scatters */
+  geoloFeatures?: GeoloPlacedFeature[];
   /** True when created from scratch or synced from WorldMapData (removes circular shore cutoff) */
   freeformWorld?: boolean;
   /** Half-extent in meters for Lands larger than the default 156m island window */
   worldRadius?: number;
   revision: number;
+}
+
+export type GeoloRock =
+  | 'sandstone'
+  | 'gohrisch'
+  | 'limestone'
+  | 'granite'
+  | 'basalt'
+  | 'concretion'
+  | 'badland'
+  | 'karst'
+  | 'tufa';
+
+export type GeoloStoneSurface =
+  | 'gneiss'
+  | 'slate'
+  | 'marble'
+  | 'feldspar'
+  | 'dune'
+  | 'travertine'
+  | 'lava'
+  | 'conglomerate'
+  | 'laterite'
+  | 'varnish';
+
+export type GeoloFormationKind =
+  | 'arch'
+  | 'landform'
+  | 'basalt'
+  | 'concretion'
+  | 'hoodoo'
+  | 'tsingy'
+  | 'tufa';
+
+export type GeoloFormationForm =
+  | 'tafoni'
+  | 'fold'
+  | 'graniteTor'
+  | 'talus'
+  | 'pavement'
+  | 'mesa'
+  | 'seaStack'
+  | 'rocheMoutonnee'
+  | 'potholes'
+  | 'gate'
+  | 'bridge'
+  | 'seaArch'
+  | 'organ'
+  | 'rosette'
+  | 'causeway'
+  | 'whole'
+  | 'split'
+  | 'trovant'
+  | 'spires'
+  | 'goblins'
+  | 'chimneys'
+  | 'mushroom'
+  | 'corridor'
+  | 'maze'
+  | 'blade'
+  | 'lump'
+  | 'pillar'
+  | 'ledge';
+
+export type GeoloCliffLineKind = 'loess' | 'chalk' | 'sandstone' | 'slate';
+export type GeoloGorgeMaterial = 'gohrisch' | 'limestone' | 'sandstone';
+export type GeoloSoilPreset =
+  | 'loessOverGravel'
+  | 'clayOverChalk'
+  | 'riverTerrace'
+  | 'forestBrownEarth';
+export type GeoloOutcropForm = 'wall' | 'shelf' | 'pillar' | 'alcove';
+export type GeoloStoneKind =
+  | 'field'
+  | 'chip'
+  | 'talus'
+  | 'menhir'
+  | 'capstone'
+  | 'boulder'
+  | 'slab'
+  | 'pebble'
+  | 'drum';
+export type GeoloLod = 'near' | 'mid' | 'far';
+
+export interface GeoloPlacedFeature {
+  id: string;
+  label: string;
+  category:
+    | 'formation'
+    | 'gorge'
+    | 'cliffLine'
+    | 'slateFace'
+    | 'soilProfile'
+    | 'outcrop'
+    | 'stoneScatter';
+  x: number;
+  yOffset: number;
+  z: number;
+  yaw: number;
+  scale: number;
+  seed: number;
+  lod: GeoloLod;
+  rock: GeoloRock;
+  stoneSurface?: GeoloStoneSurface | 'none';
+  moss: number;
+  weathering: number;
+  /** Formation fields */
+  formationKind?: GeoloFormationKind;
+  formationForm?: GeoloFormationForm;
+  /** Process control 0..1 (erosion / cooling / shrinkage / growth / rain / porosity) */
+  process?: number;
+  bend?: number;
+  count?: number;
+  root?: number;
+  /** Gorge fields */
+  gorgeMaterial?: GeoloGorgeMaterial;
+  length?: number;
+  width?: number;
+  depth?: number;
+  wallHeight?: number;
+  meander?: number;
+  rockfall?: boolean;
+  recess?: 'left' | 'right' | 'none';
+  chock?: boolean;
+  scree?: number;
+  /** Cliff-line & bank fields */
+  cliffLineKind?: GeoloCliffLineKind;
+  height?: number;
+  setback?: number;
+  curve?: number;
+  erosion?: number;
+  waterLevel?: number | null;
+  /** Slate fields */
+  dipAngle?: number;
+  rough?: number;
+  joint?: number;
+  plate?: number;
+  sheer?: boolean;
+  /** Soil profile fields */
+  soilPreset?: GeoloSoilPreset;
+  toolMarks?: boolean;
+  slumps?: boolean;
+  /** Outcrop fields */
+  outcropForm?: GeoloOutcropForm;
+  cut?: boolean;
+  detach?: boolean;
+  /** Stone scatter / piece / talus fan fields */
+  stoneKind?: GeoloStoneKind;
+  spread?: number;
+  age?: number;
+  transport?: number;
+  minDia?: number;
+  maxDia?: number;
+  scatterMode?: 'cluster' | 'talusFan' | 'lining';
+  /** Whether terrain heightmap was carved along with this feature */
+  carved?: boolean;
+  /** Optional user-drawn world-space [x, z] spline waypoints for gorges / streams */
+  pathPoints?: [number, number][];
+  /** Baked growth sites count from GeoloJS growthSites() */
+  growthSiteCount?: number;
 }
 
 export type MusicMood =

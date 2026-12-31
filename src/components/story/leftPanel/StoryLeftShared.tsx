@@ -103,4 +103,4 @@ export const PlantedFeetIcon: React.FC<{ size?: number }> = ({ size = 14 }) => (
   </svg>
 );
 
-export type AssetCategoryTab = 'all' | 'character' | 'prop' | 'fx' | 'animation' | 'backdrop' | 'audio' | 'import';
+export type AssetCategoryTab = 'all' | 'character' | 'prop' | 'fauna' | 'fx' | 'animation' | 'backdrop' | 'audio' | 'import';

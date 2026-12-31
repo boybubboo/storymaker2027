@@ -16,6 +16,7 @@ import {
   Flag,
   Focus,
   FolderOpen,
+  Footprints,
   Lightbulb,
   LightbulbOff,
   Link2,
@@ -235,6 +236,16 @@ export const StoryLeftSceneTab: React.FC<StoryLeftSceneTabProps> = ({
   const unattachedFxItems = useMemo(
     () => fxItems.filter((f) => !f.parentItemId),
     [fxItems]
+  );
+
+  const faunaItems = useMemo(
+    () =>
+      sceneState.items.filter(
+        (i) =>
+          i.kind === 'fauna' &&
+          (!sceneQ || i.name.toLowerCase().includes(sceneQ))
+      ),
+    [sceneState.items, sceneQ]
   );
 
   const attachableTargets = useMemo(
@@ -1138,6 +1149,52 @@ export const StoryLeftSceneTab: React.FC<StoryLeftSceneTabProps> = ({
               })}
             </div>
           )}
+        </section>
+      )}
+
+      {/* Woodland Fauna */}
+      {sceneFilter === 'all' && faunaItems.length > 0 && (
+        <section className="space-y-1.5">
+          <div className="flex items-center justify-between px-0.5">
+            <span className="text-xs font-display font-extrabold uppercase tracking-wider text-[#2D7A52] dark:text-[#7CD6A5]">
+              Fauna ({faunaItems.length})
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                onChangeTab('assets');
+                onChangeAssetTab('fauna');
+              }}
+              className="text-[11px] font-extrabold text-[#2D4F3E] dark:text-[#8BB59D] hover:underline"
+            >
+              + Add Fauna
+            </button>
+          </div>
+          <div className="space-y-1.5">
+            {faunaItems.map((fi) => {
+              const cat = fi.fauna?.category ?? 'land';
+              const beh = fi.fauna?.behavior ?? 'wander';
+              const cnt = fi.fauna?.count ?? 1;
+              return renderItemRow(
+                fi.id,
+                'sceneItem',
+                fi.name,
+                `${cnt > 1 ? `${cnt}× · ` : ''}${beh}`,
+                cat === 'insects' ? (
+                  <Bug size={14} className="text-[#8AB852]" />
+                ) : cat === 'birds' ? (
+                  <Feather size={14} className="text-[#78B5C9]" />
+                ) : cat === 'water' ? (
+                  <Fish size={14} className="text-[#5EA4B8]" />
+                ) : (
+                  <Footprints size={14} className="text-[#D4A45E]" />
+                ),
+                fi.visible,
+                Boolean(fi.locked),
+                { propItem: fi }
+              );
+            })}
+          </div>
         </section>
       )}
 

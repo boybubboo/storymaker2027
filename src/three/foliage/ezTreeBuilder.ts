@@ -342,12 +342,18 @@ function patchEzTreeNodeMaterial(
       const swayAttr = attribute('aEzSway', 'vec2');
       const localCardDist = swayAttr.x; // 0 near center stem of card -> 1 at outer leaf edge
       const clusterPhase = swayAttr.y;
-      const lFreq = float(2.6).add(clamp(uWeather, 0.2, 3.0).mul(1.2));
-      const flutter = sin(uTime.mul(lFreq).add(clusterPhase).add(positionGeometry.y.mul(0.75)))
+      // Constant phase frequencies prevent `uTime * d(uWeather)/dt` whipping & freezing over long sessions
+      const flutterBase = sin(uTime.mul(2.8).add(clusterPhase).add(positionGeometry.y.mul(0.75)));
+      const flutterGust = sin(uTime.mul(4.65).add(clusterPhase.mul(1.41)).add(positionGeometry.z.mul(0.6)))
+        .mul(clamp(uWeather.sub(0.5), 0.0, 1.5).mul(0.3));
+      const flutter = flutterBase.add(flutterGust)
         .mul(0.085)
         .mul(localCardDist)
         .mul(effWind);
-      const flutterZ = cos(uTime.mul(lFreq.mul(0.86)).add(clusterPhase.mul(1.3)))
+      const flutterZBase = cos(uTime.mul(2.35).add(clusterPhase.mul(1.3)));
+      const flutterZGust = cos(uTime.mul(4.05).add(clusterPhase.mul(1.73)))
+        .mul(clamp(uWeather.sub(0.5), 0.0, 1.5).mul(0.26));
+      const flutterZ = flutterZBase.add(flutterZGust)
         .mul(0.065)
         .mul(localCardDist)
         .mul(effWind);

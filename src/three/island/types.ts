@@ -281,6 +281,7 @@ export interface IslandSceneHandles {
   updateRiverRockUniforms?: (cfg?: WaterMakerConfig) => void;
   updateGrassEcosystemInPlace?: (nextLevel: GameLevel) => void;
   updateSurfaceVinesInPlace?: (strokes?: SurfaceVineStroke[]) => void;
+  updateGeoloFeaturesInPlace?: (terrain?: TerrainData) => void;
   volumetricAtmosphere?: VolumetricAtmosphereSystem;
 }
 

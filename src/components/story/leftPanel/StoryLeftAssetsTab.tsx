@@ -12,6 +12,7 @@ import {
   Coffee,
   Droplets,
   Feather,
+  Fish,
   Flame,
   FlipHorizontal2,
   Flower2,
@@ -42,6 +43,11 @@ import {
   type StoryFxCatalogItem,
   type StoryFxCategoryId,
 } from '../../../data/storyFxCatalog';
+import {
+  WOODLAND_FAUNA_CATALOG,
+  WOODLAND_FAUNA_CATEGORIES,
+} from '../../../data/woodlandFaunaCatalog';
+import type { StoryFaunaCategoryId } from '../../../types/maker';
 import { CORE_MOTION_CATEGORIES } from '../../../data/coreMotionManifest';
 import {
   formatSavedDefaultDate,
@@ -333,6 +339,7 @@ export const StoryLeftAssetsTab: React.FC<StoryLeftAssetsTabProps> = ({
   const [poseFeedback, setPoseFeedback] = useState<string | null>(null);
   const [generalSourceFilter, setGeneralSourceFilter] = useState<'all' | 'native' | 'imported'>('all');
   const [fxSubFilter, setFxSubFilter] = useState<'all' | StoryFxCategoryId>('all');
+  const [faunaSubFilter, setFaunaSubFilter] = useState<'all' | StoryFaunaCategoryId>('all');
   const [audioSubFilter, setAudioSubFilter] = useState<'all' | 'voice' | 'sfx' | 'ambience' | 'music'>('all');
   const [animImportStatus, setAnimImportStatus] = useState<string | null>(null);
   const [isImportingAnim, setIsImportingAnim] = useState(false);
@@ -515,6 +522,18 @@ export const StoryLeftAssetsTab: React.FC<StoryLeftAssetsTabProps> = ({
     []
   );
 
+  const faunaAssets = useMemo<StoryAssetPreviewTarget[]>(
+    () =>
+      WOODLAND_FAUNA_CATALOG.map((sp) => ({
+        kind: 'fauna',
+        id: `fauna_${sp.id}`,
+        name: sp.name,
+        subtitle: `${sp.habitatTag} · ${sp.defaultCount > 1 ? `Group (${sp.defaultCount})` : 'Solo'}`,
+        faunaSpecies: sp,
+      })),
+    []
+  );
+
   const importAssets = useMemo<StoryAssetPreviewTarget[]>(() => {
     const isImported = (x: StoryAssetPreviewTarget) => 'imported' in x && Boolean(x.imported);
     return [
@@ -531,6 +550,8 @@ export const StoryLeftAssetsTab: React.FC<StoryLeftAssetsTabProps> = ({
         ? characterAssets
         : assetTab === 'prop'
         ? propAssets
+        : assetTab === 'fauna'
+        ? faunaAssets
         : assetTab === 'fx'
         ? fxAssets
         : assetTab === 'animation'
@@ -545,10 +566,17 @@ export const StoryLeftAssetsTab: React.FC<StoryLeftAssetsTabProps> = ({
             ...animationAssets,
             ...characterAssets,
             ...propAssets,
+            ...faunaAssets,
             ...fxAssets,
             ...backdropAssets,
             ...audioAssets,
           ];
+
+    if (assetTab === 'fauna' && faunaSubFilter !== 'all') {
+      pool = pool.filter(
+        (item) => item.kind === 'fauna' && item.faunaSpecies.category === faunaSubFilter
+      );
+    }
 
     if (assetTab === 'fx' && fxSubFilter !== 'all') {
       pool = pool.filter((item) => item.kind === 'fx' && item.fxItem.category === fxSubFilter);
@@ -630,6 +658,10 @@ export const StoryLeftAssetsTab: React.FC<StoryLeftAssetsTabProps> = ({
         const extra = `${a.fxItem.summary} ${a.fxItem.category} ${a.fxItem.tags.join(' ')}`.toLowerCase();
         return extra.includes(q);
       }
+      if (a.kind === 'fauna') {
+        const extra = `${a.faunaSpecies.summary} ${a.faunaSpecies.category} ${a.faunaSpecies.habitatTag} ${a.faunaSpecies.behaviors.join(' ')}`.toLowerCase();
+        return extra.includes(q);
+      }
       return false;
     });
   }, [
@@ -641,9 +673,11 @@ export const StoryLeftAssetsTab: React.FC<StoryLeftAssetsTabProps> = ({
     animCreatorFilter,
     generalSourceFilter,
     fxSubFilter,
+    faunaSubFilter,
     audioSubFilter,
     characterAssets,
     propAssets,
+    faunaAssets,
     fxAssets,
     animationAssets,
     backdropAssets,
@@ -1004,6 +1038,7 @@ export const StoryLeftAssetsTab: React.FC<StoryLeftAssetsTabProps> = ({
               label: `Animations (${animationAssets.length + allCastSavedPoses.length})`,
             },
             { id: 'prop', label: 'Props' },
+            { id: 'fauna', label: `Fauna (${faunaAssets.length})` },
             { id: 'fx', label: `Particle FX (${fxAssets.length})` },
             { id: 'backdrop', label: 'Backdrops' },
             { id: 'audio', label: 'Audio' },
@@ -1022,6 +1057,46 @@ export const StoryLeftAssetsTab: React.FC<StoryLeftAssetsTabProps> = ({
           </button>
         ))}
       </div>
+
+      {/* Curated Woodland-Only Fauna Sub-Category Bar (Insects | Birds | Water | Land) */}
+      {assetTab === 'fauna' && (
+        <div className="p-2.5 rounded-xl bg-[#DCE3DA]/60 dark:bg-[#101311] border border-[#BAC4BB] dark:border-[#262E29] space-y-1.5">
+          <div className="grid grid-cols-5 gap-1">
+            <button
+              type="button"
+              onClick={() => setFaunaSubFilter('all')}
+              className={`py-1 px-1 rounded-lg text-[10px] font-extrabold border truncate transition-colors ${
+                faunaSubFilter === 'all'
+                  ? 'bg-[#2BB673] text-[#0D1A12] border-[#1D8A52]'
+                  : 'bg-[#F3F5F2] dark:bg-[#191E1B] text-slate-700 dark:text-[#C5CFC7] border-[#BAC4BB] dark:border-[#2C352F] hover:border-[#DEC37E]'
+              }`}
+            >
+              All
+            </button>
+            {WOODLAND_FAUNA_CATEGORIES.map((cat) => {
+              const active = faunaSubFilter === cat.id;
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  title={cat.hint}
+                  onClick={() => setFaunaSubFilter(cat.id)}
+                  className={`py-1 px-1 rounded-lg text-[10px] font-extrabold border truncate transition-colors ${
+                    active
+                      ? 'bg-[#2BB673] text-[#0D1A12] border-[#1D8A52]'
+                      : 'bg-[#F3F5F2] dark:bg-[#191E1B] text-slate-700 dark:text-[#C5CFC7] border-[#BAC4BB] dark:border-[#2C352F] hover:border-[#DEC37E]'
+                  }`}
+                >
+                  {cat.label}
+                </button>
+              );
+            })}
+          </div>
+          <div className="text-[10px] font-medium text-slate-600 dark:text-[#96A299] leading-snug">
+            Forest, meadow &amp; pond species only. Click + to place, then dial behaviors &amp; shyness on the right.
+          </div>
+        </div>
+      )}
 
       {/* Curated Forest-Glade Particle FX Sub-Category Filter Bar */}
       {assetTab === 'fx' && (
@@ -1693,6 +1768,35 @@ export const StoryLeftAssetsTab: React.FC<StoryLeftAssetsTabProps> = ({
                   ) : asset.kind === 'character' ? (
                     <div className="w-12 h-12 rounded-2xl bg-[#191E1B] border border-[#2C352F] flex items-center justify-center text-[#DEC37E]">
                       <User size={24} />
+                    </div>
+                  ) : asset.kind === 'fauna' ? (
+                    <div
+                      className="relative w-full h-full flex flex-col items-center justify-center p-2"
+                      style={{
+                        background: `radial-gradient(circle at 50% 42%, ${asset.faunaSpecies.primaryHex}44 0%, #161A17 70%, #0E110F 100%)`,
+                      }}
+                    >
+                      <div
+                        className="w-12 h-12 rounded-2xl border flex items-center justify-center shadow-lg"
+                        style={{
+                          backgroundColor: `${asset.faunaSpecies.primaryHex}33`,
+                          borderColor: `${asset.faunaSpecies.secondaryHex}AA`,
+                          color: asset.faunaSpecies.accentHex,
+                        }}
+                      >
+                        {asset.faunaSpecies.category === 'insects' ? (
+                          <Bug size={24} />
+                        ) : asset.faunaSpecies.category === 'birds' ? (
+                          <Bird size={24} />
+                        ) : asset.faunaSpecies.category === 'water' ? (
+                          <Fish size={24} />
+                        ) : (
+                          <Footprints size={24} />
+                        )}
+                      </div>
+                      <span className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded-md bg-[#0E110F]/85 border border-[#2C352F] text-[9.5px] font-bold text-[#9BD9B4] capitalize">
+                        {asset.faunaSpecies.defaultBehavior}
+                      </span>
                     </div>
                   ) : asset.kind === 'fx' ? (
                     <div

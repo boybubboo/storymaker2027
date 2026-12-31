@@ -278,13 +278,71 @@ export interface StoryPropColliderSettings {
   allowSitSurface?: boolean;
 }
 
-export type StorySceneItemKind = 'character' | 'object' | 'audio' | 'fx';
+export type StoryFaunaCategoryId = 'insects' | 'birds' | 'water' | 'land';
+
+export type StoryFaunaBehaviorId =
+  | 'crawl'
+  | 'scurry'
+  | 'trail'
+  | 'hover'
+  | 'forage'
+  | 'patrol'
+  | 'dart'
+  | 'flutter'
+  | 'land'
+  | 'skim'
+  | 'glow'
+  | 'rest'
+  | 'perch'
+  | 'flock'
+  | 'soar'
+  | 'scatter'
+  | 'climb'
+  | 'school'
+  | 'swim'
+  | 'hop'
+  | 'startle'
+  | 'graze'
+  | 'freeze'
+  | 'bound'
+  | 'wander'
+  | 'curl'
+  | 'sleep'
+  | 'prowl'
+  | 'pounce'
+  | 'bask'
+  | 'slither'
+  | 'glide'
+  | 'trot';
+
+export interface StoryFaunaConfig {
+  speciesId: string;
+  category: StoryFaunaCategoryId;
+  behavior: StoryFaunaBehaviorId;
+  count: number;
+  size: number;
+  sizeVariation: number;
+  speed: number;
+  wanderRadius: number;
+  altitude: number;
+  activity: number;
+  shyness: number;
+  pauseFrequency: number;
+  /** Increment to trigger a one-shot scatter / startle cue from the right panel */
+  cueNonce?: number;
+  /** Optional subtle color tint override */
+  tintHex?: string;
+}
+
+export type StorySceneItemKind = 'character' | 'object' | 'audio' | 'fx' | 'fauna';
 
 export interface StorySceneItem {
   id: string;
   kind: StorySceneItemKind;
   name: string;
   subtitle?: string;
+  /** For woodland fauna groups/creatures */
+  fauna?: StoryFaunaConfig;
   /** For characters instantiated via universalMotionAdapter */
   actorTarget?: MotionActorTarget;
   /** For custom GLB / custom asset models */

@@ -101,6 +101,9 @@ import { StoryCanopyGoboRig } from '../../three/story/storyCanopyGobo';
 import { StoryPanoramaVistaRig } from '../../three/story/storyPanoramaVista';
 import { VolumetricAtmosphereSystem } from '../../three/world/volumetricAtmosphereSystem';
 import { FxEmitterRuntime } from '../../three/rendering/fxEmitterRuntime';
+import { WoodlandFaunaRuntime } from '../../three/story/woodlandFaunaRuntime';
+import { createDefaultFaunaConfig } from '../../data/woodlandFaunaCatalog';
+import { IslandTerrain } from '../../utils/terrain';
 import {
   getCachedAssetSync,
   instantiateCustomModel,
@@ -1548,9 +1551,10 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
       string,
       {
         group: THREE.Group;
-        kind: 'character' | 'object' | 'audio' | 'fx';
+        kind: 'character' | 'object' | 'audio' | 'fx' | 'fauna';
         runtime?: StudioActorRuntime;
         fxRuntimes?: Map<string, FxEmitterRuntime>;
+        faunaRuntime?: WoodlandFaunaRuntime;
         sig: string;
         rigSig?: string;
         animSig?: string;
@@ -3133,9 +3137,10 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
         string,
         {
           group: THREE.Group;
-          kind: 'character' | 'object' | 'audio' | 'fx';
+          kind: 'character' | 'object' | 'audio' | 'fx' | 'fauna';
           runtime?: StudioActorRuntime;
           fxRuntimes?: Map<string, FxEmitterRuntime>;
+          faunaRuntime?: WoodlandFaunaRuntime;
           sig: string;
           rigSig?: string;
           animSig?: string;
@@ -3308,6 +3313,11 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
       return measuredTargets;
     };
     stageRef.current = refs;
+    (window as unknown as Record<string, unknown>).__makerGetStoryViewTarget = () => {
+      const pos = refs.camGoalPos ?? refs.camera.position;
+      const tgt = refs.camGoalTarget ?? refs.controls.target;
+      return { x: tgt.x, y: tgt.y, z: tgt.z, camX: pos.x, camZ: pos.z };
+    };
 
     let ctrlHeld = false;
     let downX = 0;
@@ -13971,6 +13981,46 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
           }
         }
 
+        // Pass 2.6: Woodland Fauna live articulated rigs & behaviors
+        let cachedActorPositions: THREE.Vector3[] | null = null;
+        for (const item of cur.sceneState.items) {
+          if (item.kind !== 'fauna' || !item.fauna) continue;
+          const entry = refs.itemGroups.get(item.id);
+          if (!entry || !entry.faunaRuntime || !entry.group.visible) continue;
+          if (!cachedActorPositions) {
+            cachedActorPositions = [];
+            for (const other of cur.sceneState.items) {
+              if (other.kind !== 'character') continue;
+              const charEntry = refs.itemGroups.get(other.id);
+              if (!charEntry || !charEntry.group.visible) continue;
+              cachedActorPositions.push(charEntry.group.position);
+            }
+          }
+          const hasWorld = Boolean(cur.sceneState.worldImported && cur.currentLevel);
+          const extScale = Math.max(
+            0.05,
+            (Math.abs(entry.group.scale.x) +
+              Math.abs(entry.group.scale.y) +
+              Math.abs(entry.group.scale.z)) /
+              3
+          );
+          try {
+            entry.faunaRuntime.update({
+              dt,
+              camera: refs.camera,
+              sampleGroundY: hasWorld
+                ? (wx: number, wz: number) => sampleStoryWorldGroundY(cur.currentLevel, wx, wz)
+                : undefined,
+              waterSurfaceY: hasWorld ? IslandTerrain.waterLevel : undefined,
+              actorPositions: cachedActorPositions,
+              groupWorldPos: entry.group.position,
+              externalScale: extScale,
+            });
+          } catch {
+            // Isolate fauna animation errors so the main story viewport continues smoothly
+          }
+        }
+
         if (!designerActionVisualsUpdated) {
           designerStageVisuals.hideActionVisuals();
         }
@@ -15378,7 +15428,7 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
 
         // Locate primary hero character (selected character -> first visible character) for volumetric shafts & auto-focus DoF
         let heroCharEntry:
-          | { group: THREE.Group; kind: 'character' | 'object' | 'audio' | 'fx'; runtime?: StudioActorRuntime }
+          | { group: THREE.Group; kind: 'character' | 'object' | 'audio' | 'fx' | 'fauna'; runtime?: StudioActorRuntime }
           | undefined;
         for (const selId of cur.selectedIds) {
           const e = refs.itemGroups.get(selId);
@@ -16194,6 +16244,8 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
       refs.itemGroups.forEach((entry) => {
         entry.fxRuntimes?.forEach((rt) => rt.dispose());
         entry.fxRuntimes?.clear();
+        entry.faunaRuntime?.dispose();
+        entry.faunaRuntime = undefined;
       });
       disposeObject3D(itemsContainer);
       disposeObject3D(lightsContainer);
@@ -16226,6 +16278,7 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
       if (renderer.domElement.parentNode === container) {
         container.removeChild(renderer.domElement);
       }
+      delete (window as unknown as Record<string, unknown>).__makerGetStoryViewTarget;
       stageRef.current = null;
     };
   }, []);
@@ -16458,6 +16511,11 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
           rt.dispose();
         });
         entry.fxRuntimes?.clear();
+        if (entry.faunaRuntime) {
+          entry.group.remove(entry.faunaRuntime.group);
+          entry.faunaRuntime.dispose();
+          entry.faunaRuntime = undefined;
+        }
         refs.itemsContainer.remove(entry.group);
         disposeObject3D(entry.group);
         refs.itemGroups.delete(id);
@@ -16537,6 +16595,55 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
               } else {
                 rt.group.position.set(0, 0, 0);
               }
+            }
+          }
+          continue;
+        }
+        if (item.kind === 'fauna') {
+          const faunaCfg = item.fauna ?? createDefaultFaunaConfig('robin');
+          let existingFauna = refs.itemGroups.get(item.id);
+          if (!existingFauna || existingFauna.kind !== 'fauna') {
+            if (existingFauna) {
+              existingFauna.fxRuntimes?.forEach((rt) => rt.dispose());
+              existingFauna.faunaRuntime?.dispose();
+              refs.itemsContainer.remove(existingFauna.group);
+              disposeObject3D(existingFauna.group);
+              refs.itemGroups.delete(item.id);
+            }
+            const faunaRoot = new THREE.Group();
+            faunaRoot.userData.storyItemId = item.id;
+            faunaRoot.position.set(item.position[0], item.position[1], item.position[2]);
+            faunaRoot.rotation.set(
+              THREE.MathUtils.degToRad(item.rotationDeg[0]),
+              THREE.MathUtils.degToRad(item.rotationDeg[1]),
+              THREE.MathUtils.degToRad(item.rotationDeg[2])
+            );
+            faunaRoot.scale.set(item.scale[0], item.scale[1], item.scale[2]);
+            faunaRoot.visible = item.visible;
+            let faunaRuntime: WoodlandFaunaRuntime | undefined;
+            try {
+              faunaRuntime = new WoodlandFaunaRuntime(faunaCfg, item.id);
+              faunaRuntime.group.userData.storyItemId = item.id;
+              faunaRoot.add(faunaRuntime.group);
+            } catch {
+              // Safeguard against procedural rig creation error
+            }
+            refs.itemsContainer.add(faunaRoot);
+            existingFauna = {
+              group: faunaRoot,
+              kind: 'fauna',
+              faunaRuntime,
+              sig: `fauna:${faunaCfg.speciesId}`,
+              restBonePositions: new Map(),
+              lastMatSig: '',
+            };
+            refs.itemGroups.set(item.id, existingFauna);
+          } else {
+            existingFauna.group.visible = item.visible;
+            try {
+              existingFauna.faunaRuntime?.updateConfig(faunaCfg);
+            } catch {
+              // Safeguard against live fauna sync issue
             }
           }
           continue;
@@ -16636,6 +16743,7 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
 
         if (existing) {
           existing.fxRuntimes?.forEach((rt) => rt.dispose());
+          existing.faunaRuntime?.dispose();
           refs.itemsContainer.remove(existing.group);
           disposeObject3D(existing.group);
           refs.itemGroups.delete(item.id);

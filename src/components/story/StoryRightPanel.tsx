@@ -1068,6 +1068,8 @@ export const StoryRightPanel: React.FC<StoryRightPanelProps> = ({
           type:
             sceneItem?.kind === 'character'
               ? 'Character'
+              : sceneItem?.kind === 'fauna'
+              ? 'WOODLAND FAUNA'
               : sceneItem?.kind === 'fx'
               ? 'Particle FX'
               : sceneItem?.kind === 'audio'
@@ -1086,6 +1088,8 @@ export const StoryRightPanel: React.FC<StoryRightPanelProps> = ({
           type:
             resolvedContext.asset.kind === 'animation'
               ? `${resolvedContext.asset.formatBadge} Animation`
+              : resolvedContext.asset.kind === 'fauna'
+              ? 'Woodland Fauna Preview'
               : resolvedContext.asset.kind === 'fx'
               ? 'Particle FX Preview'
               : 'Asset Preview',

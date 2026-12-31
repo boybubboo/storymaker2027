@@ -36,6 +36,8 @@ import {
 } from '../../three/animation/universalMotionAdapter';
 import { buildEntityMesh } from '../../three/proceduralModels';
 import { FxEmitterRuntime } from '../../three/rendering/fxEmitterRuntime';
+import { WoodlandFaunaRuntime } from '../../three/story/woodlandFaunaRuntime';
+import { createDefaultFaunaConfig } from '../../data/woodlandFaunaCatalog';
 import { AudioEngine } from '../../utils/audio/audio';
 import type {
   CustomAssetMeta,
@@ -218,6 +220,8 @@ export const StoryAssetSquareViewer: React.FC<StoryAssetSquareViewerProps> = ({
   const [scrub, setScrub] = useState(0);
   const [audioVolume, setAudioVolume] = useState(0.85);
   const [audioPlaying, setAudioPlaying] = useState(false);
+  const [faunaLoading, setFaunaLoading] = useState(false);
+  const [faunaError, setFaunaError] = useState<string | null>(null);
   const audioSourceRef = useRef<AudioBufferSourceNode | null>(null);
   const applyCameraAngleRef = useRef<((angle: ViewerCameraAngle) => void) | null>(null);
 
@@ -241,6 +245,8 @@ export const StoryAssetSquareViewer: React.FC<StoryAssetSquareViewerProps> = ({
     runtime: StudioActorRuntime | null;
     objectRoot: THREE.Object3D | null;
     fxRuntimes: FxEmitterRuntime[];
+    faunaRuntime: WoodlandFaunaRuntime | null;
+    faunaLastHeroPos: THREE.Vector3 | null;
   }>({
     playing: true,
     spin: false,
@@ -258,6 +264,8 @@ export const StoryAssetSquareViewer: React.FC<StoryAssetSquareViewerProps> = ({
     runtime: null,
     objectRoot: null,
     fxRuntimes: [],
+    faunaRuntime: null,
+    faunaLastHeroPos: null,
   });
 
   const resolvedLinkedAssetId =
@@ -741,11 +749,12 @@ export const StoryAssetSquareViewer: React.FC<StoryAssetSquareViewerProps> = ({
     applyCameraAngleRef.current = (angle: ViewerCameraAngle) => {
       if (!controls) return;
       const target = controls.target;
-      const currentDist = Math.max(1.85, camera.position.distanceTo(target));
+      const minDist = Math.max(0.002, controls.minDistance * 1.15);
+      const currentDist = Math.max(minDist, camera.position.distanceTo(target));
       if (angle === 'front') {
         camera.position.set(target.x, target.y + currentDist * 0.14, target.z + currentDist);
       } else if (angle === 'side') {
-        camera.position.set(target.x + currentDist, target.y + currentDist * 0.14, target.z + 0.06);
+        camera.position.set(target.x + currentDist, target.y + currentDist * 0.14, target.z + currentDist * 0.03);
       } else {
         camera.position.set(
           target.x + currentDist * 0.58,
@@ -801,6 +810,14 @@ export const StoryAssetSquareViewer: React.FC<StoryAssetSquareViewerProps> = ({
         fx.dispose();
       }
       stageStateRef.current.fxRuntimes = [];
+      if (stageStateRef.current.faunaRuntime) {
+        stageStateRef.current.faunaRuntime.group.parent?.remove(
+          stageStateRef.current.faunaRuntime.group
+        );
+        stageStateRef.current.faunaRuntime.dispose();
+        stageStateRef.current.faunaRuntime = null;
+      }
+      stageStateRef.current.faunaLastHeroPos = null;
     };
 
     const loadCurrentAsset = async () => {
@@ -821,6 +838,21 @@ export const StoryAssetSquareViewer: React.FC<StoryAssetSquareViewerProps> = ({
           label: 'Standard Humanoid',
         } as MotionActorTarget,
       };
+
+      // Restore default studio camera/pedestal scale for non-fauna assets
+      if (targetAsset.kind !== 'fauna') {
+        camera.near = 0.08;
+        camera.far = 60;
+        camera.updateProjectionMatrix();
+        if (controls) {
+          controls.minDistance = 0.9;
+          controls.maxDistance = 12;
+        }
+        floor.scale.setScalar(1);
+        floor.position.set(0, -0.03, 0);
+        grid.scale.setScalar(1);
+        grid.position.set(0, 0.004, 0);
+      }
 
       if (targetAsset.kind === 'character') {
         if (targetAsset.actorTarget.kind === 'customAsset') {
@@ -933,6 +965,124 @@ export const StoryAssetSquareViewer: React.FC<StoryAssetSquareViewerProps> = ({
         controls?.target.set(0, targetY, 0);
         camera.position.set(dist * 0.55, targetY + dist * 0.35, dist * 0.9);
         controls?.update();
+      } else if (targetAsset.kind === 'fauna') {
+        const sp = targetAsset.faunaSpecies;
+        const baseCfg = createDefaultFaunaConfig(sp.id);
+        const isAir = sp.domain === 'air';
+        const previewCfg = {
+          ...baseCfg,
+          count: 1,
+          size: 1,
+          wanderRadius: Math.max(0.02, sp.nativeSpan * 1.2),
+          altitude: 0,
+          shyness: 0,
+          pauseFrequency: 0.1,
+          speed: Math.min(1.0, Math.max(0.55, baseCfg.speed)),
+        };
+
+        setFaunaLoading(true);
+        setFaunaError(null);
+
+        const wrapper = new THREE.Group();
+        modelGroup.add(wrapper);
+
+        const frameFaunaWrapper = (rt: WoodlandFaunaRuntime) => {
+          if (!active || stageStateRef.current.faunaRuntime !== rt) return;
+          // Keep rt.group and wrapper strictly at identity scale so animaJS inverse matrices,
+          // articulated insect legs, wing pivots, and skin bones stay 100% undistorted.
+          rt.group.position.set(0, 0, 0);
+          wrapper.position.set(0, 0, 0);
+          wrapper.scale.setScalar(1);
+
+          rt.update({ dt: 0.016, camera: null, groupWorldPos: _ovPivot.set(0, 0, 0) });
+
+          const span = Math.max(0.004, rt.getNativeSpan() || sp.nativeSpan || 0.25);
+          const heroBox = rt.getHeroBounds(measureBox);
+          const targetCenter = new THREE.Vector3(0, 0, 0);
+          const size = new THREE.Vector3(span, span * 0.6, span);
+          let minY = -span * 0.2;
+          if (heroBox && !heroBox.isEmpty()) {
+            heroBox.getCenter(targetCenter);
+            heroBox.getSize(size);
+            minY = heroBox.min.y;
+          }
+
+          const heroPos = rt.getHeroLocalPosition(_ovCtxPos);
+          if (heroPos) {
+            stageStateRef.current.faunaLastHeroPos = heroPos.clone();
+          }
+
+          const maxDim = Math.max(size.x, size.y, size.z, span * 0.85, 0.004);
+          // Macro studio framing: zoom right in so even an 8mm ant fills ~68% of the square!
+          const fitDist = maxDim * 1.95;
+
+          camera.near = Math.max(0.0001, fitDist * 0.03);
+          camera.far = Math.max(40, fitDist * 80);
+          camera.updateProjectionMatrix();
+
+          if (controls) {
+            controls.minDistance = Math.max(0.001, fitDist * 0.3);
+            controls.maxDistance = Math.max(6, fitDist * 8);
+            controls.target.copy(targetCenter);
+          }
+
+          if (defaultCameraAngle === 'side') {
+            camera.position.set(
+              targetCenter.x + fitDist,
+              targetCenter.y + fitDist * 0.16,
+              targetCenter.z + fitDist * 0.05
+            );
+          } else if (defaultCameraAngle === 'front') {
+            camera.position.set(
+              targetCenter.x,
+              targetCenter.y + fitDist * 0.16,
+              targetCenter.z + fitDist
+            );
+          } else {
+            camera.position.set(
+              targetCenter.x + fitDist * 0.62,
+              targetCenter.y + fitDist * 0.34,
+              targetCenter.z + fitDist * 0.78
+            );
+          }
+          controls?.update();
+
+          // Scale the turntable disk & grid to match the creature's real-world size
+          const pedestalScale = THREE.MathUtils.clamp(maxDim * 0.65, 0.0025, 2.2);
+          const floorY = isAir ? minY - maxDim * 0.3 : minY;
+          floor.scale.setScalar(pedestalScale);
+          floor.position.set(targetCenter.x, floorY - 0.03 * pedestalScale, targetCenter.z);
+          grid.scale.setScalar(pedestalScale);
+          grid.position.set(targetCenter.x, floorY + 0.002 * pedestalScale, targetCenter.z);
+
+          if (rendererReady) {
+            sanitizeObjectMorphTargets(wrapper, {
+              maxLayers: getRendererMaxTextureArrayLayers(renderer),
+              cloneSharedGeometries: true,
+            });
+          }
+          setFaunaLoading(false);
+          setFaunaError(null);
+        };
+
+        const faunaRt = new WoodlandFaunaRuntime(previewCfg, `preview_${sp.id}`, {
+          previewMode: true,
+          onReady: () => frameFaunaWrapper(faunaRt),
+          onError: (err) => {
+            if (!active || stageStateRef.current.faunaRuntime !== faunaRt) return;
+            setFaunaLoading(false);
+            setFaunaError(err.message || 'Could not load 3D model');
+          },
+        });
+        wrapper.add(faunaRt.group);
+        stageStateRef.current.faunaRuntime = faunaRt;
+
+        if (faunaRt.isLoaded()) {
+          frameFaunaWrapper(faunaRt);
+        }
+      } else {
+        setFaunaLoading(false);
+        setFaunaError(null);
       }
       if (rendererReady) {
         sanitizeObjectMorphTargets(scene, {
@@ -1478,6 +1628,41 @@ export const StoryAssetSquareViewer: React.FC<StoryAssetSquareViewerProps> = ({
               rt.update(stepDt, camera);
             }
           }
+        } else if (cur.faunaRuntime) {
+          if (cur.playing) {
+            const stepDt = Math.min(0.05, dt * cur.slowMo * Math.max(0.1, cur.speed));
+            cur.faunaRuntime.update({
+              dt: stepDt,
+              camera: null,
+              groupWorldPos: _ovPivot.set(0, 0, 0),
+            });
+            const heroPos = cur.faunaRuntime.getHeroLocalPosition(_ovCtxPos);
+            if (heroPos) {
+              if (!cur.faunaLastHeroPos) {
+                cur.faunaLastHeroPos = heroPos.clone();
+              } else {
+                const dx = heroPos.x - cur.faunaLastHeroPos.x;
+                const dy = heroPos.y - cur.faunaLastHeroPos.y;
+                const dz = heroPos.z - cur.faunaLastHeroPos.z;
+                if (Math.abs(dx) + Math.abs(dy) + Math.abs(dz) > 1e-6) {
+                  // Follow hero delta with camera, target, and pedestal so user orbit/zoom stays intact
+                  camera.position.x += dx;
+                  camera.position.y += dy;
+                  camera.position.z += dz;
+                  if (controls) {
+                    controls.target.x += dx;
+                    controls.target.y += dy;
+                    controls.target.z += dz;
+                  }
+                  floor.position.x += dx;
+                  floor.position.z += dz;
+                  grid.position.x += dx;
+                  grid.position.z += dz;
+                  cur.faunaLastHeroPos.copy(heroPos);
+                }
+              }
+            }
+          }
         } else if (cur.objectRoot && cur.playing) {
           phase += dt * cur.slowMo * cur.speed;
           cur.objectRoot.rotation.y = Math.sin(phase * 0.8) * 0.35;
@@ -1728,6 +1913,20 @@ export const StoryAssetSquareViewer: React.FC<StoryAssetSquareViewerProps> = ({
               ref={mountRef}
               className={`w-full ${viewportClassName} rounded-2xl bg-[#0E110F] border border-[#BAC4BB] dark:border-[#2C352F] overflow-hidden cursor-grab active:cursor-grabbing`}
             />
+            {asset?.kind === 'fauna' && faunaLoading && (
+              <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                <span className="px-2.5 py-1 rounded-lg bg-[#0E110F]/90 border border-[#2C352F] text-[10.5px] font-semibold text-[#DEC37E]">
+                  Loading 3D model…
+                </span>
+              </div>
+            )}
+            {asset?.kind === 'fauna' && faunaError && (
+              <div className="pointer-events-none absolute inset-x-3 bottom-12 flex justify-center">
+                <span className="px-2.5 py-1 rounded-lg bg-[#2B1714]/95 border border-[#7A352A] text-[10px] font-semibold text-[#F4CFC8] text-center">
+                  {faunaError}
+                </span>
+              </div>
+            )}
             {showCameraAngleButtons && (
               <div className="absolute top-2 left-2 inline-flex items-center rounded-xl bg-[#0E110F]/88 backdrop-blur-sm border border-[#2C352F] p-0.5 shadow-sm">
                 {(

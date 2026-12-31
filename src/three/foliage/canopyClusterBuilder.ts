@@ -2264,14 +2264,17 @@ function patchLeafFlutterMaterial(
     const lSeed = fract(
       sin(dot(vec2(lOrigin.x, lOrigin.z).add(lOrigin.y.mul(0.73)), vec2(12.9898, 78.233))).mul(43758.5453)
     );
-    const lFreq = float(2.4).add(clamp(uWeather, 0.2, 3.2).mul(1.35));
+    // Constant phase frequencies prevent `uTime * d(uWeather)/dt` whipping & freezing over long sessions
+    const gustWeight = clamp(uWeather.sub(0.5), 0.0, 1.6).mul(0.32);
     const lWave = sin(uTime.mul(1.7).add(lOrigin.x.mul(0.42)).add(lOrigin.z.mul(0.34))).add(
       sin(uTime.mul(3.2).add(lOrigin.x.mul(0.85)).sub(lOrigin.z.mul(0.65))).mul(0.45)
     );
-    const lFlutter = sin(uTime.mul(lFreq.mul(1.85)).add(lSeed.mul(6.28318)).add(positionGeometry.y.mul(4.5)));
+    const lFlutter = sin(uTime.mul(3.55).add(lSeed.mul(6.28318)).add(positionGeometry.y.mul(4.5))).add(
+      sin(uTime.mul(5.85).add(lSeed.mul(9.12)).add(positionGeometry.x.mul(3.2))).mul(gustWeight)
+    );
     const lGust = float(0.6).add(sin(uTime.mul(0.75).add(lOrigin.x.mul(0.14)).sub(lOrigin.z.mul(0.11))).mul(0.4));
-    const lBend = lWave.mul(0.09).mul(lGust).add(lFlutter.mul(0.05)).mul(lWind).mul(tipMask);
-    const lTwist = cos(uTime.mul(lFreq.mul(1.5)).add(lSeed.mul(6.28318))).mul(0.055).mul(lWind).mul(tipMask);
+    const lBend = lWave.mul(0.09).mul(lGust).add(lFlutter.mul(0.046)).mul(lWind).mul(tipMask);
+    const lTwist = cos(uTime.mul(2.85).add(lSeed.mul(6.28318))).mul(0.052).mul(lWind).mul(tipMask);
 
     const outN = normalize(normalLocal);
     const flutterOffset = outN
@@ -3188,16 +3191,19 @@ export function patchBotwLeafShellMaterial(
     const swayAttr = attribute('aBotwSway', 'vec2');
     const tipWeight = swayAttr.x;
     const clusterPhase = swayAttr.y;
-    const flutterFreq = float(2.9).add(clamp(uWeatherWind, 0.3, 3.0).mul(1.25));
+    // Constant phase frequencies prevent `uTime * d(uWeatherWind)/dt` whipping & freezing over long sessions
+    const gustWeight = clamp(uWeatherWind.sub(0.55), 0.0, 1.5).mul(0.3);
     const effFlutter = uFlutterAmp.mul(uWeatherWind).mul(tipWeight);
-    const flutX = sin(uTime.mul(flutterFreq).add(clusterPhase).add(positionGeometry.y.mul(0.8)))
-      .mul(0.065)
+    const flutX = sin(uTime.mul(2.85).add(clusterPhase).add(positionGeometry.y.mul(0.8)))
+      .add(sin(uTime.mul(4.9).add(clusterPhase.mul(1.43)).add(positionGeometry.z.mul(0.65))).mul(gustWeight))
+      .mul(0.062)
       .mul(effFlutter);
-    const flutZ = cos(uTime.mul(flutterFreq.mul(0.84)).add(clusterPhase.mul(1.37)))
-      .mul(0.055)
+    const flutZ = cos(uTime.mul(2.42).add(clusterPhase.mul(1.37)))
+      .add(cos(uTime.mul(4.15).add(clusterPhase.mul(1.81))).mul(gustWeight))
+      .mul(0.052)
       .mul(effFlutter);
-    const flutY = sin(uTime.mul(flutterFreq.mul(1.18)).add(clusterPhase.mul(0.72)))
-      .mul(0.032)
+    const flutY = sin(uTime.mul(3.25).add(clusterPhase.mul(0.72)))
+      .mul(0.03)
       .mul(effFlutter);
 
     cachedPosNode = positionLocal.add(

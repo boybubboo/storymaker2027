@@ -48,6 +48,7 @@ import {
 } from '../../three/animation/voiceDirector';
 import { applyAnticipatoryCoarticulation } from '../../three/animation/coarticulation';
 import type { StoryFxCatalogItem } from '../../data/storyFxCatalog';
+import type { WoodlandFaunaSpeciesMeta } from '../../data/woodlandFaunaCatalog';
 
 export type StoryAssetPreviewTarget =
   | {
@@ -104,6 +105,13 @@ export type StoryAssetPreviewTarget =
       name: string;
       subtitle: string;
       fxItem: StoryFxCatalogItem;
+    }
+  | {
+      kind: 'fauna';
+      id: string;
+      name: string;
+      subtitle: string;
+      faunaSpecies: WoodlandFaunaSpeciesMeta;
     };
 
 export type StoryLightShaftHandleMode = 'whole' | 'target' | 'source';

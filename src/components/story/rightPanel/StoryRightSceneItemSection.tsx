@@ -59,6 +59,7 @@ import {
 } from '../storyLayerCurveHelpers';
 import { StoryBodyCollisionCard } from './StoryBodyCollisionCard';
 import { StoryPoseAssistCard } from './StoryPoseAssistCard';
+import { StoryRightFaunaSection } from './StoryRightFaunaSection';
 import { StoryRightFxSection } from './StoryRightFxSection';
 import { StoryRightObjectSection } from './StoryRightObjectSection';
 import {
@@ -295,6 +296,16 @@ export const StoryRightSceneItemSection: React.FC<StoryRightSceneItemSectionProp
     setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
   const setSectionOpen = (key: CharacterSectionKey, next: boolean) =>
     setOpenSections((prev) => (prev[key] === next ? prev : { ...prev, [key]: next }));
+
+  if (sceneItem.kind === 'fauna') {
+    return (
+      <StoryRightFaunaSection
+        sceneItem={sceneItem}
+        onUpdateSceneItem={onUpdateSceneItem}
+        onDropItemToSurface={onDropItemToSurface}
+      />
+    );
+  }
 
   if (sceneItem.kind === 'fx') {
     return (

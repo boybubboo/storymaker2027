@@ -710,6 +710,26 @@ export const StoryRightAssetPreviewSection: React.FC<StoryRightAssetPreviewSecti
       customAssets={store.customAssets}
       onAddAssetToScene={onAddAssetToScene}
     />
+    {previewAsset.kind === 'fauna' && (
+      <div className="p-2.5 rounded-xl bg-[#D1E2CE]/75 dark:bg-[#0F1C14] border-2 border-[#365B43] space-y-2">
+        <div className="text-[11px] text-slate-700 dark:text-[#DCE8DC] leading-relaxed">
+          {previewAsset.faunaSpecies.summary}
+        </div>
+        <div className="flex flex-wrap gap-1">
+          {previewAsset.faunaSpecies.behaviors.map((beh) => (
+            <span
+              key={beh}
+              className="px-1.5 py-0.5 rounded bg-[#0B1710] border border-[#365B43] text-[10px] font-bold text-[#9BD9B4] capitalize"
+            >
+              {beh}
+            </span>
+          ))}
+        </div>
+        <div className="text-[10px] font-semibold text-slate-600 dark:text-[#9CB0A3]">
+          Click Add to Scene below to place in your glade, then tune count, behavior, wander area, and shyness around Nigel &amp; Tiny.
+        </div>
+      </div>
+    )}
     {previewAsset.kind === 'fx' && (
       <div className="p-2.5 rounded-xl bg-[#D1E2CE]/75 dark:bg-[#0F1C14] border-2 border-[#365B43] space-y-2">
         <div className="text-[11px] text-slate-700 dark:text-[#DCE8DC] leading-relaxed">

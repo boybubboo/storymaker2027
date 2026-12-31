@@ -85,6 +85,9 @@ import {
   buildSurfaceVinesGroup,
 } from './foliage/surfaceVinesBuilder';
 import {
+  buildGeoloFeaturesGroup,
+} from './world/geoloBridge';
+import {
   resolveEffectiveVistaTreeConfig,
 } from '../utils/vaults/defaultTreeStyles';
 import {
@@ -740,6 +743,16 @@ export function buildIslandMesh(
   // Cohesive BotW soft-painterly rim & cool shadow lift across core island terrain, water, bridges & vista
   applyBotwStyleToObject(islandGroup, style, { rimStrengthScale: 0.82, shadowLiftScale: 0.85 });
 
+  // GeoloJS procedural gorges, riverbanks, cliff-lines, landforms, slate, soil & stone scatters
+  // Added after applyBotwStyleToObject so native WebGPU node materials stay intact.
+  const geoloContainer = new THREE.Group();
+  geoloContainer.name = 'GeoloFeaturesContainer';
+  geoloContainer.userData.isGeoloFeature = true;
+  if (terrain.geoloFeatures && terrain.geoloFeatures.length > 0) {
+    geoloContainer.add(buildGeoloFeaturesGroup(terrain));
+  }
+  islandGroup.add(geoloContainer);
+
   const choppableTrees: ChoppableTreeHandle[] = [];
   const harvestableScatter: HarvestableScatterHandle[] = [];
   const grassExclusionRects = getLevelGrassExclusionRects(level);
@@ -1143,6 +1156,7 @@ export function buildIslandMesh(
       instancedGroup.visible = visible;
       customScatterGroups.visible = visible;
       surfaceVinesContainer.visible = visible;
+      geoloContainer.visible = visible;
       vistaContainer.visible = visible;
       if (dirtPebbleMesh) dirtPebbleMesh.visible = visible;
       if (handles.grassSystem) {
@@ -1263,6 +1277,15 @@ export function buildIslandMesh(
         const built = buildSurfaceVinesGroup(strokes);
         applyBotwStyleToObject(built, style, { rimStrengthScale: 0.72, shadowLiftScale: 0.65 });
         surfaceVinesContainer.add(built);
+      }
+    },
+    updateGeoloFeaturesInPlace: (nextTerrain) => {
+      if (geoloContainer.children.length > 0) {
+        disposeObject3D(geoloContainer);
+        geoloContainer.clear();
+      }
+      if (nextTerrain?.geoloFeatures && nextTerrain.geoloFeatures.length > 0) {
+        geoloContainer.add(buildGeoloFeaturesGroup(nextTerrain));
       }
     },
     volumetricAtmosphere,

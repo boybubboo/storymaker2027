@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowRight,
   Check,
@@ -136,18 +137,63 @@ export const SkeuoHoverTip: React.FC<SkeuoHoverTipProps> = ({
   children,
 }) => {
   const [open, setOpen] = useState(false);
+  const anchorRef = useRef<HTMLDivElement>(null);
+  const tipRef = useRef<HTMLDivElement>(null);
+  const [coords, setCoords] = useState<{ top: number; left: number } | null>(null);
 
-  const posClass =
-    placement === 'right'
-      ? 'left-full top-1/2 -translate-y-1/2 ml-3.5'
-      : placement === 'left'
-      ? 'right-full top-1/2 -translate-y-1/2 mr-3.5'
-      : placement === 'top'
-      ? 'bottom-full left-1/2 -translate-x-1/2 mb-3'
-      : 'top-full left-1/2 -translate-x-1/2 mt-3';
+  useLayoutEffect(() => {
+    if (!open || !anchorRef.current) {
+      setCoords(null);
+      return;
+    }
+
+    const updatePosition = () => {
+      const anchor = anchorRef.current;
+      if (!anchor) return;
+      const rect = anchor.getBoundingClientRect();
+      const tipW = tipRef.current?.offsetWidth ?? 260;
+      const tipH = tipRef.current?.offsetHeight ?? 116;
+      const gap = 12;
+      const pad = 10;
+
+      let top = rect.top + rect.height / 2 - tipH / 2;
+      let left = rect.right + gap;
+
+      if (placement === 'left') {
+        left = rect.left - tipW - gap;
+        if (left < pad) left = rect.right + gap;
+      } else if (placement === 'right') {
+        left = rect.right + gap;
+        if (left + tipW > window.innerWidth - pad) left = rect.left - tipW - gap;
+      } else if (placement === 'top') {
+        left = rect.left + rect.width / 2 - tipW / 2;
+        top = rect.top - tipH - gap;
+        if (top < pad) top = rect.bottom + gap;
+      } else {
+        left = rect.left + rect.width / 2 - tipW / 2;
+        top = rect.bottom + gap;
+        if (top + tipH > window.innerHeight - pad) top = rect.top - tipH - gap;
+      }
+
+      left = Math.max(pad, Math.min(window.innerWidth - tipW - pad, left));
+      top = Math.max(pad, Math.min(window.innerHeight - tipH - pad, top));
+      setCoords({ top, left });
+    };
+
+    updatePosition();
+    const raf = window.requestAnimationFrame(updatePosition);
+    window.addEventListener('scroll', updatePosition, true);
+    window.addEventListener('resize', updatePosition);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.removeEventListener('scroll', updatePosition, true);
+      window.removeEventListener('resize', updatePosition);
+    };
+  }, [open, placement, title, description, tip]);
 
   return (
     <div
+      ref={anchorRef}
       className={`relative ${className}`}
       onMouseEnter={() => setOpen(true)}
       onMouseLeave={() => setOpen(false)}
@@ -155,24 +201,34 @@ export const SkeuoHoverTip: React.FC<SkeuoHoverTipProps> = ({
       onBlur={() => setOpen(false)}
     >
       {children}
-      {open && (
-        <div
-          role="tooltip"
-          className={`pointer-events-none absolute ${posClass} z-50 w-64 rounded-2xl bg-[#111412] border-2 border-[#DEC37E]/80 px-3.5 py-3 text-left shadow-[inset_0_1px_0_rgba(255,255,255,0.1),0_10px_24px_rgba(0,0,0,0.62)]`}
-        >
-          <div className="text-[13px] font-display font-black uppercase tracking-wide text-[#DEC37E] leading-snug">
-            {title}
-          </div>
-          <p className="mt-1 text-xs font-medium text-[#DCDFD9] leading-relaxed">
-            {renderEmphasisText(description, 'dark')}
-          </p>
-          {tip && (
-            <p className="mt-1.5 pt-1.5 border-t border-white/12 text-[11px] font-semibold text-[#8BB69F] leading-snug">
-              {renderEmphasisText(tip, 'darkHint')}
+      {open &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={tipRef}
+            role="tooltip"
+            style={{
+              position: 'fixed',
+              top: coords?.top ?? -9999,
+              left: coords?.left ?? -9999,
+              visibility: coords ? 'visible' : 'hidden',
+            }}
+            className="pointer-events-none z-[9999] w-64 rounded-2xl bg-[#111412] border-2 border-[#DEC37E]/85 px-3.5 py-3 text-left shadow-[inset_0_1px_0_rgba(255,255,255,0.1),0_12px_28px_rgba(0,0,0,0.68)]"
+          >
+            <div className="text-[13px] font-display font-black uppercase tracking-wide text-[#DEC37E] leading-snug">
+              {title}
+            </div>
+            <p className="mt-1 text-xs font-medium text-[#DCDFD9] leading-relaxed">
+              {renderEmphasisText(description, 'dark')}
             </p>
-          )}
-        </div>
-      )}
+            {tip && (
+              <p className="mt-1.5 pt-1.5 border-t border-white/12 text-[11px] font-semibold text-[#8BB69F] leading-snug">
+                {renderEmphasisText(tip, 'darkHint')}
+              </p>
+            )}
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

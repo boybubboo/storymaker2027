@@ -681,6 +681,7 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
   const lastScatterSigRef = useRef<string>('');
   const lastCavesSigRef = useRef<string>('');
   const lastSurfaceVinesSigRef = useRef<string>('');
+  const lastGeoloFeaturesSigRef = useRef<string>('');
   const lastMossLichenSigRef = useRef<string>('');
   const lastTerrainRevRef = useRef<number>(-1);
   const lastWorldMapRevRef = useRef<number>(-1);
@@ -1008,6 +1009,13 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
 
     const saveCurrentCameraPose = () => {
       if (immerseRef.current.active) return;
+      (window as unknown as Record<string, unknown>).__makerWorldViewTarget = {
+        x: controls.target.x,
+        y: controls.target.y,
+        z: controls.target.z,
+        camX: camera.position.x,
+        camZ: camera.position.z,
+      };
       const refs = sceneRefs.current;
       if (!refs || !refs.lastFramedEnvKey) return;
       savedCameraPoseMap.set(refs.lastFramedEnvKey, {
@@ -1015,6 +1023,7 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
         target: [controls.target.x, controls.target.y, controls.target.z],
       });
     };
+    saveCurrentCameraPose();
     controls.addEventListener('change', saveCurrentCameraPose);
     controls.addEventListener('start', cancelCameraFly);
 
@@ -3245,6 +3254,8 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
           propsRef.current.onCommitBrushBatch(commitBrush, smoothPts, commitRadius);
         }
         lastTerrainRevRef.current = -1;
+        lastSculptAreaRef.current = null;
+        strokeAabbRef.current = null;
         setGrassEcoFinalizeNonce((n) => n + 1);
         return;
       }
@@ -5138,6 +5149,9 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
     const surfaceVinesSig = (level.terrain?.surfaceVines ?? [])
       .map((s) => `${s.id}:${s.kind}:${s.points.length}:${s.radius.toFixed(2)}:${s.hangLength.toFixed(2)}`)
       .join('|');
+    const geoloFeaturesSig = (level.terrain?.geoloFeatures ?? [])
+      .map((f) => `${f.id}:${f.seed}:${f.yaw.toFixed(3)}:${f.scale.toFixed(2)}:${f.x.toFixed(1)}:${f.z.toFixed(1)}:${f.rock}:${f.stoneSurface ?? ''}:${f.carved ? 1 : 0}`)
+      .join('|');
     const mossLichenSig = (level.terrain?.mossLichenStrokes ?? [])
       .map((s) => `${s.id}:${s.mossType}:${s.points.length}:${s.radius.toFixed(2)}`)
       .join('|');
@@ -5232,6 +5246,15 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
         didInPlaceUpdate = true;
       }
 
+      if (
+        lastGeoloFeaturesSigRef.current !== geoloFeaturesSig &&
+        refs.islandHandles.updateGeoloFeaturesInPlace
+      ) {
+        refs.islandHandles.updateGeoloFeaturesInPlace(level.terrain);
+        lastGeoloFeaturesSigRef.current = geoloFeaturesSig;
+        didInPlaceUpdate = true;
+      }
+
       if (lastMossLichenSigRef.current !== mossLichenSig) {
         const oldChildren = [...refs.mossLichenContainer.children];
         for (const c of oldChildren) {
@@ -5270,10 +5293,14 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
       }
 
       if (lastSculptAreaRef.current !== null) {
+        const sculptArea = lastSculptAreaRef.current;
+        if (!isSculptDraggingRef.current) {
+          lastSculptAreaRef.current = null;
+        }
         const updated = updateIslandTerrainGeometryInPlace(
           refs.islandHandles,
           liveTerrain,
-          lastSculptAreaRef.current,
+          sculptArea,
           worldMapContext
         );
         if (updated) {
@@ -5342,6 +5369,7 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
     lastScatterSigRef.current = scatterItemsSig;
     lastCavesSigRef.current = cavesSig;
     lastSurfaceVinesSigRef.current = surfaceVinesSig;
+    lastGeoloFeaturesSigRef.current = geoloFeaturesSig;
     lastMossLichenSigRef.current = mossLichenSig;
     lastTerrainRevRef.current = curTerrainRev;
     lastWorldMapRevRef.current = curWorldMapRev;
@@ -7099,7 +7127,7 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
     const curLevel = propsRef.current.level;
     const items: StoryWorldBridgeItem[] = [];
     for (const item of project.storyScene.items) {
-      if (item.kind === 'audio' || item.kind === 'fx' || !item.visible || item.parentItemId) continue;
+      if (item.kind === 'audio' || item.kind === 'fx' || item.kind === 'fauna' || !item.visible || item.parentItemId) continue;
       const keepFeetPlanted = item.kind === 'character' ? item.keepFeetPlanted !== false : true;
       const plantedY = resolvePlantedWorldY({
         worldImported: true,

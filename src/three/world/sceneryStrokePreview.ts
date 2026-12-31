@@ -41,6 +41,7 @@ const SPLINE_BRUSHES = new Set<TerrainBrush>([
   'carveRiver',
   'paintRoad',
   'carveCave',
+  'carveGeoloGorge',
 ]);
 
 const ERASE_BRUSHES = new Set<TerrainBrush>([
@@ -261,6 +262,11 @@ export function resolveEffectiveSceneryBrushRadius(
   if (brush === 'carveRiver' || brush === 'paintWaterLake') {
     return Math.max(1.4, level?.terrain?.waterMakerConfig?.defaultWidth ?? Math.max(1.4, base));
   }
+  if (brush === 'carveGeoloGorge') {
+    const cfg = (window as unknown as { __makerGeoloDrawConfig?: { width?: number } })
+      .__makerGeoloDrawConfig;
+    return Math.max(1.8, (cfg?.width ?? base * 2) * 0.5);
+  }
   return base;
 }
 
@@ -275,6 +281,7 @@ export function resolveSceneryBrushAccentHex(
     domain === 'water' ||
     brush === 'paintWaterLake' ||
     brush === 'carveRiver' ||
+    brush === 'carveGeoloGorge' ||
     brush === 'selectWater'
   ) {
     return '#38BDF8';
@@ -328,6 +335,8 @@ export function describeSceneryBrushAction(
       return { verb: 'Erasing', target: 'Moss & Lichen', releaseHint: 'Release to clear' };
     case 'carveRiver':
       return { verb: 'Drawing', target: 'Stream / River', releaseHint: 'Release to carve' };
+    case 'carveGeoloGorge':
+      return { verb: 'Drawing', target: 'Stream / Gorge Spline', releaseHint: 'Release to carve' };
     case 'paintWaterLake':
       return { verb: 'Painting', target: 'Lake / Pond', releaseHint: 'Release to fill' };
     case 'paintRoad':

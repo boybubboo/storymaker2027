@@ -1,5 +1,5 @@
 import React from 'react';
-import { Mountain } from 'lucide-react';
+import { Eraser, Mountain } from 'lucide-react';
 import type {
   GrassFieldConfig,
   TerrainBrush,
@@ -28,11 +28,12 @@ import {
 } from '../DrawnWorldIcons';
 import { SkeuoHoverTip } from '../WorldBuilderGuide';
 import type { WorldInspectorPanelContext } from './worldInspectorShared';
+import { TerrainGeoloSection } from '../TerrainGeoloSection';
 import { WorldCavesDomainPanel } from './WorldCavesDomainPanel';
 import { WorldTerrainMaterialControls } from './WorldTerrainMaterialControls';
 import { WorldTerrainRocksTab } from './WorldTerrainRocksTab';
 
-export type WorldTerrainModeTab = 'sculpt' | 'texture' | 'rocks' | 'caves';
+export type WorldTerrainModeTab = 'sculpt' | 'texture' | 'rocks' | 'caves' | 'geology';
 
 interface WorldTerrainDomainPanelProps {
   ctx: WorldInspectorPanelContext;
@@ -450,95 +451,138 @@ export const WorldTerrainDomainPanel: React.FC<WorldTerrainDomainPanelProps> = (
           <Mountain size={20} strokeWidth={2.5} className="text-[#D99B26] dark:text-[#F3C454] shrink-0" />
           <h2 className="text-base font-display font-black uppercase tracking-[0.06em] text-slate-900 dark:text-[#F7F3E9]">TERRAIN</h2>
         </div>
-        <button
-          type="button"
-          onClick={() => store.setShowingTerrainEditor(true)}
-          className="text-[11px] font-black text-[#26734D] dark:text-[#F3C454] hover:underline"
-        >
-          Heightmap Studio
-        </button>
+        <span className="text-[10px] font-bold uppercase tracking-wide text-[#26734D] dark:text-[#86EFAC]/80">
+          Direct Stage Tools
+        </span>
       </div>
 
-      {/* FOUR EMBOSSED TABS: SCULPT | PAINT | ROCKS | CAVES */}
-      <div className="grid grid-cols-4 gap-1 p-1.5 rounded-2xl bg-[#13261B] border-[3px] border-[#365B43]">
-        <button
-          type="button"
-          data-testid="terrain-tab-sculpt"
-          onClick={() => {
-            setTerrainModeTab('sculpt');
-            setTool('terrain');
-            if (!sculptBrushes.some((b) => b.id === brush)) {
-              setBrush('raiseGround');
-            }
-          }}
-          className={`py-2 px-1 rounded-xl text-[10px] font-display font-black uppercase tracking-wide transition-all whitespace-nowrap ${
-            terrainModeTab === 'sculpt'
-              ? EMBOSSED_TAB_YELLOW
-              : 'bg-[#1D3526] text-[#DCE8DF] hover:text-white border-2 border-[#365B43]'
-          }`}
+      {/* FIVE EMBOSSED TABS: SCULPT | PAINT | ROCKS | CAVES | GEOLOGY */}
+      <div className="grid grid-cols-5 gap-1 p-1.5 rounded-2xl bg-[#13261B] border-[3px] border-[#365B43]">
+        <SkeuoHoverTip
+          title="Sculpt Ground"
+          description="Raise hills, carve valleys, flatten clearings, and smooth bumps directly on your 3D stage."
+          tip="Does not change textures — just shapes the land."
+          placement="left"
         >
-          Sculpt
-        </button>
-        <button
-          type="button"
-          data-testid="terrain-tab-texture"
-          onClick={() => {
-            setTerrainModeTab('texture');
-            setTool('terrain');
-            const tickedSlot = (
-              Object.keys(pal.tickedTextures) as TerrainTextureSlotId[]
-            ).find((k) => Boolean(pal.tickedTextures[k]));
-            if (tickedSlot && brush !== 'selectTexture') {
-              setBrush(slotToTextureBrush[tickedSlot]);
-            } else if (
-              !textureBrushes.some((b) => b.id === brush) &&
-              brush !== 'selectTexture' &&
-              brush !== 'eraseTexture'
-            ) {
-              setBrush('paintGrass');
-              selectSingleTickedTexture('grass', true);
-            }
-          }}
-          className={`py-2 px-1 rounded-xl text-[10px] font-display font-black uppercase tracking-wide transition-all whitespace-nowrap ${
-            terrainModeTab === 'texture'
-              ? EMBOSSED_TAB_YELLOW
-              : 'bg-[#1D3526] text-[#DCE8DF] hover:text-white border-2 border-[#365B43]'
-          }`}
+          <button
+            type="button"
+            data-testid="terrain-tab-sculpt"
+            onClick={() => {
+              setTerrainModeTab('sculpt');
+              setTool('terrain');
+              if (!sculptBrushes.some((b) => b.id === brush)) {
+                setBrush('raiseGround');
+              }
+            }}
+            className={`w-full py-2 px-0.5 rounded-xl text-[9px] font-display font-black uppercase tracking-tight transition-all whitespace-nowrap ${
+              terrainModeTab === 'sculpt'
+                ? EMBOSSED_TAB_YELLOW
+                : 'bg-[#1D3526] text-[#DCE8DF] hover:text-white border-2 border-[#365B43]'
+            }`}
+          >
+            Sculpt
+          </button>
+        </SkeuoHoverTip>
+        <SkeuoHoverTip
+          title="Paint Textures"
+          description="Brush grass, moss, dirt, sand, cobble, rock, or snow straight onto the terrain."
+          tip="Use **Erase Paint** inside to rub painted spots back to base ground."
+          placement="left"
         >
-          Paint
-        </button>
-        <button
-          type="button"
-          data-testid="terrain-tab-rocks"
-          onClick={() => {
-            setTerrainModeTab('rocks');
-            setTool('terrain');
-            setBrush('scatterRock');
-          }}
-          className={`py-2 px-1 rounded-xl text-[10px] font-display font-black uppercase tracking-wide transition-all whitespace-nowrap ${
-            terrainModeTab === 'rocks'
-              ? EMBOSSED_TAB_YELLOW
-              : 'bg-[#1D3526] text-[#DCE8DF] hover:text-white border-2 border-[#365B43]'
-          }`}
+          <button
+            type="button"
+            data-testid="terrain-tab-texture"
+            onClick={() => {
+              setTerrainModeTab('texture');
+              setTool('terrain');
+              const tickedSlot = (
+                Object.keys(pal.tickedTextures) as TerrainTextureSlotId[]
+              ).find((k) => Boolean(pal.tickedTextures[k]));
+              if (tickedSlot && brush !== 'selectTexture') {
+                setBrush(slotToTextureBrush[tickedSlot]);
+              } else if (
+                !textureBrushes.some((b) => b.id === brush) &&
+                brush !== 'selectTexture' &&
+                brush !== 'eraseTexture'
+              ) {
+                setBrush('paintGrass');
+                selectSingleTickedTexture('grass', true);
+              }
+            }}
+            className={`w-full py-2 px-0.5 rounded-xl text-[9px] font-display font-black uppercase tracking-tight transition-all whitespace-nowrap ${
+              terrainModeTab === 'texture'
+                ? EMBOSSED_TAB_YELLOW
+                : 'bg-[#1D3526] text-[#DCE8DF] hover:text-white border-2 border-[#365B43]'
+            }`}
+          >
+            Paint
+          </button>
+        </SkeuoHoverTip>
+        <SkeuoHoverTip
+          title="Rocks & Moss"
+          description="Scatter stylized woodland boulders and brush moss or lichen onto rock surfaces."
+          placement="left"
         >
-          Rocks
-        </button>
-        <button
-          type="button"
-          data-testid="terrain-tab-caves"
-          onClick={() => {
-            setTerrainModeTab('caves');
-            setTool('terrain');
-            setBrush('carveCave');
-          }}
-          className={`py-2 px-1 rounded-xl text-[10px] font-display font-black uppercase tracking-wide transition-all whitespace-nowrap ${
-            terrainModeTab === 'caves'
-              ? EMBOSSED_TAB_YELLOW
-              : 'bg-[#1D3526] text-[#DCE8DF] hover:text-white border-2 border-[#365B43]'
-          }`}
+          <button
+            type="button"
+            data-testid="terrain-tab-rocks"
+            onClick={() => {
+              setTerrainModeTab('rocks');
+              setTool('terrain');
+              setBrush('scatterRock');
+            }}
+            className={`w-full py-2 px-0.5 rounded-xl text-[9px] font-display font-black uppercase tracking-tight transition-all whitespace-nowrap ${
+              terrainModeTab === 'rocks'
+                ? EMBOSSED_TAB_YELLOW
+                : 'bg-[#1D3526] text-[#DCE8DF] hover:text-white border-2 border-[#365B43]'
+            }`}
+          >
+            Rocks
+          </button>
+        </SkeuoHoverTip>
+        <SkeuoHoverTip
+          title="Caves"
+          description="Carve tunnels, overhangs, and cozy woodland cave openings straight into hillsides."
+          placement="left"
         >
-          Caves
-        </button>
+          <button
+            type="button"
+            data-testid="terrain-tab-caves"
+            onClick={() => {
+              setTerrainModeTab('caves');
+              setTool('terrain');
+              setBrush('carveCave');
+            }}
+            className={`w-full py-2 px-0.5 rounded-xl text-[9px] font-display font-black uppercase tracking-tight transition-all whitespace-nowrap ${
+              terrainModeTab === 'caves'
+                ? EMBOSSED_TAB_YELLOW
+                : 'bg-[#1D3526] text-[#DCE8DF] hover:text-white border-2 border-[#365B43]'
+            }`}
+          >
+            Caves
+          </button>
+        </SkeuoHoverTip>
+        <SkeuoHoverTip
+          title="Geology (GeoloJS)"
+          description="Place high-detail **3D rock formations**, **carved gorges**, **stream beds**, **river banks**, **slate cliffs**, **soil cuts**, and **river stones** right where your camera is looking."
+          tip="For flowing water in a carved stream, add water in **Lock → Water → Carve River**."
+          placement="left"
+        >
+          <button
+            type="button"
+            data-testid="terrain-tab-geology"
+            onClick={() => {
+              setTerrainModeTab('geology');
+            }}
+            className={`w-full py-2 px-0.5 rounded-xl text-[9px] font-display font-black uppercase tracking-tight transition-all whitespace-nowrap ${
+              terrainModeTab === 'geology'
+                ? EMBOSSED_TAB_YELLOW
+                : 'bg-[#1D3526] text-[#DCE8DF] hover:text-white border-2 border-[#365B43]'
+            }`}
+          >
+            Geology{terrain.geoloFeatures?.length ? ` (${terrain.geoloFeatures.length})` : ''}
+          </button>
+        </SkeuoHoverTip>
       </div>
 
       {/* TAB 1: SCULPT LAND */}
@@ -983,6 +1027,30 @@ export const WorldTerrainDomainPanel: React.FC<WorldTerrainDomainPanelProps> = (
                   Clear Orange{highlightedCellCount > 0 ? ` (${highlightedCellCount})` : ''}
                 </button>
               </div>
+
+              <SkeuoHoverTip
+                title="Erase Paint"
+                description="Click this, then drag over the terrain to rub away painted textures and reveal the natural base ground underneath."
+                tip="Adjust **Paint Brush Size** above to erase wide clearings or thin edges."
+                placement="left"
+              >
+                <button
+                  type="button"
+                  data-testid="texture-brush-eraseTexture"
+                  onClick={() => {
+                    setTool('terrain');
+                    setBrush('eraseTexture');
+                  }}
+                  className={`w-full py-2 px-3 rounded-xl border-2 flex items-center justify-center gap-2 text-[10px] font-display font-black uppercase tracking-wide transition-all ${
+                    activeTool === 'terrain' && brush === 'eraseTexture'
+                      ? 'bg-[#C95E5E] border-[#5E1B1B] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.45),0_3px_0_rgba(10,20,14,0.4)]'
+                      : 'bg-[#E6F0E4] dark:bg-[#182C20] border-[#C95E5E]/70 text-[#8F2A2A] dark:text-[#FCA5A5] hover:bg-[#C95E5E]/15'
+                  }`}
+                >
+                  <Eraser size={13} />
+                  Erase Paint
+                </button>
+              </SkeuoHoverTip>
             </div>
 
             <p className="text-[11px] font-bold text-[#3C5C47] dark:text-[#E5C8A8] leading-snug">
@@ -1157,6 +1225,18 @@ export const WorldTerrainDomainPanel: React.FC<WorldTerrainDomainPanelProps> = (
         </div>
       ) : terrainModeTab === 'caves' ? (
         <WorldCavesDomainPanel {...ctx} embeddedBody />
+      ) : terrainModeTab === 'geology' ? (
+        <div className="p-3 rounded-2xl bg-[#D1E2CE] dark:bg-[#0F1C14] border-2 border-[#365B43]">
+          <TerrainGeoloSection
+            store={store}
+            embedded
+            activeTool={activeTool}
+            setTool={setTool}
+            brush={brush}
+            setBrush={setBrush}
+            setBrushRadius={setBrushRadius}
+          />
+        </div>
       ) : (
         <WorldTerrainRocksTab
           activeTool={activeTool}

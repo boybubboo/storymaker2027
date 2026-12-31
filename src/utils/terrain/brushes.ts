@@ -1999,13 +1999,6 @@ export function applyTerrainBrush(
           const idx = row * width + col;
           const isGrassBrush = brush === 'paintGrass' || brush === 'paintTallGrass';
           const existingLayer = updated[idx] ?? 6;
-          const isSameTexture =
-            existingLayer === paintIdx ||
-            ((existingLayer === 0 || existingLayer === 9) && (paintIdx === 0 || paintIdx === 9));
-          // Never overwrite another already-painted texture (e.g. Snow) with non-grass brushes — user uses Erase brush to clear it first.
-          if (!isGrassBrush && (updatedPaintedMask[idx] ?? 0) > 0.5 && !isSameTexture) {
-            continue;
-          }
           updated[idx] = paintIdx;
           updatedPaintedMask[idx] = isGrassBrush ? 0 : 1;
           const wasExistingGrass = existingLayer === 0 || existingLayer === 4 || existingLayer === 9;
