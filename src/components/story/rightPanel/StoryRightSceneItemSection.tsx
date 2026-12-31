@@ -2,10 +2,13 @@ import React, { useState } from 'react';
 import {
   Anchor,
   ArrowDownToLine,
+  Check,
   ChevronDown,
   Crosshair,
+  Download,
   Eye,
   EyeOff,
+  Loader2,
   Lock,
   Move,
   Music,
@@ -62,6 +65,7 @@ import {
   SliderNumericPair,
   Vec3Inputs,
 } from './StoryRightShared';
+import { StoryImperialTransformPanel } from './StoryImperialTransformPanel';
 import { StoryRightTexturePanel } from './StoryRightTexturePanel';
 
 interface StoryRightSceneItemSectionProps {
@@ -108,6 +112,7 @@ interface StoryRightSceneItemSectionProps {
   onResetPuppetJoint?: (itemId: string, part: StoryPuppetPartId) => void;
   onResetCharacterToNeutral?: (itemId: string) => void;
   onSaveCharacterDefaults?: (itemId: string) => void;
+  onDownloadCharacter?: (charItemId: string) => Promise<boolean>;
   onRevertCharacterToZero?: (itemId: string) => void;
   savedCharacterDefaultInfo?: { hasDefault: boolean; savedDate: string | null };
   onUpdateHandPose?: (
@@ -261,6 +266,7 @@ export const StoryRightSceneItemSection: React.FC<StoryRightSceneItemSectionProp
   onResetFaceToNeutral,
   onResetCharacterToNeutral,
   onSaveCharacterDefaults,
+  onDownloadCharacter,
   onRevertCharacterToZero,
   savedCharacterDefaultInfo,
   onUpdateHandPose,
@@ -282,6 +288,8 @@ export const StoryRightSceneItemSection: React.FC<StoryRightSceneItemSectionProp
   const [eyelidsOpen, setEyelidsOpen] = useState(false);
   const [defaultSavedFlash, setDefaultSavedFlash] = useState(false);
   const [zeroedFlash, setZeroedFlash] = useState(false);
+  const [downloadingChar, setDownloadingChar] = useState(false);
+  const [downloadedCharFlash, setDownloadedCharFlash] = useState(false);
 
   const toggleSection = (key: CharacterSectionKey) =>
     setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -637,57 +645,21 @@ export const StoryRightSceneItemSection: React.FC<StoryRightSceneItemSectionProp
                       </button>
                     </div>
 
-                    {/* Compact collapsible Transform (Position / Rotation / Scale) */}
-                    <div className="pt-1 border-t border-[#365B43]/45">
-                      <button
-                        type="button"
-                        onClick={() => setTransformOpen((v) => !v)}
-                        className="w-full py-1 flex items-center justify-between text-[10px] font-bold text-slate-600 dark:text-[#9CB0A3] hover:text-slate-900 dark:hover:text-[#F4EFE4]"
-                      >
-                        <span className="inline-flex items-center gap-1.5">
-                          <Move size={10.5} />
-                          <span>Position · Rotation · Scale</span>
-                        </span>
-                        <span className="inline-flex items-center gap-1.5 font-mono tabular-nums text-[9.5px]">
-                          <span>
-                            {transformEdited
-                              ? `${sceneItem.position[0].toFixed(1)}, ${sceneItem.position[2].toFixed(1)}`
-                              : 'Origin'}
-                          </span>
-                          <ChevronDown
-                            size={11}
-                            className={`transition-transform ${transformOpen ? 'rotate-180' : ''}`}
-                          />
-                        </span>
-                      </button>
-                      {transformOpen && (
-                        <div className="pt-2 space-y-2">
-                          <Vec3Inputs
-                            label="Position"
-                            value={sceneItem.position}
-                            step={0.1}
-                            onPlaceAtCenter={handleSnapCenter}
-                            onSnapToGround={handleSnapGround}
-                            onChange={(position) => onUpdateSceneItem(sceneItem.id, { position })}
-                          />
-                          <Vec3Inputs
-                            label="Rotation (Deg)"
-                            value={sceneItem.rotationDeg}
-                            step={5}
-                            onChange={(rotationDeg) =>
-                              onUpdateSceneItem(sceneItem.id, { rotationDeg })
-                            }
-                          />
-                          <Vec3Inputs
-                            label="Scale"
-                            value={sceneItem.scale}
-                            step={0.05}
-                            min={0.05}
-                            max={10}
-                            onChange={(scale) => onUpdateSceneItem(sceneItem.id, { scale })}
-                          />
-                        </div>
-                      )}
+                    {/* Collapsible Imperial Position, Scale & Measurements (ft / in) */}
+                    <div className="pt-1.5">
+                      <StoryImperialTransformPanel
+                        itemId={sceneItem.id}
+                        itemKind="character"
+                        position={sceneItem.position}
+                        rotationDeg={sceneItem.rotationDeg}
+                        scale={sceneItem.scale}
+                        defaultOpen={false}
+                        onChangePosition={(position) => onUpdateSceneItem(sceneItem.id, { position })}
+                        onChangeRotation={(rotationDeg) => onUpdateSceneItem(sceneItem.id, { rotationDeg })}
+                        onChangeScale={(scale) => onUpdateSceneItem(sceneItem.id, { scale })}
+                        onSnapToGround={handleSnapGround}
+                        onPlaceAtCenter={handleSnapCenter}
+                      />
                     </div>
                   </CharacterAccordionCard>
                 );
@@ -1176,6 +1148,43 @@ export const StoryRightSceneItemSection: React.FC<StoryRightSceneItemSectionProp
                           </button>
                         )}
                       </div>
+
+                      {onDownloadCharacter && sceneItem.customAssetId && (
+                        <button
+                          type="button"
+                          disabled={downloadingChar}
+                          onClick={async () => {
+                            if (downloadingChar) return;
+                            setDownloadingChar(true);
+                            try {
+                              const saved = await onDownloadCharacter(sceneItem.id);
+                              if (saved) {
+                                setDownloadedCharFlash(true);
+                                window.setTimeout(() => setDownloadedCharFlash(false), 2200);
+                              }
+                            } finally {
+                              setDownloadingChar(false);
+                            }
+                          }}
+                          title="Save & download this character locally as a complete .character.zip package with all current modifications (Motion Director speeds, No-Slide Foot Lock, face, visemes, rig & poses)."
+                          className="w-full py-1.5 px-2.5 rounded-lg bg-[#F3C454] hover:bg-[#F7D275] active:scale-[0.99] text-[#171C18] border border-[#856A28] text-[10.5px] font-black inline-flex items-center justify-center gap-1.5 shadow-sm transition-all disabled:opacity-60"
+                        >
+                          {downloadingChar ? (
+                            <Loader2 size={12} className="animate-spin" />
+                          ) : downloadedCharFlash ? (
+                            <Check size={12} />
+                          ) : (
+                            <Download size={12} />
+                          )}
+                          <span>
+                            {downloadingChar
+                              ? 'Packaging .character.zip…'
+                              : downloadedCharFlash
+                              ? 'Downloaded Complete Character!'
+                              : 'Save Complete Character (.character.zip)'}
+                          </span>
+                        </button>
+                      )}
                     </div>
                   );
                 })()}

@@ -2045,13 +2045,14 @@ export function createTerrainMaterial(
     texCol.assign(mix(texCol, cSnow, totalSnowCov.mul(0.88)));
 
     const meadowCov = clamp(w0.x.add(w1.x.mul(0.85)).add(w2.z).div(sumW), 0.0, 1.0)
+      .mul(smoothstep(0.05, 0.45, vGrassUnderlayerCov))
       .mul(float(1.0).sub(rockCov))
       .mul(float(1.0).sub(screeCov.mul(0.75)))
       .mul(float(1.0).sub(totalSnowCov));
     If(meadowCov.greaterThan(0.05), () => {
       const wDirT = normalize(vec2(0.84, 0.54));
-      const wSpeedT = float(0.85).add(uWind.mul(0.95));
-      const wUvT = wpXZ.mul(0.052).sub(wDirT.mul(uTime.mul(wSpeedT).mul(0.62)));
+      // Use monotonic steady drift (never `uTime * oscillatingWind`, which whips & flickers!)
+      const wUvT = wpXZ.mul(0.052).sub(wDirT.mul(uTime.mul(0.75)));
       const distantWave = smoothstep(0.32, 0.84, tNoise2DTsl(wUvT));
       texCol.addAssign(
         vec3(0.055, 0.075, 0.015).mul(distantWave).mul(meadowCov).mul(clamp(uWind.mul(0.7).add(0.35), 0.25, 1.2))

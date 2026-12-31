@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
 import {
+  ChevronDown,
+  ChevronRight,
   CloudFog,
   CloudRain,
   CloudSun,
@@ -7,6 +9,8 @@ import {
   Sliders,
   Sun,
 } from 'lucide-react';
+import type { UnifiedWeatherConfig } from '../../../types/weatherDirector';
+import { StoryRightUnifiedWeatherControls } from './StoryRightUnifiedWeatherControls';
 import {
   createDefaultStoryCinemaRender,
   type StoryLightShaft,
@@ -307,6 +311,8 @@ export interface StoryRightSkyAtmosphereSectionProps {
   onUpdateLightShaft?: (id: string, patch: Partial<StoryLightShaft>) => void;
   onDeleteLightShaft?: (id: string) => void;
   onSelectLightShaft?: (shaftId: string) => void;
+  unifiedWeather?: UnifiedWeatherConfig;
+  onChangeUnifiedWeather?: (patch: Partial<UnifiedWeatherConfig>) => void;
 }
 
 export const StoryRightSkyAtmosphereSection: React.FC<StoryRightSkyAtmosphereSectionProps> = ({
@@ -317,8 +323,12 @@ export const StoryRightSkyAtmosphereSection: React.FC<StoryRightSkyAtmosphereSec
   onUpdateLightShaft,
   onDeleteLightShaft,
   onSelectLightShaft,
+  unifiedWeather,
+  onChangeUnifiedWeather,
 }) => {
   const [activeTab, setActiveTab] = useState<SkyAtmoTab>('sky');
+  // Horizon Sky, Pixar Clouds & Vignette drawer starts collapsed by default so Weather takes precedence
+  const [horizonVignetteOpen, setHorizonVignetteOpen] = useState(false);
   const look = sceneState.look;
   const cinema = resolveStoryCinemaSettings(look);
   const patchCinema = (patch: Partial<typeof cinema>) =>
@@ -351,46 +361,30 @@ export const StoryRightSkyAtmosphereSection: React.FC<StoryRightSkyAtmosphereSec
 
   return (
     <div className="space-y-3">
-      {/* Instant Layer Switches */}
-      <div className="grid grid-cols-3 gap-1">
-        <button
-          type="button"
-          onClick={() =>
-            onUpdateLook({
-              skyDomeEnabled: !skyDomeOn,
-              skyMoodId: !skyDomeOn && activeMoodId === 'studio' ? 'clear' : activeMoodId,
-            })
-          }
-          className={`py-1.5 px-1.5 rounded-lg text-[10px] font-extrabold ${EMBOSSED_TAB_BASE} ${
-            skyDomeOn || sceneState.worldImported ? EMBOSSED_TAB_GREEN : EMBOSSED_TAB_DARK
-          }`}
-        >
-          Sky: {skyDomeOn || sceneState.worldImported ? 'On' : 'Off'}
-        </button>
-        <button
-          type="button"
-          onClick={() => patchCinema({ depthMistEnabled: !cinema.depthMistEnabled })}
-          className={`py-1.5 px-1.5 rounded-lg text-[10px] font-extrabold ${EMBOSSED_TAB_BASE} ${
-            cinema.depthMistEnabled ? EMBOSSED_TAB_GREEN : EMBOSSED_TAB_DARK
-          }`}
-        >
-          Mist: {cinema.depthMistEnabled ? 'On' : 'Off'}
-        </button>
-        <button
-          type="button"
-          onClick={() =>
-            onUpdateLook({
-              weatherKind: weatherKind === 'none' ? 'rain' : 'none',
-            })
-          }
-          className={`py-1.5 px-1.5 rounded-lg text-[10px] font-extrabold ${EMBOSSED_TAB_BASE} ${
-            weatherKind !== 'none' ? EMBOSSED_TAB_GREEN : EMBOSSED_TAB_DARK
-          }`}
-        >
-          {weatherKind === 'none' ? 'Weather: Off' : `Weather: ${weatherKind}`}
-        </button>
-      </div>
+      {/* Macro-to-Micro Unified Weather Director (Seasons -> Preset Suggestions -> FX -> Celestial -> Sky Layers) */}
+      {unifiedWeather && onChangeUnifiedWeather && (
+        <StoryRightUnifiedWeatherControls
+          weather={unifiedWeather}
+          onChangeWeather={onChangeUnifiedWeather}
+          onUpdateLook={onUpdateLook}
+        />
+      )}
 
+      {/* Collapsible Pixar Clouds, Vignette & Light Shafts (collapsed by default so Weather stays clean) */}
+      <div className="rounded-xl bg-[#D1E2CE]/55 dark:bg-[#0F1C14] border border-[#365B43] overflow-hidden">
+        <button
+          type="button"
+          onClick={() => setHorizonVignetteOpen((o) => !o)}
+          className="w-full px-2.5 py-2 flex items-center justify-between text-[10.5px] font-black uppercase tracking-wider text-slate-800 dark:text-[#E5ECE6]"
+        >
+          <span className="inline-flex items-center gap-1.5">
+            <CloudSun size={12} className="text-[#DEC37E]" />
+            <span>Pixar Clouds, Vignette &amp; Light Shafts</span>
+          </span>
+          {horizonVignetteOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+        </button>
+        {horizonVignetteOpen && (
+          <div className="px-2 pb-2.5 pt-2 space-y-3 border-t border-[#365B43]/50">
       {/* Sub-navigation */}
       {(() => {
         const skyTabActive = skyDomeOn || Boolean(sceneState.worldImported);
@@ -1226,6 +1220,9 @@ export const StoryRightSkyAtmosphereSection: React.FC<StoryRightSkyAtmosphereSec
           </section>
         </div>
       )}
+          </div>
+        )}
+      </div>
 
       {onOpenCinemaRender && (
         <button

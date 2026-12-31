@@ -2035,38 +2035,66 @@ export function ensureSkyDome(scene: THREE.Scene, radiusScale = 1.0) {
           );
           const topSlope = clamp(rawCloud.sub(upMaskVal).mul(2.35).add(0.56), 0.0, 1.0);
 
-          const threshold = mix(mix(0.82, 0.25, uCloudDensity), mix(0.72, 0.14, uCloudDensity), sepAmt);
-          const featherSpan = mix(0.022, 0.30, uCloudSoftness);
-          const cloudMask = smoothstep(threshold, threshold.add(featherSpan), rawCloud);
+          const threshold = mix(mix(0.82, 0.24, uCloudDensity), mix(0.72, 0.14, uCloudDensity), sepAmt);
+          // Wider soft feathering + organic billow edge erosion for wispy, non-cutout cloud edges (zero extra GPU taps)
+          const featherSpan = mix(0.08, 0.44, uCloudSoftness);
+          const edgePerturb = billowNoise.mul(mix(0.05, 0.14, uCloudSoftness));
+          const softRaw = rawCloud.add(edgePerturb);
+          const softEdgeMask = smoothstep(
+            threshold.sub(featherSpan.mul(0.22)),
+            threshold.add(featherSpan),
+            softRaw
+          );
+          const coreDensity = smoothstep(
+            threshold.add(featherSpan.mul(0.28)),
+            threshold.add(featherSpan.mul(1.42)).add(0.18),
+            rawCloud
+          );
+          // Two-stage optical opacity: translucent wispy rims + varied semi-transparent vapor + dense billowing cores
+          const vaporVariance = mix(float(0.74), float(1.12), n2);
+          const cloudMask = clamp(
+            softEdgeMask.mul(0.42).add(coreDensity.mul(0.62)).mul(vaporVariance),
+            0.0,
+            1.0
+          );
           const contrastT = clamp(uHorizonContrast.sub(0.5).div(1.5), 0.0, 1.0);
-          const horizonEnd = mix(0.22, 0.06, contrastT);
+          const horizonEnd = mix(0.24, 0.07, contrastT);
           const horizonFade = smoothstep(0.004, horizonEnd, dir.y);
           const alpha = cloudMask
             .mul(horizonFade)
-            .mul(mix(float(0.34).add(uCloudDensity.mul(0.58)), float(0.88), sepAmt.mul(0.65)))
+            .mul(mix(float(0.32).add(uCloudDensity.mul(0.56)), float(0.84), sepAmt.mul(0.55)))
             .mul(uCloudOpacity);
 
-          const beer = exp(opticalThickness.mul(mix(-2.15, -3.45, uStormFactor)));
-          const powder = float(1.0).sub(exp(cloudMask.mul(-2.8)));
-          const baseEnergy = clamp(beer.mul(float(0.45).add(powder.mul(0.75))).add(0.18), 0.08, 1.18);
+          // Zero-cost 3D volumetric shading: Beer-Lambert absorption + internal billow relief + core self-shadowing
+          const beer = exp(opticalThickness.add(coreDensity.mul(0.32)).mul(mix(-2.05, -3.25, uStormFactor)));
+          const powder = float(1.0).sub(exp(cloudMask.mul(-2.4)));
+          const billowCrest = clamp(topSlope.add(billowNoise.mul(0.32)), 0.0, 1.0);
+          const coreAO = mix(float(1.0), float(0.58), coreDensity.mul(float(1.0).sub(billowCrest)));
+          const baseEnergy = clamp(beer.mul(float(0.48).add(powder.mul(0.72))).add(0.18), 0.08, 1.2);
           const shadowCurve = clamp(uCloudShadowDepth, 0.0, 1.5);
           const litEnergy = clamp(
-            mix(baseEnergy, topSlope, 0.56).sub(float(1.0).sub(topSlope).mul(shadowCurve.mul(0.42))),
+            mix(baseEnergy, billowCrest, 0.6)
+              .mul(coreAO)
+              .sub(float(1.0).sub(billowCrest).mul(shadowCurve.mul(0.38))),
             0.0,
             1.25
           );
 
-          const defaultShadow = mix(uCloudColor.mul(0.56), uMidSky.mul(0.76), 0.42);
+          const defaultShadow = mix(uCloudColor.mul(0.54), uMidSky.mul(0.76), 0.44);
           const customShadow = mix(defaultShadow, uCloudShadowColor, clamp(uCloudShadowOverride, 0.0, 1.0));
           const deepenedShadow = customShadow.mul(clamp(float(1.22).sub(shadowCurve.mul(0.38)), 0.35, 1.15));
-          const stormShadow = vec3(0.11, 0.14, 0.21);
-          const shadowCol = mix(deepenedShadow, stormShadow, uStormFactor.mul(0.85));
+          const stormShadow = vec3(0.14, 0.19, 0.28);
+          const shadowCol = mix(deepenedShadow, stormShadow, uStormFactor.mul(0.82));
 
           const clearTop = uCloudColor.mul(clamp(uCloudTopLight, 0.35, 1.9)).mul(1.08);
-          const stormTop = mix(uCloudColor.mul(0.68), vec3(0.36, 0.42, 0.52), 0.65);
-          const topCol = mix(clearTop, stormTop, uStormFactor.mul(0.78));
+          const stormTop = mix(uCloudColor.mul(0.86), vec3(0.60, 0.69, 0.80), 0.42);
+          const topCol = mix(clearTop, stormTop, uStormFactor.mul(0.72));
 
-          const bodyCloud = mix(shadowCol, topCol, clamp(litEnergy, 0.0, 1.0)).toVar();
+          // Soft translucent rim scattering along thin wispy edges for natural volumetric feel
+          const wispyRim = softEdgeMask.mul(float(1.0).sub(coreDensity));
+          const bodyCloud = mix(shadowCol, topCol, clamp(litEnergy, 0.0, 1.0))
+            .add(topCol.mul(wispyRim).mul(0.24))
+            .toVar();
 
           // Internal storm sheet-lightning illumination inside thick thunderheads
           If(uLightningFlash.greaterThan(0.01).and(uStormFactor.greaterThan(0.1)), () => {

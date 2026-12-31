@@ -39,6 +39,7 @@ import { attachCursorMagnify } from '../../three/cursorMagnify';
 import {
   buildMossLichenFilmGroup,
   disposeMossLichenFilmGroup,
+  resolveMossLichenBrushConfig,
 } from '../../three/world/mossLichenPainter';
 import {
   EraseTargetHaloOverlay,
@@ -53,6 +54,7 @@ import {
   type SceneryPreviewMode,
   type StrokeSamplePoint,
 } from '../../three/world/sceneryStrokePreview';
+import { computeAtmosphereState } from '../../three/island/rendererAndAtmosphere';
 import {
   applyAtmosphere,
   buildIslandMesh,
@@ -189,11 +191,13 @@ import {
   type StoryTransformTool,
   type StoryViewAngle,
   type StoryViewportStats,
+  type MossLichenStroke,
   type TerrainBrush,
   type ViewportTool,
 } from '../../types/maker';
 import type { StoryAnimPreviewState } from './rightPanel/StoryAnimationImportInspector';
 import type { StoryMixPreviewState } from './rightPanel/StoryMotionMixerPanel';
+import { setStoryItemBaseSize } from './storyItemDimensions';
 import {
   applyCharacterLipSyncProfile,
   buildCharacterPhonemeLibrary,
@@ -293,7 +297,23 @@ import {
   evaluateCameraCueStateAtTime,
 } from './storyCameraTimeline';
 import {
+  createAllWeatherEngine,
+  type AllWeatherEngine,
+} from '../../three/world/allWeatherEngine';
+import type { UnifiedWeatherConfig } from '../../types/weatherDirector';
+import {
+  createDefaultDeformableGroundConfig,
+  createDeformableGroundSystem,
+  type DeformableGroundConfig,
+  type DeformableGroundSystem,
+} from '../../three/world/deformableGroundSystem';
+import {
+  syncWorldRainWetness,
+  syncWorldSnowCoverage,
+} from '../../three/world/snowWeatherSystem';
+import {
   applyGroundedWalkFootLock,
+  applyLiveDirectorGroundedFootLock,
   applyLiveFullBodyAssist,
   applyPathWalkFootLock,
   applyPickUpReachIK,
@@ -302,6 +322,7 @@ import {
   chooseStepOverLeadSide,
   computeIntentCoupledDragPatch,
   createCharacterPhysicsState,
+  createLiveDirectorFootLockState,
   evaluatePathWalkFootLockTargets,
   evaluateStepOverFootTargets,
   evaluateWalkFootLockTargets,
@@ -310,6 +331,7 @@ import {
   measureWorldLimbChainLength,
   puppetPartToLimbPin,
   type CharacterPhysicsState,
+  type LiveDirectorFootLockState,
 } from '../../three/story/storyFullBodyIK';
 import {
   createPoseAssistVisualRig,
@@ -647,6 +669,9 @@ interface StoryViewport3DProps {
   liveDirector?: LiveDirectorConfig;
   liveDirectorCharId?: string | null;
   liveDirectorCountdown?: number | null;
+  deformableGround?: DeformableGroundConfig;
+  deformableGroundClearNonce?: number;
+  unifiedWeather?: UnifiedWeatherConfig;
   liveDirectorActionRequest?: {
     nonce: number;
     action?: LiveDirectorContextActionKind;
@@ -767,6 +792,8 @@ interface StoryViewport3DProps {
   onSceneryPlaceBuildingAt?: (x: number, y: number, z: number) => void;
   onSceneryEraseBuildingAt?: (x: number, z: number, radius: number) => void;
   onSceneryStrokeEnd?: () => void;
+  onCommitMossLichenStroke?: (stroke: MossLichenStroke) => void;
+  onEraseMossLichenAt?: (point: [number, number, number], radius: number, recordUndo: boolean) => void;
   onSceneryDragPreviewChange?: (
     state: { dragging: boolean; mode: SceneryPreviewMode; isErasing: boolean } | null
   ) => void;
@@ -2139,6 +2166,9 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
   liveDirector,
   liveDirectorCharId = null,
   liveDirectorCountdown = null,
+  deformableGround,
+  deformableGroundClearNonce = 0,
+  unifiedWeather,
   liveDirectorActionRequest = null,
   onLiveDirectorStop,
   onLiveDirectorHudUpdate,
@@ -2212,6 +2242,8 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
   onSceneryPlaceBuildingAt,
   onSceneryEraseBuildingAt,
   onSceneryStrokeEnd,
+  onCommitMossLichenStroke,
+  onEraseMossLichenAt,
   onSceneryDragPreviewChange,
   onSceneryEraseTargetCountChange,
 }) => {
@@ -2347,6 +2379,9 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
     liveDirector,
     liveDirectorCharId,
     liveDirectorCountdown,
+    deformableGround,
+    deformableGroundClearNonce,
+    unifiedWeather,
     liveDirectorActionRequest,
     onLiveDirectorStop,
     onLiveDirectorHudUpdate,
@@ -2398,6 +2433,8 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
     onSceneryPlaceBuildingAt,
     onSceneryEraseBuildingAt,
     onSceneryStrokeEnd,
+    onCommitMossLichenStroke,
+    onEraseMossLichenAt,
     onSceneryDragPreviewChange,
     onSceneryEraseTargetCountChange,
   });
@@ -2461,6 +2498,9 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
     liveDirector,
     liveDirectorCharId,
     liveDirectorCountdown,
+    deformableGround,
+    deformableGroundClearNonce,
+    unifiedWeather,
     liveDirectorActionRequest,
     onLiveDirectorStop,
     onLiveDirectorHudUpdate,
@@ -2512,6 +2552,8 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
     onSceneryPlaceBuildingAt,
     onSceneryEraseBuildingAt,
     onSceneryStrokeEnd,
+    onCommitMossLichenStroke,
+    onEraseMossLichenAt,
     onSceneryDragPreviewChange,
     onSceneryEraseTargetCountChange,
   };
@@ -2537,8 +2579,29 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
   const storyFishSpeciesRef = useRef(getLivingSceneControls().fishSpecies);
   const storyFishAmountRef = useRef(getLivingSceneControls().fishAmount);
   const storyFishHazardsScratchRef = useRef<FishHazardPoint[]>([]);
+  const deformableGroundRef = useRef<{
+    system: DeformableGroundSystem | null;
+    lastFootStamps: Map<string, { x: number; z: number; wasPlanted: boolean }>;
+    lastPropStamps: Map<string, { x: number; z: number }>;
+    lastClearNonce: number;
+    lastSnowSync: number;
+    lastWetSync: number;
+  }>({
+    system: null,
+    lastFootStamps: new Map(),
+    lastPropStamps: new Map(),
+    lastClearNonce: 0,
+    lastSnowSync: -1,
+    lastWetSync: -1,
+  });
+  const allWeatherEngineRef = useRef<AllWeatherEngine | null>(null);
+  const allWeatherLightningFlashRef = useRef(0);
   const liveDirectorRuntimeRef = useRef<{
     state: LiveDirectorRuntimeState | null;
+    footLock: LiveDirectorFootLockState;
+    localForwardOffsetRad: number;
+    basePitchRad: number;
+    baseRollRad: number;
     lastMode: string;
     lastActionReqNonce: number;
     lastHudEmitMs: number;
@@ -2554,6 +2617,10 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
     pendingTriggers: Array<{ action?: LiveDirectorContextActionKind; upperBodyOnly?: boolean }>;
   }>({
     state: null,
+    footLock: createLiveDirectorFootLockState(),
+    localForwardOffsetRad: 0,
+    basePitchRad: 0,
+    baseRollRad: 0,
     lastMode: 'off',
     lastActionReqNonce: 0,
     lastHudEmitMs: 0,
@@ -7330,17 +7397,25 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
         const itemEntryForTravel = refs.itemGroups.get(itemId);
         const autoTravelX = itemEntryForTravel?.lastAutoTravel?.[0] ?? 0;
         const autoTravelZ = itemEntryForTravel?.lastAutoTravel?.[1] ?? 0;
+        let saveRxDeg = round1(THREE.MathUtils.radToDeg(obj.rotation.x));
+        let saveRyDeg = round1(THREE.MathUtils.radToDeg(obj.rotation.y));
+        let saveRzDeg = round1(THREE.MathUtils.radToDeg(obj.rotation.z));
+        // Unwrap Three.js XYZ gimbal-flipped upright rotations ([180, y, 180] === [0, 180 - y, 0])
+        if (Math.abs(saveRxDeg) > 165 && Math.abs(saveRzDeg) > 165) {
+          const cleanYxz = new THREE.Euler().setFromQuaternion(obj.quaternion, 'YXZ');
+          if (Math.abs(THREE.MathUtils.radToDeg(cleanYxz.x)) < 20 && Math.abs(THREE.MathUtils.radToDeg(cleanYxz.z)) < 20) {
+            saveRxDeg = round1(THREE.MathUtils.radToDeg(cleanYxz.x));
+            saveRyDeg = round1(THREE.MathUtils.radToDeg(cleanYxz.y));
+            saveRzDeg = round1(THREE.MathUtils.radToDeg(cleanYxz.z));
+          }
+        }
         cur.onUpdateSceneItem(itemId, {
           position: [
             round2(obj.position.x - autoTravelX),
             round2(obj.position.y),
             round2(obj.position.z - autoTravelZ),
           ],
-          rotationDeg: [
-            round1(THREE.MathUtils.radToDeg(obj.rotation.x)),
-            round1(THREE.MathUtils.radToDeg(obj.rotation.y)),
-            round1(THREE.MathUtils.radToDeg(obj.rotation.z)),
-          ],
+          rotationDeg: [saveRxDeg, saveRyDeg, saveRzDeg],
           scale: [
             Math.max(0.05, round2(obj.scale.x)),
             Math.max(0.05, round2(obj.scale.y)),
@@ -7519,6 +7594,51 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
     };
 
     let sceneryStrokeDragging = false;
+    let storyLiveMossStroke: MossLichenStroke | null = null;
+    let storyMossErasing = false;
+    let storyMossEraseRadius = 0.8;
+    let storyMossLastEraseMs = 0;
+
+    const raycastStoryMossSurface = (
+      clientX: number,
+      clientY: number
+    ): { pt: THREE.Vector3; normal: THREE.Vector3 } | null => {
+      const rect = renderer.domElement.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return null;
+      const ndc = new THREE.Vector2(
+        ((clientX - rect.left) / rect.width) * 2 - 1,
+        -((clientY - rect.top) / rect.height) * 2 + 1
+      );
+      const rc = new THREE.Raycaster();
+      rc.setFromCamera(ndc, refs.camera);
+      const targets: THREE.Object3D[] = [];
+      const collectTargets = (root: THREE.Object3D | null | undefined) => {
+        if (!root || !root.visible) return;
+        root.traverse((obj) => {
+          if (!(obj instanceof THREE.Mesh) || !obj.visible) return;
+          let curObj: THREE.Object3D | null = obj;
+          while (curObj) {
+            if (!curObj.visible) return;
+            if (curObj.userData?.isMossLichenFilm || curObj.userData?.isHelper || curObj.userData?.isGizmo) {
+              return;
+            }
+            curObj = curObj.parent;
+          }
+          targets.push(obj);
+        });
+      };
+      collectTargets(refs.itemsContainer);
+      collectTargets(refs.worldEntitiesContainer);
+      collectTargets(refs.worldContainer);
+      if (targets.length === 0) return null;
+      const hits = rc.intersectObjects(targets, false);
+      if (hits.length === 0) return null;
+      const hit = hits[0];
+      const worldN = hit.face
+        ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld).normalize()
+        : new THREE.Vector3(0, 1, 0);
+      return { pt: hit.point.clone(), normal: worldN };
+    };
     let sceneryLastStampMs = 0;
     let sceneryLastStampX = 0;
     let sceneryLastStampZ = 0;
@@ -7722,6 +7842,53 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
         !hasOrbitMod &&
         !wantsPan
       ) {
+        const isErasingPre = Boolean(cur.sceneryEraseActive || ev.altKey);
+        const baseBrushPre = cur.sceneryBrush ?? 'raiseGround';
+        const effectiveBrushPre = isErasingPre
+          ? resolveContextualEraseBrush(cur.sceneryDomain, baseBrushPre)
+          : baseBrushPre;
+
+        // 3D Moss & Lichen Painting onto terrain AND any 3D scene object/prop (logs, rocks, trees, buildings)
+        if (effectiveBrushPre === 'paintMossLichen' || effectiveBrushPre === 'eraseMossLichen') {
+          const surfaceHit = raycastStoryMossSurface(ev.clientX, ev.clientY);
+          if (surfaceHit) {
+            const mossCfg = resolveMossLichenBrushConfig(cur.currentLevel?.terrain?.floraScatterSettings?.mossLichenBrush);
+            refs.gizmoDragging = true;
+            if (refs.controls) refs.controls.enabled = false;
+            if (effectiveBrushPre === 'eraseMossLichen') {
+              storyMossErasing = true;
+              storyMossEraseRadius = mossCfg.radius;
+              storyMossLastEraseMs = performance.now();
+              cur.onEraseMossLichenAt?.(
+                [surfaceHit.pt.x, surfaceHit.pt.y, surfaceHit.pt.z],
+                mossCfg.radius,
+                true
+              );
+            } else {
+              storyLiveMossStroke = {
+                id: `story_moss_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+                mossType: mossCfg.mossType,
+                points: [[surfaceHit.pt.x, surfaceHit.pt.y, surfaceHit.pt.z]],
+                normals: [[surfaceHit.normal.x, surfaceHit.normal.y, surfaceHit.normal.z]],
+                radius: mossCfg.radius,
+                strength: mossCfg.strength,
+                softness: mossCfg.softness,
+                textureScale: mossCfg.textureScale,
+                bumpStrength: mossCfg.bumpStrength,
+                colors: [mossCfg.primaryColor, mossCfg.secondaryColor, mossCfg.accentColor],
+                hueVariation: mossCfg.hueVariation,
+                topBias: mossCfg.topBias,
+                weatheringBreakup: mossCfg.weatheringBreakup,
+                lichenDust: mossCfg.lichenDust,
+                seed: Math.floor(Math.random() * 900000) + 100,
+              };
+            }
+            ev.stopPropagation();
+            ev.preventDefault();
+            return;
+          }
+        }
+
         const hit = raycastStoryWorldTerrain(ev.clientX, ev.clientY);
         if (hit) {
           const isErasing = Boolean(cur.sceneryEraseActive || ev.altKey);
@@ -8231,6 +8398,63 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
       const curMove = stateRef.current;
       if (curMove.sceneryBrushActive && curMove.sceneState.worldImported && !curMove.isPreviewMode) {
         sceneryAltKeyHeld = ev.altKey;
+        const isErasingHover = Boolean(curMove.sceneryEraseActive || ev.altKey);
+        const baseBrushHover = curMove.sceneryBrush ?? 'raiseGround';
+        const effBrushHover = isErasingHover
+          ? resolveContextualEraseBrush(curMove.sceneryDomain, baseBrushHover)
+          : baseBrushHover;
+
+        if (
+          storyLiveMossStroke ||
+          storyMossErasing ||
+          effBrushHover === 'paintMossLichen' ||
+          effBrushHover === 'eraseMossLichen'
+        ) {
+          const surfaceHit = raycastStoryMossSurface(ev.clientX, ev.clientY);
+          if (surfaceHit) {
+            const mossCfg = resolveMossLichenBrushConfig(curMove.currentLevel?.terrain?.floraScatterSettings?.mossLichenBrush);
+            refs.sceneryBrushRing.position.set(
+              surfaceHit.pt.x,
+              surfaceHit.pt.y + 0.08,
+              surfaceHit.pt.z
+            );
+            refs.sceneryBrushRing.scale.set(mossCfg.radius, 1, mossCfg.radius);
+            refs.sceneryBrushRingMat.color.set(
+              effBrushHover === 'eraseMossLichen' || storyMossErasing ? '#E26D6D' : '#58A84C'
+            );
+            refs.sceneryBrushRing.visible = true;
+
+            if (storyLiveMossStroke) {
+              const pts = storyLiveMossStroke.points;
+              const last = pts[pts.length - 1];
+              const d = Math.hypot(
+                surfaceHit.pt.x - last[0],
+                surfaceHit.pt.y - last[1],
+                surfaceHit.pt.z - last[2]
+              );
+              if (d >= Math.max(0.08, storyLiveMossStroke.radius * 0.24)) {
+                pts.push([surfaceHit.pt.x, surfaceHit.pt.y, surfaceHit.pt.z]);
+                storyLiveMossStroke.normals.push([
+                  surfaceHit.normal.x,
+                  surfaceHit.normal.y,
+                  surfaceHit.normal.z,
+                ]);
+              }
+            } else if (storyMossErasing) {
+              const now = performance.now();
+              if (now - storyMossLastEraseMs >= 65) {
+                storyMossLastEraseMs = now;
+                curMove.onEraseMossLichenAt?.(
+                  [surfaceHit.pt.x, surfaceHit.pt.y, surfaceHit.pt.z],
+                  storyMossEraseRadius,
+                  false
+                );
+              }
+            }
+          }
+          if (storyLiveMossStroke || storyMossErasing) return;
+        }
+
         const hit = raycastStoryWorldTerrain(ev.clientX, ev.clientY);
         if (hit) {
           const isErasingNow = sceneryStrokeDragging
@@ -8733,6 +8957,18 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
     };
 
     const finishDotDrag = () => {
+      if (storyLiveMossStroke || storyMossErasing) {
+        const curEnd = stateRef.current;
+        const finished = storyLiveMossStroke;
+        storyLiveMossStroke = null;
+        storyMossErasing = false;
+        refs.gizmoDragging = false;
+        if (refs.controls) refs.controls.enabled = true;
+        if (finished && finished.points.length > 0) {
+          curEnd.onCommitMossLichenStroke?.(finished);
+        }
+        return;
+      }
       if (sceneryStrokeDragging) {
         const curEnd = stateRef.current;
         const committedMode = sceneryDragMode;
@@ -9770,15 +10006,36 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
           refs.groundMat.color.set(backdropDef.groundColor);
         }
 
-        if (look.fogDensity > 0.005) {
-          const fogHex = look.fogColor || backdropDef.skyColor;
-          if (!refs.scene.fog || !(refs.scene.fog instanceof THREE.FogExp2)) {
-            refs.scene.fog = new THREE.FogExp2(fogHex, look.fogDensity * 0.06);
-          } else {
-            refs.scene.fog.color.set(fogHex);
-            refs.scene.fog.density = look.fogDensity * 0.06;
+        // Gentle, horizon-matched atmospheric fog so distant alpine peaks keep crisp 3D form
+        const uwForFog = cur.unifiedWeather;
+        // Both look.fogDensity and uwForFog.fogDensity are normalized 0..1!
+        const effectiveFogSlider = THREE.MathUtils.clamp(
+          Math.max(look.fogDensity ?? 0, uwForFog?.fogDensity ?? 0),
+          0,
+          1
+        );
+        if (effectiveFogSlider > 0.01) {
+          const wAtmoFog = refs.scene.userData.__weatherAtmoLight as
+            | { nightFactor: number; stormVal: number; horizonHex?: string }
+            | undefined;
+          const fogCol = new THREE.Color(uwForFog?.mistColor || look.fogColor || '#8BA5BC');
+          if (wAtmoFog?.horizonHex) {
+            fogCol.lerp(new THREE.Color(wAtmoFog.horizonHex), 0.72);
           }
-        } else if (!cur.sceneState.worldImported) {
+          if (wAtmoFog) {
+            fogCol.lerp(new THREE.Color('#2A3B52'), wAtmoFog.stormVal * 0.58);
+            fogCol.lerp(new THREE.Color('#0E1626'), wAtmoFog.nightFactor * 0.85);
+          }
+          // Gentle exponential density: 0.00074 at 28% storm fog (97% crisp mountain detail!), up to 0.0066 at 100%
+          const expDensity =
+            effectiveFogSlider * effectiveFogSlider * 0.0055 + effectiveFogSlider * 0.0011;
+          if (!(refs.scene.fog instanceof THREE.FogExp2)) {
+            refs.scene.fog = new THREE.FogExp2(fogCol.getHex(), expDensity);
+          } else {
+            refs.scene.fog.color.copy(fogCol);
+            refs.scene.fog.density = expDensity;
+          }
+        } else {
           refs.scene.fog = null;
         }
 
@@ -9786,127 +10043,317 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
           const skyDome =
             (refs.scene.userData.__makerSkyDome as THREE.Mesh | undefined) ??
             (refs.scene.getObjectByName('maker-skydome') as THREE.Mesh | undefined);
+          const uw = cur.unifiedWeather;
+          const timeOfDay = uw?.timeOfDay ?? cur.currentLevel.timeOfDay ?? 14.5;
+          const atmo = computeAtmosphereState(cur.currentLevel, timeOfDay);
+          const stormActive = Boolean(
+            look.stormClouds ||
+              look.weatherKind === 'storm' ||
+              uw?.lightningEnabled ||
+              uw?.tornadoEnabled ||
+              (uw?.rainEnabled && (uw.rainIntensity ?? 0) >= 0.65) ||
+              (uw?.snowEnabled && (uw.snowIntensity ?? 0) >= 0.85)
+          );
+          const stormVal = stormActive
+            ? THREE.MathUtils.clamp(
+                Math.max(
+                  look.stormIntensity ?? 0.72,
+                  uw?.tornadoEnabled ? 0.95 : uw?.lightningEnabled ? 0.82 : 0.65
+                ),
+                0,
+                1
+              )
+            : uw?.rainEnabled
+            ? THREE.MathUtils.clamp(uw.rainIntensity * 0.45, 0, 0.5)
+            : 0;
+          const overcastVal = THREE.MathUtils.clamp(
+            Math.max(
+              stormVal * 0.45,
+              (look.cloudDensity ?? 0.45) > 0.78 ? ((look.cloudDensity ?? 0.45) - 0.78) * 2.5 : 0
+            ),
+            0,
+            1
+          );
+          const lightningFlashNow = allWeatherLightningFlashRef.current;
+
           if (skyDome) {
             skyDome.visible = true;
             skyDome.scale.setScalar(1);
-            if (look.skyDomeEnabled) {
-              const moodDef =
-                STORY_SKY_MOOD_PRESETS.find((m) => m.id === (look.skyMoodId ?? 'clear')) ??
-                STORY_SKY_MOOD_PRESETS[1];
-              const skyU = skyDome.userData?.skyUniforms as
-                | {
-                    uZenith?: { value: THREE.Color };
-                    uMidSky?: { value: THREE.Color };
-                    uHorizon?: { value: THREE.Color };
-                    uHorizonBand?: { value: number };
-                    uHorizonContrast?: { value: number };
-                    uSkyVignette?: { value: number };
-                    uCloudDensity?: { value: number };
-                    uCloudOpacity?: { value: number };
-                    uCloudSoftness?: { value: number };
-                    uCloudSeparation?: { value: number };
-                    uCloudEdgeDetail?: { value: number };
-                    uCloudHeightNorm?: { value: number };
-                    uCloudScale?: { value: number };
-                    uCloudColor?: { value: THREE.Color };
-                    uCloudTopLight?: { value: number };
-                    uCloudShadowColor?: { value: THREE.Color };
-                    uCloudShadowOverride?: { value: number };
-                    uCloudShadowDepth?: { value: number };
-                    uStormFactor?: { value: number };
-                  }
-                | undefined;
-              const stormActive = Boolean(look.stormClouds || look.weatherKind === 'storm');
-              const stormVal = stormActive
-                ? THREE.MathUtils.clamp(look.stormIntensity ?? 0.75, 0, 1)
-                : 0;
-              refs.scene.userData.__makerCloudSpeed = THREE.MathUtils.clamp(
-                look.cloudSpeed ?? 0.85,
-                0,
-                3
-              );
-              refs.scene.userData.__makerStormFactor = stormVal;
-              refs.scene.userData.__makerStormLightning = stormActive;
-              if (skyU) {
-                if (look.skyMoodId && look.skyMoodId !== 'studio') {
-                  skyU.uZenith?.value.set(look.skyZenithColor || moodDef.zenithColor);
-                  skyU.uMidSky?.value.set(look.skyMidColor || moodDef.midColor);
-                  skyU.uHorizon?.value.set(look.skyColor || moodDef.horizonColor);
-                } else {
-                  if (look.skyZenithColor) skyU.uZenith?.value.set(look.skyZenithColor);
-                  if (look.skyMidColor) skyU.uMidSky?.value.set(look.skyMidColor);
-                  if (look.skyColor) skyU.uHorizon?.value.set(look.skyColor);
+            const skyU = skyDome.userData?.skyUniforms as
+              | {
+                  uZenith?: { value: THREE.Color };
+                  uMidSky?: { value: THREE.Color };
+                  uHorizon?: { value: THREE.Color };
+                  uHorizonBand?: { value: number };
+                  uHorizonContrast?: { value: number };
+                  uSkyVignette?: { value: number };
+                  uSunDir?: { value: THREE.Vector3 };
+                  uSunColor?: { value: THREE.Color };
+                  uSunVisible?: { value: number };
+                  uSunSize?: { value: number };
+                  uSunGlow?: { value: number };
+                  uWarmGlow?: { value: number };
+                  uMoonDir?: { value: THREE.Vector3 };
+                  uMoonVis?: { value: number };
+                  uMoonPhase?: { value: number };
+                  uMoonSize?: { value: number };
+                  uMoonGlow?: { value: number };
+                  uCloudDensity?: { value: number };
+                  uCloudOpacity?: { value: number };
+                  uCloudSoftness?: { value: number };
+                  uCloudSeparation?: { value: number };
+                  uCloudEdgeDetail?: { value: number };
+                  uCloudHeightNorm?: { value: number };
+                  uCloudScale?: { value: number };
+                  uCloudColor?: { value: THREE.Color };
+                  uCloudTopLight?: { value: number };
+                  uCloudShadowColor?: { value: THREE.Color };
+                  uCloudShadowOverride?: { value: number };
+                  uCloudShadowDepth?: { value: number };
+                  uStormFactor?: { value: number };
+                  uLightningFlash?: { value: number };
                 }
+              | undefined;
+            refs.scene.userData.__makerCloudSpeed = THREE.MathUtils.clamp(
+              (look.cloudSpeed ?? 0.85) * (0.65 + (uw?.windStrength ?? 0.25) * 1.4),
+              0,
+              3
+            );
+            refs.scene.userData.__makerStormFactor = stormVal;
+            refs.scene.userData.__makerStormLightning = stormActive;
+
+            if (skyU) {
+              // 1. Sky Colors: Custom Multi-Layer Bands take full priority when enabled, otherwise Time-of-Day + Storm/Overcast!
+              if (uw?.customSkyLayersEnabled && uw.skyLayers.length >= 2) {
+                const sorted = [...uw.skyLayers].sort((a, b) => a.altitude - b.altitude);
+                const lowBand = sorted[0];
+                const topBand = sorted[sorted.length - 1];
+                const midBand = sorted[Math.floor(sorted.length / 2)];
+                skyU.uHorizon?.value.set(lowBand.color);
+                skyU.uMidSky?.value.set(midBand.color);
+                skyU.uZenith?.value.set(topBand.color);
+                if (skyU.uHorizonBand) {
+                  skyU.uHorizonBand.value = THREE.MathUtils.clamp(
+                    0.15 + (midBand.altitude || 0.35) * 0.7,
+                    0.1,
+                    0.9
+                  );
+                }
+                if (skyU.uHorizonContrast) {
+                  skyU.uHorizonContrast.value = THREE.MathUtils.clamp(
+                    1.55 - (lowBand.transition ?? 0.5) * 0.9,
+                    0.55,
+                    1.65
+                  );
+                }
+              } else {
+                // Rich cinematic storm & overcast palettes (never flat desaturated gray!)
+                const stormZenith = new THREE.Color('#162642');
+                const stormMid = new THREE.Color('#2E4666');
+                const stormHorizon = new THREE.Color('#5A7390');
+                const overcastZenith = new THREE.Color('#486382');
+                const overcastHorizon = new THREE.Color('#8BA4BD');
+
+                skyU.uZenith?.value
+                  .copy(atmo.zenithColor)
+                  .lerp(overcastZenith, overcastVal * 0.42)
+                  .lerp(stormZenith, stormVal * 0.78);
+                skyU.uMidSky?.value
+                  .copy(atmo.midColor)
+                  .lerp(overcastHorizon, overcastVal * 0.35)
+                  .lerp(stormMid, stormVal * 0.75);
+                skyU.uHorizon?.value
+                  .copy(atmo.horizonColor)
+                  .lerp(overcastHorizon, overcastVal * 0.38)
+                  .lerp(stormHorizon, stormVal * 0.72);
                 if (skyU.uHorizonBand) {
                   skyU.uHorizonBand.value = THREE.MathUtils.clamp(look.skyHorizonBand ?? 0.34, 0.1, 0.9);
                 }
                 if (skyU.uHorizonContrast) {
                   skyU.uHorizonContrast.value = THREE.MathUtils.clamp(look.skyHorizonContrast ?? 1.0, 0.55, 1.65);
                 }
-                if (skyU.uSkyVignette) {
-                  skyU.uSkyVignette.value = THREE.MathUtils.clamp(look.skyVignette ?? 0.0, 0, 1);
+              }
+
+              if (skyU.uSkyVignette) {
+                skyU.uSkyVignette.value = THREE.MathUtils.clamp(look.skyVignette ?? 0.0, 0, 1);
+              }
+
+              // 2. Time-of-Day Sun, Moon & Stars
+              skyU.uSunDir?.value.copy(atmo.sunPos).normalize();
+              skyU.uSunColor?.value.copy(atmo.sunColor);
+              if (skyU.uSunVisible) {
+                skyU.uSunVisible.value =
+                  Math.max(0, 1 - atmo.nightFactor * 0.95) * (1 - stormVal * 0.85);
+              }
+              if (skyU.uSunSize) {
+                skyU.uSunSize.value = THREE.MathUtils.lerp(0.55, 1.85, uw?.sunShape ?? 0.42);
+              }
+              if (skyU.uSunGlow) {
+                skyU.uSunGlow.value = THREE.MathUtils.lerp(0.4, 1.6, uw?.sunShape ?? 0.42);
+              }
+              if (skyU.uWarmGlow) {
+                skyU.uWarmGlow.value = atmo.warmGlow * (1 - stormVal * 0.75);
+              }
+              if (skyU.uMoonDir) {
+                skyU.uMoonDir.value.set(-0.32, 0.36, -0.87).normalize();
+              }
+              if (skyU.uMoonVis) {
+                skyU.uMoonVis.value = THREE.MathUtils.clamp(
+                  atmo.nightFactor * (1 - stormVal * 0.7),
+                  0,
+                  1
+                );
+              }
+              if (skyU.uMoonPhase) {
+                skyU.uMoonPhase.value = THREE.MathUtils.clamp(uw?.moonPhase ?? 0.75, 0, 1);
+              }
+              if (skyU.uMoonSize) {
+                skyU.uMoonSize.value = 1.35;
+              }
+              if (skyU.uMoonGlow) {
+                skyU.uMoonGlow.value = 1.25;
+              }
+
+              // 2b. Night Starfield (maker-stars Points mesh)
+              const starsObj = (refs.scene.userData.__makerStars ??
+                refs.scene.getObjectByName('maker-stars')) as THREE.Points | undefined;
+              if (starsObj) {
+                const starVis = THREE.MathUtils.clamp(
+                  atmo.nightFactor * (uw?.starDensity ?? 0.78) * (1 - stormVal * 0.8),
+                  0,
+                  1
+                );
+                starsObj.visible = starVis > 0.02;
+                const starMat = starsObj.material as THREE.PointsMaterial | undefined;
+                if (starMat && 'opacity' in starMat) {
+                  starMat.opacity = starVis;
                 }
-                if (skyU.uCloudDensity) {
-                  skyU.uCloudDensity.value = THREE.MathUtils.clamp(
-                    look.cloudDensity ?? moodDef.defaultCloudDensity,
-                    0,
-                    1
-                  );
-                }
-                if (skyU.uCloudOpacity) {
-                  skyU.uCloudOpacity.value = THREE.MathUtils.clamp(look.cloudOpacity ?? 0.85, 0, 1);
-                }
-                if (skyU.uCloudSoftness) {
-                  skyU.uCloudSoftness.value = THREE.MathUtils.clamp(look.cloudSoftness ?? 0.62, 0.05, 1.0);
-                }
-                if (skyU.uCloudSeparation) {
-                  skyU.uCloudSeparation.value = THREE.MathUtils.clamp(look.cloudSeparation ?? 0.0, 0, 1);
-                }
-                if (skyU.uCloudEdgeDetail) {
-                  skyU.uCloudEdgeDetail.value = THREE.MathUtils.clamp(look.cloudEdgeDetail ?? 0.65, 0, 1);
-                }
-                if (skyU.uCloudScale) {
-                  skyU.uCloudScale.value = THREE.MathUtils.clamp(look.cloudScale ?? 1.0, 0.5, 2.0);
-                }
-                if (skyU.uCloudHeightNorm) {
-                  skyU.uCloudHeightNorm.value = THREE.MathUtils.clamp(
-                    ((look.cloudHeight ?? 0) + 20) / 80,
-                    0,
-                    1
-                  );
-                }
-                if (skyU.uStormFactor) skyU.uStormFactor.value = stormVal;
-                if (skyU.uCloudColor) {
-                  skyU.uCloudColor.value
-                    .set(look.cloudTopColor || moodDef.cloudColor)
-                    .lerp(_storyCloudCol.set('#4D5868'), stormVal * 0.65);
-                }
-                if (skyU.uCloudTopLight) {
-                  skyU.uCloudTopLight.value = THREE.MathUtils.clamp(look.cloudTopLight ?? 1.05, 0.35, 1.9);
-                }
-                if (skyU.uCloudShadowOverride) {
-                  skyU.uCloudShadowOverride.value = look.cloudShadowColor ? 1.0 : 0.0;
-                }
-                if (skyU.uCloudShadowColor && look.cloudShadowColor) {
+              }
+
+              // 3. Clouds & Storm Fronts (always live on 3D World Set!)
+              const effCloudDensity = THREE.MathUtils.clamp(
+                Math.max(
+                  look.cloudDensity ?? 0.48,
+                  stormVal > 0.2 ? 0.78 + stormVal * 0.2 : 0
+                ),
+                0,
+                1
+              );
+              if (skyU.uCloudDensity) skyU.uCloudDensity.value = effCloudDensity;
+              if (skyU.uCloudOpacity) {
+                skyU.uCloudOpacity.value = THREE.MathUtils.clamp(
+                  Math.max(look.cloudOpacity ?? 0.88, stormVal > 0.2 ? 0.94 : 0),
+                  0,
+                  1
+                );
+              }
+              if (skyU.uCloudSoftness) {
+                skyU.uCloudSoftness.value = THREE.MathUtils.clamp(
+                  stormVal > 0.25 ? Math.max(look.cloudSoftness ?? 0.68, 0.68) : Math.max(look.cloudSoftness ?? 0.64, 0.45),
+                  0.15,
+                  1.0
+                );
+              }
+              if (skyU.uCloudSeparation) {
+                skyU.uCloudSeparation.value = THREE.MathUtils.clamp(
+                  stormVal > 0.25 ? Math.min(look.cloudSeparation ?? 0.38, 0.38) : look.cloudSeparation ?? 0.35,
+                  0,
+                  1
+                );
+              }
+              if (skyU.uCloudEdgeDetail) {
+                skyU.uCloudEdgeDetail.value = THREE.MathUtils.clamp(
+                  stormVal > 0.25 ? Math.max(look.cloudEdgeDetail ?? 0.72, 0.78) : look.cloudEdgeDetail ?? 0.68,
+                  0,
+                  1
+                );
+              }
+              if (skyU.uCloudScale) {
+                skyU.uCloudScale.value = THREE.MathUtils.clamp(look.cloudScale ?? 1.0, 0.5, 2.0);
+              }
+              if (skyU.uCloudHeightNorm) {
+                skyU.uCloudHeightNorm.value = THREE.MathUtils.clamp(
+                  ((look.cloudHeight ?? 0) + 20) / 80,
+                  0,
+                  1
+                );
+              }
+              if (skyU.uStormFactor) skyU.uStormFactor.value = stormVal;
+              if (skyU.uLightningFlash) skyU.uLightningFlash.value = lightningFlashNow;
+              if (skyU.uCloudColor) {
+                // Keep bright silver-cream sunlit cloud tops so 3D thunderheads have dramatic sculptural contrast!
+                skyU.uCloudColor.value
+                  .set(look.cloudTopColor || '#FFFDF8')
+                  .lerp(_storyCloudCol.set('#C8D6E8'), stormVal * 0.68)
+                  .lerp(_storyCloudCol.set('#2A3958'), atmo.nightFactor * 0.78);
+              }
+              if (skyU.uCloudTopLight) {
+                skyU.uCloudTopLight.value =
+                  THREE.MathUtils.clamp(
+                    stormVal > 0.25 ? Math.max(look.cloudTopLight ?? 1.15, 1.25) : look.cloudTopLight ?? 1.12,
+                    0.35,
+                    1.9
+                  ) * (1 - atmo.nightFactor * 0.65);
+              }
+              if (skyU.uCloudShadowOverride) {
+                skyU.uCloudShadowOverride.value = look.cloudShadowColor || stormVal > 0.2 ? 1.0 : 0.0;
+              }
+              if (skyU.uCloudShadowColor) {
+                if (stormVal > 0.2) {
+                  skyU.uCloudShadowColor.value.set('#1C283C');
+                } else if (look.cloudShadowColor) {
                   skyU.uCloudShadowColor.value.set(look.cloudShadowColor);
                 }
-                if (skyU.uCloudShadowDepth) {
-                  skyU.uCloudShadowDepth.value = THREE.MathUtils.clamp(look.cloudShadowDepth ?? 0.55, 0, 1.5);
-                }
+              }
+              if (skyU.uCloudShadowDepth) {
+                skyU.uCloudShadowDepth.value = THREE.MathUtils.clamp(
+                  Math.max(look.cloudShadowDepth ?? 0.62, stormVal * 1.32),
+                  0,
+                  1.5
+                );
               }
             }
           }
+
+          // Store computed weather lighting factors so Sync Lights below applies Time-of-Day + Storm + Lightning cleanly!
+          const skyUForStore = skyDome?.userData?.skyUniforms as
+            | { uHorizon?: { value: THREE.Color }; uZenith?: { value: THREE.Color } }
+            | undefined;
+          refs.scene.userData.__weatherAtmoLight = {
+            nightFactor: atmo.nightFactor,
+            stormVal,
+            lightningFlash: lightningFlashNow,
+            sunColorHex: `#${atmo.sunColor.getHexString()}`,
+            zenithHex: skyUForStore?.uZenith
+              ? `#${skyUForStore.uZenith.value.getHexString()}`
+              : `#${atmo.zenithColor.getHexString()}`,
+            horizonHex: skyUForStore?.uHorizon
+              ? `#${skyUForStore.uHorizon.value.getHexString()}`
+              : `#${atmo.horizonColor.getHexString()}`,
+          };
+
           const starsObj =
-            (refs.scene.userData.__makerStars as THREE.Object3D | undefined) ??
-            refs.scene.getObjectByName('maker-stars');
-          if (starsObj) starsObj.scale.setScalar(1);
+            (refs.scene.userData.__makerStars as THREE.Points | undefined) ??
+            (refs.scene.getObjectByName('maker-stars') as THREE.Points | undefined);
+          if (starsObj) {
+            starsObj.scale.setScalar(1);
+            const starOp = THREE.MathUtils.clamp(
+              atmo.nightFactor * (uw?.starDensity ?? 0.55) * (1 - stormVal * 0.85),
+              0,
+              1
+            );
+            starsObj.visible = starOp > 0.01;
+            if (starsObj.material instanceof THREE.PointsMaterial) {
+              starsObj.material.opacity = starOp;
+            }
+          }
           syncSkyDomeToCamera(refs.scene, liveViewCam.position);
           const skyWindCtrl = getLivingSceneControls();
-          updateSkyClouds(
-            refs.scene,
-            effElapsedSec,
-            skyWindCtrl.windEnabled ? computeEffectiveSceneWind(effElapsedSec, skyWindCtrl) : 0
+          const effectiveCloudWind = Math.max(
+            skyWindCtrl.windEnabled ? computeEffectiveSceneWind(effElapsedSec, skyWindCtrl) : 0,
+            (uw?.windStrength ?? 0) * 1.15
           );
+          updateSkyClouds(refs.scene, effElapsedSec, effectiveCloudWind);
         } else if (look.skyDomeEnabled) {
           ensureSkyDome(refs.scene);
           const skyDome =
@@ -10094,16 +10541,50 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
         if (refs.renderer.toneMapping !== targetTm) {
           refs.renderer.toneMapping = targetTm;
         }
-        refs.renderer.toneMappingExposure = THREE.MathUtils.clamp(look.exposure, 0.35, 2.2);
         const soloLightId = look.soloLightId || null;
         const allowAmbientLight = !soloLightId || soloLightId === 'ambient';
         const allowRimLight = !soloLightId || soloLightId === 'rim';
         const allowIblLight = !soloLightId || soloLightId === 'ibl';
+        const wAtmo = refs.scene.userData.__weatherAtmoLight as
+          | {
+              nightFactor: number;
+              stormVal: number;
+              lightningFlash: number;
+              sunColorHex: string;
+              zenithHex: string;
+            }
+          | undefined;
+        const wDayScale = wAtmo
+          ? (1 - wAtmo.nightFactor * 0.85) * (1 - wAtmo.stormVal * 0.65)
+          : 1;
+        const wFlash = wAtmo?.lightningFlash ?? 0;
+        const weatherExpScale = wAtmo
+          ? Math.max(0.42, 1 - wAtmo.stormVal * 0.24 - wAtmo.nightFactor * 0.42) + wFlash * 0.28
+          : 1;
+        refs.renderer.toneMappingExposure = THREE.MathUtils.clamp(
+          look.exposure * weatherExpScale,
+          0.35,
+          2.2
+        );
+
         refs.hemiLight.intensity = allowAmbientLight
-          ? Math.max(0, look.ambientFill / Math.max(0.65, look.contrast))
+          ? Math.max(0.08, (look.ambientFill / Math.max(0.65, look.contrast)) * (0.14 + wDayScale * 0.86)) + wFlash * 1.2
           : 0;
+        if (allowIblLight && typeof refs.scene.environmentIntensity === 'number') {
+          refs.scene.environmentIntensity = Math.max(0.06, wDayScale * 0.88) + wFlash * 0.4;
+        }
+        if (wAtmo) {
+          refs.hemiLight.color
+            .set(wAtmo.zenithHex)
+            .lerp(_storyCloudCol.set('#28364A'), wAtmo.stormVal * 0.62)
+            .lerp(_storyCloudCol.set('#142038'), wAtmo.nightFactor * 0.78);
+          refs.hemiLight.groundColor
+            .set('#3A3228')
+            .lerp(_storyCloudCol.set('#18202B'), wAtmo.stormVal * 0.75)
+            .lerp(_storyCloudCol.set('#080C16'), wAtmo.nightFactor * 0.88);
+        }
         refs.rimLight.intensity = allowRimLight
-          ? Math.max(0, cinema.rimLightIntensity) * look.contrast
+          ? Math.max(0, cinema.rimLightIntensity) * look.contrast * (0.25 + wDayScale * 0.75)
           : 0;
         refs.rimLight.color.set(cinema.rimLightColor || '#F3C454');
 
@@ -10137,10 +10618,21 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
           lEntry.bulbMat.color.set(lDef.color);
           lEntry.light.color.set(lDef.color);
           const contrastScale = lDef.kind === 'directional' ? look.contrast : 1;
+          const weatherLightScale = lDef.kind === 'directional' ? wDayScale : 1;
+          if (lDef.kind === 'directional' && wAtmo) {
+            lEntry.light.color
+              .set(lDef.color)
+              .lerp(_storyCloudCol.set(wAtmo.sunColorHex), 0.75)
+              .lerp(_storyCloudCol.set('#6E88B5'), wAtmo.stormVal * 0.55)
+              .lerp(_storyCloudCol.set('#5C7CC2'), wAtmo.nightFactor * 0.8);
+          }
           lEntry.light.intensity =
             isIsolated || mutedBySolo
               ? 0
-              : (lDef.kind === 'point' ? lDef.intensity * 3.2 : lDef.intensity) * contrastScale;
+              : (lDef.kind === 'point' ? lDef.intensity * 3.2 : lDef.intensity) *
+                  contrastScale *
+                  weatherLightScale +
+                (lDef.kind === 'directional' ? wFlash * 2.4 : 0);
           lEntry.light.castShadow = isIsolated || mutedBySolo ? false : lDef.castShadow;
           if (lEntry.light instanceof THREE.PointLight) {
             const ptDist = Math.max(1, lDef.falloffDistance ?? 18);
@@ -11925,14 +12417,22 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
               ldWrap.state.recordedSamples = [];
               ldWrap.state.lastRecordTimeNorm = -1;
               if (ldCfg) {
+                const fwdOffsetDeg = THREE.MathUtils.radToDeg(ldWrap.localForwardOffsetRad);
+                const adjustedSamples =
+                  Math.abs(fwdOffsetDeg) > 0.5
+                    ? flushSamples.map((s) => ({
+                        ...s,
+                        yawDeg: ((((s.yawDeg - fwdOffsetDeg + 180) % 360) + 360) % 360) - 180,
+                      }))
+                    : flushSamples;
                 const compiled = compileLiveDirectorTake({
-                  samples: flushSamples,
+                  samples: adjustedSamples,
                   passMask: ldCfg.passMask,
                   config: ldCfg,
                   existingScale: flushItem?.scale ?? [1, 1, 1],
                   existingRotXZ: [
-                    flushItem?.rotationDeg[0] ?? 0,
-                    flushItem?.rotationDeg[2] ?? 0,
+                    round1(THREE.MathUtils.radToDeg(ldWrap.basePitchRad)),
+                    round1(THREE.MathUtils.radToDeg(ldWrap.baseRollRad)),
                   ],
                 });
                 queueMicrotask(() => cur.onCommitLiveDirectorTake?.(flushCharId, compiled));
@@ -11952,9 +12452,24 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
             } else if (!ldCfg || ldCfg.mode === 'off') {
               ldWrap.lastMode = 'off';
               ldWrap.state = null;
+              ldWrap.footLock = createLiveDirectorFootLockState();
             }
 
             let liveDirHandledFullBody = false;
+            let liveDirFootLockFrame: {
+              dt: number;
+              isLocomotion: boolean;
+              isReversing: boolean;
+              actorPosXZ: [number, number];
+              visualYawRad: number;
+              linearSpeed: number;
+              stepSpeed: number;
+              stepLengthScale: number;
+              swayScale: number;
+              kneeLiftScale: number;
+              sampleGroundY: (x: number, z: number) => number;
+              suppressForAction: boolean;
+            } | null = null;
             if (isLiveDirTarget && ldCfg && !activeDesignerPreview && inst.evaluateDeterministicAtTime) {
               const sampleLdGroundY = (wx: number, wz: number): number =>
                 resolvePlantedWorldY({
@@ -11970,10 +12485,51 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
 
               if (!ldWrap.state || ldWrap.state.charId !== item.id) {
                 const initY = sampleLdGroundY(entry.group.position.x, entry.group.position.z);
+                // Extract true upright world yaw/pitch/roll via YXZ so [180, y, 180] XYZ wraps never invert turning!
+                entry.group.updateMatrixWorld(true);
+                const initYxz = new THREE.Euler().setFromQuaternion(entry.group.quaternion, 'YXZ');
+                ldWrap.basePitchRad = Math.abs(initYxz.x) < 0.01 ? 0 : initYxz.x;
+                ldWrap.baseRollRad = Math.abs(initYxz.z) < 0.01 ? 0 : initYxz.z;
+
+                // Detect imported Tripo/Mixamo character's true visual forward offset inside entry.group
+                // using (leftLimb - rightLimb) x Up so Forward always walks where the character is looking.
+                let detectedFwdOffsetRad = 0;
+                if (rig) {
+                  const leftNode =
+                    rig.getRoleBoneNode('leftUpperArm') ??
+                    rig.getRoleBoneNode('leftLowerArm') ??
+                    rig.getRoleBoneNode('leftUpperLeg');
+                  const rightNode =
+                    rig.getRoleBoneNode('rightUpperArm') ??
+                    rig.getRoleBoneNode('rightLowerArm') ??
+                    rig.getRoleBoneNode('rightUpperLeg');
+                  if (leftNode && rightNode) {
+                    const lLocal = entry.group.worldToLocal(leftNode.getWorldPosition(new THREE.Vector3()));
+                    const rLocal = entry.group.worldToLocal(rightNode.getWorldPosition(new THREE.Vector3()));
+                    const lr = lLocal.sub(rLocal);
+                    lr.y = 0;
+                    if (lr.lengthSq() > 0.001) {
+                      const localFwd = new THREE.Vector3().crossVectors(lr, new THREE.Vector3(0, 1, 0));
+                      localFwd.y = 0;
+                      if (localFwd.lengthSq() > 0.001) {
+                        const rawDeg = THREE.MathUtils.radToDeg(Math.atan2(localFwd.x, localFwd.z));
+                        const snappedDeg = Math.round(rawDeg / 90) * 90;
+                        const normDeg = snappedDeg === -180 ? 180 : snappedDeg;
+                        if (normDeg === 0 || normDeg === 90 || normDeg === -90 || normDeg === 180) {
+                          detectedFwdOffsetRad = THREE.MathUtils.degToRad(normDeg);
+                        }
+                      }
+                    }
+                  }
+                }
+                ldWrap.localForwardOffsetRad = detectedFwdOffsetRad;
+                ldWrap.footLock = createLiveDirectorFootLockState();
+                const initVisualYawDeg = THREE.MathUtils.radToDeg(initYxz.y + detectedFwdOffsetRad);
+
                 ldWrap.state = createLiveDirectorRuntime(
                   item.id,
                   [entry.group.position.x, initY, entry.group.position.z],
-                  THREE.MathUtils.radToDeg(entry.group.rotation.y),
+                  initVisualYawDeg,
                   evalMotion.slot === 'sit'
                 );
                 if (ldCfg.mode === 'record') {
@@ -12042,6 +12598,9 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
               const effectiveLdDt =
                 ldCfg.mode === 'record' ? dt * Math.max(0.25, ldCfg.recordSpeed) : dt;
 
+              const measuredWorldLegLd =
+                (inst.getMeasuredLegLengthMeters?.() ?? 0.78) * Math.max(0.25, item.scale[1] || 1);
+
               const ldOut = stepLiveDirectorFrame({
                 runtime: ldWrap.state,
                 config: ldCfg,
@@ -12058,6 +12617,7 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
                 stageSenseTargets: refs.stageSenseTargets,
                 sceneItems: cur.sceneState.items,
                 sampleGroundY: sampleLdGroundY,
+                legLengthMeters: measuredWorldLegLd,
               });
 
               liveDirFaceHeadPose = ldOut.faceHeadPose;
@@ -12065,7 +12625,15 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
               if (ldCfg.passMask === 'fullBody') {
                 liveDirHandledFullBody = true;
                 entry.group.position.set(ldOut.position[0], ldOut.position[1], ldOut.position[2]);
-                entry.group.rotation.y = ldOut.yawRad;
+                const appliedGroupYawRad = ldOut.yawRad - ldWrap.localForwardOffsetRad;
+                if (Math.abs(ldWrap.basePitchRad) < 0.01 && Math.abs(ldWrap.baseRollRad) < 0.01) {
+                  entry.group.rotation.set(0, appliedGroupYawRad, 0);
+                } else {
+                  const cleanQuat = new THREE.Quaternion().setFromEuler(
+                    new THREE.Euler(ldWrap.basePitchRad, appliedGroupYawRad, ldWrap.baseRollRad, 'YXZ')
+                  );
+                  entry.group.quaternion.copy(cleanQuat);
+                }
                 liveDirPuppetPose = ldOut.puppetPose;
 
                 const activeLiveGait = ldOut.isLocomotion
@@ -12088,6 +12656,26 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
                   allowHeadLookAt,
                   allowFaceOverrides,
                 });
+
+                const activeGaitForLock = activeLiveGait ?? ldCfg.walkGait;
+                liveDirFootLockFrame = {
+                  dt: effectiveLdDt,
+                  isLocomotion: ldOut.isLocomotion,
+                  isReversing: ldOut.isReversing,
+                  actorPosXZ: [ldOut.position[0], ldOut.position[2]],
+                  visualYawRad: ldOut.yawRad,
+                  linearSpeed: Math.hypot(ldWrap.state.velXZ[0], ldWrap.state.velXZ[1]),
+                  stepSpeed: ldCfg.stepSpeed ?? 1.0,
+                  stepLengthScale: activeGaitForLock.stepLength ?? 1.0,
+                  swayScale: activeGaitForLock.sway ?? 0.45,
+                  kneeLiftScale: activeGaitForLock.kneeLift ?? 1.0,
+                  sampleGroundY: sampleLdGroundY,
+                  suppressForAction: Boolean(
+                    ldWrap.state.isSeated ||
+                      ldWrap.state.activeAction !== null ||
+                      ldCfg.noSlideFootLock === false
+                  ),
+                };
               }
 
               // Throttled live HUD update (~12Hz) so viewport & right panel show live armed Spacebar prompt
@@ -13968,10 +14556,169 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
               inst.enforceFootPlanting?.();
             }
 
+            // World-space stance-foot locking for Live Motion Director walking/turning/reversing:
+            // locks the lead foot strictly to its ground contact point on touchdown (zero slide)
+            // while shifting the pelvis over the hip of the locked foot until the opposite foot lands.
+            let liveDirFootLockApplied = false;
+            if (
+              liveDirFootLockFrame &&
+              !liveDirFootLockFrame.suppressForAction &&
+              item.keepFeetPlanted !== false &&
+              item.poseAssist?.physicsMode !== 'ragdoll'
+            ) {
+              const measuredLegLenLd = inst.getMeasuredLegLengthMeters?.() ?? 0.78;
+              const footLockRes = applyLiveDirectorGroundedFootLock({
+                state: ldWrap.footLock,
+                resolver: {
+                  resolveBone: (role) => resolveCharacterBoneNode(entry, role),
+                  applyAdditiveCharAngles: rig
+                    ? (role, angles) => rig.applyCharSpaceAdditiveBoneAngles(role, angles)
+                    : undefined,
+                  charRoot: entry.group,
+                },
+                dt: liveDirFootLockFrame.dt,
+                isLocomotion: liveDirFootLockFrame.isLocomotion,
+                isReversing: liveDirFootLockFrame.isReversing,
+                actorPosXZ: liveDirFootLockFrame.actorPosXZ,
+                visualYawRad: liveDirFootLockFrame.visualYawRad,
+                localForwardOffsetRad: ldWrap.localForwardOffsetRad,
+                linearSpeed: liveDirFootLockFrame.linearSpeed,
+                stepSpeed: liveDirFootLockFrame.stepSpeed,
+                stepLengthScale: liveDirFootLockFrame.stepLengthScale,
+                swayScale: liveDirFootLockFrame.swayScale,
+                kneeLiftScale: liveDirFootLockFrame.kneeLiftScale,
+                legLengthMeters: measuredLegLenLd,
+                footRestMetrics: rig?.getFootRestMetrics?.() ?? null,
+                sampleGroundY: liveDirFootLockFrame.sampleGroundY,
+              });
+              liveDirFootLockApplied = footLockRes.applied;
+              if (footLockRes.applied && footLockRes.rootWorldXZ && ldWrap.state) {
+                // Keep Live Director runtime root strictly coupled to the foot-locked body position (zero slide!)
+                ldWrap.state.pos[0] = footLockRes.rootWorldXZ[0];
+                ldWrap.state.pos[2] = footLockRes.rootWorldXZ[1];
+                ldWrap.state.pos[1] = liveDirFootLockFrame.sampleGroundY(
+                  footLockRes.rootWorldXZ[0],
+                  footLockRes.rootWorldXZ[1]
+                );
+              }
+            }
+
+            // Official GroundsJS Reactive Ground (groundsjs/nodes): rebuild on structural config change,
+            // slide the high-res reactive window with the actor, and stamp real 3D foot & leg tracks!
+            const dgWrap = deformableGroundRef.current;
+            if (cur.sceneState.worldImported && cur.currentLevel && entry.group.visible) {
+              const dgCfg = cur.deformableGround ?? createDefaultDeformableGroundConfig();
+              const effSnow =
+                dgCfg.enabled && dgCfg.surfaceKind === 'snow'
+                  ? Math.max(0.8, dgCfg.snowCoverage)
+                  : dgCfg.snowCoverage;
+              if (Math.abs(effSnow - dgWrap.lastSnowSync) > 0.005) {
+                dgWrap.lastSnowSync = effSnow;
+                syncWorldSnowCoverage(effSnow);
+              }
+
+              if (!dgWrap.system || dgWrap.system.needsRebuild(dgCfg)) {
+                if (dgWrap.system) {
+                  refs.worldContainer.remove(dgWrap.system.group);
+                  dgWrap.system.dispose();
+                  dgWrap.system = null;
+                }
+                const rebuilt = createDeformableGroundSystem({
+                  centerX: entry.group.position.x,
+                  centerZ: entry.group.position.z,
+                  sampleGroundY: (wx, wz) => sampleStoryWorldGroundY(cur.currentLevel!, wx, wz, 0),
+                  config: dgCfg,
+                });
+                dgWrap.system = rebuilt;
+                dgWrap.lastFootStamps.clear();
+                dgWrap.lastPropStamps.clear();
+                refs.worldContainer.add(rebuilt.group);
+              } else {
+                dgWrap.system.applyLiveParams(dgCfg);
+              }
+
+              if (
+                typeof cur.deformableGroundClearNonce === 'number' &&
+                cur.deformableGroundClearNonce !== dgWrap.lastClearNonce
+              ) {
+                dgWrap.lastClearNonce = cur.deformableGroundClearNonce;
+                dgWrap.system.clear();
+                dgWrap.lastFootStamps.clear();
+                dgWrap.lastPropStamps.clear();
+              }
+
+              if (dgCfg.enabled && dgWrap.system) {
+                // Keep GroundsJS's circular-buffer high-res window centered on the character
+                dgWrap.system.moveWindow(entry.group.position.x, entry.group.position.z);
+
+                const sampleDgGroundY = (wx: number, wz: number) =>
+                  sampleStoryWorldGroundY(cur.currentLevel!, wx, wz, entry.group.position.y);
+                entry.group.updateMatrixWorld(true);
+                const footRestDg = rig?.getFootRestMetrics?.() ?? null;
+                const scaleYDg = Math.max(0.25, item.scale[1] || 1);
+                const footPairs: Array<{ key: string; role: RigBoneRole; side: -1 | 1; restY: number }> = [
+                  {
+                    key: `${item.id}:L`,
+                    role: 'leftFoot',
+                    side: -1,
+                    restY: (footRestDg?.leftAnkleRestY ?? 0.08) * scaleYDg,
+                  },
+                  {
+                    key: `${item.id}:R`,
+                    role: 'rightFoot',
+                    side: 1,
+                    restY: (footRestDg?.rightAnkleRestY ?? 0.08) * scaleYDg,
+                  },
+                ];
+                const charYawDg =
+                  isLiveDirTarget && ldWrap.state
+                    ? ldWrap.state.yawRad
+                    : entry.group.rotation.y;
+                const footW = THREE.MathUtils.clamp(0.16 * scaleYDg, 0.10, 0.28);
+                const footL = THREE.MathUtils.clamp(0.30 * scaleYDg, 0.18, 0.48);
+                for (const fp of footPairs) {
+                  const fn = resolveCharacterBoneNode(entry, fp.role);
+                  if (!fn) continue;
+                  fn.getWorldPosition(_footLWorld);
+                  const fgY = sampleDgGroundY(_footLWorld.x, _footLWorld.z);
+                  const isPlantedNow = _footLWorld.y <= fgY + fp.restY + 0.14;
+                  const prevStamp = dgWrap.lastFootStamps.get(fp.key);
+                  if (isPlantedNow) {
+                    const movedDist = prevStamp
+                      ? Math.hypot(_footLWorld.x - prevStamp.x, _footLWorld.z - prevStamp.z)
+                      : 99;
+                    if (!prevStamp || !prevStamp.wasPlanted || movedDist >= 0.06) {
+                      dgWrap.system.stampFoot({
+                        x: _footLWorld.x,
+                        z: _footLWorld.z,
+                        ...(prevStamp && prevStamp.wasPlanted && movedDist < 0.6
+                          ? { fromX: prevStamp.x, fromZ: prevStamp.z }
+                          : {}),
+                        yawRad: charYawDg,
+                        side: fp.side,
+                        width: footW,
+                        length: footL,
+                        pressure: 0.97,
+                        impact: !prevStamp || !prevStamp.wasPlanted ? 0.35 : 0.1,
+                      });
+                      dgWrap.lastFootStamps.set(fp.key, {
+                        x: _footLWorld.x,
+                        z: _footLWorld.z,
+                        wasPlanted: true,
+                      });
+                    }
+                  } else if (prevStamp && prevStamp.wasPlanted) {
+                    prevStamp.wasPlanted = false;
+                  }
+                }
+              }
+            }
+
             // Independent Left & Right Foot Ground IK + Slope Posture on hilly World terrain
             const terrainAwareOn =
               cur.sceneState.stageSense?.terrainAwarenessEnabled !== false;
             if (
+              !liveDirFootLockApplied &&
               terrainAwareOn &&
               cur.sceneState.worldImported &&
               cur.currentLevel &&
@@ -14127,6 +14874,96 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
                 }
               }
             }
+          }
+        }
+
+        // Stamp continuous drag/roll tracks for moved ground-resting props & step GroundsJS simulation
+        const dgFrame = deformableGroundRef.current;
+        if (dgFrame.system && cur.sceneState.worldImported && cur.currentLevel) {
+          if (dgFrame.system.config.enabled) {
+            for (const item of cur.sceneState.items) {
+              if (item.kind !== 'object' || !item.visible) continue;
+              const pEntry = refs.itemGroups.get(item.id);
+              if (!pEntry || !pEntry.group.visible) continue;
+              const px = pEntry.group.position.x;
+              const py = pEntry.group.position.y;
+              const pz = pEntry.group.position.z;
+              const pgY = sampleStoryWorldGroundY(cur.currentLevel, px, pz, py);
+              if (py <= pgY + 0.35) {
+                const prev = dgFrame.lastPropStamps.get(item.id);
+                if (!prev) {
+                  dgFrame.lastPropStamps.set(item.id, { x: px, z: pz });
+                } else if (Math.hypot(px - prev.x, pz - prev.z) >= 0.06) {
+                  const pW = THREE.MathUtils.clamp(
+                    Math.max(item.scale[0], item.scale[2]) * 0.42,
+                    0.22,
+                    1.1
+                  );
+                  dgFrame.system.stampProp({
+                    x: px,
+                    z: pz,
+                    fromX: prev.x,
+                    fromZ: prev.z,
+                    width: pW,
+                    length: pW * 1.2,
+                    pressure: 0.92,
+                  });
+                  dgFrame.lastPropStamps.set(item.id, { x: px, z: pz });
+                }
+              }
+            }
+          }
+          dgFrame.system.stepAndUpdate(dt);
+        }
+
+        // Step unified AllWeatherJS engine (rain/splashes, snow/flakes, hail, lightning, mist banks, tornado, drips, custom sky)
+        if (allWeatherEngineRef.current && cur.unifiedWeather && cur.sceneState.worldImported && cur.currentLevel) {
+          const uw = cur.unifiedWeather;
+          const heroItemForWeather =
+            cur.sceneState.items.find((i) => i.id === cur.selectedIds[0] && i.kind === 'character') ??
+            cur.sceneState.items.find((i) => i.kind === 'character');
+          const heroEntryForWeather = heroItemForWeather
+            ? refs.itemGroups.get(heroItemForWeather.id)
+            : undefined;
+          const heroPos: [number, number, number] | null = heroEntryForWeather
+            ? [
+                heroEntryForWeather.group.position.x,
+                heroEntryForWeather.group.position.y,
+                heroEntryForWeather.group.position.z,
+              ]
+            : null;
+          const heroHeightM =
+            (heroEntryForWeather?.runtime?.boundsSize?.y ?? 1.75) *
+            Math.max(0.25, heroItemForWeather?.scale[1] ?? 1);
+
+          const awRes = allWeatherEngineRef.current.update({
+            dt,
+            elapsedSec: now * 0.001,
+            camera: liveViewCam,
+            config: uw,
+            heroWorldPos: heroPos,
+            heroHeightMeters: heroHeightM,
+          });
+          allWeatherLightningFlashRef.current = awRes.lightningFlash;
+
+          // Holistic coupling: rain auto-puddles & snow auto-dusting on terrain/trees/log/vista
+          if (uw.rainEnabled && uw.rainAutoPuddles) {
+            const targetWet = THREE.MathUtils.clamp(0.35 + uw.rainIntensity * 0.65, 0, 1);
+            if (Math.abs(targetWet - deformableGroundRef.current.lastWetSync) > 0.02) {
+              deformableGroundRef.current.lastWetSync = targetWet;
+              syncWorldRainWetness(targetWet, uw.rainIntensity, now * 0.001);
+            }
+          } else if (deformableGroundRef.current.lastWetSync > 0.01) {
+            deformableGroundRef.current.lastWetSync = 0;
+            syncWorldRainWetness(0, 0, now * 0.001);
+          }
+
+          if (refs.worldHandles?.windUniform) {
+            refs.worldHandles.windUniform.value = THREE.MathUtils.clamp(
+              0.2 + uw.windStrength * 1.4,
+              0.1,
+              1.8
+            );
           }
         }
 
@@ -17224,12 +18061,31 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
           let objMesh: THREE.Object3D | null = null;
           if (item.customAssetId) {
             const objMeta = customAssets.find((a) => a.id === item.customAssetId);
-            if (objMeta && !getCachedAssetSync(objMeta.id)) {
-              await loadCustomAssetToCache(objMeta.id, objMeta.category).catch(() => null);
+            if (objMeta?.treeRecipe) {
+              // Build procedural tree / Silvan Sliced Log directly from recipe so full-res TSL 3D moss & bark shaders stay crisp!
+              const resolvedRecipe =
+                objMeta.vertexPaintStrokes && objMeta.vertexPaintStrokes.length > 0
+                  ? { ...objMeta.treeRecipe, vertexPaintStrokes: objMeta.vertexPaintStrokes }
+                  : objMeta.treeRecipe;
+              objMesh = buildSingleCanopyTreeGroup(
+                resolvedRecipe,
+                item.id,
+                currentLevel?.visualStyle ?? 'painterlyPBR',
+                refs.worldHandles?.timeUniform ?? { value: 0 },
+                undefined,
+                {
+                  sceneryTextures: currentLevel?.sceneryTextures,
+                  weatherWindUniform: refs.worldHandles?.windUniform,
+                }
+              );
+            } else {
+              if (objMeta && !getCachedAssetSync(objMeta.id)) {
+                await loadCustomAssetToCache(objMeta.id, objMeta.category).catch(() => null);
+              }
+              if (cancelled) return;
+              const inst = instantiateCustomModel(item.customAssetId, objMeta);
+              if (inst) objMesh = inst.group;
             }
-            if (cancelled) return;
-            const inst = instantiateCustomModel(item.customAssetId, objMeta);
-            if (inst) objMesh = inst.group;
           }
           if (!objMesh) {
             objMesh = buildEntityMesh(
@@ -17263,6 +18119,25 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
             mesh.receiveShadow = true;
           }
         });
+        // Measure exact unscaled 3D bounding box so the Imperial Position/Scale/Size panel shows real ft & in
+        if (item.kind === 'character' || item.kind === 'object') {
+          const prevPos = root.position.clone();
+          const prevRot = root.rotation.clone();
+          const prevScale = root.scale.clone();
+          root.position.set(0, 0, 0);
+          root.rotation.set(0, 0, 0);
+          root.scale.set(1, 1, 1);
+          root.updateMatrixWorld(true);
+          const box = new THREE.Box3().setFromObject(root);
+          const sz = new THREE.Vector3();
+          if (!box.isEmpty()) {
+            box.getSize(sz);
+            setStoryItemBaseSize(item.id, [sz.x, sz.y, sz.z]);
+          }
+          root.position.copy(prevPos);
+          root.rotation.copy(prevRot);
+          root.scale.copy(prevScale);
+        }
         refs.itemsContainer.add(root);
         refs.itemGroups.set(item.id, {
           group: root,
@@ -17388,6 +18263,40 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
     });
     refs.worldHandles = handles;
     refs.worldContainer.add(handles.group);
+
+    // Mount official GroundsJS Reactive Ground host (builds when enabled in LOOK -> GroundsJS)
+    if (deformableGroundRef.current.system) {
+      refs.worldContainer.remove(deformableGroundRef.current.system.group);
+      deformableGroundRef.current.system.dispose();
+      deformableGroundRef.current.system = null;
+    }
+    const firstCharItem = sceneState.items.find((i) => i.kind === 'character');
+    const dgCenterX = firstCharItem?.position[0] ?? 0;
+    const dgCenterZ = firstCharItem?.position[2] ?? 0;
+    const dgSystem = createDeformableGroundSystem({
+      centerX: dgCenterX,
+      centerZ: dgCenterZ,
+      sampleGroundY: (wx, wz) => sampleStoryWorldGroundY(currentLevel, wx, wz, 0),
+      config: stateRef.current.deformableGround ?? createDefaultDeformableGroundConfig(),
+    });
+    deformableGroundRef.current.system = dgSystem;
+    deformableGroundRef.current.lastFootStamps.clear();
+    deformableGroundRef.current.lastPropStamps.clear();
+    refs.worldContainer.add(dgSystem.group);
+
+    // Mount unified AllWeatherJS engine (precipitation, lightning, mist banks, tornado, stylized snow, hail, drips, multi-layer sky)
+    if (allWeatherEngineRef.current) {
+      refs.worldContainer.remove(allWeatherEngineRef.current.group);
+      allWeatherEngineRef.current.dispose();
+      allWeatherEngineRef.current = null;
+    }
+    const awEngine = createAllWeatherEngine({
+      renderer: refs.renderer,
+      groundAt: (wx, wz) => sampleStoryWorldGroundY(currentLevel, wx, wz, 0),
+      originXZ: [dgCenterX, dgCenterZ],
+    });
+    allWeatherEngineRef.current = awEngine;
+    refs.worldContainer.add(awEngine.group);
     storyLivingVisSigRef.current = '';
     storyFishSpeciesRef.current = getLivingSceneControls().fishSpecies;
     storyFishAmountRef.current = getLivingSceneControls().fishAmount;

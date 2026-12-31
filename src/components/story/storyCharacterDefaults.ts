@@ -136,6 +136,9 @@ export function extractStoryCharacterDefaults(item: StorySceneItem): StoryCharac
     defaults.motionChain = deepClone(item.motionChain);
     defaults.motionChainLoop = item.motionChainLoop;
   }
+  if (item.liveDirectorDefaults) {
+    defaults.liveDirectorDefaults = deepClone(item.liveDirectorDefaults);
+  }
 
   return defaults;
 }
@@ -235,6 +238,9 @@ export function buildStoryCharacterDefaultsPatch(
       id: `mstep_${uid()}`,
     }));
     patch.motionChainLoop = defaults.motionChainLoop;
+  }
+  if (defaults.liveDirectorDefaults) {
+    patch.liveDirectorDefaults = deepClone(defaults.liveDirectorDefaults);
   }
 
   return patch;
@@ -541,7 +547,15 @@ export function mergeLiveStoryCharacterTweaksIntoAssetMeta<
         backfilled.motionChain = liveExtracted.motionChain;
         backfilled.motionChainLoop = liveExtracted.motionChainLoop;
       }
+      if (liveChar.liveDirectorDefaults) {
+        backfilled.liveDirectorDefaults = deepClone(liveChar.liveDirectorDefaults);
+      }
       mergedDefaults = backfilled;
+    } else if (liveChar.liveDirectorDefaults) {
+      mergedDefaults = {
+        liveDirectorDefaults: deepClone(liveChar.liveDirectorDefaults),
+        savedAt: new Date().toISOString(),
+      };
     }
   }
 

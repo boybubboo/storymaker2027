@@ -11,13 +11,21 @@ import {
   Map as MapIcon,
   Mountain,
   Plus,
+  RotateCcw,
   Route,
+  Snowflake,
   Sparkles,
   Sprout,
   Sun,
   Trees,
   Waves,
 } from 'lucide-react';
+import {
+  GROUNDS_JS_DEFAULT_DEPTH,
+  type DeformableGroundConfig,
+  type DeformableGroundQuality,
+  type DeformableGroundSurfaceKind,
+} from '../../../three/world/deformableGroundSystem';
 import type { MakerStore } from '../../../store/useMakerStore';
 import type {
   StoryLookSettings,
@@ -59,6 +67,9 @@ export interface StoryLeftLookTabProps {
   activeSceneryDomain: StorySceneryDomainId | null;
   onSelectSceneryDomain: (domain: StorySceneryDomainId) => void;
   onToggleWorldSet: (worldImported: boolean) => void;
+  deformableGround?: DeformableGroundConfig;
+  onChangeDeformableGround?: (patch: Partial<DeformableGroundConfig>) => void;
+  onClearDeformableGround?: () => void;
   onOpenFullWorldBuilder: () => void;
   isSunShadowsOpen?: boolean;
   onOpenSunShadows?: () => void;
@@ -134,6 +145,9 @@ export const StoryLeftLookTab: React.FC<StoryLeftLookTabProps> = ({
   activeSceneryDomain,
   onSelectSceneryDomain,
   onToggleWorldSet,
+  deformableGround,
+  onChangeDeformableGround,
+  onClearDeformableGround,
   onOpenFullWorldBuilder,
   isSunShadowsOpen = false,
   onOpenSunShadows,
@@ -360,6 +374,198 @@ export const StoryLeftLookTab: React.FC<StoryLeftLookTabProps> = ({
             )}
           </div>
 
+          {/* Official GroundsJS Reactive Ground (Snow, Mud, Sand, Wet Sand) */}
+          {deformableGround && onChangeDeformableGround && (
+            <div className="p-2.5 rounded-xl bg-[#D1E2CE]/65 dark:bg-[#0F1C14] border border-[#365B43] space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10.5px] font-black uppercase tracking-wider text-slate-800 dark:text-[#E5ECE6] inline-flex items-center gap-1.5">
+                  <Snowflake size={12} className="text-[#7CC4FA]" />
+                  <span>GroundsJS Reactive Ground</span>
+                </span>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChangeDeformableGround({
+                        enabled: !deformableGround.enabled,
+                        ...(!deformableGround.enabled && deformableGround.surfaceKind === 'snow'
+                          ? { snowCoverage: Math.max(0.8, deformableGround.snowCoverage) }
+                          : deformableGround.enabled
+                          ? { snowCoverage: 0 }
+                          : {}),
+                      })
+                    }
+                    className={`px-2 py-0.5 rounded-md text-[9.5px] font-black border ${
+                      deformableGround.enabled
+                        ? 'bg-[#2BB673] border-[#208A56] text-[#0D1A12]'
+                        : 'bg-[#E6F0E4] dark:bg-[#15251B] border-[#365B43] text-slate-700 dark:text-[#9CB0A3]'
+                    }`}
+                  >
+                    {deformableGround.enabled ? 'On' : 'Off'}
+                  </button>
+                  {onClearDeformableGround && (
+                    <button
+                      type="button"
+                      onClick={onClearDeformableGround}
+                      title="Reset all GroundsJS tracks & footprints"
+                      className="p-1 rounded-md bg-[#E6F0E4] dark:bg-[#15251B] border border-[#365B43] text-slate-700 dark:text-[#9CB0A3] hover:text-[#DEC37E]"
+                    >
+                      <RotateCcw size={11} />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-4 gap-1">
+                {(
+                  [
+                    { id: 'snow', label: 'Snow' },
+                    { id: 'mud', label: 'Mud' },
+                    { id: 'sand', label: 'Sand' },
+                    { id: 'wetSand', label: 'Wet Sand' },
+                  ] as Array<{ id: DeformableGroundSurfaceKind; label: string }>
+                ).map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() =>
+                      onChangeDeformableGround({
+                        enabled: true,
+                        surfaceKind: m.id,
+                        depth: GROUNDS_JS_DEFAULT_DEPTH[m.id],
+                        snowCoverage: m.id === 'snow' ? Math.max(0.82, deformableGround.snowCoverage) : 0,
+                      })
+                    }
+                    className={`py-1 px-1 rounded-lg text-[9.5px] font-black border text-center transition-colors ${
+                      deformableGround.enabled && deformableGround.surfaceKind === m.id
+                        ? 'bg-[#DEC37E] border-[#856A28] text-[#171C18]'
+                        : 'bg-[#E6F0E4] dark:bg-[#15251B] border-[#365B43]/70 text-slate-700 dark:text-[#9CB0A3]'
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="space-y-1.5 text-[10px] font-bold text-slate-700 dark:text-[#BFD4C5]">
+                <div className="flex items-center justify-between gap-2">
+                  <span>Detail Quality</span>
+                  <div className="grid grid-cols-3 gap-1">
+                    {(['low', 'medium', 'high'] as DeformableGroundQuality[]).map((q) => (
+                      <button
+                        key={q}
+                        type="button"
+                        onClick={() => onChangeDeformableGround({ quality: q })}
+                        className={`px-2 py-0.5 rounded text-[9px] font-black uppercase border ${
+                          deformableGround.quality === q
+                            ? 'bg-[#2BB673]/30 border-[#2BB673] text-slate-900 dark:text-white'
+                            : 'bg-[#E6F0E4] dark:bg-[#15251B] border-[#365B43]/70 text-slate-600 dark:text-[#9CB0A3]'
+                        }`}
+                      >
+                        {q}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <label className="block space-y-0.5">
+                  <div className="flex justify-between">
+                    <span>Surface Depth</span>
+                    <span className="tabular-nums">{deformableGround.depth.toFixed(2)} m</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.04}
+                    max={0.65}
+                    step={0.01}
+                    value={deformableGround.depth}
+                    onChange={(e) =>
+                      onChangeDeformableGround({ depth: Number(e.target.value) })
+                    }
+                    className="w-full accent-[#2BB673]"
+                  />
+                </label>
+
+                <label className="block space-y-0.5">
+                  <div className="flex justify-between">
+                    <span>Natural Drifts / Relief</span>
+                    <span className="tabular-nums">{Math.round(deformableGround.relief * 100)}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={deformableGround.relief}
+                    onChange={(e) =>
+                      onChangeDeformableGround({ relief: Number(e.target.value) })
+                    }
+                    className="w-full accent-[#DEC37E]"
+                  />
+                </label>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="block space-y-0.5">
+                    <div className="flex justify-between">
+                      <span>Snowfall Refill</span>
+                      <span className="tabular-nums">
+                        {deformableGround.snowfall <= 0.0001
+                          ? 'Off'
+                          : `${(deformableGround.snowfall * 1000).toFixed(0)} mm/s`}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={0.015}
+                      step={0.001}
+                      value={deformableGround.snowfall}
+                      onChange={(e) =>
+                        onChangeDeformableGround({ snowfall: Number(e.target.value) })
+                      }
+                      className="w-full accent-[#7CC4FA]"
+                    />
+                  </label>
+                  <label className="block space-y-0.5">
+                    <div className="flex justify-between">
+                      <span>Wind Drift</span>
+                      <span className="tabular-nums">{Math.round(deformableGround.wind * 100)}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={1}
+                      step={0.05}
+                      value={deformableGround.wind}
+                      onChange={(e) =>
+                        onChangeDeformableGround({ wind: Number(e.target.value) })
+                      }
+                      className="w-full accent-[#6398B5]"
+                    />
+                  </label>
+                </div>
+
+                <label className="block space-y-0.5">
+                  <div className="flex justify-between">
+                    <span>World Snow Blanket</span>
+                    <span className="tabular-nums">{Math.round(deformableGround.snowCoverage * 100)}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={deformableGround.snowCoverage}
+                    onChange={(e) =>
+                      onChangeDeformableGround({ snowCoverage: Number(e.target.value) })
+                    }
+                    className="w-full accent-[#7CC4FA]"
+                  />
+                </label>
+              </div>
+            </div>
+          )}
+
           {/* Dedicated Entry to Full World Map Builder (for multi-location worlds) */}
           <div className="pt-2 border-t border-[#BAC4BB] dark:border-[#2C352F]">
             <button
@@ -489,7 +695,7 @@ export const StoryLeftLookTab: React.FC<StoryLeftLookTabProps> = ({
               </button>
             )}
 
-            {/* Sky, Clouds & Weather */}
+            {/* Weather (Seasons, AllWeatherJS, Clouds & Sky) */}
             {onOpenSkyAtmosphere && (
               <button
                 type="button"
@@ -510,7 +716,7 @@ export const StoryLeftLookTab: React.FC<StoryLeftLookTabProps> = ({
                 </span>
                 <div className="min-w-0 flex-1">
                   <div className="text-[11px] font-extrabold leading-tight truncate">
-                    Sky, Clouds &amp; Weather
+                    Weather
                   </div>
                   <div
                     className={`text-[10px] font-medium truncate ${
@@ -519,7 +725,7 @@ export const StoryLeftLookTab: React.FC<StoryLeftLookTabProps> = ({
                         : 'text-slate-600 dark:text-[#9AA39C]'
                     }`}
                   >
-                    {activeSkyMood?.label ?? 'Clear Day'} · {weatherLabel}
+                    Seasons, Rain, Snow, Clouds &amp; Sky
                   </div>
                 </div>
                 <ChevronRight

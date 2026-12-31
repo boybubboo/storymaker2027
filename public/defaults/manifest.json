@@ -1,9 +1,11 @@
 {
-  "defaultCharacterFile": "nigel.character.zip",
+  "defaultCharacterFile": "nigel-four-fingers-character-5.character.zip",
   "candidates": [
+    "nigel-four-fingers-character-5.character.zip",
     "nigel.character.zip",
     "default.character.zip",
     "nigel.glb",
     "default.glb"
-  ]
+  ],
+  "notes": "Bundled defaults saved from Maker Studio. Automatically loaded across fresh sessions and exports."
 }

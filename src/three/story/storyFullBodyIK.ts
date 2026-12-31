@@ -3310,3 +3310,594 @@ export function applyPickUpReachIK(options: {
   return { handWeight, footWeight, handErrorMeters };
 }
 
+// ---------------------------------------------------------------------------
+// Live Motion Director Interactive World-Space Stance-Foot Lock
+// ---------------------------------------------------------------------------
+
+export interface LiveDirectorFootLockState {
+  initialized: boolean;
+  stanceFoot: 'leftFoot' | 'rightFoot';
+  stancePinWorld: [number, number, number];
+  swingStartWorld: [number, number, number];
+  stepStartCenterXZ: [number, number];
+  stepEndCenterXZ: [number, number];
+  swingLandXZ: [number, number];
+  stepProgress: number;
+  blendWeight: number;
+  lastDirSign: 1 | -1;
+}
+
+export function createLiveDirectorFootLockState(): LiveDirectorFootLockState {
+  return {
+    initialized: false,
+    stanceFoot: 'leftFoot',
+    stancePinWorld: [0, 0, 0],
+    swingStartWorld: [0, 0, 0],
+    stepStartCenterXZ: [0, 0],
+    stepEndCenterXZ: [0, 0],
+    swingLandXZ: [0, 0],
+    stepProgress: 0,
+    blendWeight: 0,
+    lastDirSign: 1,
+  };
+}
+
+export interface LiveDirectorFootLockStepResult {
+  stanceFoot: 'leftFoot' | 'rightFoot';
+  swingFoot: 'leftFoot' | 'rightFoot';
+  stepProgress: number;
+  blendWeight: number;
+  rootWorldXZ: [number, number];
+  stanceWorldPos: [number, number, number];
+  stanceAnklePitchDeg: number;
+  swingWorldPos: [number, number, number];
+  swingAnklePitchDeg: number;
+  hipTargetWorldPos: [number, number, number];
+  didHandoff: boolean;
+}
+
+/**
+ * Pure foot-driven zero-slide kinematic step for interactive Live Motion Director walking:
+ * - Locks the lead foot to its exact world-space ground contact point immediately on touchdown (0.000m slide).
+ * - Drives the character root & pelvis smoothly across the hip of the locked stance foot, strictly bounded
+ *   by physical leg reach so the locked foot can NEVER be stretched or dragged.
+ * - Releases the old stance foot only when the opposite lead foot touches down and locks in.
+ */
+export function stepLiveDirectorFootLockTargets(params: {
+  state: LiveDirectorFootLockState;
+  dt: number;
+  isLocomotion: boolean;
+  isReversing: boolean;
+  actorPosXZ: [number, number];
+  visualYawRad: number;
+  linearSpeed: number;
+  stepSpeed: number;
+  stepLengthScale: number;
+  swayScale: number;
+  kneeLiftScale: number;
+  legLengthMeters: number;
+  halfStanceW: number;
+  leftAnkleRestY: number;
+  rightAnkleRestY: number;
+  currentLeftFootWorld?: [number, number, number];
+  currentRightFootWorld?: [number, number, number];
+  sampleGroundY: (x: number, z: number) => number;
+}): LiveDirectorFootLockStepResult {
+  const {
+    state,
+    dt: rawDt,
+    isLocomotion,
+    isReversing,
+    actorPosXZ,
+    visualYawRad,
+    linearSpeed,
+    stepSpeed,
+    stepLengthScale,
+    swayScale,
+    kneeLiftScale,
+    legLengthMeters,
+    halfStanceW,
+    leftAnkleRestY,
+    rightAnkleRestY,
+    currentLeftFootWorld,
+    currentRightFootWorld,
+    sampleGroundY,
+  } = params;
+
+  const dt = THREE.MathUtils.clamp(rawDt, 0.001, 0.08);
+  const effLeg = THREE.MathUtils.clamp(legLengthMeters, 0.24, 1.85);
+  const forefootLen = THREE.MathUtils.clamp(effLeg * 0.14, 0.04, 0.18);
+  const fwdX = Math.sin(visualYawRad);
+  const fwdZ = Math.cos(visualYawRad);
+  const leftX = Math.cos(visualYawRad);
+  const leftZ = -Math.sin(visualYawRad);
+  const dirSign: 1 | -1 = isReversing ? -1 : 1;
+
+  // Compute physical stride duration & max reachable step length
+  const safeStepSpeed = THREE.MathUtils.clamp(stepSpeed, 0.25, 2.5);
+  const safeStepLenScale = THREE.MathUtils.clamp(stepLengthScale, 0.55, 1.5);
+  const stepDurSec = THREE.MathUtils.clamp((0.52 * safeStepLenScale) / safeStepSpeed, 0.18, 1.6);
+  const maxPhysicalStepLen = THREE.MathUtils.clamp(
+    effLeg * (isReversing ? 0.46 : 0.62) * safeStepLenScale,
+    effLeg * 0.14,
+    effLeg * (isReversing ? 0.54 : 0.72)
+  );
+  // Desired step length for current ground speed, strictly capped by physical leg reach
+  const desiredStepLen =
+    linearSpeed > 0.06
+      ? THREE.MathUtils.clamp(linearSpeed * stepDurSec, effLeg * 0.06, maxPhysicalStepLen)
+      : 0;
+
+  const planStepEndpoints = (
+    stanceFootId: 'leftFoot' | 'rightFoot',
+    stancePin: [number, number, number],
+    stepLen: number
+  ): { endCenterXZ: [number, number]; swingLandXZ: [number, number] } => {
+    const stanceSideSign = stanceFootId === 'leftFoot' ? 1 : -1;
+    const swingSideSign = -stanceSideSign;
+    // Centerline point directly alongside the locked stance foot
+    const stanceCenterX = stancePin[0] - leftX * stanceSideSign * halfStanceW;
+    const stanceCenterZ = stancePin[2] - leftZ * stanceSideSign * halfStanceW;
+    // Body center at end of this step (half a step ahead of locked stance foot)
+    const endCenterX = stanceCenterX + fwdX * dirSign * (stepLen * 0.5);
+    const endCenterZ = stanceCenterZ + fwdZ * dirSign * (stepLen * 0.5);
+    // Lead (swing) foot touchdown spot (full step ahead of locked stance foot, on swing side)
+    const landX = stanceCenterX + fwdX * dirSign * stepLen + leftX * swingSideSign * halfStanceW;
+    const landZ = stanceCenterZ + fwdZ * dirSign * stepLen + leftZ * swingSideSign * halfStanceW;
+    return {
+      endCenterXZ: [endCenterX, endCenterZ],
+      swingLandXZ: [landX, landZ],
+    };
+  };
+
+  // Full lock weight immediately during locomotion so planted feet never slide under a partial blend;
+  // gently ease out only after the character stops moving.
+  if (isLocomotion) {
+    state.blendWeight = 1;
+  } else {
+    state.blendWeight *= Math.exp(-dt / 0.14);
+    if (state.blendWeight < 0.015) {
+      state.blendWeight = 0;
+      state.initialized = false;
+    }
+  }
+
+  // First locomotion frame from idle: lock rear foot strictly where it stands & plan step 0
+  if (isLocomotion && !state.initialized) {
+    const defLeftX = actorPosXZ[0] + leftX * halfStanceW;
+    const defLeftZ = actorPosXZ[1] + leftZ * halfStanceW;
+    const defRightX = actorPosXZ[0] - leftX * halfStanceW;
+    const defRightZ = actorPosXZ[1] - leftZ * halfStanceW;
+    const lPos: [number, number, number] = currentLeftFootWorld
+      ? [
+          currentLeftFootWorld[0],
+          sampleGroundY(currentLeftFootWorld[0], currentLeftFootWorld[2]) + leftAnkleRestY,
+          currentLeftFootWorld[2],
+        ]
+      : [defLeftX, sampleGroundY(defLeftX, defLeftZ) + leftAnkleRestY, defLeftZ];
+    const rPos: [number, number, number] = currentRightFootWorld
+      ? [
+          currentRightFootWorld[0],
+          sampleGroundY(currentRightFootWorld[0], currentRightFootWorld[2]) + rightAnkleRestY,
+          currentRightFootWorld[2],
+        ]
+      : [defRightX, sampleGroundY(defRightX, defRightZ) + rightAnkleRestY, defRightZ];
+
+    const lProj = ((lPos[0] - actorPosXZ[0]) * fwdX + (lPos[2] - actorPosXZ[1]) * fwdZ) * dirSign;
+    const rProj = ((rPos[0] - actorPosXZ[0]) * fwdX + (rPos[2] - actorPosXZ[1]) * fwdZ) * dirSign;
+    if (lProj <= rProj) {
+      state.stanceFoot = 'leftFoot';
+      state.stancePinWorld = lPos;
+      state.swingStartWorld = rPos;
+    } else {
+      state.stanceFoot = 'rightFoot';
+      state.stancePinWorld = rPos;
+      state.swingStartWorld = lPos;
+    }
+    state.stepProgress = 0;
+    state.lastDirSign = dirSign;
+    state.stepStartCenterXZ = [actorPosXZ[0], actorPosXZ[1]];
+    const planned = planStepEndpoints(state.stanceFoot, state.stancePinWorld, desiredStepLen);
+    state.stepEndCenterXZ = planned.endCenterXZ;
+    state.swingLandXZ = planned.swingLandXZ;
+    state.initialized = true;
+  }
+
+  let didHandoff = false;
+  if (isLocomotion && state.initialized) {
+    // If direction reversed mid-step (forward <-> backward), re-plan the swing touchdown cleanly
+    if (dirSign !== state.lastDirSign) {
+      const curCenterX = THREE.MathUtils.lerp(
+        state.stepStartCenterXZ[0],
+        state.stepEndCenterXZ[0],
+        THREE.MathUtils.clamp(state.stepProgress, 0, 1)
+      );
+      const curCenterZ = THREE.MathUtils.lerp(
+        state.stepStartCenterXZ[1],
+        state.stepEndCenterXZ[1],
+        THREE.MathUtils.clamp(state.stepProgress, 0, 1)
+      );
+      state.lastDirSign = dirSign;
+      state.stepStartCenterXZ = [curCenterX, curCenterZ];
+      const planned = planStepEndpoints(state.stanceFoot, state.stancePinWorld, desiredStepLen);
+      state.stepEndCenterXZ = planned.endCenterXZ;
+      state.swingLandXZ = planned.swingLandXZ;
+      state.stepProgress = 0;
+    }
+
+    state.stepProgress += dt / stepDurSec;
+
+    // Exact touchdown handoff: swing foot has reached its ground contact point -> lock it, release old stance!
+    if (state.stepProgress >= 1.0) {
+      const nextStanceFoot: 'leftFoot' | 'rightFoot' =
+        state.stanceFoot === 'leftFoot' ? 'rightFoot' : 'leftFoot';
+      const nextAnkleY = nextStanceFoot === 'leftFoot' ? leftAnkleRestY : rightAnkleRestY;
+      const landX = state.swingLandXZ[0];
+      const landZ = state.swingLandXZ[1];
+
+      state.swingStartWorld = [...state.stancePinWorld];
+      state.stancePinWorld = [landX, sampleGroundY(landX, landZ) + nextAnkleY, landZ];
+      state.stanceFoot = nextStanceFoot;
+      state.stepStartCenterXZ = [...state.stepEndCenterXZ];
+      const planned = planStepEndpoints(state.stanceFoot, state.stancePinWorld, desiredStepLen);
+      state.stepEndCenterXZ = planned.endCenterXZ;
+      state.swingLandXZ = planned.swingLandXZ;
+      state.stepProgress = Math.min(0.45, state.stepProgress - 1.0);
+      didHandoff = true;
+    }
+  }
+
+  const p = THREE.MathUtils.clamp(state.stepProgress, 0, 1);
+  const stanceFoot = state.stanceFoot;
+  const swingFoot: 'leftFoot' | 'rightFoot' = stanceFoot === 'leftFoot' ? 'rightFoot' : 'leftFoot';
+  const stanceSideSign = stanceFoot === 'leftFoot' ? 1 : -1;
+  const stanceAnkleRestY = stanceFoot === 'leftFoot' ? leftAnkleRestY : rightAnkleRestY;
+  const swingAnkleRestY = swingFoot === 'leftFoot' ? leftAnkleRestY : rightAnkleRestY;
+
+  // Foot-driven character root XZ: advances smoothly across the locked stance foot (zero slide!)
+  const rootWorldXZ: [number, number] = state.initialized
+    ? [
+        THREE.MathUtils.lerp(state.stepStartCenterXZ[0], state.stepEndCenterXZ[0], p),
+        THREE.MathUtils.lerp(state.stepStartCenterXZ[1], state.stepEndCenterXZ[1], p),
+      ]
+    : [actorPosXZ[0], actorPosXZ[1]];
+  const rootGroundY = sampleGroundY(rootWorldXZ[0], rootWorldXZ[1]);
+
+  // Stance foot pitch roll: tip/heel contact -> 100% flat sole -> heel lift over locked toe
+  const flatStart = 0.14;
+  const flatEnd = 0.78;
+  let stanceAnklePitchDeg = 0;
+  if (!isReversing) {
+    if (p < flatStart) {
+      const t = p / flatStart;
+      stanceAnklePitchDeg = THREE.MathUtils.lerp(-11, 0, t * t * (3 - 2 * t));
+    } else if (p > flatEnd) {
+      const t = (p - flatEnd) / (1 - flatEnd);
+      stanceAnklePitchDeg = THREE.MathUtils.lerp(0, 14, t * t * (3 - 2 * t));
+    }
+  } else {
+    if (p < flatStart) {
+      const t = p / flatStart;
+      stanceAnklePitchDeg = THREE.MathUtils.lerp(10, 0, t * t * (3 - 2 * t));
+    } else if (p > flatEnd) {
+      const t = (p - flatEnd) / (1 - flatEnd);
+      stanceAnklePitchDeg = THREE.MathUtils.lerp(0, -8, t * t * (3 - 2 * t));
+    }
+  }
+
+  // Locked stance foot XZ is strictly immutable for the entire step
+  const stanceGroundY = sampleGroundY(state.stancePinWorld[0], state.stancePinWorld[2]);
+  const stanceHeelLiftY =
+    forefootLen * Math.sin(THREE.MathUtils.degToRad(Math.max(0, stanceAnklePitchDeg)));
+  const stanceWorldPos: [number, number, number] = [
+    state.stancePinWorld[0],
+    stanceGroundY + stanceAnkleRestY + stanceHeelLiftY,
+    state.stancePinWorld[2],
+  ];
+
+  // Swing foot lifts cleanly off its previous locked footprint, arcs forward, and touches down at swingLandXZ
+  const swingEasedP = p * p * (3 - 2 * p);
+  const swingX = THREE.MathUtils.lerp(state.swingStartWorld[0], state.swingLandXZ[0], swingEasedP);
+  const swingZ = THREE.MathUtils.lerp(state.swingStartWorld[2], state.swingLandXZ[1], swingEasedP);
+  const swingGroundY = sampleGroundY(swingX, swingZ);
+  const swingClearance =
+    THREE.MathUtils.clamp(effLeg * 0.15, 0.055, 0.16) *
+    THREE.MathUtils.clamp(kneeLiftScale, 0.35, 1.8) *
+    (linearSpeed > 0.06 ? 1.0 : 0.65);
+  const swingArcY = Math.sin(p * Math.PI) * swingClearance;
+  const swingWorldPos: [number, number, number] = [
+    swingX,
+    swingGroundY + swingAnkleRestY + swingArcY,
+    swingZ,
+  ];
+  const swingAnklePitchDeg = !isReversing
+    ? Math.sin(p * Math.PI) * 8 - Math.max(0, p - 0.65) * 28
+    : -Math.sin(p * Math.PI) * 6 + Math.max(0, p - 0.65) * 20;
+
+  // Pelvis shifts onto the hip of the locked stance foot as an inverted pendulum
+  const latShift =
+    stanceSideSign *
+    halfStanceW *
+    0.52 *
+    THREE.MathUtils.clamp(swayScale, 0, 1.8) *
+    Math.sin(p * Math.PI);
+  const bobArc = (Math.sin(p * Math.PI) - 0.62) * effLeg * 0.048;
+  const hipTargetWorldPos: [number, number, number] = [
+    rootWorldXZ[0] + leftX * latShift,
+    rootGroundY + effLeg * 0.96 + bobArc,
+    rootWorldXZ[1] + leftZ * latShift,
+  ];
+
+  return {
+    stanceFoot,
+    swingFoot,
+    stepProgress: p,
+    blendWeight: state.blendWeight,
+    rootWorldXZ,
+    stanceWorldPos,
+    stanceAnklePitchDeg,
+    swingWorldPos,
+    swingAnklePitchDeg,
+    hipTargetWorldPos,
+    didHandoff,
+  };
+}
+
+/**
+ * Applies interactive world-space stance-foot locking + foot-driven root positioning + 2-bone leg IK
+ * during Live Motion Director walking/turning/reversing so the lead foot locks strictly on contact
+ * with zero sliding while the body moves forward over the hip of the locked foot.
+ */
+export function applyLiveDirectorGroundedFootLock(params: {
+  state: LiveDirectorFootLockState;
+  resolver: BoneResolver;
+  dt: number;
+  isLocomotion: boolean;
+  isReversing: boolean;
+  actorPosXZ: [number, number];
+  visualYawRad: number;
+  localForwardOffsetRad: number;
+  linearSpeed: number;
+  stepSpeed: number;
+  stepLengthScale: number;
+  swayScale: number;
+  kneeLiftScale: number;
+  legLengthMeters: number;
+  footRestMetrics?: {
+    leftAnkleRestY: number | null;
+    rightAnkleRestY: number | null;
+    leftFootRestCharQuat: THREE.Quaternion | null;
+    rightFootRestCharQuat: THREE.Quaternion | null;
+  } | null;
+  sampleGroundY: (x: number, z: number) => number;
+}): { applied: boolean; rootWorldXZ: [number, number] | null } {
+  const {
+    state,
+    resolver,
+    dt,
+    isLocomotion,
+    isReversing,
+    actorPosXZ,
+    visualYawRad,
+    localForwardOffsetRad,
+    linearSpeed,
+    stepSpeed,
+    stepLengthScale,
+    swayScale,
+    kneeLiftScale,
+    legLengthMeters,
+    footRestMetrics,
+    sampleGroundY,
+  } = params;
+
+  const hipsNode = resolver.resolveBone('hips') ?? resolver.resolveBone('spine');
+  const lUpper = resolver.resolveBone('leftUpperLeg');
+  const rUpper = resolver.resolveBone('rightUpperLeg');
+  const lFoot = resolver.resolveBone('leftFoot');
+  const rFoot = resolver.resolveBone('rightFoot');
+  if (!hipsNode || !lUpper || !rUpper || !lFoot || !rFoot) {
+    return { applied: false, rootWorldXZ: null };
+  }
+
+  resolver.charRoot.updateMatrixWorld(true);
+  resolver.charRoot.getWorldScale(_wfRootScale);
+  const scaleY =
+    Number.isFinite(_wfRootScale.y) && Math.abs(_wfRootScale.y) > 1e-4
+      ? Math.abs(_wfRootScale.y)
+      : 1;
+  const effLeg = THREE.MathUtils.clamp(legLengthMeters * scaleY, 0.24, 1.85);
+  const fallbackAnkleY = THREE.MathUtils.clamp(effLeg * 0.1, 0.03, 0.13);
+  const leftAnkleRestY =
+    typeof footRestMetrics?.leftAnkleRestY === 'number'
+      ? footRestMetrics.leftAnkleRestY * scaleY
+      : fallbackAnkleY;
+  const rightAnkleRestY =
+    typeof footRestMetrics?.rightAnkleRestY === 'number'
+      ? footRestMetrics.rightAnkleRestY * scaleY
+      : fallbackAnkleY;
+
+  let halfStanceW = THREE.MathUtils.clamp(effLeg * 0.13, 0.06, 0.16);
+  lUpper.getWorldPosition(_wfUpperPos);
+  rUpper.getWorldPosition(_wfFootTarget);
+  const measuredSpan = Math.hypot(_wfUpperPos.x - _wfFootTarget.x, _wfUpperPos.z - _wfFootTarget.z);
+  if (measuredSpan > 0.06 && measuredSpan < effLeg * 0.8) {
+    halfStanceW = THREE.MathUtils.clamp(measuredSpan * 0.52, 0.055, 0.22);
+  }
+
+  lFoot.getWorldPosition(_wfUpperPos);
+  const curLeftFootWorld: [number, number, number] = [_wfUpperPos.x, _wfUpperPos.y, _wfUpperPos.z];
+  rFoot.getWorldPosition(_wfFootTarget);
+  const curRightFootWorld: [number, number, number] = [_wfFootTarget.x, _wfFootTarget.y, _wfFootTarget.z];
+
+  const res = stepLiveDirectorFootLockTargets({
+    state,
+    dt,
+    isLocomotion,
+    isReversing,
+    actorPosXZ,
+    visualYawRad,
+    linearSpeed,
+    stepSpeed,
+    stepLengthScale,
+    swayScale,
+    kneeLiftScale,
+    legLengthMeters: effLeg,
+    halfStanceW,
+    leftAnkleRestY,
+    rightAnkleRestY,
+    currentLeftFootWorld: curLeftFootWorld,
+    currentRightFootWorld: curRightFootWorld,
+    sampleGroundY,
+  });
+
+  const w = THREE.MathUtils.clamp(res.blendWeight, 0, 1);
+  if (w <= 0.015) return { applied: false, rootWorldXZ: null };
+
+  // Drive character root directly from the foot-locked body path BEFORE solving 2-bone leg IK
+  const rootGroundY = sampleGroundY(res.rootWorldXZ[0], res.rootWorldXZ[1]);
+  resolver.charRoot.position.set(res.rootWorldXZ[0], rootGroundY, res.rootWorldXZ[1]);
+  resolver.charRoot.updateMatrixWorld(true);
+
+  const stanceChain = FULL_BODY_LIMB_CHAINS[res.stanceFoot];
+  const swingChain = FULL_BODY_LIMB_CHAINS[res.swingFoot];
+  const stanceUpper = resolver.resolveBone(stanceChain.upperRole);
+  const stanceFootNode = resolver.resolveBone(stanceChain.endRole);
+  const swingUpper = resolver.resolveBone(swingChain.upperRole);
+  const swingFootNode = resolver.resolveBone(swingChain.endRole);
+  if (!stanceUpper || !stanceFootNode || !swingUpper || !swingFootNode) {
+    return { applied: false, rootWorldXZ: res.rootWorldXZ };
+  }
+
+  const stanceIkLen = measureWorldLimbChainLength(
+    resolver,
+    stanceChain,
+    Math.max(0.2, effLeg - Math.min(leftAnkleRestY, rightAnkleRestY))
+  );
+  const swingIkLen = measureWorldLimbChainLength(
+    resolver,
+    swingChain,
+    Math.max(0.2, effLeg - Math.min(leftAnkleRestY, rightAnkleRestY))
+  );
+
+  // 1) Shift pelvis laterally onto the hip of the locked stance foot and match inverted-pendulum height
+  hipsNode.getWorldPosition(_wfHipPos);
+  stanceUpper.getWorldPosition(_wfUpperPos);
+  const upperOffsetX = _wfUpperPos.x - _wfHipPos.x;
+  const upperOffsetY = THREE.MathUtils.clamp(
+    _wfUpperPos.y - _wfHipPos.y,
+    -stanceIkLen * 0.25,
+    stanceIkLen * 0.15
+  );
+  const upperOffsetZ = _wfUpperPos.z - _wfHipPos.z;
+
+  const desiredHipX = res.hipTargetWorldPos[0];
+  const desiredHipZ = res.hipTargetWorldPos[2];
+  const horizToStance = Math.hypot(
+    desiredHipX + upperOffsetX - res.stanceWorldPos[0],
+    desiredHipZ + upperOffsetZ - res.stanceWorldPos[2]
+  );
+  const safeWalkReach = stanceIkLen * 0.965;
+  const maxGeomUpperY =
+    res.stanceWorldPos[1] +
+    Math.sqrt(Math.max(0.025, safeWalkReach * safeWalkReach - horizToStance * horizToStance)) * 0.985;
+  const desiredHipY = Math.min(_wfHipPos.y, maxGeomUpperY - upperOffsetY);
+
+  _wfTargetHipWorld.set(
+    THREE.MathUtils.lerp(_wfHipPos.x, desiredHipX, w),
+    THREE.MathUtils.lerp(_wfHipPos.y, desiredHipY, w),
+    THREE.MathUtils.lerp(_wfHipPos.z, desiredHipZ, w)
+  );
+  if (hipsNode.parent) {
+    hipsNode.parent.updateMatrixWorld(true);
+    if (Math.abs(hipsNode.parent.matrixWorld.determinant()) > 1e-8) {
+      _wfParentMatInv.copy(hipsNode.parent.matrixWorld).invert();
+      _wfTargetHipWorld.applyMatrix4(_wfParentMatInv);
+      if (
+        Number.isFinite(_wfTargetHipWorld.x) &&
+        Number.isFinite(_wfTargetHipWorld.y) &&
+        Number.isFinite(_wfTargetHipWorld.z)
+      ) {
+        hipsNode.position.copy(_wfTargetHipWorld);
+      }
+    }
+  } else {
+    hipsNode.position.copy(_wfTargetHipWorld);
+  }
+  resolver.charRoot.updateMatrixWorld(true);
+  resolver.charRoot.getWorldQuaternion(_wfCharWorldQuat);
+
+  const localFwdX = Math.sin(localForwardOffsetRad);
+  const localFwdZ = Math.cos(localForwardOffsetRad);
+  const localLeftX = Math.cos(localForwardOffsetRad);
+  const localLeftZ = -Math.sin(localForwardOffsetRad);
+  const pitchFlipSign = localFwdZ >= 0 ? 1 : -1;
+
+  // 2) Hard-lock stance leg strictly to its world footprint (0.000m slide!)
+  _wfFootTarget.set(res.stanceWorldPos[0], res.stanceWorldPos[1], res.stanceWorldPos[2]);
+  stanceUpper.getWorldPosition(_wfUpperPos);
+  const sDist = _wfFootTarget.distanceTo(_wfUpperPos);
+  const maxStanceReach = stanceIkLen * 0.985;
+  if (sDist > maxStanceReach && sDist > 1e-4) {
+    _wfFootTarget.lerpVectors(_wfUpperPos, _wfFootTarget, maxStanceReach / sDist);
+  }
+  const stanceRestQuat =
+    res.stanceFoot === 'leftFoot'
+      ? footRestMetrics?.leftFootRestCharQuat
+      : footRestMetrics?.rightFootRestCharQuat;
+  solveLiveTwoBoneLimbIK(resolver, stanceChain, _wfFootTarget, {
+    intent: 'neutral',
+    weight: w,
+    poleCharOverride: [
+      localFwdX * 0.96 + localLeftX * stanceChain.sideSign * 0.06,
+      0.22,
+      localFwdZ * 0.96 + localLeftZ * stanceChain.sideSign * 0.06,
+    ],
+    anklePitchDeg: stanceRestQuat ? 0 : res.stanceAnklePitchDeg * pitchFlipSign,
+  });
+  if (stanceRestQuat) {
+    applyFlatFootWorldOrientation(
+      stanceFootNode,
+      _wfCharWorldQuat,
+      stanceRestQuat,
+      res.stanceAnklePitchDeg * pitchFlipSign,
+      w
+    );
+  }
+
+  // 3) Solve swing leg smoothly along clearance arc toward next touchdown footprint
+  _wfSwingTarget.set(res.swingWorldPos[0], res.swingWorldPos[1], res.swingWorldPos[2]);
+  swingUpper.getWorldPosition(_wfUpperPos);
+  const swDist = _wfSwingTarget.distanceTo(_wfUpperPos);
+  const maxSwingReach = swingIkLen * 0.975;
+  if (swDist > maxSwingReach && swDist > 1e-4) {
+    _wfSwingTarget.lerpVectors(_wfUpperPos, _wfSwingTarget, maxSwingReach / swDist);
+  }
+  const swingRestQuat =
+    res.swingFoot === 'leftFoot'
+      ? footRestMetrics?.leftFootRestCharQuat
+      : footRestMetrics?.rightFootRestCharQuat;
+  solveLiveTwoBoneLimbIK(resolver, swingChain, _wfSwingTarget, {
+    intent: 'neutral',
+    weight: w,
+    poleCharOverride: [
+      localFwdX * 0.96 + localLeftX * swingChain.sideSign * 0.06,
+      0.24,
+      localFwdZ * 0.96 + localLeftZ * swingChain.sideSign * 0.06,
+    ],
+    anklePitchDeg: swingRestQuat ? 0 : res.swingAnklePitchDeg * pitchFlipSign,
+  });
+  if (swingRestQuat) {
+    applyFlatFootWorldOrientation(
+      swingFootNode,
+      _wfCharWorldQuat,
+      swingRestQuat,
+      res.swingAnklePitchDeg * pitchFlipSign,
+      w
+    );
+  }
+
+  resolver.charRoot.updateMatrixWorld(true);
+  return { applied: true, rootWorldXZ: res.rootWorldXZ };
+}
+
+

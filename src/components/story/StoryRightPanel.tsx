@@ -106,6 +106,7 @@ import type { StoryPropActionSettings } from '../../types/maker';
 import type { JawCalibrationPreviewState } from './rightPanel/StoryJawCalibrationBar';
 import { StoryRightPuppetPartSection } from './rightPanel/StoryRightPuppetPartSection';
 import { StoryRightRenderSection } from './rightPanel/StoryRightRenderSection';
+import type { UnifiedWeatherConfig } from '../../types/weatherDirector';
 import { StoryRightSkyAtmosphereSection } from './rightPanel/StoryRightSkyAtmosphereSection';
 import { StoryRightPanoramaVistaSection } from './rightPanel/StoryRightPanoramaVistaSection';
 import {
@@ -255,6 +256,7 @@ interface StoryRightPanelProps {
   onResetPuppetJoint: (itemId: string, part: StoryPuppetPartId) => void;
   onResetCharacterToNeutral?: (itemId: string) => void;
   onSaveCharacterDefaults?: (itemId: string) => void;
+  onDownloadCharacter?: (charItemId: string) => Promise<boolean>;
   onRevertCharacterToZero?: (itemId: string) => void;
   getSavedCharacterDefaultInfo?: (charItem: StorySceneItem) => {
     hasDefault: boolean;
@@ -446,6 +448,8 @@ interface StoryRightPanelProps {
   onDeleteSpringBoneChain?: (charId: string, chainId: string) => void;
   onDoneEditingSpringBone?: () => void;
   onUpdateLook?: (patch: Partial<StoryLookSettings>) => void;
+  unifiedWeather?: UnifiedWeatherConfig;
+  onChangeUnifiedWeather?: (patch: Partial<UnifiedWeatherConfig>) => void;
   onApplyCinemaPreset?: (presetId: StoryCinemaPresetId) => void;
   renderExportSettings?: StoryRenderExportSettings;
   stillPreview?: StoryStillPreviewResult | null;
@@ -639,6 +643,7 @@ export const StoryRightPanel: React.FC<StoryRightPanelProps> = ({
   onResetPuppetJoint,
   onResetCharacterToNeutral,
   onSaveCharacterDefaults,
+  onDownloadCharacter,
   onRevertCharacterToZero,
   getSavedCharacterDefaultInfo,
   onUpdateHandPose,
@@ -735,6 +740,8 @@ export const StoryRightPanel: React.FC<StoryRightPanelProps> = ({
   onDeleteSpringBoneChain,
   onDoneEditingSpringBone,
   onUpdateLook,
+  unifiedWeather,
+  onChangeUnifiedWeather,
   onApplyCinemaPreset,
   onOpenCinemaRender,
   onOpenFullVisualBrowser,
@@ -1509,6 +1516,7 @@ export const StoryRightPanel: React.FC<StoryRightPanelProps> = ({
                   onResetPuppetJoint={onResetPuppetJoint}
                   onResetCharacterToNeutral={onResetCharacterToNeutral}
                   onSaveCharacterDefaults={onSaveCharacterDefaults}
+                  onDownloadCharacter={onDownloadCharacter}
                   onRevertCharacterToZero={onRevertCharacterToZero}
                   savedCharacterDefaultInfo={
                     getSavedCharacterDefaultInfo
@@ -1658,6 +1666,7 @@ export const StoryRightPanel: React.FC<StoryRightPanelProps> = ({
                 onResetPuppetJoint={onResetPuppetJoint}
                 onResetCharacterToNeutral={onResetCharacterToNeutral}
                 onSaveCharacterDefaults={onSaveCharacterDefaults}
+                onDownloadCharacter={onDownloadCharacter}
                 onRevertCharacterToZero={onRevertCharacterToZero}
                 savedCharacterDefaultInfo={undefined}
                 onUpdateHandPose={onUpdateHandPose}
@@ -1816,6 +1825,7 @@ export const StoryRightPanel: React.FC<StoryRightPanelProps> = ({
               onTriggerAction={onTriggerLiveDirectorAction}
               onUndoLastTake={onUndoLiveTake}
               onCarryEndPoseToNextScene={onCarryLiveEndPoseToNextScene}
+              onSaveToCharacter={onSaveCharacterDefaults}
             />
           )}
 
@@ -2097,6 +2107,8 @@ export const StoryRightPanel: React.FC<StoryRightPanelProps> = ({
               onUpdateLightShaft={onUpdateLightShaft}
               onDeleteLightShaft={onDeleteLightShaft}
               onSelectLightShaft={onSelectLightShaft}
+              unifiedWeather={unifiedWeather}
+              onChangeUnifiedWeather={onChangeUnifiedWeather}
             />
           )}
         {!faceStudioActive &&

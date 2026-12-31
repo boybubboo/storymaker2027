@@ -78,6 +78,7 @@ import {
 import { getActiveTargetLayer } from '../storyLayerCurveHelpers';
 import { normalizeStoryHandGripValue } from './StoryHandGripControllerCard';
 import { MOTION_SLOTS, SliderNumericPair, TEXTURE_FINISHES } from './StoryRightShared';
+import { StoryImperialTransformPanel } from './StoryImperialTransformPanel';
 
 export interface StoryRightObjectSectionProps {
   sceneState: StorySceneState;
@@ -1226,89 +1227,20 @@ export const StoryRightObjectSection: React.FC<StoryRightObjectSectionProps> = (
         )}
       </div>
 
-      {/* 3. WORLD TRANSFORM SLIDERS (MOVE / ROTATE / SCALE) */}
-      <div className="rounded-xl bg-[#E7ECE5]/80 dark:bg-[#161A17] border border-[#BAC4BB] dark:border-[#2C352F] overflow-hidden">
-        <button
-          type="button"
-          onClick={() => setOpenTransform((v) => !v)}
-          className="w-full px-2.5 py-2 flex items-center justify-between gap-2 text-left hover:bg-[#DCE3DA]/60 dark:hover:bg-[#1A1F1B] transition-colors"
-        >
-          <span className="flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-[#2D4F3E] dark:text-[#DEC37E]">
-            <Move size={12} />
-            <span>{isAttachedNow ? 'Base Transform' : 'Transform (Move · Rotate · Scale)'}</span>
-          </span>
-          <ChevronDown
-            size={13}
-            className={`text-[#9AA39C] transition-transform ${openTransform ? 'rotate-180' : ''}`}
-          />
-        </button>
-
-        {openTransform && (
-          <div className="px-2.5 pb-2.5 pt-1 border-t border-[#BAC4BB]/60 dark:border-[#2C352F] space-y-2.5">
-            <div className="grid grid-cols-3 gap-1 p-0.5 rounded-lg bg-[#DCE3DA]/80 dark:bg-[#0E110F] border border-[#BAC4BB] dark:border-[#2C352F]">
-              {(
-                [
-                  { id: 'move', label: 'Move', Icon: Move },
-                  { id: 'rotate', label: 'Rotate', Icon: RotateCw },
-                  { id: 'scale', label: 'Scale', Icon: Scale3d },
-                ] as const
-              ).map(({ id, label, Icon }) => (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => setWorldTab(id)}
-                  className={`py-1 rounded-md text-[10.5px] font-extrabold inline-flex items-center justify-center gap-1 transition-colors ${
-                    worldTab === id
-                      ? 'bg-[#5A8770] text-white'
-                      : 'text-slate-600 dark:text-[#9AA39C] hover:text-slate-900 dark:hover:text-[#DCE2DC]'
-                  }`}
-                >
-                  <Icon size={10} />
-                  <span>{label}</span>
-                </button>
-              ))}
-            </div>
-
-            {renderAxisSliders(
-              worldTab,
-              sceneItem.position,
-              sceneItem.rotationDeg,
-              sceneItem.scale,
-              false,
-              ({ pos, rot, scl }) => {
-                onUpdateSceneItem(sceneItem.id, {
-                  ...(pos ? { position: pos } : {}),
-                  ...(rot ? { rotationDeg: rot } : {}),
-                  ...(scl ? { scale: scl } : {}),
-                });
-              }
-            )}
-
-            <div className="flex items-center justify-end gap-1.5 pt-0.5">
-              {worldTab === 'rotate' && (
-                <button
-                  type="button"
-                  onClick={() => onUpdateSceneItem(sceneItem.id, { rotationDeg: [0, 0, 0] })}
-                  className="text-[10px] font-bold text-slate-600 dark:text-[#9AA39C] hover:text-[#856A28] dark:hover:text-[#DEC37E] inline-flex items-center gap-1"
-                >
-                  <RotateCcw size={10} />
-                  <span>Reset Rotation</span>
-                </button>
-              )}
-              {worldTab === 'scale' && (
-                <button
-                  type="button"
-                  onClick={() => onUpdateSceneItem(sceneItem.id, { scale: [1, 1, 1] })}
-                  className="text-[10px] font-bold text-slate-600 dark:text-[#9AA39C] hover:text-[#856A28] dark:hover:text-[#DEC37E] inline-flex items-center gap-1"
-                >
-                  <RotateCcw size={10} />
-                  <span>Reset 1×</span>
-                </button>
-              )}
-            </div>
-          </div>
-        )}
-      </div>
+      {/* 3. COLLAPSIBLE IMPERIAL POSITION, SCALE & MEASUREMENTS PANEL (FT / IN) */}
+      <StoryImperialTransformPanel
+        itemId={sceneItem.id}
+        itemKind="object"
+        position={sceneItem.position}
+        rotationDeg={sceneItem.rotationDeg}
+        scale={sceneItem.scale}
+        defaultOpen={!isAttachedNow}
+        onChangePosition={(position) => onUpdateSceneItem(sceneItem.id, { position })}
+        onChangeRotation={(rotationDeg) => onUpdateSceneItem(sceneItem.id, { rotationDeg })}
+        onChangeScale={(scale) => onUpdateSceneItem(sceneItem.id, { scale })}
+        onSnapToGround={onDropItemToSurface ? () => onDropItemToSurface(sceneItem.id) : undefined}
+        onPlaceAtCenter={() => onUpdateSceneItem(sceneItem.id, { position: [0, sceneItem.position[1], 0] })}
+      />
 
       {/* 3B. SOLID SURFACE COLLISION (FOR SITTING ON LOGS, RESTING HANDS, STEPPING ON PROPS) */}
       <div

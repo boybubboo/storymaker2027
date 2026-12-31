@@ -67,8 +67,19 @@ import type { StoryAnimateSubTab } from '../story/leftPanel/StoryLeftAnimateTab'
 import type { HeadPuppetSettings } from '../story/rightPanel/StoryRightFaceStudio';
 import type { LiveDirectorHudSnapshot } from '../story/rightPanel/StoryRightLiveDirectorSection';
 import {
+  createDefaultDeformableGroundConfig,
+  GROUNDS_JS_DEFAULT_DEPTH,
+  type DeformableGroundConfig,
+} from '../../three/world/deformableGroundSystem';
+import {
+  createDefaultUnifiedWeatherConfig,
+  type UnifiedWeatherConfig,
+} from '../../types/weatherDirector';
+import {
+  applyLiveDirectorDefaults,
   createDefaultLiveDirectorConfig,
   extractCharacterEndStateForNextScene,
+  extractLiveDirectorDefaults,
   type LiveDirectorConfig,
   type LiveDirectorContextActionKind,
   type LiveDirectorTakeCompileResult,
@@ -117,10 +128,14 @@ import {
   buildStoryCharacterDefaultsPatch,
   formatSavedDefaultDate,
   mergeCharacterCalibrationIntoDefaults,
+  mergeLiveStoryCharacterTweaksIntoAssetMeta,
   resolveLinkedCustomAssetId,
   resolveStoryCharacterDefaults,
   saveLocalStoryCharacterDefaults,
 } from '../story/storyCharacterDefaults';
+import { enrichCustomAssetVoiceMeta } from '../../three/animation/voiceDirector';
+import { getAssetBlob } from '../../utils/vaults/assetVault';
+import { buildCharacterArchive, saveBlobToDesktop } from '../../utils/storage/makerArchive';
 import type { JawCalibrationPreviewState } from '../story/rightPanel/StoryJawCalibrationBar';
 import { StoryRightPanel } from '../story/StoryRightPanel';
 import {
@@ -780,6 +795,59 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
 
   const [liveDirector, setLiveDirector] = useState<LiveDirectorConfig>(() =>
     createDefaultLiveDirectorConfig()
+  );
+  const [deformableGround, setDeformableGround] = useState<DeformableGroundConfig>(() =>
+    createDefaultDeformableGroundConfig()
+  );
+  const [deformableGroundClearNonce, setDeformableGroundClearNonce] = useState(0);
+  const [unifiedWeather, setUnifiedWeather] = useState<UnifiedWeatherConfig>(() =>
+    createDefaultUnifiedWeatherConfig()
+  );
+
+  // Holistic Weather -> GroundsJS & World coupling (snow auto-blankets ground/log/trees/vista; rain drives puddles/mud)
+  const handleChangeUnifiedWeather = useCallback(
+    (patch: Partial<UnifiedWeatherConfig>) => {
+      setUnifiedWeather((prev) => {
+        const next = { ...prev, ...patch };
+        if (next.snowEnabled && next.snowSticking) {
+          setDeformableGround((dg) => ({
+            ...dg,
+            enabled: true,
+            surfaceKind: 'snow',
+            depth:
+              dg.surfaceKind === 'snow' && dg.enabled
+                ? dg.depth
+                : GROUNDS_JS_DEFAULT_DEPTH.snow,
+            snowfall: Number((next.snowIntensity * 0.008).toFixed(4)),
+            wind: next.windStrength,
+            snowCoverage: Math.max(0.72, Number((0.45 + next.snowIntensity * 0.55).toFixed(2))),
+          }));
+        } else if (
+          (patch.snowEnabled === false || patch.snowSticking === false) &&
+          !next.rainEnabled
+        ) {
+          setDeformableGround((dg) =>
+            dg.surfaceKind === 'snow'
+              ? { ...dg, enabled: false, snowfall: 0, snowCoverage: 0 }
+              : dg
+          );
+        } else if (next.rainEnabled && next.rainAutoPuddles && !next.snowEnabled) {
+          setDeformableGround((dg) =>
+            dg.surfaceKind === 'snow' && dg.enabled
+              ? {
+                  ...dg,
+                  surfaceKind: 'mud',
+                  depth: GROUNDS_JS_DEFAULT_DEPTH.mud,
+                  snowfall: 0,
+                  snowCoverage: 0,
+                }
+              : { ...dg, snowCoverage: 0 }
+          );
+        }
+        return next;
+      });
+    },
+    []
   );
   const [liveDirectorCountdown, setLiveDirectorCountdown] = useState<number | null>(null);
   const [liveDirectorHud, setLiveDirectorHud] = useState<LiveDirectorHudSnapshot | null>(null);
@@ -3912,6 +3980,113 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
     updateStoryScene,
   ]);
 
+  const hydrateLiveDirectorForCharacter = useCallback(
+    (charId?: string | null) => {
+      if (!charId) return;
+      const targetChar = sceneState.items.find((i) => i.id === charId && i.kind === 'character');
+      if (!targetChar) return;
+      const assetMeta = targetChar.customAssetId
+        ? store.customAssets.find((a) => a.id === targetChar.customAssetId)
+        : undefined;
+      const savedDefaults =
+        targetChar.liveDirectorDefaults ??
+        resolveStoryCharacterDefaults(assetMeta?.storyDefaults, targetChar.actorTarget)
+          ?.liveDirectorDefaults;
+      setLiveDirector((prev) => {
+        const freshBase = createDefaultLiveDirectorConfig();
+        const hydrated = applyLiveDirectorDefaults(freshBase, savedDefaults);
+        return {
+          ...hydrated,
+          mode: prev.mode,
+          passMask: prev.passMask,
+          recordSpeed: prev.recordSpeed,
+        };
+      });
+    },
+    [sceneState.items, store.customAssets]
+  );
+
+  // Auto-restore saved per-character Live Motion Director defaults when switching characters
+  const lastHydratedLiveDirCharRef = useRef<string | null>(null);
+  useEffect(() => {
+    const targetId =
+      modifyContext?.kind === 'liveDirector'
+        ? modifyContext.characterId ?? activeCharacter?.id ?? null
+        : activeCharacter?.id ?? null;
+    if (!targetId || targetId === lastHydratedLiveDirCharRef.current) return;
+    lastHydratedLiveDirCharRef.current = targetId;
+    hydrateLiveDirectorForCharacter(targetId);
+  }, [modifyContext, activeCharacter?.id, hydrateLiveDirectorForCharacter]);
+
+  const handleDownloadCompleteCharacter = useCallback(
+    async (charItemId: string): Promise<boolean> => {
+      const charItem = sceneState.items.find(
+        (i) => i.id === charItemId && i.kind === 'character'
+      );
+      if (!charItem) return false;
+      const assetId =
+        charItem.customAssetId ??
+        resolveLinkedCustomAssetId(
+          charItem.actorTarget,
+          store.currentProject?.heroCustomAssetId,
+          store.currentLevel?.entities
+        );
+      if (!assetId) return false;
+      const baseAsset = store.customAssets.find((a) => a.id === assetId);
+      if (!baseAsset) return false;
+
+      // Persist all live character tweaks (Motion Director speeds/foot-lock, pose, face, visemes, spring bones)
+      handleSaveCharacterDefaults(charItem.id);
+
+      const buffer = await getAssetBlob(baseAsset.id);
+      if (!buffer || buffer.byteLength === 0) return false;
+
+      const isActiveLiveDirChar =
+        ((modifyContext?.kind === 'liveDirector' ? modifyContext.characterId : undefined) ??
+          activeCharacter?.id) === charItem.id;
+      const liveDirDefaultsNow = isActiveLiveDirChar
+        ? extractLiveDirectorDefaults(liveDirector)
+        : charItem.liveDirectorDefaults;
+
+      const sceneWithLatest =
+        liveDirDefaultsNow
+          ? {
+              ...sceneState,
+              items: sceneState.items.map((it) =>
+                it.id === charItem.id ? { ...it, liveDirectorDefaults: liveDirDefaultsNow } : it
+              ),
+            }
+          : sceneState;
+
+      const exportMeta = mergeLiveStoryCharacterTweaksIntoAssetMeta(
+        enrichCustomAssetVoiceMeta(baseAsset),
+        sceneWithLatest,
+        store.currentProject?.heroCustomAssetId,
+        store.currentLevel?.entities
+      );
+      const archive = await buildCharacterArchive(
+        exportMeta,
+        buffer,
+        charItem.name || baseAsset.name
+      );
+      const outcome = await saveBlobToDesktop(archive.blob, archive.filename, {
+        description: 'Maker Character Package (.character.zip)',
+        accept: { 'application/zip': ['.zip'] },
+      });
+      return outcome !== 'cancelled';
+    },
+    [
+      sceneState,
+      store.currentProject?.heroCustomAssetId,
+      store.currentLevel?.entities,
+      store.customAssets,
+      handleSaveCharacterDefaults,
+      modifyContext,
+      activeCharacter?.id,
+      liveDirector,
+    ]
+  );
+
   const handleOpenLiveDirector = useCallback(
     (charId?: string) => {
       const targetId =
@@ -3921,11 +4096,15 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
       if (targetId && !selectedIds.includes(targetId)) {
         setSelectedIds([targetId]);
       }
+      if (targetId) {
+        lastHydratedLiveDirCharRef.current = targetId;
+        hydrateLiveDirectorForCharacter(targetId);
+      }
       setModifyContext({ kind: 'liveDirector', characterId: targetId });
       const scanned = viewportActionsRef.current?.rescanStageSense?.();
       if (scanned) setStageSenseTargets(scanned);
     },
-    [activeCharacter?.id, sceneState.items, selectedIds]
+    [activeCharacter?.id, sceneState.items, selectedIds, hydrateLiveDirectorForCharacter]
   );
 
   const handleStartLiveDirectorRehearse = useCallback(() => {
@@ -4991,6 +5170,7 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
               onToggleShowLightIcons={handleToggleLightIcons}
               onToggleLock={handleToggleLock}
               onDeleteSceneEntity={handleDeleteSceneEntity}
+              onDownloadCharacter={handleDownloadCompleteCharacter}
               onDeleteHeroSetPiece={handleDeleteHeroSetPiece}
               onAttachPropToParent={handleAttachPropToParent}
               onAddLight={handleAddLight}
@@ -5343,6 +5523,11 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
               }}
               onSelectSceneryDomain={handleSelectSceneryDomain}
               onToggleWorldSet={handleToggleWorldSet}
+              deformableGround={deformableGround}
+              onChangeDeformableGround={(patch) =>
+                setDeformableGround((prev) => ({ ...prev, ...patch }))
+              }
+              onClearDeformableGround={() => setDeformableGroundClearNonce((n) => n + 1)}
               onOpenFullWorldBuilder={() => {
                 setSceneryTool('move');
                 store.setWorldEditorScope('worldMap');
@@ -5491,6 +5676,9 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
                 : null)
             }
             liveDirectorCountdown={liveDirectorCountdown}
+            deformableGround={deformableGround}
+            deformableGroundClearNonce={deformableGroundClearNonce}
+            unifiedWeather={unifiedWeather}
             liveDirectorActionRequest={liveDirectorActionReq}
             onLiveDirectorStop={handleStopLiveDirector}
             onLiveDirectorHudUpdate={setLiveDirectorHud}
@@ -5820,6 +6008,8 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
             onSceneryPlaceBuildingAt={handleSceneryPlaceBuildingAt}
             onSceneryEraseBuildingAt={handleSceneryEraseBuildingAt}
             onSceneryStrokeEnd={handleSceneryStrokeEnd}
+            onCommitMossLichenStroke={(stroke) => store.addMossLichenStroke(stroke)}
+            onEraseMossLichenAt={(pt, rad, rec) => store.eraseMossLichenAt(pt, rad, rec)}
             onSceneryDragPreviewChange={setSceneryDragPreview}
             onSceneryEraseTargetCountChange={setSceneryEraseTargetCount}
           />
@@ -6005,9 +6195,28 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
               liveDirectorHud={liveDirectorHud}
               liveDirectorLastTakeSummary={lastLiveTakeSummary}
               canUndoLiveTake={store.canUndo}
-              onChangeLiveDirector={(patch) =>
-                setLiveDirector((prev) => ({ ...prev, ...patch }))
-              }
+              onChangeLiveDirector={(patch) => {
+                const next = { ...liveDirector, ...patch };
+                setLiveDirector(next);
+                const targetCharId =
+                  (modifyContext?.kind === 'liveDirector'
+                    ? modifyContext.characterId
+                    : undefined) ?? activeCharacter?.id;
+                if (targetCharId) {
+                  const nextDefaults = extractLiveDirectorDefaults(next);
+                  updateStoryScene(
+                    (s) => ({
+                      ...s,
+                      items: s.items.map((it) =>
+                        it.id === targetCharId
+                          ? { ...it, liveDirectorDefaults: nextDefaults }
+                          : it
+                      ),
+                    }),
+                    { recordUndo: false }
+                  );
+                }
+              }}
               onStartLiveDirectorRehearse={handleStartLiveDirectorRehearse}
               onStartLiveDirectorRecord={handleStartLiveDirectorRecord}
               onStopLiveDirector={handleStopLiveDirector}
@@ -6280,6 +6489,7 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
               onApplyPosturePreset={handleApplyPosturePreset}
               onResetCharacterToNeutral={handleResetCharacterToNeutral}
               onSaveCharacterDefaults={handleSaveCharacterDefaults}
+              onDownloadCharacter={handleDownloadCompleteCharacter}
               onRevertCharacterToZero={handleRevertCharacterToZero}
               getSavedCharacterDefaultInfo={(charItem) => {
                 const linkedAssetId = resolveLinkedCustomAssetId(
@@ -6540,6 +6750,8 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
                 }
               }}
               onUpdateLook={handleUpdateLook}
+              unifiedWeather={unifiedWeather}
+              onChangeUnifiedWeather={handleChangeUnifiedWeather}
               onApplyCinemaPreset={handleApplyCinemaPreset}
               onOpenCinemaRender={() => setModifyContext({ kind: 'renderSettings' })}
               onOpenFullVisualBrowser={() => setShowFullMotionBrowser(true)}

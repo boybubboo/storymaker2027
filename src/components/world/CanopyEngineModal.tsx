@@ -488,6 +488,7 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
 
   const [paintTool, setPaintTool] = useState<'paint' | 'orbit'>('paint');
   const [spaceOrbiting, setSpaceOrbiting] = useState(false);
+  const [modNavMode, setModNavMode] = useState<'pan' | 'rotate' | null>(null);
   const [paintRedoStack, setPaintRedoStack] = useState<VertexPaintStroke[]>([]);
   const [paintBrush, setPaintBrush] = useState<VertexPaintBrushSettings>({
     mode: 'paint',
@@ -524,6 +525,8 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
   paintToolRef.current = paintTool;
   const spaceOrbitingRef = useRef(spaceOrbiting);
   spaceOrbitingRef.current = spaceOrbiting;
+  const modNavModeRef = useRef(modNavMode);
+  modNavModeRef.current = modNavMode;
   const paintBrushRef = useRef(paintBrush);
   paintBrushRef.current = paintBrush;
   const logPaintSubModeRef = useRef(logPaintSubMode);
@@ -1237,10 +1240,18 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
       const c = new OrbitControls(camera, domEl);
       c.enableDamping = !isSoftwareGl;
       c.dampingFactor = 0.08;
+      c.enablePan = true;
+      c.enableRotate = true;
+      c.screenSpacePanning = true;
       c.target.set(0, 2.75, 0);
       c.minDistance = 0.8;
       c.maxDistance = 28;
       c.maxPolarAngle = Math.PI * 0.49;
+      c.mouseButtons = {
+        LEFT: THREE.MOUSE.ROTATE,
+        MIDDLE: THREE.MOUSE.DOLLY,
+        RIGHT: THREE.MOUSE.PAN,
+      };
       attachCursorMagnify(c, camera, domEl);
       return c;
     };
@@ -1488,7 +1499,11 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
       };
     };
 
+    const isModNavEvent = (e: PointerEvent) =>
+      e.ctrlKey || e.metaKey || e.shiftKey || spaceOrbitingRef.current || modNavModeRef.current !== null;
+
     const onPointerDown = (e: PointerEvent) => {
+      if (isModNavEvent(e)) return;
       const phase = logSlicePhaseRef.current;
       const isTrimmingBranchNow =
         phase === 'crafted' &&
@@ -1503,7 +1518,7 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
       const isPaintingNow =
         activeTabRef.current === 'paint' &&
         paintToolRef.current === 'paint' &&
-        !spaceOrbitingRef.current;
+        !isModNavEvent(e);
       if (!isPaintingNow || e.button !== 0 || !refsObj.centerTree) return;
 
       // 3D Moss & Lichen Cushion Painting on crafted Silvan Sliced Log
@@ -2077,11 +2092,21 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
     const liveRefs = previewRefs.current;
     if (!liveRefs) return;
     const paintBrushingActive =
-      activeTab === 'paint' && paintTool === 'paint' && !spaceOrbiting;
+      activeTab === 'paint' && paintTool === 'paint' && !spaceOrbiting && modNavMode === null;
+    const leftAction =
+      modNavMode === 'pan'
+        ? THREE.MOUSE.PAN
+        : modNavMode === 'rotate' || spaceOrbiting
+        ? THREE.MOUSE.ROTATE
+        : paintBrushingActive
+        ? (null as unknown as THREE.MOUSE)
+        : THREE.MOUSE.ROTATE;
+    liveRefs.controls.enablePan = true;
+    liveRefs.controls.enableRotate = true;
     liveRefs.controls.mouseButtons = {
-      LEFT: paintBrushingActive ? (null as unknown as THREE.MOUSE) : THREE.MOUSE.ROTATE,
+      LEFT: leftAction,
       MIDDLE: THREE.MOUSE.DOLLY,
-      RIGHT: THREE.MOUSE.ROTATE,
+      RIGHT: THREE.MOUSE.PAN,
     };
     liveRefs.controls.touches = {
       ONE: paintBrushingActive ? (null as unknown as THREE.TOUCH) : THREE.TOUCH.ROTATE,
@@ -2090,45 +2115,68 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
     if (!paintBrushingActive) {
       liveRefs.paintSession.hideCursor();
     }
-  }, [activeTab, paintTool, spaceOrbiting]);
+  }, [activeTab, paintTool, spaceOrbiting, modNavMode]);
 
-  // Paint keyboard shortcuts: Space to temporarily orbit, [ / ] to resize brush
+  // Global viewport modifier shortcuts: Ctrl/Cmd to Pan, Shift or Space to Rotate, [ / ] to resize brush
   useEffect(() => {
-    if (activeTab !== 'paint') {
-      setSpaceOrbiting(false);
-      return;
-    }
     const isTextInput = (el: EventTarget | null) =>
       el instanceof HTMLInputElement ||
       el instanceof HTMLTextAreaElement ||
       el instanceof HTMLSelectElement;
+    const syncModifiers = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey) {
+        setModNavMode('pan');
+      } else if (e.shiftKey) {
+        setModNavMode('rotate');
+      } else {
+        setModNavMode(null);
+      }
+    };
     const onKeyDown = (e: KeyboardEvent) => {
       if (isTextInput(e.target)) return;
-      if (e.code === 'Space' && !e.repeat) {
-        e.preventDefault();
-        setSpaceOrbiting(true);
-      } else if (e.key === '[') {
-        setPaintBrush((prev) => ({
-          ...prev,
-          radius: Math.max(0.15, Number((prev.radius - 0.1).toFixed(2))),
-        }));
-      } else if (e.key === ']') {
-        setPaintBrush((prev) => ({
-          ...prev,
-          radius: Math.min(3.5, Number((prev.radius + 0.1).toFixed(2))),
-        }));
+      syncModifiers(e);
+      if (activeTab === 'paint') {
+        if (e.code === 'Space' && !e.repeat) {
+          e.preventDefault();
+          setSpaceOrbiting(true);
+        } else if (e.key === '[') {
+          setPaintBrush((prev) => ({
+            ...prev,
+            radius: Math.max(0.15, Number((prev.radius - 0.1).toFixed(2))),
+          }));
+          setMossBrushCfg((prev) => ({
+            ...prev,
+            radius: Math.max(0.12, Number((prev.radius - 0.06).toFixed(2))),
+          }));
+        } else if (e.key === ']') {
+          setPaintBrush((prev) => ({
+            ...prev,
+            radius: Math.min(3.5, Number((prev.radius + 0.1).toFixed(2))),
+          }));
+          setMossBrushCfg((prev) => ({
+            ...prev,
+            radius: Math.min(1.2, Number((prev.radius + 0.06).toFixed(2))),
+          }));
+        }
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
+      syncModifiers(e);
       if (e.code === 'Space') {
         setSpaceOrbiting(false);
       }
     };
+    const onBlur = () => {
+      setSpaceOrbiting(false);
+      setModNavMode(null);
+    };
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
     };
   }, [activeTab]);
 
@@ -6658,7 +6706,7 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
                       </div>
 
                       <p className="text-[10.5px] text-[#555F56] dark:text-[#9CA69D] leading-snug">
-                        Click &amp; drag directly on the log bark to paint 3D velvety moss cushions. Hold <strong>Space</strong> + drag to orbit.
+                        Drag on the log bark to paint 3D velvety moss. Hold <strong>Shift</strong> (or <strong>Space</strong>) + drag to rotate · <strong>Ctrl</strong> + drag (or right-drag) to pan.
                       </p>
 
                       <div className="grid grid-cols-2 gap-1.5">

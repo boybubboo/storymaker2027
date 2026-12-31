@@ -73,6 +73,7 @@ import type { StoryActionDesignerId } from './storyActionDesigner';
 import type { StoryGestureId } from './storyGestureDesigner';
 import type { HeadPuppetSettings } from './rightPanel/StoryRightFaceStudio';
 import type { LiveDirectorConfig } from './storyLiveDirector';
+import type { DeformableGroundConfig } from '../../three/world/deformableGroundSystem';
 import { StoryLeftLookTab, type StoryLookSubTab } from './leftPanel/StoryLeftLookTab';
 import { StoryLeftStoryboardTab } from './leftPanel/StoryLeftStoryboardTab';
 import type { StageSenseScannedTarget } from './storyStageSense';
@@ -108,6 +109,7 @@ interface StoryLeftPanelProps {
   onToggleShowLightIcons?: () => void;
   onToggleLock: (id: string, kind: 'sceneItem' | 'light' | 'lightShaft' | 'camera') => void;
   onDeleteSceneEntity: (id: string, kind: 'sceneItem' | 'light' | 'lightShaft' | 'camera') => void;
+  onDownloadCharacter?: (charItemId: string) => Promise<boolean>;
   onDeleteHeroSetPiece?: (id: string, label?: string) => void;
   onAttachPropToParent: (
     propId: string,
@@ -255,6 +257,9 @@ interface StoryLeftPanelProps {
   onChangeLookSubTab?: (tab: StoryLookSubTab) => void;
   onSelectSceneryDomain?: (domain: StorySceneryDomainId) => void;
   onToggleWorldSet?: (worldImported: boolean) => void;
+  deformableGround?: DeformableGroundConfig;
+  onChangeDeformableGround?: (patch: Partial<DeformableGroundConfig>) => void;
+  onClearDeformableGround?: () => void;
   onOpenFullWorldBuilder?: () => void;
   onOpenSunShadows?: () => void;
   onOpenSkyAtmosphere?: () => void;
@@ -307,6 +312,7 @@ export const StoryLeftPanel: React.FC<StoryLeftPanelProps> = ({
   onToggleShowLightIcons,
   onToggleLock,
   onDeleteSceneEntity,
+  onDownloadCharacter,
   onDeleteHeroSetPiece,
   onAttachPropToParent,
   onAddLight,
@@ -420,6 +426,9 @@ export const StoryLeftPanel: React.FC<StoryLeftPanelProps> = ({
   onChangeLookSubTab,
   onSelectSceneryDomain,
   onToggleWorldSet,
+  deformableGround,
+  onChangeDeformableGround,
+  onClearDeformableGround,
   onOpenFullWorldBuilder,
   onOpenSunShadows,
   onOpenSkyAtmosphere,
@@ -722,6 +731,7 @@ export const StoryLeftPanel: React.FC<StoryLeftPanelProps> = ({
             onToggleShowLightIcons={onToggleShowLightIcons}
             onToggleLock={onToggleLock}
             onDeleteSceneEntity={onDeleteSceneEntity}
+            onDownloadCharacter={onDownloadCharacter}
             onDeleteHeroSetPiece={onDeleteHeroSetPiece}
             onAttachPropToParent={onAttachPropToParent}
             onAddLight={onAddLight}
@@ -883,6 +893,9 @@ export const StoryLeftPanel: React.FC<StoryLeftPanelProps> = ({
             }
             onSelectSceneryDomain={(dom) => onSelectSceneryDomain?.(dom)}
             onToggleWorldSet={(w) => onToggleWorldSet?.(w)}
+            deformableGround={deformableGround}
+            onChangeDeformableGround={onChangeDeformableGround}
+            onClearDeformableGround={onClearDeformableGround}
             onOpenFullWorldBuilder={() => onOpenFullWorldBuilder?.()}
             isSunShadowsOpen={modifyContext?.kind === 'sunShadows'}
             onOpenSunShadows={onOpenSunShadows}

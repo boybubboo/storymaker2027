@@ -1855,6 +1855,11 @@ function instantiateFromCached(
       );
     },
     evaluateDeterministicAtTime(slot, scaledTimeSec, speed, holdPose, mirror, loop, realDt, walkGaitOverride, mixControl, presetIdOverride, cancelHipsYawDeg) {
+      if (proceduralRig && instance.activeDriver === 'clip' && mixer) {
+        mixer.stopAllAction();
+        activeClipAction = null;
+        instance.activeDriver = 'procedural';
+      }
       proceduralRig?.evaluateSlotDeterministicAtTime(
         slot,
         scaledTimeSec,

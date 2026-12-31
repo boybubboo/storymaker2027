@@ -2,6 +2,7 @@ import type {
   CustomClipSlot,
   StoryAnimationLayer,
   StoryFaceHeadPose,
+  StoryLiveDirectorDefaults,
   StoryMotionChainStep,
   StoryPuppetJointPose,
   StoryPuppetPartId,
@@ -52,9 +53,10 @@ export interface LiveDirectorConfig {
   mode: LiveDirectorMode;
   passMask: LiveDirectorPassMask;
   steeringMode: LiveDirectorSteeringMode;
-  walkSpeed: number; // m/s (0.6..3.2)
-  runSpeed: number; // m/s (2.0..6.0)
-  reverseSpeed: number; // m/s (0.4..2.0)
+  walkSpeed: number; // Overall movement speed in m/s (0.15..3.5)
+  runSpeed: number; // m/s (0.3..7.5)
+  reverseSpeed: number; // m/s (0.1..2.5)
+  stepSpeed: number; // Independent leg/arm step cadence multiplier (0.25..2.5)
   inertia: number; // 0..1 (higher = softer, more cinematic stop/start damping)
   turnSpeed: number; // 0.35..2.2 (multiplier on human pivot/arc angular rate)
   turnSmoothing: number; // 0..1 (gradual spring ease, head/shoulder lead & back-foot pivot feel)
@@ -72,6 +74,8 @@ export interface LiveDirectorConfig {
   glanceBackOnReverse: boolean;
   microSaccades: boolean;
   terrainFootIk: boolean;
+  /** Priority zero-slide foot lock: caps movement speed to physical stride reach and drives root from locked stance foot */
+  noSlideFootLock: boolean;
   walkGait: StoryWalkGaitSettings;
 }
 
@@ -90,9 +94,10 @@ export function createDefaultLiveDirectorConfig(
     mode: 'off',
     passMask: 'fullBody',
     steeringMode: 'actorFacing',
-    walkSpeed: 1.65,
-    runSpeed: 3.45,
-    reverseSpeed: 1.05,
+    walkSpeed: 1.25,
+    runSpeed: 2.6,
+    reverseSpeed: 0.85,
+    stepSpeed: 1.0,
     inertia: 0.45,
     turnSpeed: 1.0,
     turnSmoothing: 0.62,
@@ -107,7 +112,71 @@ export function createDefaultLiveDirectorConfig(
     glanceBackOnReverse: true,
     microSaccades: true,
     terrainFootIk: true,
+    noSlideFootLock: true,
     walkGait: { ...DEFAULT_STORY_WALK_GAIT, ...(walkGait ?? {}) },
+  };
+}
+
+/**
+ * Extracts the persistent per-character Live Motion Director tuning (excluding ephemeral runtime mode/pass).
+ */
+export function extractLiveDirectorDefaults(
+  config: LiveDirectorConfig
+): StoryLiveDirectorDefaults {
+  return {
+    steeringMode: config.steeringMode,
+    walkSpeed: config.walkSpeed,
+    runSpeed: config.runSpeed,
+    reverseSpeed: config.reverseSpeed,
+    stepSpeed: config.stepSpeed,
+    inertia: config.inertia,
+    turnSpeed: config.turnSpeed,
+    turnSmoothing: config.turnSmoothing,
+    proximityRadius: config.proximityRadius,
+    autoAlignWarp: config.autoAlignWarp,
+    autoStepHeightFit: config.autoStepHeightFit,
+    fallbackSpaceAction: config.fallbackSpaceAction,
+    gazeMode: config.gazeMode,
+    autoAnticipationGaze: config.autoAnticipationGaze,
+    glanceBackOnReverse: config.glanceBackOnReverse,
+    microSaccades: config.microSaccades,
+    terrainFootIk: config.terrainFootIk,
+    noSlideFootLock: config.noSlideFootLock,
+    walkGait: { ...config.walkGait },
+  };
+}
+
+/**
+ * Merges saved per-character Live Motion Director defaults onto a base config, preserving mode/passMask.
+ */
+export function applyLiveDirectorDefaults(
+  base: LiveDirectorConfig,
+  saved?: StoryLiveDirectorDefaults | null
+): LiveDirectorConfig {
+  if (!saved) return base;
+  return {
+    ...base,
+    ...(saved.steeringMode !== undefined ? { steeringMode: saved.steeringMode } : {}),
+    ...(typeof saved.walkSpeed === 'number' ? { walkSpeed: saved.walkSpeed } : {}),
+    ...(typeof saved.runSpeed === 'number' ? { runSpeed: saved.runSpeed } : {}),
+    ...(typeof saved.reverseSpeed === 'number' ? { reverseSpeed: saved.reverseSpeed } : {}),
+    ...(typeof saved.stepSpeed === 'number' ? { stepSpeed: saved.stepSpeed } : {}),
+    ...(typeof saved.inertia === 'number' ? { inertia: saved.inertia } : {}),
+    ...(typeof saved.turnSpeed === 'number' ? { turnSpeed: saved.turnSpeed } : {}),
+    ...(typeof saved.turnSmoothing === 'number' ? { turnSmoothing: saved.turnSmoothing } : {}),
+    ...(typeof saved.proximityRadius === 'number' ? { proximityRadius: saved.proximityRadius } : {}),
+    ...(typeof saved.autoAlignWarp === 'boolean' ? { autoAlignWarp: saved.autoAlignWarp } : {}),
+    ...(typeof saved.autoStepHeightFit === 'boolean' ? { autoStepHeightFit: saved.autoStepHeightFit } : {}),
+    ...(saved.fallbackSpaceAction !== undefined ? { fallbackSpaceAction: saved.fallbackSpaceAction } : {}),
+    ...(saved.gazeMode !== undefined ? { gazeMode: saved.gazeMode } : {}),
+    ...(typeof saved.autoAnticipationGaze === 'boolean' ? { autoAnticipationGaze: saved.autoAnticipationGaze } : {}),
+    ...(typeof saved.glanceBackOnReverse === 'boolean' ? { glanceBackOnReverse: saved.glanceBackOnReverse } : {}),
+    ...(typeof saved.microSaccades === 'boolean' ? { microSaccades: saved.microSaccades } : {}),
+    ...(typeof saved.terrainFootIk === 'boolean' ? { terrainFootIk: saved.terrainFootIk } : {}),
+    ...(typeof saved.noSlideFootLock === 'boolean' ? { noSlideFootLock: saved.noSlideFootLock } : {}),
+    walkGait: saved.walkGait
+      ? { ...base.walkGait, ...saved.walkGait }
+      : { ...base.walkGait },
   };
 }
 
@@ -805,6 +874,32 @@ function actionKindToClipSlot(kind: LiveDirectorContextActionKind): CustomClipSl
 }
 
 /**
+ * Computes the physical maximum ground speed (m/s) a character of leg length `legLengthMeters`
+ * can walk at a given Step Speed & Step Length without the planted stance foot sliding.
+ */
+export function computeNoSlideMaxGroundSpeed(params: {
+  legLengthMeters: number;
+  stepSpeed: number;
+  stepLengthScale: number;
+  isReversing?: boolean;
+}): { maxStepLengthMeters: number; stepDurationSec: number; maxGroundSpeed: number } {
+  const effLeg = clampNum(params.legLengthMeters, 0.24, 1.85);
+  const safeStepLenScale = clampNum(params.stepLengthScale, 0.55, 1.5);
+  const safeStepSpeed = clampNum(params.stepSpeed, 0.25, 2.5);
+  const maxStepLengthMeters = clampNum(
+    effLeg * (params.isReversing ? 0.46 : 0.62) * safeStepLenScale,
+    effLeg * 0.14,
+    effLeg * (params.isReversing ? 0.54 : 0.72)
+  );
+  const stepDurationSec = clampNum((0.52 * safeStepLenScale) / safeStepSpeed, 0.18, 1.6);
+  return {
+    maxStepLengthMeters,
+    stepDurationSec,
+    maxGroundSpeed: maxStepLengthMeters / stepDurationSec,
+  };
+}
+
+/**
  * Advances the Live Director character controller by `dt` seconds with smooth inertia damping,
  * stride-locked walk/run/reverse phase, motion-warped proximity actions, and living natural gaze.
  */
@@ -979,10 +1074,15 @@ export function stepLiveDirectorFrame(params: {
       const prevYaw = runtime.yawRad;
       const curLinSpeed = Math.hypot(runtime.velXZ[0], runtime.velXZ[1]);
 
-      // Back-foot / stance-phase pivot pulse: peaks twice per stride cycle when one foot is planted
+      // Back-foot / stance-phase pivot pulse: peaks twice per stride cycle when one foot is planted.
+      // In actorFacing mode keep turning fluid and continuous while Left/Right is held.
       const stancePulse = Math.abs(Math.cos(runtime.stridePhaseSec * Math.PI * 2));
       const stancePivotFactor =
-        curLinSpeed > 0.12 || runtime.pivotStepWeight > 0.15
+        config.steeringMode === 'actorFacing'
+          ? curLinSpeed > 0.12 || runtime.pivotStepWeight > 0.15
+            ? lerpNum(1.0, 0.92 + 0.14 * stancePulse, turnSmooth * 0.5)
+            : 1.0
+          : curLinSpeed > 0.12 || runtime.pivotStepWeight > 0.15
           ? lerpNum(1.0, 0.7 + 0.5 * stancePulse, turnSmooth * 0.85)
           : 1.0;
 
@@ -992,11 +1092,11 @@ export function stepLiveDirectorFrame(params: {
       //  - Standing pivot steps incrementally at a comfortable human cadence (~1.85 rad/s * turnSpeed)
       const baseHumanTurnRad =
         curLinSpeed < 0.3
-          ? 1.85
+          ? 1.95
           : curLinSpeed <= config.walkSpeed * 1.15
           ? 2.25
           : 2.25 / (1 + Math.max(0, curLinSpeed - config.walkSpeed) * 0.28 * (0.45 + turnSmooth * 0.8));
-      const smoothRateScale = lerpNum(1.35, 0.68, turnSmooth);
+      const smoothRateScale = lerpNum(1.35, 0.72, turnSmooth);
       const maxTurnRateRad = baseHumanTurnRad * turnSpeedMult * smoothRateScale * stancePivotFactor;
 
       let desiredYawVel = 0;
@@ -1004,15 +1104,34 @@ export function stepLiveDirectorFrame(params: {
       let desiredVz = 0;
       let nextTurnIntentRad = 0;
 
+      const noSlideOn = config.noSlideFootLock !== false;
+      const noSlideFwdCap = computeNoSlideMaxGroundSpeed({
+        legLengthMeters,
+        stepSpeed: config.stepSpeed ?? 1.0,
+        stepLengthScale: config.walkGait.stepLength ?? 1.0,
+        isReversing: false,
+      }).maxGroundSpeed;
+      const noSlideRevCap = computeNoSlideMaxGroundSpeed({
+        legLengthMeters,
+        stepSpeed: config.stepSpeed ?? 1.0,
+        stepLengthScale: config.walkGait.stepLength ?? 1.0,
+        isReversing: true,
+      }).maxGroundSpeed;
+      const effWalkSpeed = noSlideOn ? Math.min(config.walkSpeed, noSlideFwdCap) : config.walkSpeed;
+      const effRunSpeed = noSlideOn ? Math.min(config.runSpeed, noSlideFwdCap) : config.runSpeed;
+      const effReverseSpeed = noSlideOn
+        ? Math.min(config.reverseSpeed, noSlideRevCap)
+        : config.reverseSpeed;
+
       if (config.steeringMode === 'actorFacing') {
-        // Puppet / Actor-Facing steering: Left/Right incrementally rotate with spring ease; Down backs up!
+        // Puppet / Actor-Facing steering: Left/Right turn fluidly as long as held; Back walks backwards!
         if (inStrafe !== 0) {
-          // Left (+1 yaw in +Z forward), Right (-1 yaw)
+          // Left (+1 yaw CCW around +Y), Right (-1 yaw CW around +Y)
           desiredYawVel = -inStrafe * maxTurnRateRad;
           nextTurnIntentRad = -inStrafe * (0.55 + turnSmooth * 0.35);
         }
-        // Second-order angular inertia (gradual ramp-up and settle!)
-        const angTau = 0.032 + turnSmooth * 0.22;
+        // Smooth responsive angular inertia: begins turning fluidly right away and settles cleanly on release
+        const angTau = 0.025 + turnSmooth * 0.13;
         const angAlpha = 1 - Math.exp(-dt / angTau);
         runtime.yawVelRad += (desiredYawVel - runtime.yawVelRad) * angAlpha;
         if (Math.abs(runtime.yawVelRad) < 0.004 && inStrafe === 0) {
@@ -1023,7 +1142,7 @@ export function stepLiveDirectorFrame(params: {
         const fx = Math.sin(runtime.yawRad);
         const fz = Math.cos(runtime.yawRad);
         if (inFwd > 0) {
-          const spd = input.run ? config.runSpeed : config.walkSpeed;
+          const spd = input.run ? effRunSpeed : effWalkSpeed;
           // Gentle natural slowdown while executing a hard turning carve
           const carveFactor =
             1 - clampNum(Math.abs(runtime.yawVelRad) / 4.2, 0, 0.28) * turnSmooth;
@@ -1031,8 +1150,8 @@ export function stepLiveDirectorFrame(params: {
           desiredVz = fz * spd * carveFactor;
         } else if (inFwd < 0) {
           isReversing = true;
-          desiredVx = -fx * config.reverseSpeed;
-          desiredVz = -fz * config.reverseSpeed;
+          desiredVx = -fx * effReverseSpeed;
+          desiredVz = -fz * effReverseSpeed;
         }
       } else {
         // Camera-Relative steering with biomechanical curved turns & back-foot pivots
@@ -1061,8 +1180,8 @@ export function stepLiveDirectorFrame(params: {
             runtime.nearestCandidate.distance < 1.6;
           if ((input.backLock && moveVsFaceDot < -0.25) || backingNearSit) {
             isReversing = true;
-            desiredVx = wishX * config.reverseSpeed;
-            desiredVz = wishZ * config.reverseSpeed;
+            desiredVx = wishX * effReverseSpeed;
+            desiredVz = wishZ * effReverseSpeed;
             desiredYawVel = 0;
           } else {
             const targetYaw = Math.atan2(wishX, wishZ);
@@ -1093,7 +1212,7 @@ export function stepLiveDirectorFrame(params: {
             // Align travel direction with actual facing during gradual turns (no sideways sliding!)
             const newFx = Math.sin(runtime.yawRad);
             const newFz = Math.cos(runtime.yawRad);
-            const spd = input.run ? config.runSpeed : config.walkSpeed;
+            const spd = input.run ? effRunSpeed : effWalkSpeed;
             const alignCos = Math.cos(headingErr);
             // On sharp >45° turnarounds, briefly ease linear speed so the actor pivots cleanly on the back foot
             const turnSlowdown = lerpNum(
@@ -1165,6 +1284,8 @@ export function stepLiveDirectorFrame(params: {
       runtime.pivotStepWeight +=
         (pivotTarget - runtime.pivotStepWeight) * (1 - Math.exp(-dt / 0.09));
 
+      const stepSpeedMult = clampNum(config.stepSpeed ?? 1.0, 0.2, 3.0);
+
       if (finalSpeed > 0.08) {
         moveDirXZ = [runtime.velXZ[0] / finalSpeed, runtime.velXZ[1] / finalSpeed];
         const isRunningNow = !isReversing && finalSpeed > (config.walkSpeed + config.runSpeed) * 0.48;
@@ -1172,19 +1293,24 @@ export function stepLiveDirectorFrame(params: {
         outSlot = isRunningNow ? 'run' : 'walk';
         isLocomotion = true;
 
-        // Stride-locked phase accumulation: combines linear travel + pivot angular step (zero foot sliding!)
-        const metersPerCycle = Math.max(
-          0.65,
-          (isRunningNow ? 2.15 : isReversing ? 0.95 : 1.38) *
-            clampNum(config.walkGait.stepLength ?? 1.0, 0.55, 1.55)
+        // Independent Movement Speed vs Step Speed:
+        //  - Movement Speed (walkSpeed/reverseSpeed/runSpeed) controls ground travel speed
+        //  - Step Speed (stepSpeed) independently controls leg/arm cycle rate (ramped smoothly by inertia ratio)
+        const activeTargetSpeed = Math.max(
+          0.12,
+          isRunningNow ? effRunSpeed : isReversing ? effReverseSpeed : effWalkSpeed
         );
-        const pivotPhaseAdd = absTurnRate * 0.14 * dt;
-        const phaseDelta = (finalSpeed / metersPerCycle) * dt + pivotPhaseAdd;
+        const speedRatio = clampNum(finalSpeed / activeTargetSpeed, 0, 1.5);
+        const stepLenNorm = clampNum(config.walkGait.stepLength ?? 1.0, 0.55, 1.55);
+        const baseCyclesPerSec =
+          (isRunningNow ? 1.55 : isReversing ? 0.95 : 1.08) / stepLenNorm;
+        const pivotPhaseAdd = absTurnRate * 0.14 * stepSpeedMult * dt;
+        const phaseDelta = speedRatio * baseCyclesPerSec * stepSpeedMult * dt + pivotPhaseAdd;
         // Reverse walk plays walk phase smoothly backward!
         runtime.stridePhaseSec += isReversing ? -phaseDelta : phaseDelta;
         if (runtime.stridePhaseSec < 0) runtime.stridePhaseSec += 1000;
         outAnimTimeSec = runtime.stridePhaseSec;
-        outSpeedScale = clampNum(finalSpeed / Math.max(0.5, config.walkSpeed), 0.4, 2.2);
+        outSpeedScale = clampNum(speedRatio * stepSpeedMult, 0.25, 2.5);
 
         // Physically grounded centripetal banking lean (proportional to speed * turnRate!) + torso lead twist
         const speedNorm = clampNum(finalSpeed / Math.max(0.8, config.walkSpeed), 0.25, 2.1);
@@ -1210,10 +1336,10 @@ export function stepLiveDirectorFrame(params: {
         runtime.phase = 'walk';
         outSlot = 'walk';
         isLocomotion = true;
-        const pivotStepRate = Math.max(0.45, absTurnRate * 0.48);
+        const pivotStepRate = Math.max(0.35, absTurnRate * 0.48) * stepSpeedMult;
         runtime.stridePhaseSec += pivotStepRate * dt;
         outAnimTimeSec = runtime.stridePhaseSec;
-        outSpeedScale = clampNum(pivotStepRate, 0.45, 1.15);
+        outSpeedScale = clampNum(pivotStepRate, 0.25, 2.2);
 
         // Compact step-in-place gait so feet pick up neatly without striding forward!
         gaitOverride = {
@@ -1650,19 +1776,23 @@ export function compileLiveDirectorTake(params: {
     return { slot: 'idle', label: 'Idle', loop: true, holdPose: false };
   };
 
+  const compiledStepSpeed = clampNum(config.stepSpeed ?? 1.0, 0.25, 2.5);
   for (const s of ordered) {
     const info = segLabelFor(s);
     const prev = segs[segs.length - 1];
+    const sampleStepRate = s.isReversing
+      ? 0.85 * compiledStepSpeed
+      : clampNum((s.speed / Math.max(0.15, config.walkSpeed)) * compiledStepSpeed, 0.35, 2.5);
     if (prev && prev.slot === info.slot && prev.label === info.label && prev.isReversing === s.isReversing) {
       prev.endNorm = s.timeNorm;
-      prev.speed = (prev.speed + Math.max(0.5, s.speed / Math.max(0.5, config.walkSpeed))) * 0.5;
+      prev.speed = (prev.speed + sampleStepRate) * 0.5;
     } else {
       segs.push({
         slot: info.slot,
         label: info.label,
         startNorm: s.timeNorm,
         endNorm: s.timeNorm,
-        speed: s.isReversing ? 0.85 : clampNum(s.speed / Math.max(0.5, config.walkSpeed), 0.75, 1.8),
+        speed: sampleStepRate,
         isReversing: s.isReversing,
         loop: info.loop,
         holdPose: info.holdPose,

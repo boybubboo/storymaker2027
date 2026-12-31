@@ -5,8 +5,10 @@ import {
   Bug,
   Camera,
   CameraOff,
+  Check,
   ChevronDown,
   ChevronRight,
+  Download,
   Eye,
   EyeOff,
   Feather,
@@ -17,6 +19,7 @@ import {
   Lightbulb,
   LightbulbOff,
   Link2,
+  Loader2,
   Lock,
   Mountain,
   RotateCcw,
@@ -89,6 +92,7 @@ export interface StoryLeftSceneTabProps {
   onToggleShowLightIcons?: () => void;
   onToggleLock: (id: string, kind: 'sceneItem' | 'light' | 'lightShaft' | 'camera') => void;
   onDeleteSceneEntity: (id: string, kind: 'sceneItem' | 'light' | 'lightShaft' | 'camera') => void;
+  onDownloadCharacter?: (charItemId: string) => Promise<boolean>;
   onDeleteHeroSetPiece?: (id: string, label?: string) => void;
   onAttachPropToParent: (
     propId: string,
@@ -127,6 +131,7 @@ export const StoryLeftSceneTab: React.FC<StoryLeftSceneTabProps> = ({
   onToggleShowLightIcons,
   onToggleLock,
   onDeleteSceneEntity,
+  onDownloadCharacter,
   onDeleteHeroSetPiece,
   onAttachPropToParent,
   onAddLight,
@@ -148,6 +153,8 @@ export const StoryLeftSceneTab: React.FC<StoryLeftSceneTabProps> = ({
 }) => {
   const [sceneFilter, setSceneFilter] = useState<SceneFilterKind>('all');
   const [sceneSearch, setSceneSearch] = useState('');
+  const [downloadingCharId, setDownloadingCharId] = useState<string | null>(null);
+  const [downloadedCharId, setDownloadedCharId] = useState<string | null>(null);
   const [dragPropId, setDragPropId] = useState<string | null>(null);
   const [dropCharId, setDropCharId] = useState<string | null>(null);
   const [setsOpen, setSetsOpen] = useState(true);
@@ -311,6 +318,7 @@ export const StoryLeftSceneTab: React.FC<StoryLeftSceneTabProps> = ({
       onCamView?: () => void;
       isSolo?: boolean;
       onToggleSolo?: () => void;
+      extraActions?: React.ReactNode;
     }
   ) => {
     const isSelected = selectedIds.includes(id);
@@ -395,6 +403,7 @@ export const StoryLeftSceneTab: React.FC<StoryLeftSceneTabProps> = ({
         </div>
 
         <div className="flex items-center gap-0.5 shrink-0">
+          {opts?.extraActions}
           {opts?.onCamView && !isLiveCam && (
             <button
               type="button"
@@ -974,6 +983,9 @@ export const StoryLeftSceneTab: React.FC<StoryLeftSceneTabProps> = ({
                     p.parentItemId === char.id &&
                     (!sceneQ || p.name.toLowerCase().includes(sceneQ))
                 );
+                const canDownloadChar = Boolean(onDownloadCharacter && char.customAssetId);
+                const isDownloadingThis = downloadingCharId === char.id;
+                const isDownloadedThis = downloadedCharId === char.id;
                 return (
                   <div key={char.id} className="space-y-1">
                     {renderItemRow(
@@ -984,7 +996,43 @@ export const StoryLeftSceneTab: React.FC<StoryLeftSceneTabProps> = ({
                       <User size={14} />,
                       char.visible,
                       Boolean(char.locked),
-                      { isCharacterDropTarget: true }
+                      {
+                        isCharacterDropTarget: true,
+                        extraActions: canDownloadChar ? (
+                          <button
+                            type="button"
+                            disabled={isDownloadingThis}
+                            onClick={async (e) => {
+                              e.stopPropagation();
+                              if (!onDownloadCharacter || isDownloadingThis) return;
+                              setDownloadingCharId(char.id);
+                              try {
+                                const saved = await onDownloadCharacter(char.id);
+                                if (saved) {
+                                  setDownloadedCharId(char.id);
+                                  window.setTimeout(() => {
+                                    setDownloadedCharId((cur) => (cur === char.id ? null : cur));
+                                  }, 2200);
+                                }
+                              } finally {
+                                setDownloadingCharId((cur) => (cur === char.id ? null : cur));
+                              }
+                            }}
+                            title={`Save & download ${char.name} locally as a complete .character.zip package with all modifications`}
+                            aria-label={`Download complete character ${char.name}`}
+                            className="px-1.5 py-0.5 mr-0.5 rounded-md bg-[#F3C454] hover:bg-[#F7D275] active:scale-95 text-[#171C18] border border-[#856A28] inline-flex items-center gap-0.5 text-[10px] font-black shadow-sm transition-all disabled:opacity-60"
+                          >
+                            {isDownloadingThis ? (
+                              <Loader2 size={11} className="animate-spin" />
+                            ) : isDownloadedThis ? (
+                              <Check size={11} />
+                            ) : (
+                              <Download size={11} />
+                            )}
+                            <span>{isDownloadedThis ? 'Saved' : 'Save'}</span>
+                          </button>
+                        ) : undefined,
+                      }
                     )}
                     {children.map((child) => {
                       const jointLabel =

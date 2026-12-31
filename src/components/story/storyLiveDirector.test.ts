@@ -12,6 +12,10 @@ import {
   type LiveDirectorInputState,
   type LiveDirectorRecordedSample,
 } from './storyLiveDirector';
+import {
+  createLiveDirectorFootLockState,
+  stepLiveDirectorFootLockTargets,
+} from '../../three/story/storyFullBodyIK';
 import type { StageSenseScannedTarget } from './storyStageSense';
 import type { StorySceneItem } from '../../types/maker';
 
@@ -489,6 +493,148 @@ describe('Live Motion Director engine', () => {
     assert.ok(
       Math.abs(rtFast.yawRad) > Math.abs(rtPivot.yawRad) * 1.35,
       'Higher turnSpeed + lower turnSmoothing should produce a noticeably faster turn'
+    );
+  });
+
+  it('decouples Movement Speed (ground travel) from Step Speed (leg cadence)', () => {
+    const runWalk = (walkSpeed: number, stepSpeed: number) => {
+      const cfg = createDefaultLiveDirectorConfig();
+      cfg.mode = 'rehearse';
+      cfg.steeringMode = 'actorFacing';
+      cfg.walkSpeed = walkSpeed;
+      cfg.stepSpeed = stepSpeed;
+      const rt = createLiveDirectorRuntime('char_speed', [0, 0, 0], 0);
+      for (let i = 0; i < 60; i++) {
+        stepLiveDirectorFrame({
+          runtime: rt,
+          config: cfg,
+          input: makeEmptyInput({ forward: true }),
+          dt: 1 / 60,
+          playheadNorm: i / 300,
+          sceneDurationSec: 10,
+          isRecordingNow: false,
+          stageSenseTargets: [],
+          sampleGroundY: () => 0,
+        });
+      }
+      return { dist: rt.pos[2], phase: rt.stridePhaseSec };
+    };
+
+    const base = runWalk(1.2, 1.0);
+    const slowMove = runWalk(0.4, 1.0);
+    const fastStep = runWalk(0.4, 1.8);
+
+    // Lowering Movement Speed reduces ground travel ~3x while keeping Step Speed cadence intact
+    assert.ok(
+      slowMove.dist < base.dist * 0.4,
+      `Expected lower Movement Speed to travel much less (${slowMove.dist.toFixed(3)} vs ${base.dist.toFixed(3)})`
+    );
+    assert.ok(
+      Math.abs(slowMove.phase - base.phase) < 0.08,
+      `Expected Step Speed cadence to stay consistent when changing Movement Speed (${slowMove.phase.toFixed(3)} vs ${base.phase.toFixed(3)})`
+    );
+    // Raising Step Speed speeds up leg cadence without changing ground travel
+    assert.ok(
+      fastStep.phase > slowMove.phase * 1.65,
+      `Expected higher Step Speed to advance stride phase faster (${fastStep.phase.toFixed(3)} vs ${slowMove.phase.toFixed(3)})`
+    );
+    assert.ok(
+      Math.abs(fastStep.dist - slowMove.dist) < 0.01,
+      `Expected Step Speed not to alter ground travel (${fastStep.dist.toFixed(3)} vs ${slowMove.dist.toFixed(3)})`
+    );
+  });
+
+  it('locks stance foot XZ strictly to ground with zero slide until opposite lead foot contacts and takes over', () => {
+    const fl = createLiveDirectorFootLockState();
+    let actorZ = 0;
+    const speed = 1.0;
+    const dt = 1 / 60;
+
+    let lockedFootId: 'leftFoot' | 'rightFoot' | null = null;
+    let lockedXZ: [number, number] | null = null;
+    let handoffCount = 0;
+    let maxSlideDuringStance = 0;
+    let sawLateralHipShiftOverStance = false;
+
+    for (let i = 0; i < 120; i++) {
+      actorZ += speed * dt;
+      const res = stepLiveDirectorFootLockTargets({
+        state: fl,
+        dt,
+        isLocomotion: true,
+        isReversing: false,
+        actorPosXZ: [0, actorZ],
+        visualYawRad: 0,
+        linearSpeed: speed,
+        stepSpeed: 1.0,
+        stepLengthScale: 1.0,
+        swayScale: 0.65,
+        kneeLiftScale: 1.0,
+        legLengthMeters: 0.86,
+        halfStanceW: 0.12,
+        leftAnkleRestY: 0.08,
+        rightAnkleRestY: 0.08,
+        sampleGroundY: () => 0,
+      });
+
+      if (res.didHandoff || lockedFootId === null) {
+        if (res.didHandoff) handoffCount++;
+        lockedFootId = res.stanceFoot;
+        lockedXZ = [res.stanceWorldPos[0], res.stanceWorldPos[2]];
+      } else {
+        assert.equal(res.stanceFoot, lockedFootId);
+        const slide = Math.hypot(
+          res.stanceWorldPos[0] - lockedXZ![0],
+          res.stanceWorldPos[2] - lockedXZ![1]
+        );
+        maxSlideDuringStance = Math.max(maxSlideDuringStance, slide);
+      }
+
+      // Check that pelvis shifts laterally toward the hip of the locked stance foot at mid-stance
+      if (res.stepProgress > 0.35 && res.stepProgress < 0.65) {
+        const expectedSign = res.stanceFoot === 'leftFoot' ? 1 : -1;
+        if (Math.sign(res.hipTargetWorldPos[0]) === expectedSign && Math.abs(res.hipTargetWorldPos[0]) > 0.02) {
+          sawLateralHipShiftOverStance = true;
+        }
+      }
+    }
+
+    assert.equal(maxSlideDuringStance, 0, `Expected 0.000m stance foot slide, got ${maxSlideDuringStance}`);
+    assert.ok(handoffCount >= 2, `Expected alternating stance handoffs across 2s walk, got ${handoffCount}`);
+    assert.ok(sawLateralHipShiftOverStance, 'Expected pelvis to shift laterally onto the hip of the locked stance foot');
+  });
+
+  it('caps excessive Movement Speed when No-Slide Foot Lock is enabled so feet cannot slide', () => {
+    const runWithCap = (noSlideFootLock: boolean) => {
+      const cfg = createDefaultLiveDirectorConfig();
+      cfg.mode = 'rehearse';
+      cfg.steeringMode = 'actorFacing';
+      cfg.walkSpeed = 3.2; // Far faster than a 0.55m leg can step at 0.8x Step Speed
+      cfg.stepSpeed = 0.8;
+      cfg.noSlideFootLock = noSlideFootLock;
+      const rt = createLiveDirectorRuntime('char_cap', [0, 0, 0], 0);
+      for (let i = 0; i < 60; i++) {
+        stepLiveDirectorFrame({
+          runtime: rt,
+          config: cfg,
+          input: makeEmptyInput({ forward: true }),
+          dt: 1 / 60,
+          playheadNorm: i / 300,
+          sceneDurationSec: 10,
+          isRecordingNow: false,
+          stageSenseTargets: [],
+          sampleGroundY: () => 0,
+          legLengthMeters: 0.55,
+        });
+      }
+      return rt.pos[2];
+    };
+
+    const uncappedDist = runWithCap(false);
+    const cappedDist = runWithCap(true);
+    assert.ok(
+      cappedDist < uncappedDist * 0.45,
+      `Expected No-Slide Foot Lock to cap excessive speed (${cappedDist.toFixed(3)}m vs uncapped ${uncappedDist.toFixed(3)}m)`
     );
   });
 });

@@ -1339,6 +1339,8 @@ export interface StorySceneItem {
   /** Motion chaining queue */
   motionChain?: StoryMotionChainStep[];
   motionChainLoop?: boolean;
+  /** Per-character Live Motion Director defaults (movement speed, step speed, steering, walk feel) */
+  liveDirectorDefaults?: StoryLiveDirectorDefaults;
   /** Facial expression, speech & viseme state */
   expressionId?: string;
   visemeId?: string;
@@ -1409,6 +1411,28 @@ export interface StorySceneItem {
  * Character Modify Pre-Flight panel and automatically applied whenever the
  * character is loaded into a new animation or movie scene.
  */
+export interface StoryLiveDirectorDefaults {
+  steeringMode?: 'actorFacing' | 'cameraRelative';
+  walkSpeed?: number;
+  runSpeed?: number;
+  reverseSpeed?: number;
+  stepSpeed?: number;
+  inertia?: number;
+  turnSpeed?: number;
+  turnSmoothing?: number;
+  proximityRadius?: number;
+  autoAlignWarp?: boolean;
+  autoStepHeightFit?: boolean;
+  fallbackSpaceAction?: 'jump' | 'wave' | 'talk' | 'sit' | 'dance' | 'attack';
+  gazeMode?: 'pathAhead' | 'activeProp' | 'camera' | 'cursor';
+  autoAnticipationGaze?: boolean;
+  glanceBackOnReverse?: boolean;
+  microSaccades?: boolean;
+  terrainFootIk?: boolean;
+  noSlideFootLock?: boolean;
+  walkGait?: StoryWalkGaitSettings;
+}
+
 export interface StoryCharacterDefaults {
   scale?: [number, number, number];
   rotationDeg?: [number, number, number];
@@ -1436,6 +1460,7 @@ export interface StoryCharacterDefaults {
   springBoneChains?: StorySpringBoneChain[];
   motionChain?: StoryMotionChainStep[];
   motionChainLoop?: boolean;
+  liveDirectorDefaults?: StoryLiveDirectorDefaults;
   savedAt?: string;
 }
 

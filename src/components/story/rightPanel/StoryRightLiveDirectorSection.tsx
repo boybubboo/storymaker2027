@@ -1,6 +1,7 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ArrowRightCircle,
+  Check,
   Circle,
   Compass,
   Eye,
@@ -11,6 +12,7 @@ import {
   Layers,
   Play,
   RotateCcw,
+  Save,
   Sparkles,
   Square,
   User,
@@ -28,6 +30,7 @@ import {
   EMBOSSED_TAB_YELLOW,
 } from '../../world/DrawnWorldIcons';
 import {
+  computeNoSlideMaxGroundSpeed,
   type LiveDirectorConfig,
   type LiveDirectorContextActionKind,
   type LiveDirectorGazeMode,
@@ -67,6 +70,7 @@ export interface StoryRightLiveDirectorSectionProps {
   ) => void;
   onUndoLastTake?: () => void;
   onCarryEndPoseToNextScene?: (charId: string) => void;
+  onSaveToCharacter?: (charId: string) => void;
 }
 
 const FALLBACK_ACTION_OPTIONS: Array<{
@@ -108,7 +112,9 @@ export const StoryRightLiveDirectorSection: React.FC<
   onTriggerAction,
   onUndoLastTake,
   onCarryEndPoseToNextScene,
+  onSaveToCharacter,
 }) => {
+  const [savedFlash, setSavedFlash] = useState(false);
   const characters = useMemo(
     () => sceneState.items.filter((item) => item.kind === 'character'),
     [sceneState.items]
@@ -512,14 +518,61 @@ export const StoryRightLiveDirectorSection: React.FC<
 
         <div className="space-y-2">
           <SliderNumericPair
-            label="Walk Speed"
-            value={config.walkSpeed}
-            min={0.6}
-            max={3.2}
+            label="Movement Speed"
+            value={Number(config.walkSpeed.toFixed(2))}
+            min={0.15}
+            max={3.5}
             step={0.05}
             unit="m/s"
-            onChange={(v) => onChangeConfig({ walkSpeed: v })}
+            onChange={(v) =>
+              onChangeConfig({
+                walkSpeed: v,
+                reverseSpeed: Number(Math.max(0.1, v * 0.68).toFixed(2)),
+                runSpeed: Number(Math.max(0.3, v * 2.08).toFixed(2)),
+              })
+            }
           />
+          <SliderNumericPair
+            label="Step Speed (Leg Cadence)"
+            value={Number((config.stepSpeed ?? 1.0).toFixed(2))}
+            min={0.25}
+            max={2.5}
+            step={0.05}
+            unit="×"
+            onChange={(v) => onChangeConfig({ stepSpeed: v })}
+          />
+          {(() => {
+            const noSlideOn = config.noSlideFootLock !== false;
+            const estCap = computeNoSlideMaxGroundSpeed({
+              legLengthMeters: 0.78,
+              stepSpeed: config.stepSpeed ?? 1.0,
+              stepLengthScale: config.walkGait.stepLength ?? 1.0,
+            }).maxGroundSpeed;
+            const isCapped = noSlideOn && config.walkSpeed > estCap + 0.04;
+            return (
+              <div className="space-y-1">
+                <label className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[#E6F0E4] dark:bg-[#15251B] border border-[#2BB673]/60 text-[10.5px] font-extrabold text-slate-800 dark:text-[#E5ECE6] cursor-pointer">
+                  <span className="inline-flex items-center gap-1.5">
+                    <input
+                      type="checkbox"
+                      checked={noSlideOn}
+                      onChange={(e) => onChangeConfig({ noSlideFootLock: e.target.checked })}
+                      className="accent-[#2BB673]"
+                    />
+                    <span>No-Slide Foot Lock</span>
+                  </span>
+                  <span className="text-[9.5px] font-bold text-[#208A56] dark:text-[#2BB673]">
+                    {noSlideOn ? 'Priority On' : 'Off'}
+                  </span>
+                </label>
+                {isCapped && (
+                  <div className="px-2 py-1 rounded-md bg-[#DEC37E]/20 border border-[#DEC37E]/50 text-[9.5px] font-bold text-[#856A28] dark:text-[#DEC37E]">
+                    Speed capped (~{estCap.toFixed(2)} m/s) to prevent foot sliding — raise Step Speed to walk faster.
+                  </div>
+                )}
+              </div>
+            );
+          })()}
           <SliderNumericPair
             label="Turn Speed (Pivot Rate)"
             value={Number((config.turnSpeed ?? 1.0).toFixed(2))}
@@ -581,6 +634,31 @@ export const StoryRightLiveDirectorSection: React.FC<
               onChange={(v) => patchGait({ stepLength: v })}
             />
           </div>
+
+          {onSaveToCharacter && targetChar && (
+            <button
+              type="button"
+              onClick={() => {
+                onSaveToCharacter(targetChar.id);
+                setSavedFlash(true);
+                window.setTimeout(() => setSavedFlash(false), 1800);
+              }}
+              className="w-full py-1.5 px-2.5 rounded-lg bg-[#2BB673]/20 hover:bg-[#2BB673]/30 border border-[#2BB673]/60 text-[10.5px] font-black text-slate-900 dark:text-[#E5ECE6] inline-flex items-center justify-center gap-1.5 transition-colors"
+              title="Saves Movement Speed, Step Speed, Steering, Walk Style, and Gaze into this character's defaults (included in .character.zip exports)"
+            >
+              {savedFlash ? (
+                <>
+                  <Check size={12} className="text-[#2BB673]" />
+                  <span>Saved Motion Settings to {targetChar.name}</span>
+                </>
+              ) : (
+                <>
+                  <Save size={12} className="text-[#2BB673]" />
+                  <span>Save Motion Settings to Character</span>
+                </>
+              )}
+            </button>
+          )}
         </div>
       </div>
 
