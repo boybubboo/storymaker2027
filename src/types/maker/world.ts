@@ -927,6 +927,20 @@ export interface WaterBodyConfig {
   surfaceReflection?: number;
   /** Underwater light caustic brightness on shallow pebble beds (0..1.6) */
   causticStrength?: number;
+  /** Soft optical shoreline edge feather distance in meters (0.06..1.5, eliminates hard film edge) */
+  shoreFade?: number;
+  /** Capillary micro-ripple grain scale multiplier (0.35..2.5) */
+  rippleScale?: number;
+  /** Cellular bubble-pore foam breakup & lacy draining (0..1) */
+  foamBreakup?: number;
+  /** Snell underwater bed refraction distortion strength (0..1.5) */
+  refractionStrength?: number;
+  /** GGX sunlit water micro-glint brilliance (0..1.8) */
+  sunGlint?: number;
+  /** Concentric falling raindrop ripple rings on the water surface (0..1) */
+  rainRipples?: number;
+  /** Couple raindrop ripples, sun/moon glints, and seasonal canopy reflections to live glade weather & time of day */
+  atmosphereSync?: boolean;
   /** Native fish palette/scale style for this water body */
   fishSpecies?: 'minnows' | 'koi' | 'mixed';
   depth: number; // 0.3..5.0m
@@ -1100,6 +1114,22 @@ export interface WaterMakerConfig {
   surfaceReflection?: number;
   /** Underwater shallow light caustic sparkle on pebbles (0..1.6) */
   causticStrength?: number;
+  /** Active WateryJS optical look preset id (optional) */
+  wateryPresetId?: string;
+  /** Soft optical shoreline edge feather distance in meters (0.06..1.5, eliminates hard film edge) */
+  shoreFade?: number;
+  /** Capillary micro-ripple grain scale multiplier (0.35..2.5) */
+  rippleScale?: number;
+  /** Cellular bubble-pore foam breakup & lacy draining (0..1) */
+  foamBreakup?: number;
+  /** Snell underwater bed refraction distortion strength (0..1.5) */
+  refractionStrength?: number;
+  /** GGX sunlit water micro-glint brilliance (0..1.8) */
+  sunGlint?: number;
+  /** Concentric falling raindrop ripple rings on the water surface (0..1) */
+  rainRipples?: number;
+  /** Couple raindrop ripples, sun/moon glints, and seasonal canopy reflections to live glade weather & time of day */
+  atmosphereSync?: boolean;
   /** Shoreline & whitewater foam intensity (0..1.5) */
   foamAmount: number;
   /** Wave oscillation speed (0..2.5) */

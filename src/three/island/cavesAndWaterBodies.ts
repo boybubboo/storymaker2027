@@ -2704,6 +2704,13 @@ export interface WaterBodyUniformBundle {
   uFoliageRefl: { value: number };
   uSurfaceRefl: { value: number };
   uCaustics: { value: number };
+  uShoreFade: { value: number };
+  uRippleScale: { value: number };
+  uFoamBreakup: { value: number };
+  uRefractionStrength: { value: number };
+  uSunGlint: { value: number };
+  uRainRipples: { value: number };
+  uAtmosphereSync: { value: number };
   uDepth: { value: number };
   uFoam: { value: number };
   uWaveSpeed: { value: number };
@@ -3054,7 +3061,14 @@ export function buildWaterBodiesGroup(
     const uFoliageRefl = uniform(THREE.MathUtils.clamp(wb.foliageReflection ?? 0.85, 0, 1.5));
     const initSurfaceRefl = THREE.MathUtils.clamp(wb.surfaceReflection ?? 0.72, 0, 1.5);
     const uSurfaceRefl = uniform(initSurfaceRefl);
-    const uCaustics = uniform(THREE.MathUtils.clamp(wb.causticStrength ?? 0.9, 0, 1.6));
+    const uCaustics = uniform(THREE.MathUtils.clamp(wb.causticStrength ?? 0.95, 0, 1.6));
+    const uShoreFade = uniform(THREE.MathUtils.clamp(wb.shoreFade ?? 0.36, 0.05, 1.5));
+    const uRippleScale = uniform(THREE.MathUtils.clamp(wb.rippleScale ?? 1.0, 0.35, 2.5));
+    const uFoamBreakup = uniform(THREE.MathUtils.clamp(wb.foamBreakup ?? 0.72, 0, 1));
+    const uRefractionStrength = uniform(THREE.MathUtils.clamp(wb.refractionStrength ?? 0.78, 0, 1.5));
+    const uSunGlint = uniform(THREE.MathUtils.clamp(wb.sunGlint ?? 1.0, 0, 1.8));
+    const uRainRipples = uniform(THREE.MathUtils.clamp(wb.rainRipples ?? 0.0, 0, 1));
+    const uAtmosphereSync = uniform(wb.atmosphereSync !== false ? 1.0 : 0.0);
     const uSurfaceY = uniform(IslandTerrain.waterLevel + (wb.waterLevelOffset ?? 0) + 0.03);
     const uDepth = uniform(Math.max(0.05, wb.depth));
     const uFoam = uniform(Math.max(0, wb.foamAmount));
@@ -3092,6 +3106,13 @@ export function buildWaterBodiesGroup(
       foliageReflectionNode: uFoliageRefl,
       surfaceReflectionNode: uSurfaceRefl,
       causticStrengthNode: uCaustics,
+      shoreFadeNode: uShoreFade,
+      rippleScaleNode: uRippleScale,
+      foamBreakupNode: uFoamBreakup,
+      refractionStrengthNode: uRefractionStrength,
+      sunGlintNode: uSunGlint,
+      rainRipplesNode: uRainRipples,
+      atmosphereSyncNode: uAtmosphereSync,
       foamAmountNode: uFoam,
       waveSpeedNode: uWaveSpeed,
       windRippleNode: uWindRipple,
@@ -3195,6 +3216,13 @@ export function buildWaterBodiesGroup(
       uFoliageRefl,
       uSurfaceRefl,
       uCaustics,
+      uShoreFade,
+      uRippleScale,
+      uFoamBreakup,
+      uRefractionStrength,
+      uSunGlint,
+      uRainRipples,
+      uAtmosphereSync,
       uDepth,
       uFoam,
       uWaveSpeed,
@@ -3218,13 +3246,20 @@ export function buildWaterBodiesGroup(
         b.uWaterCol.value.set(wb.waterColor);
         b.uMurkCol.value.set(wb.deepMurkColor);
         b.uOpacity.value = THREE.MathUtils.clamp(wb.opacity, 0, 1);
-        b.uClarity.value = THREE.MathUtils.clamp(wb.clarity ?? 0.76, 0, 1);
-        b.uMurkiness.value = THREE.MathUtils.clamp(wb.murkiness ?? 0.22, 0, 1);
-        b.uFoliageRefl.value = THREE.MathUtils.clamp(wb.foliageReflection ?? 0.85, 0, 1.5);
-        const surfRefl = THREE.MathUtils.clamp(wb.surfaceReflection ?? 0.72, 0, 1.5);
+        b.uClarity.value = THREE.MathUtils.clamp(wb.clarity ?? 0.78, 0, 1);
+        b.uMurkiness.value = THREE.MathUtils.clamp(wb.murkiness ?? 0.18, 0, 1);
+        b.uFoliageRefl.value = THREE.MathUtils.clamp(wb.foliageReflection ?? 0.45, 0, 1.5);
+        const surfRefl = THREE.MathUtils.clamp(wb.surfaceReflection ?? 0.74, 0, 1.5);
         b.uSurfaceRefl.value = surfRefl;
         b.mat.envMapIntensity = surfRefl;
-        b.uCaustics.value = THREE.MathUtils.clamp(wb.causticStrength ?? 0.9, 0, 1.6);
+        b.uCaustics.value = THREE.MathUtils.clamp(wb.causticStrength ?? 0.95, 0, 1.6);
+        b.uShoreFade.value = THREE.MathUtils.clamp(wb.shoreFade ?? 0.36, 0.05, 1.5);
+        b.uRippleScale.value = THREE.MathUtils.clamp(wb.rippleScale ?? 1.0, 0.35, 2.5);
+        b.uFoamBreakup.value = THREE.MathUtils.clamp(wb.foamBreakup ?? 0.72, 0, 1);
+        b.uRefractionStrength.value = THREE.MathUtils.clamp(wb.refractionStrength ?? 0.78, 0, 1.5);
+        b.uSunGlint.value = THREE.MathUtils.clamp(wb.sunGlint ?? 1.0, 0, 1.8);
+        b.uRainRipples.value = THREE.MathUtils.clamp(wb.rainRipples ?? 0.0, 0, 1);
+        b.uAtmosphereSync.value = wb.atmosphereSync !== false ? 1.0 : 0.0;
         b.uDepth.value = Math.max(0.05, wb.depth);
         b.uFoam.value = Math.max(0, wb.foamAmount);
         b.uWaveSpeed.value = Math.max(0, wb.waveSpeed);

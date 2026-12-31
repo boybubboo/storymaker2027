@@ -439,6 +439,9 @@ export function buildIslandMesh(
   const uOceanOpacity = uniform(
     THREE.MathUtils.clamp(terrain.waterMakerConfig?.oceanOpacity ?? 0.94, 0, 1)
   );
+  const uOceanAtmosphereSync = uniform(
+    terrain.waterMakerConfig?.atmosphereSync !== false ? 1.0 : 0.0
+  );
 
   const oceanNodes = createWaterSurfaceNodes({
     waterDepthTex,
@@ -450,7 +453,19 @@ export function buildIslandMesh(
     deepColorNode: vec3(oceanDeepBlue.r, oceanDeepBlue.g, oceanDeepBlue.b),
     maxDepthNode: uOceanMaxDepth,
     opacityNode: uOceanOpacity,
-    foamAmountNode: float(1.0),
+    clarityNode: float(0.66),
+    murkinessNode: float(0.22),
+    foliageReflectionNode: float(0.18),
+    surfaceReflectionNode: float(0.86),
+    causticStrengthNode: float(0.82),
+    shoreFadeNode: float(0.54),
+    rippleScaleNode: float(0.88),
+    foamBreakupNode: float(0.64),
+    refractionStrengthNode: float(0.82),
+    sunGlintNode: float(1.22),
+    rainRipplesNode: float(0.0),
+    atmosphereSyncNode: uOceanAtmosphereSync,
+    foamAmountNode: float(0.95),
     waveSpeedNode: float(1.0),
     windRippleNode: float(0.65).add(windUniform.mul(0.55)),
     flowVecNode: vec2(0.18, 0.12),
@@ -481,6 +496,7 @@ export function buildIslandMesh(
     uOceanSurfaceY.value = nextY;
     uOceanMaxDepth.value = nextDepth;
     uOceanOpacity.value = nextOpacity;
+    uOceanAtmosphereSync.value = cfg?.atmosphereSync !== false ? 1.0 : 0.0;
     water.position.y = nextY;
     water.visible = nextVisible && nextOpacity > 0.004;
   };
