@@ -28,8 +28,6 @@ import {
 import {
   DrawnBrushEdgeIcon,
   DrawnColorBrushTipIcon,
-  DrawnSceneryCategoryIcon,
-  SceneryDomainHeader,
   ScenerySectionHeader,
 } from '../SceneryDetailedIcons';
 import { SceneryBrushBar } from '../SceneryBrushBar';
@@ -455,13 +453,6 @@ export const WorldTerrainDomainPanel: React.FC<WorldTerrainDomainPanelProps> = (
       onFocusCapture={(e) => publishGuidanceFromControlEvent(e, controlHintBadge)}
       className={asideScrollClass}
     >
-      <SceneryDomainHeader
-        icon={<DrawnSceneryCategoryIcon category="mountains" size={34} />}
-        title="TERRAIN"
-        subtitle="Sculpt land, paint ground & place rocks"
-        accentColor="#F3C454"
-      />
-
       {/* FIVE EMBOSSED TABS: SCULPT | PAINT | ROCKS | CAVES | GEOLOGY */}
       <div className="grid grid-cols-5 gap-1 p-1.5 rounded-2xl bg-[#13261B] border-[3px] border-[#365B43]">
         <SkeuoHoverTip

@@ -813,6 +813,16 @@ export function getUnifiedPaintableTreeCatalog(
     swatchHex: '#9AC95B',
     blurb: 'Tall white-barked birch (follows your birch Canopy style when enabled)',
   });
+  push({
+    id: 'base:log',
+    label: 'Log',
+    group: 'basic',
+    groupLabel: 'Core',
+    scatterKind: 'oak',
+    studioSpecies: 'oak',
+    swatchHex: '#8F513D',
+    blurb: 'Hollow Gruffalo-bark woodland log with live shape, branch & broken-edge controls',
+  });
 
   // 2. WeedsJS 3D Procedural Trees
   for (const ot of WEEDS_OTHER_TREE_ENTRIES) {

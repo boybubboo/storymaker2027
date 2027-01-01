@@ -26,6 +26,7 @@ import { WorldGrassDomainPanel } from './inspector/WorldGrassDomainPanel';
 import { WorldRoadsDomainPanel } from './inspector/WorldRoadsDomainPanel';
 import { WorldFloraDomainPanel } from './inspector/WorldFloraDomainPanel';
 import { WorldEntityBuildingPanel } from './inspector/WorldEntityBuildingPanel';
+import { WorldScatterInspectorPanel } from './inspector/WorldScatterInspectorPanel';
 
 export type { ActiveBlockToolAdjustments, WorldDomainInspectorProps };
 
@@ -217,6 +218,13 @@ export const WorldDomainInspector: React.FC<WorldDomainInspectorProps> = (props)
 
   if (domain === 'flora') {
     return <WorldFloraDomainPanel {...ctx} />;
+  }
+
+  const selectedScatterItem = store.selectedScatterId
+    ? terrain.scatter.find((s) => s.id === store.selectedScatterId) ?? null
+    : null;
+  if (selectedScatterItem) {
+    return <WorldScatterInspectorPanel ctx={ctx} item={selectedScatterItem} />;
   }
 
   return <WorldEntityBuildingPanel {...ctx} />;

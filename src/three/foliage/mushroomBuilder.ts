@@ -52,6 +52,7 @@ function mergeParts(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
 }
 
 const _cA = new THREE.Color();
+const _cMid = new THREE.Color();
 const _cB = new THREE.Color();
 const _cTmp = new THREE.Color();
 
@@ -209,12 +210,16 @@ function buildDomedCapWithGills(opts: {
   radius: number;
   height: number;
   capCenterHex: string;
+  capMidHex?: string;
   capRimHex: string;
   gillDarkHex: string;
   gillLightHex: string;
   gillCount: number;
   bellPointiness?: number;
   rimRuffle?: number;
+  unevenVignette?: boolean;
+  radSegs?: number;
+  ringSegs?: number;
   mutation: number;
   seed: number;
   spots?: { count: number; colorHex: string; spotSize: number };
@@ -223,12 +228,16 @@ function buildDomedCapWithGills(opts: {
     radius,
     height,
     capCenterHex,
+    capMidHex,
     capRimHex,
     gillDarkHex,
     gillLightHex,
     gillCount,
     bellPointiness = 0,
     rimRuffle = 0.05,
+    unevenVignette = false,
+    radSegs = 20,
+    ringSegs = 9,
     mutation,
     seed,
     spots,
@@ -236,12 +245,20 @@ function buildDomedCapWithGills(opts: {
   const rand = makePrng(seed + 71);
   const parts: THREE.BufferGeometry[] = [];
 
-  const radSegs = 20;
-  const ringSegs = 9;
   const eccX = 1 + (rand() - 0.5) * 0.24 * mutation;
   const eccZ = 1 + (rand() - 0.5) * 0.24 * mutation;
   const warpPhase = rand() * Math.PI * 2;
   const effRuffle = rimRuffle + mutation * 0.12;
+
+  // Uneven organic vignette phases & off-apex pigment pooling bias (per mushroom instance)
+  const vP1 = rand() * Math.PI * 2;
+  const vP2 = rand() * Math.PI * 2;
+  const vP3 = rand() * Math.PI * 2;
+  const vP4 = rand() * Math.PI * 2;
+  const biasAngle = rand() * Math.PI * 2;
+  const biasMag = 0.09 + rand() * 0.11;
+  const biasX = Math.cos(biasAngle) * biasMag;
+  const biasZ = Math.sin(biasAngle) * biasMag;
 
   // 1. Upper cap dome
   const domeGeo = new THREE.SphereGeometry(1, radSegs, ringSegs, 0, Math.PI * 2, 0, Math.PI * 0.54);
@@ -249,6 +266,11 @@ function buildDomedCapWithGills(opts: {
   const cols = new Float32Array(pos.count * 3);
   _cA.set(capCenterHex);
   _cB.set(capRimHex);
+  if (capMidHex) {
+    _cMid.set(capMidHex);
+  } else {
+    _cMid.copy(_cA).lerp(_cB, 0.5);
+  }
 
   const evalCapPoint = (theta: number, phi: number, out: THREE.Vector3) => {
     const sinP = Math.sin(phi);
@@ -273,12 +295,56 @@ function buildDomedCapWithGills(opts: {
     evalCapPoint(theta, phi, pTmp);
     pos.setXYZ(i, pTmp.x, pTmp.y, pTmp.z);
 
-    const edgeT = THREE.MathUtils.clamp(Math.sin(phi), 0, 1);
-    const mottle =
-      Math.sin(ux * 9.3 + seed) * Math.cos(uz * 8.7 - seed * 0.5) * 0.055 +
-      Math.sin((ux + uz) * 17.0 + seed) * 0.025;
-    _cTmp.copy(_cA).lerp(_cB, Math.pow(edgeT, 1.35));
-    _cTmp.offsetHSL(0, 0, mottle);
+    if (unevenVignette) {
+      const rNorm = THREE.MathUtils.clamp(phi / (Math.PI * 0.54), 0, 1);
+      const offDist = Math.hypot(ux - biasX, uz - biasZ);
+      const baseT = THREE.MathUtils.clamp(rNorm * 0.66 + offDist * 0.36, 0, 1);
+      const midEnv = Math.sin(rNorm * Math.PI);
+
+      // Asymmetrical dark-to-light bleeding lobes, creeping mid-band tongues, and delicate rim striations
+      const lobeWave =
+        Math.sin(theta * 2 + vP1) * 0.145 +
+        Math.cos(theta * 3 - vP2) * 0.105;
+      const tongueWave =
+        Math.sin(theta * 5 + rNorm * 3.8 + vP3) * 0.088 * midEnv +
+        Math.cos(theta * 7 - rNorm * 4.4 + vP4) * 0.052 * midEnv;
+      const washNoise =
+        Math.sin(ux * 7.6 + vP1) * Math.cos(uz * 6.9 - vP3) * 0.07 +
+        Math.sin((ux - uz) * 11.5 + vP4) * 0.032;
+      const rimStreaks = Math.sin(theta * gillCount + vP2) * 0.036 * rNorm * rNorm;
+
+      const warpedT = THREE.MathUtils.clamp(
+        baseT + (lobeWave + washNoise) * (0.34 + 0.66 * midEnv) + tongueWave + rimStreaks,
+        0,
+        1
+      );
+      const gradT = Math.pow(warpedT, 1.06);
+
+      if (gradT < 0.5) {
+        const u = gradT / 0.5;
+        const smoothU = u * u * (3 - 2 * u);
+        _cTmp.copy(_cA).lerp(_cMid, smoothU);
+      } else {
+        const u = (gradT - 0.5) / 0.5;
+        const smoothU = u * u * (3 - 2 * u);
+        _cTmp.copy(_cMid).lerp(_cB, smoothU);
+      }
+
+      // Subtle painterly hue & luminance micro-mottle for watercolor depth
+      const microL =
+        Math.sin(ux * 13.1 + vP2) * Math.cos(uz * 12.4 - vP1) * 0.032 +
+        Math.sin(theta * 9 + rNorm * 6 + vP3) * 0.016;
+      const microH = Math.sin(theta * 3 - vP4) * 0.014 * (1 - rNorm * 0.4);
+      _cTmp.offsetHSL(microH, 0.02 * midEnv, microL);
+    } else {
+      const edgeT = THREE.MathUtils.clamp(Math.sin(phi), 0, 1);
+      const mottle =
+        Math.sin(ux * 9.3 + seed) * Math.cos(uz * 8.7 - seed * 0.5) * 0.055 +
+        Math.sin((ux + uz) * 17.0 + seed) * 0.025;
+      _cTmp.copy(_cA).lerp(_cB, Math.pow(edgeT, 1.35));
+      _cTmp.offsetHSL(0, 0, mottle);
+    }
+
     cols[i * 3] = _cTmp.r;
     cols[i * 3 + 1] = _cTmp.g;
     cols[i * 3 + 2] = _cTmp.b;
@@ -756,7 +822,7 @@ function buildSingleVarietyMushroom(
     return mergeParts(parts);
   }
 
-  // blueFairy (Forest Mycena: tall delicate bell cap in misty forest slate-teal)
+  // blueFairy (Blue Mycena: slender bell cap with an uneven deep-indigo to icy-blue vignette)
   const stemH = 0.29 + (rand() - 0.5) * 0.08 * mutation;
   const stem = buildCurvedStem({
     height: stemH,
@@ -765,9 +831,9 @@ function buildSingleVarietyMushroom(
     rTop: 0.019,
     bendX: (rand() - 0.5) * 0.08 * (0.4 + mutation),
     bendZ: (rand() - 0.5) * 0.08 * (0.4 + mutation),
-    baseHex: '#98A69E',
-    midHex: '#D8E1DC',
-    topHex: '#B5D0D2',
+    baseHex: '#35567D',
+    midHex: '#9ACFE9',
+    topHex: '#4A89CF',
     seed,
   });
   parts.push(stem.geo);
@@ -777,13 +843,17 @@ function buildSingleVarietyMushroom(
   const cap = buildDomedCapWithGills({
     radius: capR,
     height: capH,
-    capCenterHex: '#3B6F7E',
-    capRimHex: '#99CCD0',
-    gillDarkHex: '#597C82',
-    gillLightHex: '#CDE2E0',
+    capCenterHex: '#0C214A',
+    capMidHex: '#256EC8',
+    capRimHex: '#ACE6FF',
+    gillDarkHex: '#1C447A',
+    gillLightHex: '#CBEFFF',
     gillCount: 24,
     bellPointiness: 0.55,
     rimRuffle: 0.06,
+    unevenVignette: true,
+    radSegs: 32,
+    ringSegs: 15,
     mutation,
     seed,
   });

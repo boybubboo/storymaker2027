@@ -17,8 +17,6 @@ import { publishGuidanceFromControlEvent } from '../../../utils/storage/editorPr
 import { FieldLabel } from '../../ui/MakerUI';
 import {
   DrawnCavePresetThumb,
-  DrawnSceneryCategoryIcon,
-  SceneryDomainHeader,
   ScenerySectionHeader,
 } from '../SceneryDetailedIcons';
 import type { WorldInspectorPanelContext } from './worldInspectorShared';
@@ -111,28 +109,20 @@ export const WorldCavesDomainPanel: React.FC<WorldCavesDomainPanelProps> = ({
   const content = (
     <>
       {!embeddedBody && (
-        <SceneryDomainHeader
-          icon={<DrawnSceneryCategoryIcon category="mountains" size={34} />}
-          title="CAVES"
-          subtitle="Tunnels, grottos & rock hollows"
-          accentColor="#D99B26"
-          rightSlot={
-            <button
-              type="button"
-              onClick={() => {
-                setTool('terrain');
-                setBrush('carveCave');
-              }}
-              className={`px-2.5 py-1 rounded-xl text-[10.5px] font-display font-black uppercase border-2 transition-colors ${
-                activeTool === 'terrain' && brush === 'carveCave'
-                  ? 'bg-[#F3C454] border-[#2F503B] text-[#171C18]'
-                  : 'bg-[#E6F0E4] dark:bg-[#1B2F23] border-[#365B43] text-[#26734D] dark:text-[#F3C454]'
-              }`}
-            >
-              Carve
-            </button>
-          }
-        />
+        <button
+          type="button"
+          onClick={() => {
+            setTool('terrain');
+            setBrush('carveCave');
+          }}
+          className={`w-full py-1.5 px-3 rounded-xl text-[11px] font-display font-black uppercase border-2 transition-colors ${
+            activeTool === 'terrain' && brush === 'carveCave'
+              ? 'bg-[#F3C454] border-[#2F503B] text-[#171C18]'
+              : 'bg-[#E6F0E4] dark:bg-[#1B2F23] border-[#365B43] text-[#26734D] dark:text-[#F3C454]'
+          }`}
+        >
+          Carve Cave Tunnel
+        </button>
       )}
 
       {/* Live X-Ray Mountain Cave Carver & Fast Sculpt Performance */}

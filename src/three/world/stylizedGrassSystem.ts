@@ -86,7 +86,17 @@ export function createDefaultGrassConfig(): GrassFieldConfig {
     tuftClumpiness: 0.16,
     grassCoverage: 2.0,
     underlayerCoverage: 1.0,
+    bladeNoiseStyle: 'veins',
+    bladeNoiseStrength: 0.35,
+    bladeSheen: 0.32,
   };
+}
+
+function bladeNoiseStyleToCode(style?: GrassFieldConfig['bladeNoiseStyle']): number {
+  if (style === 'none') return 0.0;
+  if (style === 'grunge') return 2.0;
+  if (style === 'grain') return 3.0;
+  return 1.0; // 'veins' default
 }
 
 export function resolveGrassConfig(cfg?: Partial<GrassFieldConfig> | null): GrassFieldConfig {
@@ -926,6 +936,9 @@ interface GrassMaterialBundle {
     uCarexMix: { value: number };
     uTuftClumpiness: { value: number };
     uGrassCoverage: { value: number };
+    uBladeNoiseStyle: { value: number };
+    uBladeNoiseStrength: { value: number };
+    uBladeSheen: { value: number };
     uCameraPos: { value: THREE.Vector3 };
     uTime: { value: number };
     uWindPhase: { value: number };
@@ -1011,6 +1024,9 @@ function createGrassNodeMaterial(opts: {
   carexMix?: number;
   tuftClumpiness?: number;
   grassCoverage?: number;
+  bladeNoiseStyleCode?: number;
+  bladeNoiseStrength?: number;
+  bladeSheen?: number;
 }): GrassMaterialBundle {
   const safeOuterEnd = Math.max(opts.outerEnd, opts.outerStart + 0.01);
   const hasInnerFade = opts.innerEnd > opts.innerStart + 0.001 && opts.innerStart > 0.0;
@@ -1034,6 +1050,9 @@ function createGrassNodeMaterial(opts: {
   const uCarexMix = uniform(opts.carexMix ?? 0.32);
   const uTuftClumpiness = uniform(opts.tuftClumpiness ?? 0.45);
   const uGrassCoverage = uniform(opts.grassCoverage ?? 1.0);
+  const uBladeNoiseStyle = uniform(opts.bladeNoiseStyleCode ?? 1.0);
+  const uBladeNoiseStrength = uniform(opts.bladeNoiseStrength ?? 0.35);
+  const uBladeSheen = uniform(opts.bladeSheen ?? 0.32);
 
   const toColorVec3 = (hex: string) => {
     const c = new THREE.Color(hex);
@@ -1506,6 +1525,35 @@ function createGrassNodeMaterial(opts: {
     const groundMatched = styledCol.mul(vGroundTint).mul(1.26);
     const baseCol = mix(styledCol, groundMatched, groundBlendFactor).toVar();
 
+    // Blade surface micro-texture (veins / grunge / grain) driven by Blade tab controls
+    If(uBladeNoiseStyle.greaterThan(0.5).and(uBladeNoiseStrength.greaterThan(0.005)), () => {
+      const microMod = float(0.0).toVar();
+      If(uBladeNoiseStyle.lessThan(1.5), () => {
+        // Longitudinal botanical leaf veins along blade width
+        const veinWave = sin(abs(vSide).mul(26.0).add(vColorVar.mul(3.14159))).mul(0.5).add(0.5);
+        const edgeFade = smoothstep(0.06, 0.28, vHeight).mul(float(1.0).sub(smoothstep(0.86, 1.0, vHeight)));
+        microMod.assign(veinWave.sub(0.46).mul(0.46).mul(edgeFade));
+      })
+        .ElseIf(uBladeNoiseStyle.lessThan(2.5), () => {
+          // Organic weathered grunge mottling along blade
+          const gCoarse = gNoise2DTsl(
+            vec2(vSide.mul(2.8).add(vColorVar.mul(11.3)), vHeight.mul(5.2).add(vColorVar.mul(6.7)))
+          );
+          const gFine = gNoise2DTsl(
+            vec2(vSide.mul(8.5).add(vColorVar.mul(23.1)), vHeight.mul(14.0).add(vColorVar.mul(17.9)))
+          );
+          microMod.assign(gCoarse.mul(0.68).add(gFine.mul(0.32)).sub(0.5).mul(0.62));
+        })
+        .Else(() => {
+          // Tactile cellulose micro-grain
+          const gCell = gNoise2DTsl(
+            vec2(vSide.mul(16.0).add(vColorVar.mul(19.7)), vHeight.mul(34.0).add(vColorVar.mul(13.3)))
+          );
+          microMod.assign(gCell.sub(0.5).mul(0.52));
+        });
+      baseCol.assign(baseCol.mul(clamp(float(1.0).add(microMod.mul(uBladeNoiseStrength)), 0.62, 1.38)));
+    });
+
     // Dynamic snowfall frosting on grass blades (tips frost first, meadows blanket smoothly)
     const uSnow = getSharedSnowUniforms();
     const grassSnowAmt = float(0.0).toVar();
@@ -1567,11 +1615,27 @@ function createGrassNodeMaterial(opts: {
     const coolShadowTint = baseCol.mul(uShadowCoolColor).mul(shadowMask).mul(uShadowLiftStrength);
 
     const rootAo = mix(0.78, 1.04, smoothstep(0.0, 0.58, vHeight));
+
+    // Matte -> Shiny waxy blade specular sheen
+    const halfDir = normalize(uSunDir.add(viewDir).add(vec3(0.0001)));
+    const ndh = clamp(dot(norm, halfDir), 0.0, 1.0);
+    const sheenVal = clamp(uBladeSheen, 0.0, 1.0);
+    const specExp = mix(float(7.0), float(34.0), sheenVal);
+    const bladeSpec = vec3(uSunColor.r, uSunColor.g, uSunColor.b)
+      .mul(pow(ndh, specExp))
+      .mul(sheenVal)
+      .mul(0.52)
+      .mul(smoothstep(0.14, 0.92, vHeight))
+      .mul(cloudShade)
+      .mul(clamp(uSunIntensity.mul(0.62), 0.22, 1.2))
+      .mul(float(1.0).sub(grassSnowAmt.mul(0.82)));
+
     const litCol = baseCol
       .mul(ambientLight.add(directLight))
       .mul(rootAo)
       .add(coolShadowTint)
       .add(sssGlow)
+      .add(bladeSpec)
       .toVar();
 
     // Soft HDR shoulder so thin waving blade tips never fire isolated bloom/flare fireflies
@@ -1621,6 +1685,9 @@ function createGrassNodeMaterial(opts: {
       uCarexMix,
       uTuftClumpiness,
       uGrassCoverage,
+      uBladeNoiseStyle,
+      uBladeNoiseStrength,
+      uBladeSheen,
       uCameraPos,
       uTime,
       uWindPhase,
@@ -2134,6 +2201,9 @@ export class StylizedGrassSystem {
     const mixNoiseScale = THREE.MathUtils.clamp(resolved.mixNoiseScale ?? 1.0, 0.2, 3.0);
     const carexMix = THREE.MathUtils.clamp(resolved.carexMix ?? 0.32, 0.0, 1.0);
     const tuftClumpiness = THREE.MathUtils.clamp(resolved.tuftClumpiness ?? 0.45, 0.0, 1.0);
+    const bladeNoiseStyleCode = bladeNoiseStyleToCode(resolved.bladeNoiseStyle);
+    const bladeNoiseStrength = THREE.MathUtils.clamp(resolved.bladeNoiseStrength ?? 0.35, 0.0, 1.0);
+    const bladeSheen = THREE.MathUtils.clamp(resolved.bladeSheen ?? 0.32, 0.0, 1.0);
     const climateTex = getOrBuildRegionalClimateTexture(upgraded);
 
     const nearBundle = createGrassNodeMaterial({
@@ -2168,6 +2238,9 @@ export class StylizedGrassSystem {
       carexMix,
       tuftClumpiness,
       grassCoverage,
+      bladeNoiseStyleCode,
+      bladeNoiseStrength,
+      bladeSheen,
     });
     this.nearMat = nearBundle.material;
     this.nearUniforms = nearBundle.uniforms;
@@ -2204,6 +2277,9 @@ export class StylizedGrassSystem {
       carexMix,
       tuftClumpiness,
       grassCoverage,
+      bladeNoiseStyleCode,
+      bladeNoiseStrength,
+      bladeSheen,
     });
     this.farMat = farBundle.material;
     this.farUniforms = farBundle.uniforms;
@@ -2436,6 +2512,9 @@ export class StylizedGrassSystem {
     const carex = THREE.MathUtils.clamp(resolved.carexMix ?? 0.28, 0.0, 1.0);
     const clump = THREE.MathUtils.clamp(resolved.tuftClumpiness ?? 0.36, 0.0, 1.0);
     const coverage = THREE.MathUtils.clamp((resolved.grassCoverage ?? 1.95) * normalFactor, 0.0, 2.8);
+    const noiseStyleCode = bladeNoiseStyleToCode(resolved.bladeNoiseStyle);
+    const noiseStrength = THREE.MathUtils.clamp(resolved.bladeNoiseStrength ?? 0.35, 0.0, 1.0);
+    const sheen = THREE.MathUtils.clamp(resolved.bladeSheen ?? 0.32, 0.0, 1.0);
 
     for (const u of [this.nearUniforms, this.farUniforms]) {
       u.uBladeHeight.value = bladeH;
@@ -2449,6 +2528,9 @@ export class StylizedGrassSystem {
       u.uCarexMix.value = carex;
       u.uTuftClumpiness.value = clump;
       u.uGrassCoverage.value = coverage;
+      u.uBladeNoiseStyle.value = noiseStyleCode;
+      u.uBladeNoiseStrength.value = noiseStrength;
+      u.uBladeSheen.value = sheen;
     }
 
     // Refresh per-cell painted grass strip styles live so editing a preset updates only its strips!

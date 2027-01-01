@@ -32,6 +32,7 @@ import {
   applyProceduralTerrainStamp,
 } from '../world/proceduralTerrain';
 import { resolvePaintableTreeById } from '../vaults/defaultTreeStyles';
+import { resolveSculptedLogConfig } from '../../three/foliage/gruffaloLogBuilder';
 import {
   createDefaultDirtAndRoadConfig,
   createDefaultWaterBodies,
@@ -2312,10 +2313,15 @@ export function applyTerrainBrush(
     let itemKind: ScatterItem['kind'] = fixedKind;
     let pickedOtherTreeSpecies: ScatterItem['otherTreeSpecies'];
     let pickedTreePresetId: string | undefined;
+    let isSculptedLog = false;
     if (isTreeBrush) {
       if (enabledTreeIds) {
         const chosenId = enabledTreeIds[Math.floor(Math.random() * enabledTreeIds.length)];
-        if (chosenId.startsWith('base:')) {
+        if (chosenId === 'base:log') {
+          itemKind = 'oak';
+          pickedTreePresetId = 'base:log';
+          isSculptedLog = true;
+        } else if (chosenId.startsWith('base:')) {
           const baseKind = chosenId.slice('base:'.length);
           itemKind = baseKind === 'pine' ? 'pine' : baseKind === 'birch' ? 'birch' : 'oak';
         } else if (chosenId.startsWith('other:')) {
@@ -2420,14 +2426,29 @@ export function applyTerrainBrush(
           )
       : undefined;
 
+    const resolvedLogCfg = isSculptedLog
+      ? resolveSculptedLogConfig(treeCfg.logConfig)
+      : undefined;
+    const finalSize = resolvedLogCfg ? resolvedLogCfg.scale : itemSize;
+
     nextScatter.push({
       id: uid(),
       kind: itemKind,
       ...(pickedOtherTreeSpecies ? { otherTreeSpecies: pickedOtherTreeSpecies } : {}),
       ...(pickedTreePresetId ? { treePresetId: pickedTreePresetId } : {}),
+      ...(resolvedLogCfg
+        ? {
+            logConfig: {
+              ...resolvedLogCfg,
+              seed:
+                resolvedLogCfg.seed ??
+                (Math.abs(Math.round(sx * 97 + sz * 193)) % 9000 + 100),
+            },
+          }
+        : {}),
       customAssetId: itemCustomAssetId,
       botanicalPresetId,
-      ...(isTreeBrush
+      ...(isTreeBrush && !isSculptedLog
         ? {
             treeGnarl: itemTreeGnarl,
             treeRandomness: Number(tRand.toFixed(2)),
@@ -2435,7 +2456,7 @@ export function applyTerrainBrush(
         : {}),
       x: sx,
       z: sz,
-      size: itemSize,
+      size: finalSize,
       rotation: Math.random() * Math.PI * 2,
     });
   }

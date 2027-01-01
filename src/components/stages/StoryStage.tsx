@@ -5989,6 +5989,24 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
             onConsumeInitialCameraPose={store.consumePendingStoryCameraPose}
             onCameraPoseChange={store.setLastStoryCameraPose}
             onSelectIds={handleViewportSelectIds}
+            selectedWorldScatterId={
+              modifyContext?.kind === 'worldScatter' ? modifyContext.scatterId : null
+            }
+            onSelectWorldScatter={(scatterId) => {
+              if (scatterId) {
+                setSelectedIds([]);
+                setModifyContext({ kind: 'worldScatter', scatterId });
+                if (isPhone) setMobileRightOpen(true);
+              } else {
+                setModifyContext((prev) => (prev?.kind === 'worldScatter' ? null : prev));
+              }
+            }}
+            onPromoteWorldWaterEcoProp={(prop) => {
+              const newId = store.promoteWaterEcoScatterProp(prop);
+              setSelectedIds([]);
+              setModifyContext({ kind: 'worldScatter', scatterId: newId });
+              if (isPhone) setMobileRightOpen(true);
+            }}
             onUpdateSceneItem={handleUpdateSceneItem}
             onUpdateLight={handleUpdateLight}
             onUpdateLightShaft={handleUpdateLightShaft}
@@ -6662,6 +6680,26 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
               selectedIds={selectedIds}
               modifyContext={modifyContext}
               onDeleteHeroSetPiece={handleDeleteHeroSetPiece}
+              onCloseWorldScatter={() =>
+                setModifyContext((prev) => (prev?.kind === 'worldScatter' ? null : prev))
+              }
+              onFocusWorldScatter={(item) => {
+                window.dispatchEvent(
+                  new CustomEvent('storymaker:focus-world-point', {
+                    detail: {
+                      x: item.x,
+                      z: item.z,
+                      radius: Math.max(1.2, item.size * 1.4),
+                    },
+                  })
+                );
+              }}
+              onDeleteWorldScatter={(scatterId) => {
+                store.deleteScatterItem(scatterId);
+                setModifyContext((prev) =>
+                  prev?.kind === 'worldScatter' && prev.scatterId === scatterId ? null : prev
+                );
+              }}
               onOpenFxAssets={() => {
                 setLeftTab('assets');
               }}

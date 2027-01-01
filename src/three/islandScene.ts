@@ -31,6 +31,7 @@ import {
 import type {
   CustomAssetMeta,
   GameLevel,
+  ScatterItem,
   TerrainData,
   VistaPresetId,
   VisualStyleId,
@@ -88,6 +89,11 @@ import {
 import {
   buildGeoloFeaturesGroup,
 } from './world/geoloBridge';
+import {
+  applyScatterMaterialOverrideToObject,
+  computeScatterOverrideSignature,
+  hasActiveScatterMaterialOverride,
+} from './world/scatterMaterialOverride';
 import {
   resolveEffectiveVistaTreeConfig,
 } from '../utils/vaults/defaultTreeStyles';
@@ -733,15 +739,30 @@ export function buildIslandMesh(
     let count = 0;
     let firstId = '';
     let lastId = '';
+    let transformSum = 0;
+    const treeItems: TerrainData['scatter'] = [];
     for (let i = 0; i < items.length; i++) {
-      const k = items[i].kind;
+      const it = items[i];
+      const k = it.kind;
       if (k === 'pine' || k === 'oak' || k === 'birch' || k === 'tree') {
         count++;
-        if (!firstId) firstId = items[i].id;
-        lastId = items[i].id;
+        if (!firstId) firstId = it.id;
+        lastId = it.id;
+        transformSum += Math.round(it.size * 100) + Math.round(it.rotation * 100);
+        if (it.materialOverride) treeItems.push(it);
       }
     }
-    return `${count}:${firstId}:${lastId}`;
+    const ovSig = treeItems.length > 0 ? computeScatterOverrideSignature(treeItems) : '';
+    return `${count}:${firstId}:${lastId}:${transformSum}:${ovSig}`;
+  };
+  const applyHeroTreeOverrides = (
+    records: ReturnType<typeof buildProceduralCanopyForest>['records']
+  ) => {
+    for (const rec of records) {
+      if (rec?.treeGroup && hasActiveScatterMaterialOverride(rec.item)) {
+        applyScatterMaterialOverrideToObject(rec.treeGroup, rec.item);
+      }
+    }
   };
   let lastCanopyTreeSig = computeTreeScatterSig(terrain.scatter);
   const surfaceVinesContainer = new THREE.Group();
@@ -797,11 +818,21 @@ export function buildIslandMesh(
   const choppableTrees: ChoppableTreeHandle[] = [];
   const harvestableScatter: HarvestableScatterHandle[] = [];
   const grassExclusionRects = getLevelGrassExclusionRects(level);
+  const computeWaterPlantScatterSig = (items: ScatterItem[] | undefined): string =>
+    (items ?? [])
+      .filter((it) => it.kind === 'cattail' || it.kind === 'reed' || it.kind === 'lilypad')
+      .map((it) => `${it.kind}:${it.x.toFixed(2)}:${it.z.toFixed(2)}`)
+      .join('|');
+  let lastWaterPlantScatterSig = computeWaterPlantScatterSig(terrain.scatter);
+
   const handles: IslandSceneHandles = {
     group: islandGroup,
     timeUniform,
     windUniform,
     customScatterGroups,
+    instancedGroup,
+    canopyTreesGroup,
+    getRiverbedEcosystemGroup: () => riverbedEcosystemGroup,
     torchLights,
     flameMeshes,
     riverFish,
@@ -1025,6 +1056,7 @@ export function buildIslandMesh(
               { rimStrengthScale: 0.82, shadowLiftScale: 0.85 },
               convertedCache
             );
+            applyHeroTreeOverrides(builtForest.records);
             canopyTreesGroup.add(builtForest.group);
             nextPlan.pushForestRecords(builtForest.records);
           },
@@ -1117,6 +1149,12 @@ export function buildIslandMesh(
       instancedGroup.visible = sceneryVisibleFlag;
       customScatterGroups.visible = sceneryVisibleFlag;
 
+      const nextWaterPlantSig = computeWaterPlantScatterSig(nextTerrain.scatter);
+      if (nextWaterPlantSig !== lastWaterPlantScatterSig) {
+        lastWaterPlantScatterSig = nextWaterPlantSig;
+        handles.refreshRiverbedEcosystemInPlace?.(nextLevel);
+      }
+
       // Only rebuild procedural/Silvan canopy trees when tree scatter actually changed
       if (treesChanged) {
         const stageTrees = new THREE.Group();
@@ -1159,6 +1197,7 @@ export function buildIslandMesh(
                 { rimStrengthScale: 0.82, shadowLiftScale: 0.85 },
                 convertedCache
               );
+              applyHeroTreeOverrides(builtForest.records);
               stageTrees.add(builtForest.group);
               nextPlan.pushForestRecords(builtForest.records);
             },
@@ -1402,6 +1441,7 @@ export function buildIslandMesh(
         windUniform
       );
       applyBotwStyleToObject(builtForest.group, style, { rimStrengthScale: 0.82, shadowLiftScale: 0.85 });
+      applyHeroTreeOverrides(builtForest.records);
       canopyTreesGroup.add(builtForest.group);
       scatterPlan.pushForestRecords(builtForest.records);
     }
@@ -1421,7 +1461,12 @@ export function buildIslandMesh(
         const { y } = scatterPlan.groundAt(item.x, item.z, 0.3 * item.size);
         inst.group.position.set(item.x, y, item.z);
         inst.group.rotation.y = item.rotation;
+        inst.group.userData.scatterId = item.id;
+        inst.group.userData.scatterKind = item.kind;
         applyBotwStyleToObject(inst.group, style, { rimStrengthScale: 0.82, shadowLiftScale: 0.85 });
+        if (hasActiveScatterMaterialOverride(item)) {
+          applyScatterMaterialOverrideToObject(inst.group, item);
+        }
         customScatterGroups.add(inst.group);
       }
     }
@@ -1634,6 +1679,7 @@ export function buildIslandMesh(
         { rimStrengthScale: 0.82, shadowLiftScale: 0.85 },
         canopyConvertedCache
       );
+      applyHeroTreeOverrides(builtForest.records);
       canopyTreesGroup.add(builtForest.group);
       scatterPlan.pushForestRecords(builtForest.records);
     };

@@ -1248,6 +1248,43 @@ export function buildWaterEcosystemPropsGroup(
   applyElementOverrides(seaweedList, 'seaweed');
   applyElementOverrides(shellList, 'shells');
 
+  // Filter out auto-generated riverbank plants that have been promoted into individual
+  // hero ScatterItems so the user's edited hero prop seamlessly replaces the auto instance!
+  const filterPromotedEco = (list: BasicXform[], scatterKind: 'cattail' | 'reed' | 'lilypad') => {
+    const promoted = (terrain.scatter ?? []).filter((it) => it.kind === scatterKind);
+    if (promoted.length === 0 || list.length === 0) return;
+    for (let i = list.length - 1; i >= 0; i--) {
+      const item = list[i];
+      for (let j = 0; j < promoted.length; j++) {
+        if (Math.hypot(promoted[j].x - item.x, promoted[j].z - item.z) <= 0.58) {
+          list.splice(i, 1);
+          break;
+        }
+      }
+    }
+  };
+  filterPromotedEco(cattailList, 'cattail');
+  filterPromotedEco(reedList, 'reed');
+  filterPromotedEco(lilyPadOnly, 'lilypad');
+  filterPromotedEco(lilyPadBloom, 'lilypad');
+
+  const tagWaterEcoPickable = (
+    mesh: THREE.InstancedMesh | null,
+    kind: 'cattail' | 'reed' | 'lilypad',
+    list: BasicXform[]
+  ) => {
+    if (!mesh) return;
+    mesh.userData.waterEcoProp = {
+      kind,
+      items: list.map((it) => ({
+        x: it.x,
+        z: it.z,
+        rotation: it.ry,
+        size: Number(((it.sx + it.sy + it.sz) / 3).toFixed(3)),
+      })),
+    };
+  };
+
   const group = new THREE.Group();
   group.name = 'WaterEcosystemGroup';
   const dummy = new THREE.Object3D();
@@ -1349,10 +1386,18 @@ export function buildWaterEcosystemPropsGroup(
 
   // 1. Lilypads & Water Lily Blossoms
   if (lilyPadOnly.length > 0) {
-    addInstanced('WaterLilypads', createLilypadGeometry(false), makeFloatMat(true, 0.016), lilyPadOnly);
+    tagWaterEcoPickable(
+      addInstanced('WaterLilypads', createLilypadGeometry(false), makeFloatMat(true, 0.016), lilyPadOnly),
+      'lilypad',
+      lilyPadOnly
+    );
   }
   if (lilyPadBloom.length > 0) {
-    addInstanced('WaterLilyBlossoms', createLilypadGeometry(true), makeFloatMat(true, 0.016), lilyPadBloom);
+    tagWaterEcoPickable(
+      addInstanced('WaterLilyBlossoms', createLilypadGeometry(true), makeFloatMat(true, 0.016), lilyPadBloom),
+      'lilypad',
+      lilyPadBloom
+    );
   }
 
   // 2. Duckweed Mats
@@ -1451,10 +1496,14 @@ export function buildWaterEcosystemPropsGroup(
 
   // 4. Shore Reeds & Multi-Variant Seamless Velvety Cattails
   if (reedList.length > 0) {
-    addInstanced(
-      'WaterReeds',
-      createRibbonTuftGeometry(8, 1.15, 0.036, 0.26, 7, 0),
-      makeSwayMat(false, 0.11, 1.85, 0.72, 1.12),
+    tagWaterEcoPickable(
+      addInstanced(
+        'WaterReeds',
+        createRibbonTuftGeometry(8, 1.15, 0.036, 0.26, 7, 0),
+        makeSwayMat(false, 0.11, 1.85, 0.72, 1.12),
+        reedList
+      ),
+      'reed',
       reedList
     );
   }
@@ -1465,21 +1514,29 @@ export function buildWaterEcosystemPropsGroup(
     ctBuckets.forEach((list, vIdx) => {
       if (list.length === 0) return;
       const { headGeo, stemLeafGeo } = createOrganicCattailVariantParts(vIdx);
-      addInstanced(
-        `WaterCattailsStems_v${vIdx}`,
-        stemLeafGeo,
-        makeSwayMat(true, 0.085, 1.65, 0.78, 1.15),
+      tagWaterEcoPickable(
+        addInstanced(
+          `WaterCattailsStems_v${vIdx}`,
+          stemLeafGeo,
+          makeSwayMat(true, 0.085, 1.65, 0.78, 1.15),
+          list
+        ),
+        'cattail',
         list
       );
       const headItems = list.map((it, idx) => ({
         ...it,
         col: headTints[(idx + vIdx * 2) % headTints.length],
       }));
-      addInstanced(
-        `WaterCattailsHeads_v${vIdx}`,
-        headGeo,
-        makeWaterCattailHeadMat(0.085, 1.65, 1.15),
-        headItems
+      tagWaterEcoPickable(
+        addInstanced(
+          `WaterCattailsHeads_v${vIdx}`,
+          headGeo,
+          makeWaterCattailHeadMat(0.085, 1.65, 1.15),
+          headItems
+        ),
+        'cattail',
+        list
       );
     });
   }

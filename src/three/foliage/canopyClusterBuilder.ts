@@ -49,6 +49,7 @@ import { getCachedAssetSync } from '../rendering/gltfAssetManager';
 import { getTerrainTextureAtlas } from '../rendering/proceduralTextures';
 import { adaptMaterialForVisualStyle, attachBotwPainterlyShader } from '../rendering/botwStyleUtils';
 import { applyWorldSnowRgbTsl } from '../world/snowWeatherSystem';
+import { hasActiveScatterMaterialOverride } from '../world/scatterMaterialOverride';
 import {
   deriveNormalMapFromImageTexture,
   getProceduralCanopyBaseTextures,
@@ -4534,7 +4535,9 @@ export function buildProceduralCanopyForest(
   >();
   for (let i = 0; i < trees.length; i++) {
     const entry = trees[i];
-    const sig = getForestTreeArchetypeKey(entry.config);
+    const sig = hasActiveScatterMaterialOverride(entry.item)
+      ? `hero:${entry.item.id}`
+      : getForestTreeArchetypeKey(entry.config);
     let bucket = sigGroups.get(sig);
     if (!bucket) {
       bucket = [];
@@ -4571,6 +4574,8 @@ export function buildProceduralCanopyForest(
         treeGroup.position.set(item.x, placedY, item.z);
         treeGroup.rotation.set(0, item.rotation, 0);
         treeGroup.scale.setScalar(s);
+        treeGroup.userData.scatterId = item.id;
+        treeGroup.userData.scatterKind = item.kind;
         forestGroup.add(treeGroup);
 
         records[origIdx] = {

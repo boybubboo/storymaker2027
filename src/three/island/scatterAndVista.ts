@@ -54,6 +54,14 @@ import {
 } from '../world/grassEcosystemProps';
 import { buildWeedsJsOtherTree } from '../foliage/weedsJsTreeBuilder';
 import {
+  buildGruffaloSculptedLogGroup,
+  resolveSculptedLogConfig,
+} from '../foliage/gruffaloLogBuilder';
+import {
+  applyScatterMaterialOverrideToObject,
+  hasActiveScatterMaterialOverride,
+} from '../world/scatterMaterialOverride';
+import {
   getBiome,
 } from '../../data/registries';
 import type {
@@ -695,6 +703,7 @@ export function createScatterBuildPlan(
   const oaks: ScatterItem[] = [];
   const birches: ScatterItem[] = [];
   const otherTrees: ScatterItem[] = [];
+  const sculptedLogs: ScatterItem[] = [];
   const stylizedCanopyTrees: { item: ScatterItem; y: number; config: NonNullable<GameLevel['canopyEngine']> }[] = [];
   const rocks: ScatterItem[] = [];
   const flowers: ScatterItem[] = [];
@@ -871,6 +880,11 @@ export function createScatterBuildPlan(
       }
       return next;
     };
+
+    if (item.treePresetId === 'base:log' || item.logConfig) {
+      sculptedLogs.push(item);
+      continue;
+    }
 
     if (
       item.treePresetId &&
@@ -1323,6 +1337,12 @@ export function createScatterBuildPlan(
   const blendInstColor = (c: THREE.Color, weight: number): THREE.Color =>
     weight >= 0.99 ? c : whiteCol.clone().lerp(c, weight);
 
+  const setMatTint = (mat: THREE.Material, tint: THREE.Color) => {
+    const std = mat as THREE.MeshStandardMaterial;
+    if (std.color && typeof std.color.copy === 'function') {
+      std.color.copy(tint);
+    }
+  };
   const makeBatchMat = (opts: {
     color: string;
     roughness: number;
@@ -1917,7 +1937,41 @@ export function createScatterBuildPlan(
           treeGrp.userData.scatterId = item.id;
           treeGrp.userData.scatterKind = 'otherTree';
           treeGrp.userData.otherTreeSpecies = species;
+          if (hasActiveScatterMaterialOverride(item)) {
+            applyScatterMaterialOverrideToObject(treeGrp, item);
+          }
           addBatchMeshes(treeGrp);
+        });
+      },
+    });
+  }
+
+  // 3c. SCULPTED GRUFFALO-BARK HOLLOW LOGS (direct from Tree Species -> Log)
+  if (sculptedLogs.length > 0) {
+    batchSteps.push({
+      label: 'sculptedLogs',
+      run: () => {
+        sculptedLogs.forEach((item, i) => {
+          const { y } = groundAt(item.x, item.z);
+          const seed =
+            item.logConfig?.seed ??
+            (Math.abs(Math.round(item.x * 97 + item.z * 193 + i * 53)) % 9000 + 100);
+          const cfg = resolveSculptedLogConfig({
+            ...(item.logConfig ?? {}),
+            seed,
+          });
+          const logGrp = buildGruffaloSculptedLogGroup(cfg, { detail: 'forest' });
+          const scale = THREE.MathUtils.clamp(item.size || cfg.scale || 1.0, 0.25, 3.0);
+          logGrp.position.set(item.x, y, item.z);
+          logGrp.rotation.y = item.rotation;
+          logGrp.scale.setScalar(scale);
+          logGrp.userData.scatterId = item.id;
+          logGrp.userData.scatterKind = 'oak';
+          logGrp.userData.treePresetId = 'base:log';
+          if (hasActiveScatterMaterialOverride(item)) {
+            applyScatterMaterialOverrideToObject(logGrp, item);
+          }
+          addBatchMeshes(logGrp);
         });
       },
     });
@@ -1948,29 +2002,52 @@ export function createScatterBuildPlan(
 
     reeds.forEach((item, i) => {
       const { y } = groundAt(item.x, item.z, 0.2);
+      col.set('#62A84D').offsetHSL(((i % 3) - 1) * 0.02, 0, ((i % 4) - 1) * 0.03);
+      if (hasActiveScatterMaterialOverride(item)) {
+        const heroGrp = new THREE.Group();
+        heroGrp.position.set(item.x, y, item.z);
+        heroGrp.rotation.set(0, item.rotation, 0);
+        heroGrp.scale.setScalar(item.size);
+        heroGrp.userData.scatterId = item.id;
+        heroGrp.userData.scatterKind = 'reed';
+        const heroMat = reedMat.clone();
+        setMatTint(heroMat, blendInstColor(col, reedTintW));
+        reedGeos.forEach((g) => {
+          const m = new THREE.Mesh(g, heroMat);
+          m.castShadow = true;
+          m.receiveShadow = true;
+          m.userData.scatterPart = 'all';
+          heroGrp.add(m);
+        });
+        applyScatterMaterialOverrideToObject(heroGrp, item);
+        addBatchMeshes(heroGrp);
+        return;
+      }
       dummy.position.set(item.x, y, item.z);
       dummy.rotation.set(0, item.rotation, 0);
       dummy.scale.setScalar(item.size);
       dummy.updateMatrix();
       const mat4 = dummy.matrix.clone();
-      col.set('#62A84D').offsetHSL(((i % 3) - 1) * 0.02, 0, ((i % 4) - 1) * 0.03);
       entries.push(
         { geoIndex: 0, matrix: mat4, color: blendInstColor(col, reedTintW) },
         { geoIndex: 1, matrix: mat4, color: blendInstColor(col.clone().offsetHSL(0.01, 0, 0.05), reedTintW) },
         { geoIndex: 2, matrix: mat4, color: blendInstColor(col.clone().offsetHSL(-0.01, 0, -0.04), reedTintW) }
       );
     });
-    const batch = buildBatchedGeometryInstances({
-      geometries: reedGeos,
-      material: reedMat,
-      entries,
-    });
-    addBatchMeshes(batch.batchedMesh);
+    if (entries.length > 0) {
+      const batch = buildBatchedGeometryInstances({
+        geometries: reedGeos,
+        material: reedMat,
+        entries,
+      });
+      addBatchMeshes(batch.batchedMesh);
+    }
       },
     });
   }
 
   // 5. RIVERBANK CATTAILS (3 natural non-cookie-cutter variants, seam-free velvety heads & base-anchored sway)
+  // Foreground cattails with per-object texture overrides automatically promote to standalone Hero Props!
   if (cattails.length > 0) {
     batchSteps.push({
       label: 'cattails',
@@ -1987,62 +2064,116 @@ export function createScatterBuildPlan(
           if (list.length === 0) return;
           const { headGeo, stemLeafGeo } = createOrganicCattailVariantParts(vIdx);
 
-          const stemMat = attachGroundAnchoredSway(
-            new MeshStandardNodeMaterial({
-              color: '#FFFFFF',
-              vertexColors: true,
-              roughness: 0.78,
-              metalness: 0.0,
-              side: THREE.DoubleSide,
-            }),
-            uTime,
-            { swayAmp: 0.085, swayFreq: 1.6, windStr: 1.0, refHeight: 1.15 }
-          );
-          const headMat = attachGroundAnchoredSway(
-            new MeshStandardNodeMaterial({
-              color: textures ? '#FFFFFF' : '#5A3418',
-              map: textures?.map ?? null,
-              bumpMap: textures?.bumpMap ?? null,
-              bumpScale: 0.024,
-              vertexColors: false,
-              roughness: 0.96,
-              metalness: 0.0,
-              side: THREE.FrontSide,
-            }),
-            uTime,
-            { swayAmp: 0.085, swayFreq: 1.6, windStr: 1.0, refHeight: 1.15 }
-          );
+          const makeStemMat = () =>
+            attachGroundAnchoredSway(
+              new MeshStandardNodeMaterial({
+                color: '#FFFFFF',
+                vertexColors: true,
+                roughness: 0.78,
+                metalness: 0.0,
+                side: THREE.DoubleSide,
+              }),
+              uTime,
+              { swayAmp: 0.085, swayFreq: 1.6, windStr: 1.0, refHeight: 1.15 }
+            );
 
-          const stemInst = new THREE.InstancedMesh(stemLeafGeo, stemMat, list.length);
-          stemInst.castShadow = true;
-          stemInst.receiveShadow = true;
+          const makeHeadMat = () =>
+            attachGroundAnchoredSway(
+              new MeshStandardNodeMaterial({
+                color: textures ? '#FFFFFF' : '#5A3418',
+                map: textures?.map ?? null,
+                bumpMap: textures?.bumpMap ?? null,
+                bumpScale: 0.024,
+                vertexColors: false,
+                roughness: 0.96,
+                metalness: 0.0,
+                side: THREE.FrontSide,
+              }),
+              uTime,
+              { swayAmp: 0.085, swayFreq: 1.6, windStr: 1.0, refHeight: 1.15 }
+            );
 
-          const headInst = new THREE.InstancedMesh(headGeo, headMat, list.length);
-          headInst.castShadow = true;
-          headInst.receiveShadow = true;
-
+          const batchedItems: Array<{ item: ScatterItem; origIdx: number }> = [];
+          const heroItems: Array<{ item: ScatterItem; origIdx: number }> = [];
           list.forEach((item, idx) => {
-            const { y } = groundAt(item.x, item.z, 0.2);
-            dummy.position.set(item.x, y - 0.02, item.z);
-            dummy.rotation.set(0, item.rotation, 0);
-            const s = item.size * 1.45;
-            dummy.scale.set(s, s, s);
-            dummy.updateMatrix();
-            stemInst.setMatrixAt(idx, dummy.matrix);
-            headInst.setMatrixAt(idx, dummy.matrix);
-            stemInst.setColorAt(idx, tintCol.setHex(stemTints[idx % stemTints.length]));
-            headInst.setColorAt(idx, tintCol.setHex(headTints[(idx + vIdx * 2) % headTints.length]));
+            if (hasActiveScatterMaterialOverride(item)) {
+              heroItems.push({ item, origIdx: idx });
+            } else {
+              batchedItems.push({ item, origIdx: idx });
+            }
           });
 
-          stemInst.instanceMatrix.needsUpdate = true;
-          if (stemInst.instanceColor) stemInst.instanceColor.needsUpdate = true;
-          stemInst.computeBoundingSphere();
+          if (batchedItems.length > 0) {
+            const stemMat = makeStemMat();
+            const headMat = makeHeadMat();
 
-          headInst.instanceMatrix.needsUpdate = true;
-          if (headInst.instanceColor) headInst.instanceColor.needsUpdate = true;
-          headInst.computeBoundingSphere();
+            const stemInst = new THREE.InstancedMesh(stemLeafGeo, stemMat, batchedItems.length);
+            stemInst.castShadow = true;
+            stemInst.receiveShadow = true;
+            stemInst.userData.scatterInstanceIds = batchedItems.map((b) => b.item.id);
 
-          addBatchMeshes(stemInst, headInst);
+            const headInst = new THREE.InstancedMesh(headGeo, headMat, batchedItems.length);
+            headInst.castShadow = true;
+            headInst.receiveShadow = true;
+            headInst.userData.scatterInstanceIds = batchedItems.map((b) => b.item.id);
+
+            batchedItems.forEach(({ item, origIdx }, idx) => {
+              const { y } = groundAt(item.x, item.z, 0.2);
+              dummy.position.set(item.x, y - 0.02, item.z);
+              dummy.rotation.set(0, item.rotation, 0);
+              const s = item.size * 1.45;
+              dummy.scale.set(s, s, s);
+              dummy.updateMatrix();
+              stemInst.setMatrixAt(idx, dummy.matrix);
+              headInst.setMatrixAt(idx, dummy.matrix);
+              stemInst.setColorAt(idx, tintCol.setHex(stemTints[origIdx % stemTints.length]));
+              headInst.setColorAt(idx, tintCol.setHex(headTints[(origIdx + vIdx * 2) % headTints.length]));
+            });
+
+            stemInst.instanceMatrix.needsUpdate = true;
+            if (stemInst.instanceColor) stemInst.instanceColor.needsUpdate = true;
+            stemInst.computeBoundingSphere();
+
+            headInst.instanceMatrix.needsUpdate = true;
+            if (headInst.instanceColor) headInst.instanceColor.needsUpdate = true;
+            headInst.computeBoundingSphere();
+
+            addBatchMeshes(stemInst, headInst);
+          }
+
+          // Hero-promoted foreground cattails: unique material per part while preserving identical wind sway
+          heroItems.forEach(({ item, origIdx }) => {
+            const { y } = groundAt(item.x, item.z, 0.2);
+            const heroGrp = new THREE.Group();
+            heroGrp.position.set(item.x, y - 0.02, item.z);
+            heroGrp.rotation.set(0, item.rotation, 0);
+            const s = item.size * 1.45;
+            heroGrp.scale.set(s, s, s);
+            heroGrp.userData.scatterId = item.id;
+            heroGrp.userData.scatterKind = 'cattail';
+
+            const hStemMat = makeStemMat();
+            hStemMat.color.setHex(stemTints[origIdx % stemTints.length]);
+            const stemMesh = new THREE.Mesh(stemLeafGeo, hStemMat);
+            stemMesh.name = 'CattailStems';
+            stemMesh.castShadow = true;
+            stemMesh.receiveShadow = true;
+            stemMesh.userData.scatterPart = 'stems';
+            stemMesh.userData.sharedGeometry = true;
+
+            const hHeadMat = makeHeadMat();
+            hHeadMat.color.setHex(headTints[(origIdx + vIdx * 2) % headTints.length]);
+            const headMesh = new THREE.Mesh(headGeo, hHeadMat);
+            headMesh.name = 'CattailHead';
+            headMesh.castShadow = true;
+            headMesh.receiveShadow = true;
+            headMesh.userData.scatterPart = 'head';
+            headMesh.userData.sharedGeometry = true;
+
+            heroGrp.add(stemMesh, headMesh);
+            applyScatterMaterialOverrideToObject(heroGrp, item);
+            addBatchMeshes(heroGrp);
+          });
         });
       },
     });
@@ -2201,12 +2332,49 @@ export function createScatterBuildPlan(
 
       legacyRocks.forEach((item, i) => {
         const { y } = groundAt(item.x, item.z, 0.45 * item.size);
+        const tone = 0.54 + (i % 4) * 0.055;
+        if (hasActiveScatterMaterialOverride(item)) {
+          const heroGrp = new THREE.Group();
+          heroGrp.position.set(item.x, y, item.z);
+          heroGrp.rotation.set(0, item.rotation, 0);
+          heroGrp.scale.setScalar(item.size);
+          heroGrp.userData.scatterId = item.id;
+          heroGrp.userData.scatterKind = 'rock';
+          const hMat = rockMat.clone();
+          setMatTint(hMat, blendInstColor(col.setRGB(tone, tone + 0.03, tone + 0.08), rockTintW));
+          const mMain = new THREE.Mesh(rockNonIdx, hMat);
+          mMain.castShadow = true;
+          mMain.receiveShadow = true;
+          mMain.userData.scatterPart = 'all';
+          heroGrp.add(mMain);
+          if (i % 2 === 0) {
+            const mSide = new THREE.Mesh(sideNonIdx, hMat);
+            mSide.castShadow = true;
+            mSide.receiveShadow = true;
+            mSide.userData.scatterPart = 'all';
+            heroGrp.add(mSide);
+          }
+          applyScatterMaterialOverrideToObject(heroGrp, item);
+          addBatchMeshes(heroGrp);
+          harvestableScatter.push({
+            id: item.id,
+            scatterKind: 'rock',
+            rockClass: inferRockSizeClass(undefined, item.size),
+            x: item.x,
+            y,
+            z: item.z,
+            size: item.size,
+            collected: false,
+            batchedEntries: [],
+            group: heroGrp,
+          });
+          return;
+        }
         dummy.position.set(item.x, y, item.z);
         dummy.rotation.set(0, item.rotation, 0);
         dummy.scale.setScalar(item.size);
         dummy.updateMatrix();
         const mat4 = dummy.matrix.clone();
-        const tone = 0.54 + (i % 4) * 0.055;
         const start = entries.length;
         entries.push({
           geoIndex: 0,
@@ -2223,33 +2391,35 @@ export function createScatterBuildPlan(
         rockMeta.push({ id: item.id, x: item.x, y, z: item.z, size: item.size, start, count: entries.length - start });
       });
 
-      const rockBatch = buildBatchedGeometryInstances({
-        geometries: [
-          normalizeGeometryForBatch(rockNonIdx, 0, 0),
-          normalizeGeometryForBatch(sideNonIdx, 0, 0),
-        ],
-        material: rockMat,
-        entries,
-        castShadow: true,
-        receiveShadow: true,
-      });
-      addBatchMeshes(rockBatch.batchedMesh);
-      for (const rm of rockMeta) {
-        const batchedEntries: BatchEntryRef[] = [];
-        for (let k = 0; k < rm.count; k++) {
-          batchedEntries.push(rockBatch.entryRefs[rm.start + k]);
-        }
-        harvestableScatter.push({
-          id: rm.id,
-          scatterKind: 'rock',
-          rockClass: inferRockSizeClass(undefined, rm.size),
-          x: rm.x,
-          y: rm.y,
-          z: rm.z,
-          size: rm.size,
-          collected: false,
-          batchedEntries,
+      if (entries.length > 0) {
+        const rockBatch = buildBatchedGeometryInstances({
+          geometries: [
+            normalizeGeometryForBatch(rockNonIdx, 0, 0),
+            normalizeGeometryForBatch(sideNonIdx, 0, 0),
+          ],
+          material: rockMat,
+          entries,
+          castShadow: true,
+          receiveShadow: true,
         });
+        addBatchMeshes(rockBatch.batchedMesh);
+        for (const rm of rockMeta) {
+          const batchedEntries: BatchEntryRef[] = [];
+          for (let k = 0; k < rm.count; k++) {
+            batchedEntries.push(rockBatch.entryRefs[rm.start + k]);
+          }
+          harvestableScatter.push({
+            id: rm.id,
+            scatterKind: 'rock',
+            rockClass: inferRockSizeClass(undefined, rm.size),
+            x: rm.x,
+            y: rm.y,
+            z: rm.z,
+            size: rm.size,
+            collected: false,
+            batchedEntries,
+          });
+        }
       }
     }
 
@@ -2286,11 +2456,44 @@ export function createScatterBuildPlan(
         const footprint = rc === 'pebble' ? 0.08 : Math.min(1.8, 0.35 * item.size);
         const { y } = groundAt(item.x, item.z, footprint);
         const sinkY = rc === 'largeBoulder' ? Math.min(0.48, 0.14 * item.size) : 0;
+        const itemPrimary = item.rockPrimaryColor ?? item.rockColorHex ?? '#7A828C';
+
+        if (hasActiveScatterMaterialOverride(item)) {
+          const heroRockMat = bucketMat.clone();
+          setMatTint(
+            heroRockMat,
+            blendInstColor(col.set(bucket.isFlatColor ? itemPrimary : '#FFFFFF'), rockTintW)
+          );
+          const heroMesh = new THREE.Mesh(idx % 2 === 0 ? geoA : geoB, heroRockMat);
+          heroMesh.position.set(item.x, y - sinkY, item.z);
+          heroMesh.rotation.set(0, item.rotation, 0);
+          heroMesh.scale.setScalar(item.size);
+          heroMesh.castShadow = bucket.castShadow;
+          heroMesh.receiveShadow = true;
+          heroMesh.userData.scatterId = item.id;
+          heroMesh.userData.scatterKind = 'rock';
+          heroMesh.userData.scatterPart = 'all';
+          applyScatterMaterialOverrideToObject(heroMesh, item);
+          addBatchMeshes(heroMesh);
+          harvestableScatter.push({
+            id: item.id,
+            scatterKind: 'rock',
+            rockClass: rc,
+            x: item.x,
+            y,
+            z: item.z,
+            size: item.size,
+            collected: false,
+            batchedEntries: [],
+            group: heroMesh,
+          });
+          return;
+        }
+
         dummy.position.set(item.x, y - sinkY, item.z);
         dummy.rotation.set(0, item.rotation, 0);
         dummy.scale.setScalar(item.size);
         dummy.updateMatrix();
-        const itemPrimary = item.rockPrimaryColor ?? item.rockColorHex ?? '#7A828C';
         entries.push({
           geoIndex: idx % 2,
           matrix: dummy.matrix.clone(),
@@ -2309,30 +2512,32 @@ export function createScatterBuildPlan(
         });
       });
 
-      const styledBatch = buildBatchedGeometryInstances({
-        geometries: [
-          normalizeGeometryForBatch(geoA, 0, 0),
-          normalizeGeometryForBatch(geoB, 0, 0),
-        ],
-        material: bucketMat,
-        entries,
-        castShadow: bucket.castShadow,
-        receiveShadow: true,
-      });
-      addBatchMeshes(styledBatch.batchedMesh);
-      bMeta.forEach((rm, idx) => {
-        harvestableScatter.push({
-          id: rm.id,
-          scatterKind: 'rock',
-          rockClass: rm.rockClass,
-          x: rm.x,
-          y: rm.y,
-          z: rm.z,
-          size: rm.size,
-          collected: false,
-          batchedEntries: [styledBatch.entryRefs[idx]],
+      if (entries.length > 0) {
+        const styledBatch = buildBatchedGeometryInstances({
+          geometries: [
+            normalizeGeometryForBatch(geoA, 0, 0),
+            normalizeGeometryForBatch(geoB, 0, 0),
+          ],
+          material: bucketMat,
+          entries,
+          castShadow: bucket.castShadow,
+          receiveShadow: true,
         });
-      });
+        addBatchMeshes(styledBatch.batchedMesh);
+        bMeta.forEach((rm, idx) => {
+          harvestableScatter.push({
+            id: rm.id,
+            scatterKind: 'rock',
+            rockClass: rm.rockClass,
+            x: rm.x,
+            y: rm.y,
+            z: rm.z,
+            size: rm.size,
+            collected: false,
+            batchedEntries: [styledBatch.entryRefs[idx]],
+          });
+        });
+      }
     }
 
 
@@ -2366,35 +2571,70 @@ export function createScatterBuildPlan(
       new THREE.Color('#5DB44C'),
     ];
     const fernHeights: number[] = [];
-    const entries: BatchInstanceSpec[] = ferns.map((item, i) => {
+    const entries: BatchInstanceSpec[] = [];
+    const batchedFerns: { item: ScatterItem; y: number }[] = [];
+    ferns.forEach((item, i) => {
       const { y } = groundAt(item.x, item.z, 0.28 * item.size);
+      const sy = item.size * (0.86 + (i % 4) * 0.08);
+      col.copy(fernPalette[i % fernPalette.length]).offsetHSL(((i % 5) - 2) * 0.012, 0.02, ((i % 3) - 1) * 0.03);
+      const instCol = blendInstColor(col, fernTintW);
+      if (hasActiveScatterMaterialOverride(item)) {
+        const heroMat = fernMat.clone();
+        setMatTint(heroMat, instCol);
+        const heroMesh = new THREE.Mesh(fernGeo.clone(), heroMat);
+        heroMesh.position.set(item.x, y, item.z);
+        heroMesh.rotation.set(0, item.rotation, 0);
+        heroMesh.scale.set(item.size, sy, item.size);
+        heroMesh.receiveShadow = true;
+        heroMesh.userData.scatterId = item.id;
+        heroMesh.userData.scatterKind = item.kind;
+        heroMesh.userData.scatterPart = 'all';
+        applyScatterMaterialOverrideToObject(heroMesh, item);
+        _customScatterGroups.add(heroMesh);
+        harvestableScatter.push({
+          id: item.id,
+          scatterKind: 'fern',
+          x: item.x,
+          y,
+          z: item.z,
+          size: item.size,
+          collected: false,
+          batchedEntries: [],
+          group: heroMesh,
+        });
+        return;
+      }
       fernHeights.push(y);
+      batchedFerns.push({ item, y });
       dummy.position.set(item.x, y, item.z);
       dummy.rotation.set(0, item.rotation, 0);
-      dummy.scale.set(item.size, item.size * (0.86 + (i % 4) * 0.08), item.size);
+      dummy.scale.set(item.size, sy, item.size);
       dummy.updateMatrix();
-      col.copy(fernPalette[i % fernPalette.length]).offsetHSL(((i % 5) - 2) * 0.012, 0.02, ((i % 3) - 1) * 0.03);
-      return { geoIndex: 0, matrix: dummy.matrix.clone(), color: blendInstColor(col, fernTintW) };
+      entries.push({ geoIndex: 0, matrix: dummy.matrix.clone(), color: instCol });
     });
-    const fernBatch = buildBatchedGeometryInstances({
-      geometries: [normalizeGeometryForBatch(fernGeo, 0.11, 0)],
-      material: fernMat,
-      entries,
-      receiveShadow: true,
-    });
-    addBatchMeshes(fernBatch.batchedMesh);
-    ferns.forEach((item, i) => {
-      harvestableScatter.push({
-        id: item.id,
-        scatterKind: 'fern',
-        x: item.x,
-        y: fernHeights[i] ?? 0,
-        z: item.z,
-        size: item.size,
-        collected: false,
-        batchedEntries: [fernBatch.entryRefs[i]],
+    if (entries.length > 0) {
+      const fernBatch = buildBatchedGeometryInstances({
+        geometries: [normalizeGeometryForBatch(fernGeo, 0.11, 0)],
+        material: fernMat,
+        entries,
+        receiveShadow: true,
       });
-    });
+      addBatchMeshes(fernBatch.batchedMesh);
+      batchedFerns.forEach(({ item, y }, i) => {
+        harvestableScatter.push({
+          id: item.id,
+          scatterKind: 'fern',
+          x: item.x,
+          y,
+          z: item.z,
+          size: item.size,
+          collected: false,
+          batchedEntries: [fernBatch.entryRefs[i]],
+        });
+      });
+    } else {
+      fernGeo.dispose();
+    }
       },
     });
   }
@@ -2416,40 +2656,73 @@ export function createScatterBuildPlan(
       slot: 'bushes',
     });
     const stemmedTintW = slotTintWeight('bushes', 0.16);
-    const stemmedHeights: number[] = [];
-    const entries: BatchInstanceSpec[] = stemmedFerns.map((item, i) => {
+    const entries: BatchInstanceSpec[] = [];
+    const batchedStemmed: { item: ScatterItem; y: number }[] = [];
+    stemmedFerns.forEach((item, i) => {
       const { y } = groundAt(item.x, item.z, 0.22 * item.size);
-      stemmedHeights.push(y);
-      dummy.position.set(item.x, y, item.z);
-      dummy.rotation.set(0, item.rotation, 0);
-      dummy.scale.set(item.size, item.size * (0.9 + (i % 4) * 0.06), item.size);
-      dummy.updateMatrix();
+      const sy = item.size * (0.9 + (i % 4) * 0.06);
       col.setRGB(
         0.95 + ((i % 3) - 1) * 0.04,
         0.98 + ((i % 4) - 1.5) * 0.03,
         0.92 + ((i % 3) - 1) * 0.04
       );
-      return { geoIndex: 0, matrix: dummy.matrix.clone(), color: blendInstColor(col, stemmedTintW) };
+      const instCol = blendInstColor(col, stemmedTintW);
+      if (hasActiveScatterMaterialOverride(item)) {
+        const heroMat = stemmedMat.clone();
+        setMatTint(heroMat, instCol);
+        const heroMesh = new THREE.Mesh(stemmedGeo.clone(), heroMat);
+        heroMesh.position.set(item.x, y, item.z);
+        heroMesh.rotation.set(0, item.rotation, 0);
+        heroMesh.scale.set(item.size, sy, item.size);
+        heroMesh.receiveShadow = true;
+        heroMesh.userData.scatterId = item.id;
+        heroMesh.userData.scatterKind = item.kind;
+        heroMesh.userData.scatterPart = 'all';
+        applyScatterMaterialOverrideToObject(heroMesh, item);
+        _customScatterGroups.add(heroMesh);
+        harvestableScatter.push({
+          id: item.id,
+          scatterKind: 'fern',
+          x: item.x,
+          y,
+          z: item.z,
+          size: item.size,
+          collected: false,
+          batchedEntries: [],
+          group: heroMesh,
+        });
+        return;
+      }
+      batchedStemmed.push({ item, y });
+      dummy.position.set(item.x, y, item.z);
+      dummy.rotation.set(0, item.rotation, 0);
+      dummy.scale.set(item.size, sy, item.size);
+      dummy.updateMatrix();
+      entries.push({ geoIndex: 0, matrix: dummy.matrix.clone(), color: instCol });
     });
-    const stemmedBatch = buildBatchedGeometryInstances({
-      geometries: [normalizeGeometryForBatch(stemmedGeo, 0.12, 0, true)],
-      material: stemmedMat,
-      entries,
-      receiveShadow: true,
-    });
-    addBatchMeshes(stemmedBatch.batchedMesh);
-    stemmedFerns.forEach((item, i) => {
-      harvestableScatter.push({
-        id: item.id,
-        scatterKind: 'fern',
-        x: item.x,
-        y: stemmedHeights[i] ?? 0,
-        z: item.z,
-        size: item.size,
-        collected: false,
-        batchedEntries: [stemmedBatch.entryRefs[i]],
+    if (entries.length > 0) {
+      const stemmedBatch = buildBatchedGeometryInstances({
+        geometries: [normalizeGeometryForBatch(stemmedGeo, 0.12, 0, true)],
+        material: stemmedMat,
+        entries,
+        receiveShadow: true,
       });
-    });
+      addBatchMeshes(stemmedBatch.batchedMesh);
+      batchedStemmed.forEach(({ item, y }, i) => {
+        harvestableScatter.push({
+          id: item.id,
+          scatterKind: 'fern',
+          x: item.x,
+          y,
+          z: item.z,
+          size: item.size,
+          collected: false,
+          batchedEntries: [stemmedBatch.entryRefs[i]],
+        });
+      });
+    } else {
+      stemmedGeo.dispose();
+    }
       },
     });
   }
@@ -2477,36 +2750,69 @@ export function createScatterBuildPlan(
       new THREE.Color('#347F4B'),
       new THREE.Color('#6BB554'),
     ];
-    const broadHeights: number[] = [];
-    const entries: BatchInstanceSpec[] = broadleafs.map((item, i) => {
+    const entries: BatchInstanceSpec[] = [];
+    const batchedBroad: { item: ScatterItem; y: number }[] = [];
+    broadleafs.forEach((item, i) => {
       const { y } = groundAt(item.x, item.z, 0.25 * item.size);
-      broadHeights.push(y);
+      const sy = item.size * (0.9 + (i % 3) * 0.1);
+      col.copy(broadPalette[i % broadPalette.length]).offsetHSL(((i % 4) - 1.5) * 0.015, 0.02, ((i % 3) - 1) * 0.03);
+      const instCol = blendInstColor(col, broadTintW);
+      if (hasActiveScatterMaterialOverride(item)) {
+        const heroMat = broadMat.clone();
+        setMatTint(heroMat, instCol);
+        const heroMesh = new THREE.Mesh(broadGeo.clone(), heroMat);
+        heroMesh.position.set(item.x, y, item.z);
+        heroMesh.rotation.set(0, item.rotation, 0);
+        heroMesh.scale.set(item.size, sy, item.size);
+        heroMesh.receiveShadow = true;
+        heroMesh.userData.scatterId = item.id;
+        heroMesh.userData.scatterKind = item.kind;
+        heroMesh.userData.scatterPart = 'all';
+        applyScatterMaterialOverrideToObject(heroMesh, item);
+        _customScatterGroups.add(heroMesh);
+        harvestableScatter.push({
+          id: item.id,
+          scatterKind: 'broadleaf',
+          x: item.x,
+          y,
+          z: item.z,
+          size: item.size,
+          collected: false,
+          batchedEntries: [],
+          group: heroMesh,
+        });
+        return;
+      }
+      batchedBroad.push({ item, y });
       dummy.position.set(item.x, y, item.z);
       dummy.rotation.set(0, item.rotation, 0);
-      dummy.scale.set(item.size, item.size * (0.9 + (i % 3) * 0.1), item.size);
+      dummy.scale.set(item.size, sy, item.size);
       dummy.updateMatrix();
-      col.copy(broadPalette[i % broadPalette.length]).offsetHSL(((i % 4) - 1.5) * 0.015, 0.02, ((i % 3) - 1) * 0.03);
-      return { geoIndex: 0, matrix: dummy.matrix.clone(), color: blendInstColor(col, broadTintW) };
+      entries.push({ geoIndex: 0, matrix: dummy.matrix.clone(), color: instCol });
     });
-    const broadBatch = buildBatchedGeometryInstances({
-      geometries: [normalizeGeometryForBatch(broadGeo, 0.08, 0)],
-      material: broadMat,
-      entries,
-      receiveShadow: true,
-    });
-    addBatchMeshes(broadBatch.batchedMesh);
-    broadleafs.forEach((item, i) => {
-      harvestableScatter.push({
-        id: item.id,
-        scatterKind: 'broadleaf',
-        x: item.x,
-        y: broadHeights[i] ?? 0,
-        z: item.z,
-        size: item.size,
-        collected: false,
-        batchedEntries: [broadBatch.entryRefs[i]],
+    if (entries.length > 0) {
+      const broadBatch = buildBatchedGeometryInstances({
+        geometries: [normalizeGeometryForBatch(broadGeo, 0.08, 0)],
+        material: broadMat,
+        entries,
+        receiveShadow: true,
       });
-    });
+      addBatchMeshes(broadBatch.batchedMesh);
+      batchedBroad.forEach(({ item, y }, i) => {
+        harvestableScatter.push({
+          id: item.id,
+          scatterKind: 'broadleaf',
+          x: item.x,
+          y,
+          z: item.z,
+          size: item.size,
+          collected: false,
+          batchedEntries: [broadBatch.entryRefs[i]],
+        });
+      });
+    } else {
+      broadGeo.dispose();
+    }
       },
     });
   }
@@ -2550,7 +2856,7 @@ export function createScatterBuildPlan(
         };
 
         const entries: BatchInstanceSpec[] = [];
-        const mushHeights: number[] = [];
+        const batchedMushrooms: { item: ScatterItem; y: number }[] = [];
         const tintColor = new THREE.Color();
 
         mushrooms.forEach((item, i) => {
@@ -2578,7 +2884,6 @@ export function createScatterBuildPlan(
             Math.min(3, minTier + Math.floor(h0 * (maxTier - minTier + 1)))
           );
 
-          const geoIndex = ensureVarietySlot(variety, isCluster, tierIdx);
           // Seat strictly at exact center terrain height so mushrooms never get buried underground on slopes
           const centerY = sampleTerrainHeight(terrain, item.x, item.z);
           const { y: footprintMinY } = groundAt(item.x, item.z, isCluster ? 0.14 * item.size : 0);
@@ -2586,7 +2891,6 @@ export function createScatterBuildPlan(
           const seatY = isCluster
             ? centerY - Math.min(0.025, slopeDrop * 0.3) - 0.008
             : centerY - 0.006;
-          mushHeights.push(centerY);
 
           // Per-instance organic mutation: subtle lean/tilt + girth/height squash-stretch
           // Visual scale boost (1.45x) keeps woodland mushrooms clearly readable above bare mud & grass
@@ -2595,12 +2899,43 @@ export function createScatterBuildPlan(
           const leanZ = (h2 - 0.5) * 0.34 * mutation;
           const sxz = visualScale * (1 + (h3 - 0.5) * 0.34 * mutation);
           const sy = visualScale * (1 + (h1 - 0.5) * 0.34 * mutation);
+          computeMushroomMutationTint(mutation, seed, tintColor);
 
+          if (hasActiveScatterMaterialOverride(item)) {
+            const archetypes = getCachedMushroomArchetypes(variety, isCluster);
+            const heroMat = mushMat.clone();
+            setMatTint(heroMat, tintColor);
+            const heroMesh = new THREE.Mesh(archetypes[tierIdx].clone(), heroMat);
+            heroMesh.position.set(item.x, seatY, item.z);
+            heroMesh.rotation.set(leanX, item.rotation, leanZ);
+            heroMesh.scale.set(sxz, sy, sxz);
+            heroMesh.castShadow = true;
+            heroMesh.receiveShadow = true;
+            heroMesh.userData.scatterId = item.id;
+            heroMesh.userData.scatterKind = item.kind;
+            heroMesh.userData.scatterPart = 'all';
+            applyScatterMaterialOverrideToObject(heroMesh, item);
+            _customScatterGroups.add(heroMesh);
+            harvestableScatter.push({
+              id: item.id,
+              scatterKind: 'mushroom',
+              x: item.x,
+              y: centerY,
+              z: item.z,
+              size: item.size,
+              collected: false,
+              batchedEntries: [],
+              group: heroMesh,
+            });
+            return;
+          }
+
+          const geoIndex = ensureVarietySlot(variety, isCluster, tierIdx);
+          batchedMushrooms.push({ item, y: centerY });
           dummy.position.set(item.x, seatY, item.z);
           dummy.rotation.set(leanX, item.rotation, leanZ);
           dummy.scale.set(sxz, sy, sxz);
           dummy.updateMatrix();
-          computeMushroomMutationTint(mutation, seed, tintColor);
 
           entries.push({
             geoIndex,
@@ -2609,27 +2944,29 @@ export function createScatterBuildPlan(
           });
         });
 
-        const mushBatch = buildBatchedGeometryInstances({
-          geometries,
-          material: mushMat,
-          entries,
-          castShadow: true,
-          receiveShadow: true,
-          perObjectFrustumCulled: false,
-        });
-        addBatchMeshes(mushBatch.batchedMesh);
-        mushrooms.forEach((item, i) => {
-          harvestableScatter.push({
-            id: item.id,
-            scatterKind: 'mushroom',
-            x: item.x,
-            y: mushHeights[i] ?? 0,
-            z: item.z,
-            size: item.size,
-            collected: false,
-            batchedEntries: [mushBatch.entryRefs[i]],
+        if (entries.length > 0 && geometries.length > 0) {
+          const mushBatch = buildBatchedGeometryInstances({
+            geometries,
+            material: mushMat,
+            entries,
+            castShadow: true,
+            receiveShadow: true,
+            perObjectFrustumCulled: false,
           });
-        });
+          addBatchMeshes(mushBatch.batchedMesh);
+          batchedMushrooms.forEach(({ item, y }, i) => {
+            harvestableScatter.push({
+              id: item.id,
+              scatterKind: 'mushroom',
+              x: item.x,
+              y,
+              z: item.z,
+              size: item.size,
+              collected: false,
+              batchedEntries: [mushBatch.entryRefs[i]],
+            });
+          });
+        }
       },
     });
   }
@@ -2667,7 +3004,7 @@ export function createScatterBuildPlan(
     const singleEntries: BatchInstanceSpec[] = [];
     const doubleEntries: BatchInstanceSpec[] = [];
     const cliffLedgePositions: { x: number; y: number; z: number; size: number; rot: number }[] = [];
-    const flowerHeights: number[] = [];
+    const batchedFlowers: { item: ScatterItem; y: number }[] = [];
 
     flowers.forEach((item, i) => {
       const centerY = sampleTerrainHeight(terrain, item.x, item.z);
@@ -2676,7 +3013,56 @@ export function createScatterBuildPlan(
       if (maxSlope > 0.32) {
         cliffLedgePositions.push({ x: item.x, y: centerY, z: item.z, size: item.size, rot: item.rotation });
       }
-      flowerHeights.push(flowerY);
+      const petalCol = blendInstColor(col.set(petalPalette[i % petalPalette.length]), petalTintW);
+      const stemCol = blendInstColor(stemBaseCol, stemTintW);
+      const leafCol = blendInstColor(leafBaseCol, stemTintW);
+
+      if (hasActiveScatterMaterialOverride(item)) {
+        const heroGroup = new THREE.Group();
+        heroGroup.position.set(item.x, flowerY, item.z);
+        heroGroup.rotation.set(0, item.rotation, 0);
+        heroGroup.scale.setScalar(item.size);
+        heroGroup.userData.scatterId = item.id;
+        heroGroup.userData.scatterKind = item.kind;
+
+        const mStem = singleSidedFlowerMat.clone();
+        setMatTint(mStem, stemCol);
+        const stemMesh = new THREE.Mesh(stemGeo.clone(), mStem);
+        stemMesh.userData.scatterPart = 'stems';
+
+        const mCenter = singleSidedFlowerMat.clone();
+        setMatTint(mCenter, centerBaseCol);
+        const centerMesh = new THREE.Mesh(centerGeo.clone(), mCenter);
+        centerMesh.userData.scatterPart = 'petals';
+
+        const mLeaf = doubleSidedFlowerMat.clone();
+        setMatTint(mLeaf, leafCol);
+        const leafMesh = new THREE.Mesh(leafGeo.clone(), mLeaf);
+        leafMesh.userData.scatterPart = 'stems';
+
+        const mPetal = doubleSidedFlowerMat.clone();
+        setMatTint(mPetal, petalCol);
+        const petalMesh = new THREE.Mesh(bloomGeo.clone(), mPetal);
+        petalMesh.userData.scatterPart = 'petals';
+
+        heroGroup.add(stemMesh, centerMesh, leafMesh, petalMesh);
+        applyScatterMaterialOverrideToObject(heroGroup, item);
+        _customScatterGroups.add(heroGroup);
+        harvestableScatter.push({
+          id: item.id,
+          scatterKind: 'flower',
+          x: item.x,
+          y: flowerY,
+          z: item.z,
+          size: item.size,
+          collected: false,
+          batchedEntries: [],
+          group: heroGroup,
+        });
+        return;
+      }
+
+      batchedFlowers.push({ item, y: flowerY });
       dummy.position.set(item.x, flowerY, item.z);
       dummy.rotation.set(0, item.rotation, 0);
       dummy.scale.setScalar(item.size);
@@ -2684,49 +3070,56 @@ export function createScatterBuildPlan(
       const mat4 = dummy.matrix.clone();
 
       singleEntries.push(
-        { geoIndex: 0, matrix: mat4, color: blendInstColor(stemBaseCol, stemTintW) },
+        { geoIndex: 0, matrix: mat4, color: stemCol },
         { geoIndex: 1, matrix: mat4, color: centerBaseCol }
       );
       doubleEntries.push(
-        { geoIndex: 0, matrix: mat4, color: blendInstColor(leafBaseCol, stemTintW) },
-        { geoIndex: 1, matrix: mat4, color: blendInstColor(col.set(petalPalette[i % petalPalette.length]), petalTintW) }
+        { geoIndex: 0, matrix: mat4, color: leafCol },
+        { geoIndex: 1, matrix: mat4, color: petalCol }
       );
     });
 
-    const singleBatch = buildBatchedGeometryInstances({
-      geometries: [
-        normalizeGeometryForBatch(stemGeo, 0.14, 0),
-        normalizeGeometryForBatch(centerGeo, 0.14, 0),
-      ],
-      material: singleSidedFlowerMat,
-      entries: singleEntries,
-    });
-    const doubleBatch = buildBatchedGeometryInstances({
-      geometries: [
-        normalizeGeometryForBatch(leafGeo, 0.14, 0),
-        normalizeGeometryForBatch(bloomGeo, 0.14, 0),
-      ],
-      material: doubleSidedFlowerMat,
-      entries: doubleEntries,
-    });
-    addBatchMeshes(singleBatch.batchedMesh, doubleBatch.batchedMesh);
-    flowers.forEach((item, i) => {
-      harvestableScatter.push({
-        id: item.id,
-        scatterKind: 'flower',
-        x: item.x,
-        y: flowerHeights[i] ?? 0,
-        z: item.z,
-        size: item.size,
-        collected: false,
-        batchedEntries: [
-          singleBatch.entryRefs[i * 2],
-          singleBatch.entryRefs[i * 2 + 1],
-          doubleBatch.entryRefs[i * 2],
-          doubleBatch.entryRefs[i * 2 + 1],
+    if (singleEntries.length > 0 && doubleEntries.length > 0) {
+      const singleBatch = buildBatchedGeometryInstances({
+        geometries: [
+          normalizeGeometryForBatch(stemGeo, 0.14, 0),
+          normalizeGeometryForBatch(centerGeo, 0.14, 0),
         ],
+        material: singleSidedFlowerMat,
+        entries: singleEntries,
       });
-    });
+      const doubleBatch = buildBatchedGeometryInstances({
+        geometries: [
+          normalizeGeometryForBatch(leafGeo, 0.14, 0),
+          normalizeGeometryForBatch(bloomGeo, 0.14, 0),
+        ],
+        material: doubleSidedFlowerMat,
+        entries: doubleEntries,
+      });
+      addBatchMeshes(singleBatch.batchedMesh, doubleBatch.batchedMesh);
+      batchedFlowers.forEach(({ item, y }, i) => {
+        harvestableScatter.push({
+          id: item.id,
+          scatterKind: 'flower',
+          x: item.x,
+          y,
+          z: item.z,
+          size: item.size,
+          collected: false,
+          batchedEntries: [
+            singleBatch.entryRefs[i * 2],
+            singleBatch.entryRefs[i * 2 + 1],
+            doubleBatch.entryRefs[i * 2],
+            doubleBatch.entryRefs[i * 2 + 1],
+          ],
+        });
+      });
+    } else {
+      stemGeo.dispose();
+      centerGeo.dispose();
+      leafGeo.dispose();
+      bloomGeo.dispose();
+    }
 
     if (cliffLedgePositions.length > 0) {
       const padGeo = new THREE.CylinderGeometry(0.62, 0.44, 1.15, 6);
@@ -2839,6 +3232,11 @@ export function createScatterBuildPlan(
           clone.position.set(item.x, seatY, item.z);
           clone.rotation.set(0, item.rotation, 0);
           clone.scale.setScalar(item.size * 0.72);
+          clone.userData.scatterId = item.id;
+          clone.userData.scatterKind = item.kind;
+          if (hasActiveScatterMaterialOverride(item)) {
+            applyScatterMaterialOverrideToObject(clone, item);
+          }
           _customScatterGroups.add(clone);
 
           harvestableScatter.push({
@@ -2906,49 +3304,86 @@ export function createScatterBuildPlan(
 
         deadTrees.forEach((item, i) => {
           const { y } = groundAt(item.x, item.z, 0.35);
+          const rx = Math.sin(i * 2.1) * 0.04;
+          const rz = Math.cos(i * 1.7) * 0.04;
+          const sc = Math.max(0.85, item.size * 1.08);
+          const vIdx = i % 2;
+          const bCol = barkPalette[i % barkPalette.length].clone().offsetHSL(0, 0, ((i % 3) - 1) * 0.03);
+          const mCol = mossPalette[i % mossPalette.length].clone().offsetHSL(((i % 3) - 1) * 0.015, 0, ((i % 4) - 1.5) * 0.025);
+
+          if (hasActiveScatterMaterialOverride(item)) {
+            const variant = vIdx === 0 ? varA : varB;
+            const heroGroup = new THREE.Group();
+            heroGroup.position.set(item.x, y, item.z);
+            heroGroup.rotation.set(rx, item.rotation, rz);
+            heroGroup.scale.setScalar(sc);
+            heroGroup.userData.scatterId = item.id;
+            heroGroup.userData.scatterKind = item.kind;
+
+            const hBarkMat = deadBarkMat.clone();
+            setMatTint(hBarkMat, bCol);
+            const hBark = new THREE.Mesh(variant.barkGeo.clone(), hBarkMat);
+            hBark.castShadow = true;
+            hBark.receiveShadow = true;
+            hBark.userData.scatterPart = 'bark';
+
+            const hMossMat = mossDrapeMat.clone();
+            setMatTint(hMossMat, mCol);
+            const hMoss = new THREE.Mesh(variant.mossGeo.clone(), hMossMat);
+            hMoss.receiveShadow = true;
+            hMoss.userData.scatterPart = 'canopy';
+
+            heroGroup.add(hBark, hMoss);
+            applyScatterMaterialOverrideToObject(heroGroup, item);
+            _customScatterGroups.add(heroGroup);
+            return;
+          }
+
           dummy.position.set(item.x, y, item.z);
-          dummy.rotation.set(
-            Math.sin(i * 2.1) * 0.04,
-            item.rotation,
-            Math.cos(i * 1.7) * 0.04
-          );
-          dummy.scale.setScalar(Math.max(0.85, item.size * 1.08));
+          dummy.rotation.set(rx, item.rotation, rz);
+          dummy.scale.setScalar(sc);
           dummy.updateMatrix();
           const mat4 = dummy.matrix.clone();
-          const vIdx = i % 2;
           barkEntries.push({
             geoIndex: vIdx,
             matrix: mat4,
-            color: barkPalette[i % barkPalette.length].clone().offsetHSL(0, 0, ((i % 3) - 1) * 0.03),
+            color: bCol,
           });
           mossEntries.push({
             geoIndex: vIdx,
             matrix: mat4,
-            color: mossPalette[i % mossPalette.length].clone().offsetHSL(((i % 3) - 1) * 0.015, 0, ((i % 4) - 1.5) * 0.025),
+            color: mCol,
           });
         });
 
-        const barkBatch = buildBatchedGeometryInstances({
-          geometries: [
-            normalizeGeometryForBatch(varA.barkGeo, 0, 0),
-            normalizeGeometryForBatch(varB.barkGeo, 0, 0),
-          ],
-          material: deadBarkMat,
-          entries: barkEntries,
-          castShadow: true,
-          receiveShadow: true,
-        });
-        const mossBatch = buildBatchedGeometryInstances({
-          geometries: [
-            normalizeGeometryForBatch(varA.mossGeo, 0.024, 0.4),
-            normalizeGeometryForBatch(varB.mossGeo, 0.024, 0.4),
-          ],
-          material: mossDrapeMat,
-          entries: mossEntries,
-          castShadow: false,
-          receiveShadow: true,
-        });
-        addBatchMeshes(barkBatch.batchedMesh, mossBatch.batchedMesh);
+        if (barkEntries.length > 0 && mossEntries.length > 0) {
+          const barkBatch = buildBatchedGeometryInstances({
+            geometries: [
+              normalizeGeometryForBatch(varA.barkGeo, 0, 0),
+              normalizeGeometryForBatch(varB.barkGeo, 0, 0),
+            ],
+            material: deadBarkMat,
+            entries: barkEntries,
+            castShadow: true,
+            receiveShadow: true,
+          });
+          const mossBatch = buildBatchedGeometryInstances({
+            geometries: [
+              normalizeGeometryForBatch(varA.mossGeo, 0.024, 0.4),
+              normalizeGeometryForBatch(varB.mossGeo, 0.024, 0.4),
+            ],
+            material: mossDrapeMat,
+            entries: mossEntries,
+            castShadow: false,
+            receiveShadow: true,
+          });
+          addBatchMeshes(barkBatch.batchedMesh, mossBatch.batchedMesh);
+        } else {
+          varA.barkGeo.dispose();
+          varB.barkGeo.dispose();
+          varA.mossGeo.dispose();
+          varB.mossGeo.dispose();
+        }
       },
     });
   }
@@ -3022,6 +3457,42 @@ export function createScatterBuildPlan(
           const bedY = sampleTerrainHeight(terrain, item.x, item.z);
           if (bedY > waterY - 0.05) return; // keep strictly inside real water basins
 
+          const padCol = padPalette[i % padPalette.length].clone().offsetHSL(((i % 5) - 2) * 0.012, 0, ((i % 3) - 1) * 0.03);
+          const hasBloom = i % 5 === 0 || i % 7 === 0;
+
+          if (hasActiveScatterMaterialOverride(item)) {
+            const heroGroup = new THREE.Group();
+            heroGroup.position.set(item.x, waterY + 0.016, item.z);
+            heroGroup.rotation.set(0, item.rotation, 0);
+            heroGroup.scale.setScalar(item.size);
+            heroGroup.userData.scatterId = item.id;
+            heroGroup.userData.scatterKind = item.kind;
+
+            const hPadMat = padMat.clone();
+            setMatTint(hPadMat, padCol);
+            const hPad = new THREE.Mesh((i % 3 === 0 ? padTwinGeo : padSingleGeo).clone(), hPadMat);
+            hPad.receiveShadow = true;
+            hPad.userData.scatterPart = 'stems';
+            heroGroup.add(hPad);
+
+            if (hasBloom) {
+              const hPetalMat = bloomMat.clone();
+              setMatTint(hPetalMat, bloomPalette[i % bloomPalette.length]);
+              const hPetal = new THREE.Mesh(bloomPetalGeo.clone(), hPetalMat);
+              hPetal.userData.scatterPart = 'petals';
+
+              const hCenterMat = bloomMat.clone();
+              setMatTint(hCenterMat, centerCol);
+              const hCenter = new THREE.Mesh(bloomCenterGeo.clone(), hCenterMat);
+              hCenter.userData.scatterPart = 'petals';
+
+              heroGroup.add(hPetal, hCenter);
+            }
+            applyScatterMaterialOverrideToObject(heroGroup, item);
+            _customScatterGroups.add(heroGroup);
+            return;
+          }
+
           dummy.position.set(item.x, waterY + 0.016, item.z);
           dummy.rotation.set(0, item.rotation, 0);
           dummy.scale.setScalar(item.size);
@@ -3031,11 +3502,11 @@ export function createScatterBuildPlan(
           padEntries.push({
             geoIndex: i % 3 === 0 ? 1 : 0,
             matrix: mat4,
-            color: padPalette[i % padPalette.length].clone().offsetHSL(((i % 5) - 2) * 0.012, 0, ((i % 3) - 1) * 0.03),
+            color: padCol,
           });
 
           // ~38% of pads carry a delicate blooming lotus
-          if (i % 5 === 0 || i % 7 === 0) {
+          if (hasBloom) {
             bloomEntries.push(
               { geoIndex: 0, matrix: mat4, color: bloomPalette[i % bloomPalette.length] },
               { geoIndex: 1, matrix: mat4, color: centerCol }

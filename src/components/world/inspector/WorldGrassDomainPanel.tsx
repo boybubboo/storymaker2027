@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Check,
   Eraser,
   Flower2,
   Highlighter,
@@ -9,8 +10,10 @@ import {
   RotateCcw,
   Sparkles,
   Sprout,
+  Star,
   Trash2,
   Wind,
+  X,
 } from 'lucide-react';
 import type {
   GrassExtraPropKind,
@@ -30,26 +33,29 @@ import {
   sliderPosToBrushRadius,
 } from '../../../three/world/sceneryStrokePreview';
 import {
+  CUSTOM_GRASS_PRESETS_CHANGED_EVENT,
   GRASS_EXTRA_PROP_CATALOG,
   GRASS_PRESETS,
   GRASS_VARIETY_CATALOG,
+  type GrassExtraPropCategory,
   type GrassPresetCategory,
+  type SavedCustomGrassPreset,
   allocateFreshGrassZoneCode,
   clearSelectedGrassMask,
   createInitialTerrain,
+  deleteCustomGrassPreset,
   freezeExistingGrassZones,
+  loadCustomGrassPresets,
   resolveEffectiveGrassPresetConfig,
   resolveGrassExtraProps,
   resolveGrassVarieties,
   resolveGrassZoneConfig,
+  saveCustomGrassPreset,
   selectAllGrassCells,
   snapshotGrassZoneStyle,
 } from '../../../utils/terrain';
 import { publishGuidanceFromControlEvent } from '../../../utils/storage/editorPrefs';
-import {
-  DrawnGrassPresetThumb,
-  ScenerySectionHeader,
-} from '../SceneryDetailedIcons';
+import { ScenerySectionHeader } from '../SceneryDetailedIcons';
 import { GrassPatchPreview } from '../GrassPatchPreview';
 import { SurfaceTextureControls } from '../SurfaceTextureControls';
 import type { WorldInspectorPanelContext } from './worldInspectorShared';
@@ -111,8 +117,32 @@ export const WorldGrassDomainPanel: React.FC<WorldInspectorPanelContext> = ({
   const [activeTab, setActiveTab] = useState<GrassStudioTab>('presets');
   const [floraSubTab, setFloraSubTab] = useState<FloraSubTab>('varieties');
   const [presetCategory, setPresetCategory] = useState<'all' | GrassPresetCategory>('all');
+  const [hoveredPresetId, setHoveredPresetId] = useState<GrassPresetId | null>(null);
+  const [customPresets, setCustomPresets] = useState<SavedCustomGrassPreset[]>(() =>
+    loadCustomGrassPresets()
+  );
+  const [activeCustomPresetId, setActiveCustomPresetId] = useState<string | null>(null);
+  const [hoveredCustomPresetId, setHoveredCustomPresetId] = useState<string | null>(null);
+  const [showSaveForm, setShowSaveForm] = useState(false);
+  const [savePresetName, setSavePresetName] = useState('');
+  const [savePresetCategory, setSavePresetCategory] = useState<GrassPresetCategory>('glade');
+  const [floraCategory, setFloraCategory] = useState<'all' | 'active' | GrassExtraPropCategory>('all');
+  const [hoveredFloraKind, setHoveredFloraKind] = useState<
+    GrassVarietyKind | GrassExtraPropKind | null
+  >(null);
   const [focusedVarietyKind, setFocusedVarietyKind] = useState<GrassVarietyKind>('indianGrass');
-  const [focusedExtraId, setFocusedExtraId] = useState<string | null>(null);
+  const [focusedExtraKind, setFocusedExtraKind] = useState<GrassExtraPropKind>('ferns');
+
+  useEffect(() => {
+    const sync = () => setCustomPresets(loadCustomGrassPresets());
+    window.addEventListener(CUSTOM_GRASS_PRESETS_CHANGED_EVENT, sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener(CUSTOM_GRASS_PRESETS_CHANGED_EVENT, sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, []);
+
   if (!currentLevel) return null;
 
   const baseGrassCfg = resolveGrassConfig(currentLevel.grass);
@@ -160,17 +190,14 @@ export const WorldGrassDomainPanel: React.FC<WorldInspectorPanelContext> = ({
   const activePresetId: GrassPresetId = grassCfg.presetId ?? 'lawn';
 
   const resolvedFocusedExtra =
-    (focusedExtraId ? grassExtras.find((e) => e.id === focusedExtraId) : null) ??
-    grassExtras.find((e) => e.enabled) ??
-    grassExtras[0] ??
-    null;
+    grassExtras.find((e) => e.kind === focusedExtraKind) ?? null;
 
   useEffect(() => {
-    if (floraSubTab === 'extras' && resolvedFocusedExtra) {
+    if (floraSubTab === 'extras') {
       setActiveGrassFloraFocus({
         group: 'extra',
-        id: resolvedFocusedExtra.id,
-        kind: resolvedFocusedExtra.kind,
+        id: resolvedFocusedExtra?.id ?? focusedExtraKind,
+        kind: focusedExtraKind,
       });
     } else {
       setActiveGrassFloraFocus({
@@ -178,7 +205,7 @@ export const WorldGrassDomainPanel: React.FC<WorldInspectorPanelContext> = ({
         kind: focusedVarietyKind,
       });
     }
-  }, [floraSubTab, focusedVarietyKind, resolvedFocusedExtra?.id, resolvedFocusedExtra?.kind]);
+  }, [floraSubTab, focusedVarietyKind, focusedExtraKind, resolvedFocusedExtra?.id]);
 
   const patchGrass = (patch: Partial<GrassFieldConfig>, recordUndo = false) => {
     store.updateLevel(
@@ -492,10 +519,39 @@ export const WorldGrassDomainPanel: React.FC<WorldInspectorPanelContext> = ({
       },
       true
     );
+    setActiveCustomPresetId(null);
     if (!hasGrassHighlight) {
       setTool('terrain');
       setBrush('paintGrass');
     }
+  };
+
+  const applyCustomGrassPreset = (preset: SavedCustomGrassPreset) => {
+    patchGrass(preset.patch, true);
+    setActiveCustomPresetId(preset.id);
+    if (!hasGrassHighlight) {
+      setTool('terrain');
+      setBrush('paintGrass');
+    }
+  };
+
+  const handleSaveCurrentPreset = () => {
+    const saved = saveCustomGrassPreset(
+      savePresetName.trim() || "Nigel's Glade",
+      savePresetCategory,
+      grassCfg
+    );
+    setCustomPresets(loadCustomGrassPresets());
+    setActiveCustomPresetId(saved.id);
+    setSavePresetName('');
+    setShowSaveForm(false);
+  };
+
+  const handleDeleteCustomPreset = (id: string) => {
+    const remaining = deleteCustomGrassPreset(id);
+    setCustomPresets(remaining);
+    if (activeCustomPresetId === id) setActiveCustomPresetId(null);
+    if (hoveredCustomPresetId === id) setHoveredCustomPresetId(null);
   };
 
   const handleSelectAllGrass = () => {
@@ -531,36 +587,28 @@ export const WorldGrassDomainPanel: React.FC<WorldInspectorPanelContext> = ({
     patchGrass({ grassVarieties: next }, recordUndo);
   };
 
-  const updateExtraProp = (
-    id: string,
+  const upsertExtraByKind = (
+    kind: GrassExtraPropKind,
     updates: Partial<GrassExtraPropSlot>,
     recordUndo = false
   ) => {
-    const next = grassExtras.map((slot) =>
-      slot.id === id ? { ...slot, ...updates } : slot
-    );
-    patchGrass({ extraProps: next }, recordUndo);
-  };
-
-  const addExtraProp = () => {
-    const usedKinds = new Set(grassExtras.map((s) => s.kind));
-    const nextKind: GrassExtraPropKind =
-      GRASS_EXTRA_PROP_CATALOG.find((item) => !usedKinds.has(item.kind))?.kind ?? 'wildflowers';
+    const existing = grassExtras.find((s) => s.kind === kind);
+    if (existing) {
+      const next = grassExtras.map((slot) =>
+        slot.id === existing.id ? { ...slot, ...updates } : slot
+      );
+      patchGrass({ extraProps: next }, recordUndo);
+      return;
+    }
     const newSlot: GrassExtraPropSlot = {
-      id: `gx-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      kind: nextKind,
-      enabled: true,
-      density: 0.7,
+      id: `gx-${kind}-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      kind,
+      enabled: updates.enabled ?? true,
+      density: updates.density ?? 0.78,
+      sizeScale: updates.sizeScale ?? 0.78,
+      sizeVariation: updates.sizeVariation ?? 0.5,
     };
-    setFocusedExtraId(newSlot.id);
-    patchGrass({ extraProps: [...grassExtras, newSlot] }, true);
-  };
-
-  const removeExtraProp = (id: string) => {
-    patchGrass(
-      { extraProps: grassExtras.filter((slot) => slot.id !== id) },
-      true
-    );
+    patchGrass({ extraProps: [...grassExtras, newSlot] }, recordUndo);
   };
 
   const activeQuality: GrassQuality = grassCfg.enabled ? grassCfg.quality : 'off';
@@ -598,14 +646,77 @@ export const WorldGrassDomainPanel: React.FC<WorldInspectorPanelContext> = ({
     return '100% · Full';
   })();
 
+  const activeCustomPreset = activeCustomPresetId
+    ? customPresets.find((p) => p.id === activeCustomPresetId) ?? null
+    : null;
+  const activePresetMeta = GRASS_PRESETS.find((p) => p.id === activePresetId);
+  const effectiveHoverCustomPreset =
+    activeTab === 'presets' && hoveredCustomPresetId
+      ? customPresets.find((p) => p.id === hoveredCustomPresetId) ?? null
+      : null;
+  const effectiveHoverPresetId =
+    activeTab === 'presets' && !effectiveHoverCustomPreset ? hoveredPresetId : null;
+  const previewCfg: GrassFieldConfig = effectiveHoverCustomPreset
+    ? {
+        ...baseGrassCfg,
+        ...effectiveHoverCustomPreset.patch,
+        enabled: true,
+      }
+    : effectiveHoverPresetId
+      ? {
+          ...baseGrassCfg,
+          ...resolveEffectiveGrassPresetConfig(effectiveHoverPresetId, baseGrassCfg),
+        }
+      : grassCfg;
+  const previewVarieties =
+    effectiveHoverCustomPreset || effectiveHoverPresetId
+      ? resolveGrassVarieties(previewCfg)
+      : grassVarieties;
+  const previewExtras =
+    effectiveHoverCustomPreset || effectiveHoverPresetId
+      ? resolveGrassExtraProps(previewCfg)
+      : grassExtras;
+  const previewLabel = effectiveHoverCustomPreset
+    ? effectiveHoverCustomPreset.label
+    : effectiveHoverPresetId
+      ? GRASS_PRESETS.find((p) => p.id === effectiveHoverPresetId)?.label ??
+        activePresetMeta?.label ??
+        'Preset'
+      : activeCustomPreset?.label ?? activePresetMeta?.label ?? 'Custom Grass';
+  const activeHoverFlora = activeTab === 'flora' ? hoveredFloraKind : null;
+  const previewFocusedFlora: GrassVarietyKind | GrassExtraPropKind | null = activeHoverFlora
+    ? activeHoverFlora
+    : activeTab === 'flora'
+      ? floraSubTab === 'extras'
+        ? focusedExtraKind
+        : focusedVarietyKind !== 'normal'
+          ? focusedVarietyKind
+          : null
+      : null;
+  const inspectLabel = activeHoverFlora
+    ? GRASS_VARIETY_CATALOG.find((v) => v.kind === activeHoverFlora)?.label ??
+      GRASS_EXTRA_PROP_CATALOG.find((e) => e.kind === activeHoverFlora)?.label ??
+      activeHoverFlora
+    : null;
+
   return (
     <aside
       onPointerDownCapture={(e) => publishGuidanceFromControlEvent(e, controlHintBadge)}
       onFocusCapture={(e) => publishGuidanceFromControlEvent(e, controlHintBadge)}
       className={asideScrollClass}
     >
-      {/* Live Grass Patch Preview (reflects Undercoat + Blades + Flora + Noise + Matte/Shiny) */}
-      <GrassPatchPreview config={grassCfg} extraProps={grassExtras} />
+      {/* Live 3D Botanical Studio Viewport (Single Real Blade / Multi-Blade Clump / 3D Preset Diorama / Solo Plant Inspect) */}
+      <GrassPatchPreview
+        config={previewCfg}
+        varieties={previewVarieties}
+        extraProps={previewExtras}
+        activeTab={activeTab}
+        previewLabel={previewLabel}
+        isHoverPreview={Boolean(effectiveHoverCustomPreset || effectiveHoverPresetId)}
+        focusedFloraKind={previewFocusedFlora}
+        soloFloraInspect={Boolean(activeHoverFlora)}
+        inspectLabel={inspectLabel}
+      />
 
       {/* Orange Isolate Banner (ONLY visible when cells are actually isolated) */}
       {hasGrassHighlight && (
@@ -654,93 +765,319 @@ export const WorldGrassDomainPanel: React.FC<WorldInspectorPanelContext> = ({
       {/* =================================================================== */}
       {/* TAB 1: PRESETS                                                      */}
       {/* =================================================================== */}
-      {activeTab === 'presets' && (
-        <div className="p-2.5 rounded-2xl bg-slate-100 dark:bg-[#1F2430] space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              Meadow Starters
-            </span>
-            {scratchPreset && (
+      {activeTab === 'presets' && (() => {
+        const categoryHeaderMeta: Record<
+          'all' | GrassPresetCategory,
+          { title: string; accent: string }
+        > = {
+          all: { title: 'All Presets', accent: '#2BB673' },
+          glade: { title: 'Glade Presets', accent: '#2E9E5B' },
+          pond: { title: 'Pond Presets', accent: '#2A9D8F' },
+          meadow: { title: 'Meadow Presets', accent: '#C9A227' },
+        };
+        const categoryTagLabel: Record<GrassPresetCategory, string> = {
+          glade: 'Glade',
+          pond: 'Pond',
+          meadow: 'Meadow',
+        };
+        const activeCatMeta = categoryHeaderMeta[presetCategory];
+        const visibleCustomPresets = customPresets.filter(
+          (p) => presetCategory === 'all' || p.category === presetCategory
+        );
+
+        return (
+          <div className="p-2 rounded-2xl bg-slate-100 dark:bg-[#1F2430] space-y-2">
+            {/* Habitat Category Filter + Save + Blank */}
+            <div className="flex items-center gap-1">
+              <div className="flex-1 grid grid-cols-4 gap-0.5 p-0.5 rounded-xl bg-white dark:bg-[#171A23] border border-slate-200/70 dark:border-white/5">
+                {(
+                  [
+                    { id: 'all', label: 'All' },
+                    { id: 'glade', label: 'Glade' },
+                    { id: 'pond', label: 'Pond' },
+                    { id: 'meadow', label: 'Meadow' },
+                  ] as const
+                ).map((cat) => {
+                  const active = presetCategory === cat.id;
+                  return (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onClick={() => setPresetCategory(cat.id)}
+                      className={`py-1 rounded-lg text-[10px] font-extrabold transition cursor-pointer ${
+                        active
+                          ? 'bg-[#2BB673] text-white shadow-sm'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                      }`}
+                    >
+                      {cat.label}
+                    </button>
+                  );
+                })}
+              </div>
               <button
                 type="button"
-                onClick={() => selectGrassPreset(scratchPreset.id)}
-                className={`flex items-center gap-1 px-2 py-0.5 rounded-md border text-[9.5px] font-bold transition ${
-                  activePresetId === 'scratch'
-                    ? 'bg-emerald-500/20 border-emerald-400 text-emerald-700 dark:text-emerald-300'
-                    : 'bg-white dark:bg-[#171A23] border-slate-300/60 dark:border-white/10 hover:border-emerald-400'
+                onClick={() => {
+                  setShowSaveForm((open) => {
+                    const next = !open;
+                    if (next) {
+                      setSavePresetCategory(
+                        presetCategory === 'all' ? 'glade' : presetCategory
+                      );
+                    }
+                    return next;
+                  });
+                }}
+                className={`flex items-center gap-0.5 px-2 py-1.5 rounded-xl border text-[9.5px] font-extrabold shrink-0 transition cursor-pointer ${
+                  showSaveForm
+                    ? 'bg-[#2BB673] border-[#2BB673] text-white shadow-sm'
+                    : 'bg-emerald-500/12 border-emerald-500/35 text-emerald-700 dark:text-emerald-300 hover:border-emerald-400'
                 }`}
-                title={scratchPreset.subtitle}
+                title="Save your current blade, color & flora blend as a reusable preset"
               >
-                <RotateCcw size={9} /> Scratch
+                <Plus size={10} />
+                <span>Save</span>
               </button>
-            )}
-          </div>
-
-          <div className="grid grid-cols-4 gap-1 p-0.5 rounded-xl bg-white dark:bg-[#171A23] border border-slate-200/70 dark:border-white/5">
-            {(
-              [
-                { id: 'all', label: 'All' },
-                { id: 'glade', label: 'Glade' },
-                { id: 'pond', label: 'Pond' },
-                { id: 'meadow', label: 'Meadow' },
-              ] as const
-            ).map((cat) => {
-              const active = presetCategory === cat.id;
-              return (
+              {scratchPreset && (
                 <button
-                  key={cat.id}
                   type="button"
-                  onClick={() => setPresetCategory(cat.id)}
-                  className={`py-1 rounded-lg text-[10px] font-extrabold transition ${
-                    active
-                      ? 'bg-[#2BB673] text-white shadow-sm'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                  onClick={() => selectGrassPreset(scratchPreset.id)}
+                  onMouseEnter={() => {
+                    setHoveredCustomPresetId(null);
+                    setHoveredPresetId(scratchPreset.id);
+                  }}
+                  onMouseLeave={() =>
+                    setHoveredPresetId((cur) => (cur === scratchPreset.id ? null : cur))
+                  }
+                  onFocus={() => {
+                    setHoveredCustomPresetId(null);
+                    setHoveredPresetId(scratchPreset.id);
+                  }}
+                  onBlur={() =>
+                    setHoveredPresetId((cur) => (cur === scratchPreset.id ? null : cur))
+                  }
+                  className={`flex items-center gap-1 px-1.5 py-1.5 rounded-xl border text-[9.5px] font-bold shrink-0 transition cursor-pointer ${
+                    !activeCustomPresetId && activePresetId === 'scratch'
+                      ? 'bg-emerald-500/20 border-emerald-400 text-emerald-700 dark:text-emerald-300'
+                      : 'bg-white dark:bg-[#171A23] border-slate-200/80 dark:border-white/10 hover:border-emerald-400'
                   }`}
+                  title={scratchPreset.subtitle}
                 >
-                  {cat.label}
+                  <RotateCcw size={9} />
+                  <span>Blank</span>
                 </button>
-              );
-            })}
-          </div>
+              )}
+            </div>
 
-          <ScenerySectionHeader
-            title="Meadow Presets"
-            badge={`${mainPresets.length} looks`}
-            accentColor="#2BB673"
-          />
-          <div className="grid grid-cols-2 gap-1.5">
-            {mainPresets.map((preset) => {
-              const isSelected = activePresetId === preset.id;
-              return (
-                <button
-                  key={preset.id}
-                  type="button"
-                  onClick={() => selectGrassPreset(preset.id)}
-                  title={preset.subtitle}
-                  className={`p-1.5 rounded-xl text-left border-2 transition space-y-1 ${
-                    isSelected
-                      ? 'bg-emerald-500/18 dark:bg-emerald-500/22 border-emerald-400 shadow-sm'
-                      : 'bg-white dark:bg-[#171A23] border-slate-200/80 dark:border-white/10 hover:border-emerald-400/60'
-                  }`}
-                >
-                  <DrawnGrassPresetThumb
-                    swatch={preset.swatch}
-                    accentSwatch={preset.accentSwatch}
-                  />
-                  <div className="px-0.5">
-                    <div className="text-[10.5px] font-display font-black leading-tight truncate">
-                      {preset.label}
-                    </div>
-                    <div className="text-[9px] font-semibold text-slate-500 dark:text-slate-400 leading-tight mt-0.5 line-clamp-1">
-                      {preset.subtitle}
-                    </div>
+            {/* Compact inline Save Preset Drawer */}
+            {showSaveForm && (
+              <div className="p-2 rounded-xl bg-white dark:bg-[#171A23] border border-emerald-500/45 space-y-1.5">
+                <input
+                  type="text"
+                  value={savePresetName}
+                  onChange={(e) => setSavePresetName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleSaveCurrentPreset();
+                    } else if (e.key === 'Escape') {
+                      setShowSaveForm(false);
+                    }
+                  }}
+                  placeholder="Preset name (e.g. Nigel's Glade)"
+                  autoFocus
+                  className="w-full px-2 py-1 rounded-lg bg-slate-100 dark:bg-[#0F131B] border border-slate-200 dark:border-white/10 text-[11px] font-semibold focus:outline-none focus:border-emerald-400"
+                />
+                <div className="flex items-center justify-between gap-1.5">
+                  <div className="grid grid-cols-3 gap-0.5 p-0.5 rounded-lg bg-slate-100 dark:bg-[#0F131B] border border-slate-200/70 dark:border-white/5">
+                    {(['glade', 'pond', 'meadow'] as const).map((cat) => (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => setSavePresetCategory(cat)}
+                        className={`px-1.5 py-0.5 rounded-md text-[9.5px] font-bold capitalize transition cursor-pointer ${
+                          savePresetCategory === cat
+                            ? 'bg-[#2BB673] text-white'
+                            : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                        }`}
+                      >
+                        {cat}
+                      </button>
+                    ))}
                   </div>
-                </button>
-              );
-            })}
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setShowSaveForm(false)}
+                      className="p-1 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/5 transition cursor-pointer"
+                      title="Cancel"
+                    >
+                      <X size={12} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleSaveCurrentPreset}
+                      className="flex items-center gap-1 px-2 py-1 rounded-lg bg-[#2BB673] hover:bg-[#249E63] text-white text-[10px] font-extrabold transition cursor-pointer"
+                    >
+                      <Check size={11} />
+                      <span>Save</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <ScenerySectionHeader
+              title={activeCatMeta.title}
+              badge={`${visibleCustomPresets.length + mainPresets.length}`}
+              accentColor={activeCatMeta.accent}
+            />
+
+            {/* Compact Dual-Swatch Preset Grid (hover previews full 3D diorama above) */}
+            <div
+              className="grid grid-cols-2 gap-1"
+              onMouseLeave={() => {
+                setHoveredPresetId(null);
+                setHoveredCustomPresetId(null);
+              }}
+            >
+              {visibleCustomPresets.map((saved) => {
+                const isSelected = activeCustomPresetId === saved.id;
+                const isHovered = hoveredCustomPresetId === saved.id;
+                const floraCount =
+                  (saved.patch.grassVarieties?.filter((v) => v.kind !== 'normal' && v.enabled)
+                    .length ?? 0) +
+                  (saved.patch.extraProps?.filter((e) => e.enabled).length ?? 0);
+                const metaText =
+                  presetCategory === 'all'
+                    ? `${categoryTagLabel[saved.category]} · ${floraCount > 0 ? `${floraCount} flora` : 'Turf'}`
+                    : floraCount > 0
+                      ? `Saved · ${floraCount} flora`
+                      : 'Saved · Turf';
+
+                return (
+                  <div
+                    key={saved.id}
+                    onMouseEnter={() => {
+                      setHoveredPresetId(null);
+                      setHoveredCustomPresetId(saved.id);
+                    }}
+                    className={`group relative flex items-stretch gap-1.5 px-1.5 py-1.5 rounded-xl text-left border transition ${
+                      isSelected
+                        ? 'bg-emerald-500/18 dark:bg-emerald-500/22 border-emerald-400 shadow-sm'
+                        : isHovered
+                          ? 'bg-white dark:bg-[#1B2230] border-emerald-400/70'
+                          : 'bg-white dark:bg-[#171A23] border-slate-200/80 dark:border-white/10 hover:border-emerald-400/60'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => applyCustomGrassPreset(saved)}
+                      onFocus={() => {
+                        setHoveredPresetId(null);
+                        setHoveredCustomPresetId(saved.id);
+                      }}
+                      onBlur={() =>
+                        setHoveredCustomPresetId((cur) => (cur === saved.id ? null : cur))
+                      }
+                      title={`${saved.subtitle} — hover to preview in 3D above`}
+                      className="flex items-stretch gap-1.5 min-w-0 flex-1 text-left cursor-pointer"
+                    >
+                      <span
+                        className="w-2 shrink-0 rounded-full border border-black/15"
+                        style={{
+                          background: `linear-gradient(180deg, ${saved.accentSwatch} 0%, ${saved.accentSwatch} 38%, ${saved.swatch} 38%, ${saved.swatch} 100%)`,
+                        }}
+                      />
+                      <div className="min-w-0 flex-1 pr-3.5">
+                        <div className="flex items-center gap-1 min-w-0">
+                          <Star
+                            size={9}
+                            className="text-amber-500 fill-amber-400 shrink-0"
+                          />
+                          <span className="text-[10.5px] font-display font-black leading-tight truncate">
+                            {saved.label}
+                          </span>
+                        </div>
+                        <div className="text-[9px] font-semibold text-slate-500 dark:text-slate-400 leading-tight mt-0.5 truncate">
+                          {metaText}
+                        </div>
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleDeleteCustomPreset(saved.id);
+                      }}
+                      title={`Delete saved preset "${saved.label}"`}
+                      className="absolute right-1 top-1 p-0.5 rounded-md text-slate-400 opacity-0 group-hover:opacity-100 focus:opacity-100 hover:text-rose-500 hover:bg-rose-500/10 transition cursor-pointer"
+                    >
+                      <Trash2 size={10} />
+                    </button>
+                  </div>
+                );
+              })}
+
+              {mainPresets.map((preset) => {
+                const isSelected = !activeCustomPresetId && activePresetId === preset.id;
+                const isHovered = hoveredPresetId === preset.id;
+                const floraCount =
+                  (preset.patch.grassVarieties?.filter((v) => v.kind !== 'normal' && v.enabled)
+                    .length ?? 0) +
+                  (preset.patch.extraProps?.filter((e) => e.enabled).length ?? 0);
+                const metaText =
+                  presetCategory === 'all'
+                    ? `${categoryTagLabel[preset.category]} · ${floraCount > 0 ? `${floraCount} flora` : 'Turf'}`
+                    : floraCount > 0
+                      ? `${floraCount} flora`
+                      : 'Pure turf';
+
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => selectGrassPreset(preset.id)}
+                    onMouseEnter={() => {
+                      setHoveredCustomPresetId(null);
+                      setHoveredPresetId(preset.id);
+                    }}
+                    onFocus={() => {
+                      setHoveredCustomPresetId(null);
+                      setHoveredPresetId(preset.id);
+                    }}
+                    onBlur={() => setHoveredPresetId((cur) => (cur === preset.id ? null : cur))}
+                    title={`${preset.subtitle} — hover to preview in 3D above`}
+                    className={`group flex items-stretch gap-1.5 px-1.5 py-1.5 rounded-xl text-left border transition cursor-pointer ${
+                      isSelected
+                        ? 'bg-emerald-500/18 dark:bg-emerald-500/22 border-emerald-400 shadow-sm'
+                        : isHovered
+                          ? 'bg-white dark:bg-[#1B2230] border-emerald-400/70'
+                          : 'bg-white dark:bg-[#171A23] border-slate-200/80 dark:border-white/10 hover:border-emerald-400/60'
+                    }`}
+                  >
+                    {/* Crisp dual-tone botanical swatch bar */}
+                    <span
+                      className="w-2 shrink-0 rounded-full border border-black/15"
+                      style={{
+                        background: `linear-gradient(180deg, ${preset.accentSwatch} 0%, ${preset.accentSwatch} 38%, ${preset.swatch} 38%, ${preset.swatch} 100%)`,
+                      }}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[10.5px] font-display font-black leading-tight truncate">
+                        {preset.label}
+                      </div>
+                      <div className="text-[9px] font-semibold text-slate-500 dark:text-slate-400 leading-tight mt-0.5 truncate">
+                        {metaText}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* =================================================================== */}
       {/* TAB 2: BLADES & LUSHNESS                                            */}
@@ -867,7 +1204,7 @@ export const WorldGrassDomainPanel: React.FC<WorldInspectorPanelContext> = ({
                 />
 
                 {/* Surface Noise & Finish (Veins / Grunge / Grain + Matte <-> Shiny) */}
-                <div className="pt-2 border-t border-slate-200/70 dark:border-white/10 space-y-2">
+                <div className="col-span-2 pt-2 border-t border-slate-200/70 dark:border-white/10 space-y-2">
                   <span className="block text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300">
                     Blade Noise &amp; Finish
                   </span>
@@ -967,7 +1304,7 @@ export const WorldGrassDomainPanel: React.FC<WorldInspectorPanelContext> = ({
                 </button>
               </div>
 
-              {/* SUB-TAB A: GRASS VARIETIES (Compact list + Universal Active-Plant Dock below) */}
+              {/* SUB-TAB A: GRASS VARIETIES (Compact 2-col hover-to-inspect chips + Active Dock) */}
               {floraSubTab === 'varieties' && (() => {
                 const focusedMeta =
                   GRASS_VARIETY_CATALOG.find((m) => m.kind === focusedVarietyKind) ??
@@ -979,7 +1316,10 @@ export const WorldGrassDomainPanel: React.FC<WorldInspectorPanelContext> = ({
                 };
                 return (
                   <div className="space-y-2">
-                    <div className="space-y-1">
+                    <div
+                      className="grid grid-cols-2 gap-1"
+                      onMouseLeave={() => setHoveredFloraKind(null)}
+                    >
                       {GRASS_VARIETY_CATALOG.map((meta) => {
                         const slot = grassVarieties.find((v) => v.kind === meta.kind) ?? {
                           kind: meta.kind,
@@ -990,50 +1330,49 @@ export const WorldGrassDomainPanel: React.FC<WorldInspectorPanelContext> = ({
                         return (
                           <div
                             key={meta.kind}
-                            title={meta.hint}
+                            title={`${meta.hint} — hover to inspect in 3D above`}
                             onClick={() => setFocusedVarietyKind(meta.kind)}
-                            className={`px-2 py-1.5 rounded-xl border flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                            onMouseEnter={() => setHoveredFloraKind(meta.kind)}
+                            className={`px-1.5 py-1.5 rounded-xl border flex items-center gap-1.5 cursor-pointer transition-colors ${
                               isFocused
-                                ? 'bg-white dark:bg-[#192231] border-emerald-400 ring-1 ring-emerald-400/50 shadow-sm'
+                                ? 'bg-white dark:bg-[#192231] border-emerald-400 ring-1 ring-emerald-400/45 shadow-sm'
                                 : slot.enabled
-                                  ? 'bg-white/90 dark:bg-[#171A23] border-emerald-400/45 hover:border-emerald-400/80'
-                                  : 'bg-white/55 dark:bg-[#171A23]/45 border-transparent opacity-75 hover:opacity-100 hover:border-slate-300/60 dark:hover:border-white/15'
+                                  ? 'bg-white/95 dark:bg-[#171A23] border-emerald-400/45 hover:border-emerald-400/80'
+                                  : 'bg-white/60 dark:bg-[#171A23]/55 border-slate-200/70 dark:border-white/5 opacity-80 hover:opacity-100 hover:border-emerald-400/50'
                             }`}
                           >
-                            <div className="flex items-center gap-2 min-w-0">
-                              <input
-                                type="checkbox"
-                                checked={slot.enabled}
-                                onClick={(e) => e.stopPropagation()}
-                                onChange={(e) => {
-                                  setFocusedVarietyKind(meta.kind);
-                                  updateVariety(meta.kind, { enabled: e.target.checked }, true);
-                                }}
-                                className="accent-[#2BB673] w-3.5 h-3.5 shrink-0 cursor-pointer"
-                              />
-                              <span
-                                className="w-2.5 h-2.5 rounded-full border border-black/20 shrink-0"
-                                style={{ backgroundColor: meta.swatch }}
-                              />
-                              <span className="text-[11px] font-bold leading-tight truncate">
-                                {meta.label}
-                              </span>
-                            </div>
+                            <input
+                              type="checkbox"
+                              checked={slot.enabled}
+                              onClick={(e) => e.stopPropagation()}
+                              onChange={(e) => {
+                                setFocusedVarietyKind(meta.kind);
+                                updateVariety(meta.kind, { enabled: e.target.checked }, true);
+                              }}
+                              className="accent-[#2BB673] w-3 h-3 shrink-0 cursor-pointer"
+                            />
                             <span
-                              className={`text-[9.5px] font-extrabold tabular-nums shrink-0 ${
-                                slot.enabled
-                                  ? 'text-emerald-600 dark:text-emerald-400'
-                                  : 'text-slate-400 dark:text-slate-500'
-                              }`}
-                            >
-                              {slot.enabled
-                                ? meta.kind === 'normal'
-                                  ? `${Math.round(slot.density * 100)}% · ${(grassCfg.bladeHeight ?? 0.38).toFixed(2)}m`
-                                  : `${Math.round(slot.density * 100)}% · ${(slot.sizeScale ?? 0.78).toFixed(2)}×`
-                                : isFocused
-                                  ? 'Off'
-                                  : ''}
-                            </span>
+                              className="w-2 h-2 rounded-full border border-black/20 shrink-0"
+                              style={{ backgroundColor: meta.swatch }}
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div className="text-[10px] font-bold leading-tight truncate">
+                                {meta.label}
+                              </div>
+                              <div
+                                className={`text-[8.5px] font-bold tabular-nums leading-tight truncate ${
+                                  slot.enabled
+                                    ? 'text-emerald-600 dark:text-emerald-400'
+                                    : 'text-slate-400 dark:text-slate-500'
+                                }`}
+                              >
+                                {slot.enabled
+                                  ? meta.kind === 'normal'
+                                    ? `${Math.round(slot.density * 100)}% · ${(grassCfg.bladeHeight ?? 0.38).toFixed(2)}m`
+                                    : `${Math.round(slot.density * 100)}% · ${(slot.sizeScale ?? 0.78).toFixed(2)}×`
+                                  : 'Off'}
+                              </div>
+                            </div>
                           </div>
                         );
                       })}
@@ -1060,7 +1399,7 @@ export const WorldGrassDomainPanel: React.FC<WorldInspectorPanelContext> = ({
                               true
                             )
                           }
-                          className={`px-2 py-0.5 rounded-md text-[9.5px] font-extrabold shrink-0 transition ${
+                          className={`px-2 py-0.5 rounded-md text-[9.5px] font-extrabold shrink-0 transition cursor-pointer ${
                             focusedSlot.enabled
                               ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-400/50'
                               : 'bg-slate-200 dark:bg-white/10 text-slate-600 dark:text-slate-300 hover:bg-emerald-500/20'
@@ -1181,7 +1520,7 @@ export const WorldGrassDomainPanel: React.FC<WorldInspectorPanelContext> = ({
                                     onClick={() =>
                                       updateVariety(focusedMeta.kind, { distribution: opt.id }, true)
                                     }
-                                    className={`py-0.5 px-2 rounded-md text-[9.5px] font-extrabold border transition ${
+                                    className={`py-0.5 px-2 rounded-md text-[9.5px] font-extrabold border transition cursor-pointer ${
                                       active
                                         ? 'bg-emerald-500/20 border-emerald-400 text-emerald-700 dark:text-emerald-300'
                                         : 'bg-slate-100 dark:bg-[#1F2430] border-transparent text-slate-500 dark:text-slate-400'
@@ -1198,7 +1537,7 @@ export const WorldGrassDomainPanel: React.FC<WorldInspectorPanelContext> = ({
                           <button
                             type="button"
                             onClick={() => store.setShowingFxLibrary(true)}
-                            className="w-full py-1 px-2 rounded-lg text-[9.5px] font-extrabold bg-amber-500/12 hover:bg-amber-500/22 border border-amber-500/40 text-amber-700 dark:text-amber-300 transition text-center"
+                            className="w-full py-1 px-2 rounded-lg text-[9.5px] font-extrabold bg-amber-500/12 hover:bg-amber-500/22 border border-amber-500/40 text-amber-700 dark:text-amber-300 transition text-center cursor-pointer"
                           >
                             + Floating Puffballs in Special FX
                           </button>
@@ -1209,195 +1548,243 @@ export const WorldGrassDomainPanel: React.FC<WorldInspectorPanelContext> = ({
                 );
               })()}
 
-              {/* SUB-TAB B: EXTRA PLANTS & PROPS (Compact list + Universal Active-Plant Dock below) */}
-              {floraSubTab === 'extras' && (
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
-                      Wildflowers, ferns, pond reeds &amp; mushrooms
-                    </span>
-                    <button
-                      type="button"
-                      onClick={addExtraProp}
-                      className="flex items-center gap-1 px-2 py-1 rounded-lg bg-[#2BB673] hover:bg-[#239B61] text-white text-[10px] font-extrabold shrink-0 transition"
-                    >
-                      <Plus size={11} /> Add
-                    </button>
-                  </div>
+              {/* SUB-TAB B: EXTRA PLANTS & PROPS (Habitat filter + hover-to-inspect 2-col chips + Active Dock) */}
+              {floraSubTab === 'extras' && (() => {
+                const extraSlotByKind = new Map<GrassExtraPropKind, GrassExtraPropSlot>();
+                for (const s of grassExtras) {
+                  if (!extraSlotByKind.has(s.kind) || s.enabled) {
+                    extraSlotByKind.set(s.kind, s);
+                  }
+                }
 
-                  {grassExtras.length === 0 ? (
-                    <div className="p-3 rounded-xl border border-dashed border-slate-300 dark:border-white/15 bg-white/60 dark:bg-[#171A23]/60 text-center text-[10.5px] font-semibold text-slate-500 dark:text-slate-400">
-                      Tap <strong>+ Add</strong> to sprinkle flowers, ferns, wheat, reeds, or mushrooms.
+                const filteredCatalog = GRASS_EXTRA_PROP_CATALOG.filter((meta) => {
+                  if (floraCategory === 'all') return true;
+                  if (floraCategory === 'active') {
+                    return Boolean(extraSlotByKind.get(meta.kind)?.enabled);
+                  }
+                  return meta.category === floraCategory;
+                });
+
+                const focusedMeta =
+                  GRASS_EXTRA_PROP_CATALOG.find((m) => m.kind === focusedExtraKind) ??
+                  GRASS_EXTRA_PROP_CATALOG[0];
+                const focusedSlot = extraSlotByKind.get(focusedMeta.kind);
+                const focusedEnabled = Boolean(focusedSlot?.enabled);
+                const focusedDensity = focusedSlot?.density ?? 0.78;
+                const focusedSizeScale = focusedSlot?.sizeScale ?? 0.78;
+                const focusedVariation = focusedSlot?.sizeVariation ?? 0.5;
+
+                const categoryFilters: Array<{
+                  id: 'all' | 'active' | GrassExtraPropCategory;
+                  label: string;
+                }> = [
+                  { id: 'all', label: 'All' },
+                  { id: 'ferns', label: 'Ferns' },
+                  { id: 'flowers', label: 'Flowers' },
+                  { id: 'pond', label: 'Pond' },
+                  { id: 'ground', label: 'Ground' },
+                  { id: 'active', label: `On (${enabledExtraCount})` },
+                ];
+
+                return (
+                  <div className="space-y-2">
+                    {/* Habitat / Type Filter Pills */}
+                    <div className="grid grid-cols-3 gap-1 p-0.5 rounded-xl bg-white dark:bg-[#171A23] border border-slate-200/70 dark:border-white/5">
+                      {categoryFilters.map((cat) => {
+                        const active = floraCategory === cat.id;
+                        return (
+                          <button
+                            key={cat.id}
+                            type="button"
+                            onClick={() => setFloraCategory(cat.id)}
+                            className={`py-1 px-1 rounded-lg text-[9.5px] font-extrabold transition truncate cursor-pointer ${
+                              active
+                                ? 'bg-[#2BB673] text-white shadow-sm'
+                                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                            }`}
+                          >
+                            {cat.label}
+                          </button>
+                        );
+                      })}
                     </div>
-                  ) : (
-                    <>
-                      <div className="space-y-1">
-                        {grassExtras.map((slot) => {
-                          const isFocused = resolvedFocusedExtra?.id === slot.id;
+
+                    {/* Compact 2-Column Plant Browser (hover spotlights 3D plant above!) */}
+                    {filteredCatalog.length === 0 ? (
+                      <div className="py-3 px-2.5 rounded-xl border border-dashed border-slate-300 dark:border-white/15 bg-white/60 dark:bg-[#171A23]/60 text-center text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                        No plants enabled yet. Pick a habitat above and tick any plant to add it.
+                      </div>
+                    ) : (
+                      <div
+                        className="grid grid-cols-2 gap-1 max-h-[196px] overflow-y-auto pr-0.5"
+                        onMouseLeave={() => setHoveredFloraKind(null)}
+                      >
+                        {filteredCatalog.map((meta) => {
+                          const slot = extraSlotByKind.get(meta.kind);
+                          const isEnabled = Boolean(slot?.enabled);
+                          const isFocused = focusedMeta.kind === meta.kind;
                           return (
                             <div
-                              key={slot.id}
-                              onClick={() => setFocusedExtraId(slot.id)}
-                              className={`px-2 py-1.5 rounded-xl border flex items-center gap-1.5 cursor-pointer transition-colors ${
+                              key={meta.kind}
+                              title={`${meta.hint} — hover to inspect in 3D above`}
+                              onClick={() => setFocusedExtraKind(meta.kind)}
+                              onMouseEnter={() => setHoveredFloraKind(meta.kind)}
+                              className={`px-1.5 py-1.5 rounded-xl border flex items-center gap-1.5 cursor-pointer transition-colors ${
                                 isFocused
-                                  ? 'bg-white dark:bg-[#192231] border-emerald-400 ring-1 ring-emerald-400/50 shadow-sm'
-                                  : slot.enabled
-                                    ? 'bg-white/90 dark:bg-[#171A23] border-emerald-400/45 hover:border-emerald-400/80'
-                                    : 'bg-white/55 dark:bg-[#171A23]/45 border-transparent opacity-70 hover:opacity-100'
+                                  ? 'bg-white dark:bg-[#192231] border-emerald-400 ring-1 ring-emerald-400/45 shadow-sm'
+                                  : isEnabled
+                                    ? 'bg-white/95 dark:bg-[#171A23] border-emerald-400/45 hover:border-emerald-400/80'
+                                    : 'bg-white/60 dark:bg-[#171A23]/55 border-slate-200/70 dark:border-white/5 opacity-80 hover:opacity-100 hover:border-emerald-400/50'
                               }`}
                             >
                               <input
                                 type="checkbox"
-                                checked={slot.enabled}
+                                checked={isEnabled}
                                 onClick={(e) => e.stopPropagation()}
                                 onChange={(e) => {
-                                  setFocusedExtraId(slot.id);
-                                  updateExtraProp(slot.id, { enabled: e.target.checked }, true);
-                                }}
-                                className="accent-[#2BB673] w-3.5 h-3.5 shrink-0 cursor-pointer"
-                              />
-                              <select
-                                value={slot.kind}
-                                onClick={(e) => e.stopPropagation()}
-                                onChange={(e) => {
-                                  setFocusedExtraId(slot.id);
-                                  updateExtraProp(
-                                    slot.id,
-                                    { kind: e.target.value as GrassExtraPropKind },
+                                  setFocusedExtraKind(meta.kind);
+                                  upsertExtraByKind(
+                                    meta.kind,
+                                    { enabled: e.target.checked },
                                     true
                                   );
                                 }}
-                                className="flex-1 min-w-0 px-2 py-1 rounded-lg bg-slate-100 dark:bg-[#1F2430] border border-slate-200 dark:border-white/10 text-[10.5px] font-bold"
-                              >
-                                {GRASS_EXTRA_PROP_CATALOG.map((opt) => (
-                                  <option key={opt.kind} value={opt.kind}>
-                                    {opt.label}
-                                  </option>
-                                ))}
-                              </select>
-                              {slot.enabled && (
-                                <span className="text-[9.5px] font-extrabold tabular-nums text-emerald-600 dark:text-emerald-400 shrink-0">
-                                  {(slot.sizeScale ?? 0.78).toFixed(2)}×
-                                </span>
-                              )}
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  removeExtraProp(slot.id);
-                                }}
-                                title="Remove extra plant"
-                                className="p-1 rounded-lg text-slate-400 hover:text-rose-500 transition-colors shrink-0"
-                              >
-                                <Trash2 size={12} />
-                              </button>
+                                className="accent-[#2BB673] w-3 h-3 shrink-0 cursor-pointer"
+                              />
+                              <span
+                                className="w-2 h-2 rounded-full border border-black/20 shrink-0"
+                                style={{ backgroundColor: meta.swatch }}
+                              />
+                              <div className="min-w-0 flex-1">
+                                <div className="text-[10px] font-bold leading-tight truncate">
+                                  {meta.label}
+                                </div>
+                                <div
+                                  className={`text-[8.5px] font-bold tabular-nums leading-tight truncate ${
+                                    isEnabled
+                                      ? 'text-emerald-600 dark:text-emerald-400'
+                                      : 'text-slate-400 dark:text-slate-500'
+                                  }`}
+                                >
+                                  {isEnabled
+                                    ? `${Math.round((slot?.density ?? 0.78) * 100)}% · ${(slot?.sizeScale ?? 0.78).toFixed(2)}×`
+                                    : meta.category}
+                                </div>
+                              </div>
                             </div>
                           );
                         })}
                       </div>
+                    )}
 
-                      {resolvedFocusedExtra && (() => {
-                        const extraLabel =
-                          GRASS_EXTRA_PROP_CATALOG.find(
-                            (o) => o.kind === resolvedFocusedExtra.kind
-                          )?.label ?? resolvedFocusedExtra.kind;
-                        return (
-                          <div className="p-2.5 rounded-xl bg-white dark:bg-[#141923] border border-emerald-400/55 space-y-2 shadow-sm">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-[11px] font-extrabold truncate">
-                                {extraLabel}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  updateExtraProp(
-                                    resolvedFocusedExtra.id,
-                                    { enabled: !resolvedFocusedExtra.enabled },
-                                    true
-                                  )
-                                }
-                                className={`px-2 py-0.5 rounded-md text-[9.5px] font-extrabold shrink-0 transition ${
-                                  resolvedFocusedExtra.enabled
-                                    ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-400/50'
-                                    : 'bg-slate-200 dark:bg-white/10 text-slate-600 dark:text-slate-300 hover:bg-emerald-500/20'
-                                }`}
-                              >
-                                {resolvedFocusedExtra.enabled ? 'In Brush' : 'Enable'}
-                              </button>
+                    {/* Universal Active-Plant Control Dock */}
+                    <div className="p-2.5 rounded-xl bg-white dark:bg-[#141923] border border-emerald-400/55 space-y-2 shadow-sm">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span
+                            className="w-2.5 h-2.5 rounded-full border border-black/20 shrink-0"
+                            style={{ backgroundColor: focusedMeta.swatch }}
+                          />
+                          <div className="min-w-0">
+                            <div className="text-[11px] font-extrabold leading-tight truncate">
+                              {focusedMeta.label}
                             </div>
-                            <div className="space-y-1.5">
-                              <div className="flex items-center gap-2">
-                                <span className="text-[9.5px] font-semibold text-slate-500 dark:text-slate-400 w-11 shrink-0">
-                                  Density
-                                </span>
-                                <input
-                                  type="range"
-                                  min={0.15}
-                                  max={1.45}
-                                  step={0.05}
-                                  value={resolvedFocusedExtra.density}
-                                  onChange={(e) =>
-                                    updateExtraProp(resolvedFocusedExtra.id, {
-                                      enabled: true,
-                                      density: Number(e.target.value),
-                                    })
-                                  }
-                                  className="flex-1 accent-[#2BB673]"
-                                />
-                                <span className="text-[9.5px] font-extrabold tabular-nums text-emerald-600 dark:text-emerald-400 w-10 text-right shrink-0">
-                                  {Math.round(resolvedFocusedExtra.density * 100)}%
-                                </span>
-                              </div>
-                              <div className="flex items-center gap-2">
-                                <span className="text-[9.5px] font-semibold text-slate-500 dark:text-slate-400 w-11 shrink-0">
-                                  Size
-                                </span>
-                                <input
-                                  type="range"
-                                  min={0.15}
-                                  max={2.2}
-                                  step={0.05}
-                                  value={resolvedFocusedExtra.sizeScale ?? 0.78}
-                                  onChange={(e) =>
-                                    updateExtraProp(resolvedFocusedExtra.id, {
-                                      sizeScale: Number(e.target.value),
-                                    })
-                                  }
-                                  className="flex-1 accent-[#2BB673]"
-                                />
-                                <span className="text-[9.5px] font-extrabold tabular-nums text-emerald-600 dark:text-emerald-400 w-10 text-right shrink-0">
-                                  {(resolvedFocusedExtra.sizeScale ?? 0.78).toFixed(2)}×
-                                </span>
-                              </div>
-                              <div className="flex items-center gap-2">
-                                <span className="text-[9.5px] font-semibold text-slate-500 dark:text-slate-400 w-11 shrink-0">
-                                  Same
-                                </span>
-                                <input
-                                  type="range"
-                                  min={0}
-                                  max={1}
-                                  step={0.05}
-                                  value={resolvedFocusedExtra.sizeVariation ?? 0.5}
-                                  onChange={(e) =>
-                                    updateExtraProp(resolvedFocusedExtra.id, {
-                                      sizeVariation: Number(e.target.value),
-                                    })
-                                  }
-                                  className="flex-1 accent-[#F3C454]"
-                                />
-                                <span className="text-[9.5px] font-semibold text-slate-500 dark:text-slate-400 w-10 text-right shrink-0">
-                                  Random
-                                </span>
-                              </div>
+                            <div className="text-[9px] font-medium text-slate-500 dark:text-slate-400 leading-tight truncate">
+                              {focusedMeta.hint}
                             </div>
                           </div>
-                        );
-                      })()}
-                    </>
-                  )}
-                </div>
-              )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            upsertExtraByKind(
+                              focusedMeta.kind,
+                              { enabled: !focusedEnabled },
+                              true
+                            )
+                          }
+                          className={`px-2 py-0.5 rounded-md text-[9.5px] font-extrabold shrink-0 transition cursor-pointer ${
+                            focusedEnabled
+                              ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-400/50'
+                              : 'bg-slate-200 dark:bg-white/10 text-slate-600 dark:text-slate-300 hover:bg-emerald-500/20'
+                          }`}
+                        >
+                          {focusedEnabled ? 'In Brush' : 'Add'}
+                        </button>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <div className="flex items-center gap-2">
+                          <span className="text-[9.5px] font-semibold text-slate-500 dark:text-slate-400 w-11 shrink-0">
+                            Density
+                          </span>
+                          <input
+                            type="range"
+                            min={0.15}
+                            max={1.45}
+                            step={0.05}
+                            value={focusedDensity}
+                            onChange={(e) =>
+                              upsertExtraByKind(focusedMeta.kind, {
+                                enabled: true,
+                                density: Number(e.target.value),
+                              })
+                            }
+                            className="flex-1 accent-[#2BB673]"
+                          />
+                          <span className="text-[9.5px] font-extrabold tabular-nums text-emerald-600 dark:text-emerald-400 w-10 text-right shrink-0">
+                            {Math.round(focusedDensity * 100)}%
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-[9.5px] font-semibold text-slate-500 dark:text-slate-400 w-11 shrink-0">
+                            Size
+                          </span>
+                          <input
+                            type="range"
+                            min={0.15}
+                            max={2.2}
+                            step={0.05}
+                            value={focusedSizeScale}
+                            onChange={(e) =>
+                              upsertExtraByKind(focusedMeta.kind, {
+                                enabled: true,
+                                sizeScale: Number(e.target.value),
+                              })
+                            }
+                            className="flex-1 accent-[#2BB673]"
+                          />
+                          <span className="text-[9.5px] font-extrabold tabular-nums text-emerald-600 dark:text-emerald-400 w-10 text-right shrink-0">
+                            {focusedSizeScale.toFixed(2)}×
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-[9.5px] font-semibold text-slate-500 dark:text-slate-400 w-11 shrink-0">
+                            Same
+                          </span>
+                          <input
+                            type="range"
+                            min={0}
+                            max={1}
+                            step={0.05}
+                            value={focusedVariation}
+                            onChange={(e) =>
+                              upsertExtraByKind(focusedMeta.kind, {
+                                enabled: true,
+                                sizeVariation: Number(e.target.value),
+                              })
+                            }
+                            className="flex-1 accent-[#F3C454]"
+                          />
+                          <span className="text-[9.5px] font-semibold text-slate-500 dark:text-slate-400 w-10 text-right shrink-0">
+                            Random
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
             </>
           )}
         </div>

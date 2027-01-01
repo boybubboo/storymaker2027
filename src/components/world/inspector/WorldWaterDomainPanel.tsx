@@ -71,15 +71,7 @@ import {
 } from '../../../utils/terrain';
 
 import { publishGuidanceFromControlEvent } from '../../../utils/storage/editorPrefs';
-import {
-  DrawnSceneryCategoryIcon,
-  DrawnWaterBankStyleIcon,
-  DrawnWaterSurfaceIcon,
-  DrawnWaterSystemIcon,
-  SceneryDomainHeader,
-  ScenerySectionHeader,
-  type WaterSystemIconId,
-} from '../SceneryDetailedIcons';
+import { ScenerySectionHeader } from '../SceneryDetailedIcons';
 import { WaterCrossSectionPreview } from '../WaterCrossSectionPreview';
 import { SkeuoHoverTip } from '../WorldBuilderGuide';
 import type { WorldInspectorPanelContext } from './worldInspectorShared';
@@ -1305,7 +1297,7 @@ export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
       onFocusCapture={(e) => publishGuidanceFromControlEvent(e, controlHintBadge)}
       className={asideScrollClass}
     >
-      {/* COMPACT 3×5 WATER SYSTEMS GRID (14 Major Systems + Slot 15 = Clear All Water) */}
+      {/* COMPACT 3×5 WATER SYSTEMS LIST (14 Major Systems + Slot 15 = Clear All Water) */}
       <div className="grid grid-cols-3 gap-1">
         {(
           [
@@ -1324,7 +1316,7 @@ export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
             { id: 'frozen', presetId: 'glacier', label: 'Frozen', draw: 'paintWaterLake' },
             { id: 'cove', presetId: 'oceanReef', label: 'Cove', draw: 'paintWaterLake' },
           ] as Array<{
-            id: WaterSystemIconId;
+            id: string;
             presetId: string;
             label: string;
             draw: 'carveRiver' | 'paintWaterLake';
@@ -1334,6 +1326,8 @@ export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
             WATER_ECOSYSTEM_PRESETS.find((p) => p.id === sys.presetId) ??
             WATER_ECOSYSTEM_PRESETS[0];
           const isSelected = wmc.presetId === preset.id;
+          const topHue = preset.config.waterColor ?? preset.swatch;
+          const deepHue = preset.config.deepColor ?? preset.swatch;
           return (
             <button
               key={sys.id}
@@ -1347,14 +1341,19 @@ export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
                 }
               }}
               title={`${sys.label} — ${preset.subtitle}`}
-              className={`p-1 rounded-lg border text-center flex flex-col gap-0.5 transition-all active:translate-y-[0.5px] ${
+              className={`px-1.5 py-1.5 rounded-lg border text-left flex items-center gap-1.5 min-w-0 transition-colors cursor-pointer ${
                 isSelected
-                  ? 'bg-[#0EA5E9] border-[#0369A1] text-white shadow-sm ring-1 ring-[#BAE6FD]'
+                  ? 'bg-[#0EA5E9] border-[#0369A1] text-white shadow-sm'
                   : 'bg-white dark:bg-[#171A23] border-slate-200/80 dark:border-white/10 text-slate-900 dark:text-[#F0F4F8] hover:border-[#0EA5E9]'
               }`}
             >
-              <DrawnWaterSystemIcon system={sys.id} />
-              <span className="text-[9px] font-display font-black uppercase tracking-tight leading-tight truncate w-full">
+              <span
+                className="w-2 h-3.5 rounded-full shrink-0 border border-black/20"
+                style={{
+                  background: `linear-gradient(180deg, ${topHue} 0%, ${deepHue} 100%)`,
+                }}
+              />
+              <span className="text-[10px] font-display font-black tracking-tight leading-none truncate">
                 {sys.label}
               </span>
             </button>
@@ -1371,14 +1370,14 @@ export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
               ? 'Erase all painted water and restore the original ground'
               : 'No painted water to clear yet'
           }
-          className={`p-1 rounded-lg border text-center flex flex-col items-center justify-center gap-0.5 transition-all ${
+          className={`px-1.5 py-1.5 rounded-lg border flex items-center justify-center gap-1 transition-colors ${
             paintedWaterCount > 0
               ? 'bg-rose-500/15 hover:bg-rose-500/25 border-rose-500/60 text-rose-600 dark:text-rose-300 cursor-pointer'
               : 'bg-slate-200/40 dark:bg-white/[0.03] border-slate-300/40 dark:border-white/10 text-slate-400 dark:text-slate-600 cursor-not-allowed'
           }`}
         >
-          <Trash2 size={14} />
-          <span className="text-[8.5px] font-display font-black uppercase tracking-tight leading-tight">
+          <Trash2 size={11} className="shrink-0" />
+          <span className="text-[9.5px] font-display font-black tracking-tight leading-none truncate">
             Clear All
           </span>
         </button>
@@ -2129,23 +2128,30 @@ export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
                 </button>
               }
             />
-            <div className="grid grid-cols-3 gap-1.5">
+            <div className="grid grid-cols-2 gap-1">
               {BANK_STYLE_OPTIONS.map((opt) => {
                 const active = (wmc.bankStyle ?? 'wildDirt') === opt.id;
+                const bankCol = opt.patch.bankTintColor ?? '#5A3E2A';
+                const bedCol = opt.patch.bedTintColor ?? '#8B877E';
                 return (
                   <button
                     key={opt.id}
                     type="button"
                     title={opt.hint}
                     onClick={() => applyBankStyle(opt.id)}
-                    className={`p-1.5 rounded-xl border-2 flex flex-col items-center gap-1 text-[9.5px] font-black transition cursor-pointer ${
+                    className={`px-2 py-1.5 rounded-lg border flex items-center gap-1.5 min-w-0 text-left text-[10px] font-extrabold transition cursor-pointer ${
                       active
                         ? 'bg-[#0EA5E9] border-[#0369A1] text-white shadow-sm'
                         : 'bg-white dark:bg-[#171A23] border-slate-200/80 dark:border-white/10 text-slate-700 dark:text-slate-200 hover:border-[#0EA5E9]'
                     }`}
                   >
-                    <DrawnWaterBankStyleIcon styleId={opt.id} size={36} />
-                    <span className="leading-tight text-center">{opt.label}</span>
+                    <span
+                      className="w-2.5 h-2.5 rounded-full shrink-0 border border-black/20"
+                      style={{
+                        background: `linear-gradient(135deg, ${bankCol} 52%, ${bedCol} 100%)`,
+                      }}
+                    />
+                    <span className="leading-tight truncate">{opt.label}</span>
                   </button>
                 );
               })}
@@ -2987,7 +2993,7 @@ export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
 
             {/* Quick Surface Feel + Shallow/Deep Tint Row */}
             <ScenerySectionHeader title="Surface Motion" accentColor="#0EA5E9" />
-            <div className="grid grid-cols-3 gap-1.5">
+            <div className="grid grid-cols-3 gap-1">
               {WATER_SURFACE_STYLE_META.map((st) => {
                 const active = wmc.surfaceStyle === st.id;
                 return (
@@ -2995,14 +3001,13 @@ export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
                     key={st.id}
                     type="button"
                     onClick={() => patchWaterMaker(`set ${st.label} water`, st.patch, true)}
-                    className={`p-1.5 rounded-xl text-[9.5px] font-black border-2 flex flex-col items-center gap-1 transition ${
+                    className={`px-1.5 py-1.5 rounded-lg text-[10px] font-extrabold border text-center truncate transition cursor-pointer ${
                       active
                         ? 'bg-[#0EA5E9] border-[#0369A1] text-white shadow-sm'
                         : 'bg-white dark:bg-[#171A23] border-slate-200/80 dark:border-white/10 hover:border-sky-400'
                     }`}
                   >
-                    <DrawnWaterSurfaceIcon surface={st.id} size={24} />
-                    <span className="truncate w-full text-center leading-tight">{st.label}</span>
+                    {st.label}
                   </button>
                 );
               })}

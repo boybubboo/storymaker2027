@@ -4068,3 +4068,113 @@ export function attachGroundAnchoredSway(
   })();
   return mat;
 }
+
+/**
+ * Returns a fresh procedural 3D BufferGeometry (with vertex `color` and `normal`)
+ * matching the exact botanical specimen rendered in the 3D world for any
+ * GrassVarietyKind or GrassExtraPropKind. Used by the real-time 3D Grass & Preset
+ * Studio preview in the right-hand Grass Modify panel.
+ */
+export function createGrassFloraSpecimenGeometry(
+  kind: GrassVarietyKind | GrassExtraPropKind,
+  variant = 0
+): THREE.BufferGeometry | null {
+  const v = Math.abs(Math.floor(variant));
+  switch (kind) {
+    case 'normal':
+      return null;
+    case 'weedy':
+      return createWeedyWheatClumpGeometry(v % 3);
+    case 'deadWeed':
+      return createDeadWeedGeometry(v % 2);
+    case 'indianGrass':
+      return createIndianPlumeGeometry();
+    case 'carex':
+      return createCarexSedgeGeometry();
+    case 'blueFescue':
+      return createWeedsJsBlueFescueGeometry((v % 2) as 0 | 1);
+    case 'variegatedSedge':
+      return createWeedsJsVariegatedSedgeGeometry((v % 2) as 0 | 1);
+    case 'clover':
+      return createCloverCarpetGeometry();
+    case 'moss':
+      return createSmoothMossClumpGeometry();
+    case 'dandelions':
+      return v % 3 === 2 ? createDandelionPuffGeometry() : createDandelionYellowGeometry();
+    case 'wildflowers':
+      return createWeedsJsMeadowWildflowerGeometry((v % 3) as 0 | 1 | 2);
+    case 'ferns':
+      return createWeedsJsWoodlandFernGeometry((v % 2) as 0 | 1);
+    case 'mushrooms': {
+      const mushroomVarieties: Array<'flyAgaric' | 'chanterelle' | 'portobello' | 'morel'> = [
+        'flyAgaric',
+        'chanterelle',
+        'portobello',
+        'morel',
+      ];
+      return buildMushroomVarietyGeometry(mushroomVarieties[v % mushroomVarieties.length], {
+        cluster: true,
+        mutation: 0.36,
+        seed: 301 + (v % 4) * 137,
+      });
+    }
+    case 'reeds':
+      return createTallReedsGeometry();
+    case 'cattails': {
+      const { headGeo, stemLeafGeo } = createOrganicCattailVariantParts(v % 3);
+      const a = stemLeafGeo.index ? stemLeafGeo.toNonIndexed() : stemLeafGeo.clone();
+      const b = headGeo.index ? headGeo.toNonIndexed() : headGeo.clone();
+      stemLeafGeo.dispose();
+      headGeo.dispose();
+      if (a.getAttribute('uv')) a.deleteAttribute('uv');
+      if (b.getAttribute('uv')) b.deleteAttribute('uv');
+      const merged = mergeGeometries([a, b], false);
+      a.dispose();
+      b.dispose();
+      return merged;
+    }
+    case 'rocks':
+      return createSmoothFieldStoneGeometry();
+    case 'twigsLeaves':
+      return createTwigsAndLeavesGeometry();
+    case 'berryTufts':
+      return createBerryTuftGeometry();
+    case 'wheatGrain':
+      return createWeedsJsHeritageWheatGeometry((v % 2) as 0 | 1);
+    case 'butterbur':
+      return createWeedsJsButterburGeometry((v % 2) as 0 | 1);
+    case 'woodAnemone':
+      return createWeedsJsWoodAnemoneGeometry((v % 2) as 0 | 1);
+    case 'lavenderLupine':
+      return createWeedsJsLavenderLupineGeometry((v % 2) as 0 | 1);
+    case 'marshMarigold':
+      return createWeedsJsMarshMarigoldGeometry((v % 2) as 0 | 1);
+    case 'waterLilies':
+      return createWeedsJsWaterLilyGeometry((v % 2) as 0 | 1);
+    case 'horsetail':
+      return createWeedsJsHorsetailGeometry((v % 2) as 0 | 1);
+    case 'wildCarrotYarrow':
+      return createWeedsJsWildCarrotYarrowGeometry((v % 2) as 0 | 1);
+    case 'foxgloveMullein':
+      return createWeedsJsFoxgloveMulleinGeometry((v % 2) as 0 | 1);
+    case 'meadowsweetLoosestrife':
+      return createWeedsJsMeadowsweetLoosestrifeGeometry((v % 2) as 0 | 1);
+    case 'chicoryBurnet':
+      return createWeedsJsChicoryBurnetGeometry((v % 2) as 0 | 1);
+    case 'brackenFern':
+      return createWeedsJsBrackenFernGeometry((v % 2) as 0 | 1);
+    case 'wildGarlic':
+      return createWeedsJsWildGarlicGeometry((v % 2) as 0 | 1);
+    case 'hazelScrub':
+      return createWeedsJsHazelScrubGeometry((v % 2) as 0 | 1);
+    case 'blackthornBramble':
+      return createWeedsJsBlackthornBrambleGeometry((v % 2) as 0 | 1);
+    case 'arrowheadRush':
+      return createWeedsJsArrowheadRushGeometry((v % 2) as 0 | 1);
+    case 'duckweedFrogbit':
+      return createWeedsJsDuckweedFrogbitGeometry((v % 2) as 0 | 1);
+    default:
+      return null;
+  }
+}
+

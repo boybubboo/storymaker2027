@@ -140,6 +140,14 @@ import {
   loadCustomTextureToCache,
   subscribeCustomTextureInvalidation,
 } from '../../three/rendering/customTextureManager';
+import {
+  collectScatterOverrideTextureIds,
+  computeScatterOverrideSignature,
+} from '../../three/world/scatterMaterialOverride';
+import {
+  raycastWorldScatterProps,
+  type ScatterPickResult,
+} from '../../three/world/scatterRaycaster';
 import { FxEmitterRuntime } from '../../three/rendering/fxEmitterRuntime';
 import {
   FallLeafDriftSystem,
@@ -420,6 +428,7 @@ interface WorldViewport3DProps {
   activeWorldDomain?: WorldDomainId;
   selectedWaterBodyId?: string | null;
   selectedCaveId?: string | null;
+  selectedScatterId?: string | null;
   worldMap?: WorldMapData;
   worldEditorScope?: WorldEditorScope;
   activeWorldRegionCode?: number;
@@ -428,6 +437,14 @@ interface WorldViewport3DProps {
   onSelectEntity: (id: string | null) => void;
   onSelectWaterBody?: (id: string | null) => void;
   onSelectCave?: (id: string | null) => void;
+  onSelectScatter?: (id: string | null) => void;
+  onPromoteWaterEcoProp?: (prop: {
+    kind: 'cattail' | 'reed' | 'lilypad';
+    x: number;
+    z: number;
+    rotation: number;
+    size: number;
+  }) => void;
   onMoveEntity: (id: string, pos: { x: number; y: number }, elevationY?: number) => void;
   onRotateEntity: (id: string, deg: number) => void;
   onRotateActiveTool?: (deltaDeg: number) => void;
@@ -502,6 +519,7 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
   activeWorldDomain = 'select',
   selectedWaterBodyId = null,
   selectedCaveId = null,
+  selectedScatterId = null,
   worldMap,
   worldEditorScope = 'worldMap',
   activeWorldRegionCode,
@@ -510,6 +528,8 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
   onSelectEntity,
   onSelectWaterBody,
   onSelectCave,
+  onSelectScatter,
+  onPromoteWaterEcoProp,
   onMoveEntity,
   onRotateEntity,
   onRotateActiveTool,
@@ -775,6 +795,7 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
     activeWorldDomain,
     selectedWaterBodyId,
     selectedCaveId,
+    selectedScatterId,
     worldMap,
     worldEditorScope,
     activeWorldRegionCode,
@@ -782,6 +803,8 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
     selectedWorldLandCode,
     onSelectWaterBody,
     onSelectCave,
+    onSelectScatter,
+    onPromoteWaterEcoProp,
     viewportInsets,
     cameraNavMode,
     immerseActive,
@@ -839,6 +862,7 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
     activeWorldDomain,
     selectedWaterBodyId,
     selectedCaveId,
+    selectedScatterId,
     worldMap,
     worldEditorScope,
     activeWorldRegionCode,
@@ -846,6 +870,8 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
     selectedWorldLandCode,
     onSelectWaterBody,
     onSelectCave,
+    onSelectScatter,
+    onPromoteWaterEcoProp,
     viewportInsets,
     cameraNavMode,
     immerseActive,
@@ -2124,6 +2150,18 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
       return null;
     };
 
+    const raycastScatter = (clientX: number, clientY: number): ScatterPickResult | null => {
+      const refs = sceneRefs.current;
+      if (!refs?.islandHandles) return null;
+      updatePointer(clientX, clientY);
+      raycaster.setFromCamera(pointerNdc, camera);
+      return raycastWorldScatterProps(
+        raycaster,
+        refs.islandHandles,
+        propsRef.current.level.terrain?.scatter
+      );
+    };
+
     const isSurfaceVineBrush = (b: TerrainBrush): boolean =>
       b === 'paintVines' || b === 'paintRoots' || b === 'eraseVines';
     const isMossLichenBrush = (b: TerrainBrush): boolean =>
@@ -2639,7 +2677,8 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
         ctrlHeldRef.current = e.ctrlKey;
         setCtrlHeld(e.ctrlKey);
       }
-      if (Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y) > 5) {
+      const clickTol = propsRef.current.tool === 'terrain' ? 5 : 9;
+      if (Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y) > clickTol) {
         movedFar = true;
       }
       const {
@@ -3353,6 +3392,24 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
             propsRef.current.onSelectEntity(hitId);
             return;
           }
+          // Check scatter & riverbank props BEFORE water bodies so cattails/reeds in water are always clickable!
+          const scatterHit = raycastScatter(e.clientX, e.clientY);
+          if (scatterHit) {
+            if (scatterHit.kind === 'scatter' && propsRef.current.onSelectScatter) {
+              propsRef.current.onSelectScatter(scatterHit.scatterId);
+              return;
+            }
+            if (scatterHit.kind === 'waterEcoProp' && propsRef.current.onPromoteWaterEcoProp) {
+              propsRef.current.onPromoteWaterEcoProp({
+                kind: scatterHit.propKind,
+                x: scatterHit.x,
+                z: scatterHit.z,
+                rotation: scatterHit.rotation,
+                size: scatterHit.size,
+              });
+              return;
+            }
+          }
           const featureHit = raycastWaterOrCave(e.clientX, e.clientY);
           if (featureHit?.waterBodyId && propsRef.current.onSelectWaterBody) {
             propsRef.current.onSelectWaterBody(featureHit.waterBodyId);
@@ -3363,6 +3420,7 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
             return;
           }
           propsRef.current.onSelectEntity(null);
+          propsRef.current.onSelectScatter?.(null);
         }
       }
     };
@@ -3928,7 +3986,8 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
           refs.buildGridHelper.position.y = sampleLevelHeight(curLevel, 0, 0) + 0.04;
         }
 
-        // Selection ring placement
+        // Selection ring placement (entities & selected scatter props)
+        const selScatterId = propsRef.current.selectedScatterId;
         if (selId && refs.entityGroups.has(selId)) {
           const target = refs.entityGroups.get(selId)!;
           refs.selectionRing.visible = true;
@@ -3939,6 +3998,18 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
           );
           const pulse = 1 + Math.sin(t * 3.5) * 0.06;
           refs.selectionRing.scale.setScalar(pulse);
+        } else if (selScatterId && curLevel.terrain?.scatter) {
+          const targetScatter = curLevel.terrain.scatter.find((s) => s.id === selScatterId);
+          if (targetScatter) {
+            const gy = sampleLevelHeight(curLevel, targetScatter.x, targetScatter.z);
+            refs.selectionRing.visible = true;
+            refs.selectionRing.position.set(targetScatter.x, gy + 0.08, targetScatter.z);
+            const baseR = Math.max(0.55, Math.min(3.2, targetScatter.size * 0.85));
+            const pulse = baseR * (1 + Math.sin(t * 3.5) * 0.06);
+            refs.selectionRing.scale.setScalar(pulse);
+          } else {
+            refs.selectionRing.visible = false;
+          }
         } else {
           refs.selectionRing.visible = false;
         }
@@ -5080,9 +5151,16 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
       (sum, st) => sum + st.points.length,
       0
     );
+    const scatterOvSig = computeScatterOverrideSignature(scatterArr);
+    const selScatterItem = selectedScatterId
+      ? scatterArr.find((it) => it.id === selectedScatterId)
+      : undefined;
+    const selScatterXfSig = selScatterItem
+      ? `${selScatterItem.id}:${selScatterItem.size.toFixed(3)}:${selScatterItem.rotation.toFixed(3)}:${selScatterItem.x.toFixed(2)}:${selScatterItem.z.toFixed(2)}`
+      : '';
     const scatterItemsSig = `${scatterArr.length}:${scatterArr[0]?.id ?? ''}:${
       scatterArr[scatterArr.length - 1]?.id ?? ''
-    }`;
+    }:${scatterOvSig}:${selScatterXfSig}`;
     const scatterRoadStructSig = `${roadsideSig}:${roadStrokePtsTotal}`;
     const grassFieldKey = `${level.grass?.quality ?? 'ultra'}:${level.grass?.viewDistance ?? 116}:${level.grass?.underlayerOverhang ?? true}:${level.grass?.underlayerThickness ?? 0.88}`;
     const drc = level.terrain?.dirtAndRoadConfig;
@@ -5296,16 +5374,28 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
         scatterReseatAbortRef.current?.abort();
         const scatterAc = new AbortController();
         scatterReseatAbortRef.current = scatterAc;
-        void refs.islandHandles
-          .rebuildScatterOnlyInPlace(level, customAssets, scatterAc.signal)
-          .then(() => {
-            if (!scatterAc.signal.aborted) {
-              refs.markShadowDirty();
-            }
-          })
-          .catch(() => {
-            // ignore if superseded by another rapid dot/spray click
-          });
+        const missingOverrideTexIds = collectScatterOverrideTextureIds(scatterArr).filter(
+          (id) => !getRawCustomTextureSync(id)
+        );
+        const runScatterSwap = async () => {
+          if (missingOverrideTexIds.length > 0) {
+            await Promise.allSettled(
+              missingOverrideTexIds.map((id) => loadCustomTextureToCache(id))
+            );
+            if (scatterAc.signal.aborted) return;
+          }
+          await refs.islandHandles?.rebuildScatterOnlyInPlace?.(
+            level,
+            customAssets,
+            scatterAc.signal
+          );
+          if (!scatterAc.signal.aborted) {
+            refs.markShadowDirty();
+          }
+        };
+        void runScatterSwap().catch(() => {
+          // ignore if superseded by another rapid edit or dot/spray click
+        });
         didInPlaceUpdate = true;
       }
 
@@ -5462,6 +5552,21 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
         refs.mossLichenContainer.add(
           buildMossLichenFilmGroup([refs.islandContainer, refs.entitiesContainer], mossStrokes)
         );
+      }
+      const missingInitOverrideTex = collectScatterOverrideTextureIds(
+        latestLevel.terrain?.scatter
+      ).filter((id) => !getRawCustomTextureSync(id));
+      if (missingInitOverrideTex.length > 0) {
+        void Promise.allSettled(
+          missingInitOverrideTex.map((id) => loadCustomTextureToCache(id))
+        ).then(() => {
+          if (abortController.signal.aborted || sceneRefs.current?.islandHandles !== handles) return;
+          void handles.rebuildScatterOnlyInPlace?.(
+            propsRef.current.level,
+            propsRef.current.customAssets,
+            abortController.signal
+          );
+        });
       }
     });
     if (handles.volumetricAtmosphere) {

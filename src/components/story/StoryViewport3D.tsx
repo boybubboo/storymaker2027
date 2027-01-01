@@ -474,6 +474,15 @@ import {
   createPinPathVisualRig,
   type PinPathVisualRig,
 } from './viewport/viewportPinPathVisuals';
+import { raycastWorldScatterProps } from '../../three/world/scatterRaycaster';
+import {
+  collectScatterOverrideTextureIds,
+  computeScatterOverrideSignature,
+} from '../../three/world/scatterMaterialOverride';
+import {
+  getRawCustomTextureSync,
+  loadCustomTextureToCache,
+} from '../../three/rendering/customTextureManager';
 
 export type { StoryViewportActions };
 
@@ -717,6 +726,9 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
   onConsumeInitialCameraPose,
   onCameraPoseChange,
   onSelectIds,
+  selectedWorldScatterId = null,
+  onSelectWorldScatter,
+  onPromoteWorldWaterEcoProp,
   onUpdateSceneItem,
   onUpdateLight,
   onUpdateLightShaft,
@@ -967,6 +979,9 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
     marionetteOnionMode,
     marionetteShowTrail,
     onSelectIds,
+    selectedWorldScatterId,
+    onSelectWorldScatter,
+    onPromoteWorldWaterEcoProp,
     onUpdateSceneItem,
     onUpdateLight,
     onUpdateLightShaft,
@@ -1086,6 +1101,9 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
     marionetteOnionMode,
     marionetteShowTrail,
     onSelectIds,
+    selectedWorldScatterId,
+    onSelectWorldScatter,
+    onPromoteWorldWaterEcoProp,
     onUpdateSceneItem,
     onUpdateLight,
     onUpdateLightShaft,
@@ -1543,6 +1561,7 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
     worldContainer: THREE.Group;
     worldEntitiesContainer: THREE.Group;
     worldHandles: IslandSceneHandles | null;
+    worldScatterRing: THREE.Mesh;
     sceneryBrushRing: THREE.Group;
     sceneryBrushRingMat: THREE.MeshBasicMaterial;
     sceneryStrokeOverlay: SceneryStrokePreviewOverlay;
@@ -3090,6 +3109,21 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
     const stageSenseVisuals = new StoryStageSenseVisuals();
     scene.add(stageSenseVisuals.root);
 
+    const worldScatterRingGeo = new THREE.RingGeometry(0.74, 0.96, 36);
+    worldScatterRingGeo.rotateX(-Math.PI / 2);
+    const worldScatterRingMat = new THREE.MeshBasicMaterial({
+      color: '#F5D576',
+      transparent: true,
+      opacity: 0.88,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const worldScatterRing = new THREE.Mesh(worldScatterRingGeo, worldScatterRingMat);
+    worldScatterRing.name = 'StoryWorldScatterSelectionRing';
+    worldScatterRing.visible = false;
+    worldScatterRing.renderOrder = 25;
+    scene.add(worldScatterRing);
+
     const refs = {
       renderer,
       scene,
@@ -3129,6 +3163,7 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
       worldContainer,
       worldEntitiesContainer,
       worldHandles: null as IslandSceneHandles | null,
+      worldScatterRing,
       sceneryBrushRing,
       sceneryBrushRingMat,
       sceneryStrokeOverlay,
@@ -7921,8 +7956,34 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
       }
 
       if (!pickedId) {
+        // Also allow Select (Pointer) to click world props (sculpted logs, cattails, reeds, rocks, mushrooms, trees)
+        // to reveal their Texture & Transform inspector right in the Modify panel!
+        if (!cur.isPreviewMode && cur.sceneState.worldImported && refs.worldHandles) {
+          const scatterHit = raycastWorldScatterProps(
+            _raycaster,
+            refs.worldHandles,
+            cur.currentLevel?.terrain?.scatter
+          );
+          if (scatterHit) {
+            if (scatterHit.kind === 'scatter' && cur.onSelectWorldScatter) {
+              cur.onSelectWorldScatter(scatterHit.scatterId);
+              return;
+            }
+            if (scatterHit.kind === 'waterEcoProp' && cur.onPromoteWorldWaterEcoProp) {
+              cur.onPromoteWorldWaterEcoProp({
+                kind: scatterHit.propKind,
+                x: scatterHit.x,
+                z: scatterHit.z,
+                rotation: scatterHit.rotation,
+                size: scatterHit.size,
+              });
+              return;
+            }
+          }
+        }
         if (!ev.ctrlKey && !ev.metaKey && !ev.shiftKey) {
           cur.onSelectIds([]);
+          cur.onSelectWorldScatter?.(null);
         }
         return;
       }
@@ -16991,10 +17052,110 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
     }
   }, [sceneState.cameras]);
 
-  // Globe World Import Toggle
+  const prevStoryWorldLevelRef = useRef<GameLevel | null>(null);
+  const prevStoryWorldSyncKeyRef = useRef<string>('');
+  const lastStoryScatterSigRef = useRef<string>('');
+  const storyScatterSwapAbortRef = useRef<AbortController | null>(null);
+
+  // Sync golden selection halo around selected world scatter prop in Story Mode
   useEffect(() => {
     const refs = stageRef.current;
     if (!refs) return;
+    if (!selectedWorldScatterId || !sceneState.worldImported || !currentLevel) {
+      refs.worldScatterRing.visible = false;
+      return;
+    }
+    const selItem = currentLevel.terrain?.scatter?.find((s) => s.id === selectedWorldScatterId);
+    if (!selItem) {
+      refs.worldScatterRing.visible = false;
+      return;
+    }
+    const gy = sampleStoryWorldGroundY(currentLevel, selItem.x, selItem.z, 0);
+    const radius = Math.max(0.55, Math.min(4.2, selItem.size * (selItem.logConfig ? 1.55 : 0.95)));
+    refs.worldScatterRing.position.set(selItem.x, gy + 0.09, selItem.z);
+    refs.worldScatterRing.scale.set(radius, 1, radius);
+    refs.worldScatterRing.visible = true;
+  }, [selectedWorldScatterId, sceneState.worldImported, currentLevel]);
+
+  // Globe World Import Toggle (with fast in-place scatter updates for per-prop texture/transform editing)
+  useEffect(() => {
+    const refs = stageRef.current;
+    if (!refs) return;
+    const scatterArr = currentLevel?.terrain?.scatter ?? [];
+    const scatterOvSig = computeScatterOverrideSignature(scatterArr);
+    const selScatterItem = selectedWorldScatterId
+      ? scatterArr.find((it) => it.id === selectedWorldScatterId)
+      : undefined;
+    const selScatterXfSig = selScatterItem
+      ? `${selScatterItem.id}:${selScatterItem.size.toFixed(3)}:${selScatterItem.rotation.toFixed(3)}:${selScatterItem.x.toFixed(2)}:${selScatterItem.z.toFixed(2)}`
+      : '';
+    const nextScatterSig = `${scatterArr.length}:${scatterArr[0]?.id ?? ''}:${
+      scatterArr[scatterArr.length - 1]?.id ?? ''
+    }:${scatterOvSig}:${selScatterXfSig}`;
+    const nextSyncKey = `${sceneState.worldImported ? 1 : 0}|${project?.worldMap?.revision ?? 0}|${customAssets.length}|${syncNonce}`;
+    const prevLvl = prevStoryWorldLevelRef.current;
+
+    const isScatterOnlyChange = Boolean(
+      sceneState.worldImported &&
+        currentLevel &&
+        prevLvl &&
+        refs.worldHandles &&
+        prevStoryWorldSyncKeyRef.current === nextSyncKey &&
+        prevLvl.id === currentLevel.id &&
+        prevLvl.entities === currentLevel.entities &&
+        prevLvl.visualStyle === currentLevel.visualStyle &&
+        prevLvl.grass === currentLevel.grass &&
+        prevLvl.sky === currentLevel.sky &&
+        prevLvl.weather === currentLevel.weather &&
+        prevLvl.terrain?.revision === currentLevel.terrain?.revision &&
+        prevLvl.terrain?.heights === currentLevel.terrain?.heights &&
+        prevLvl.terrain?.waterMakerConfig === currentLevel.terrain?.waterMakerConfig &&
+        prevLvl.terrain?.waterBodies === currentLevel.terrain?.waterBodies &&
+        prevLvl.terrain?.caves === currentLevel.terrain?.caves &&
+        prevLvl.terrain?.dirtAndRoadConfig === currentLevel.terrain?.dirtAndRoadConfig &&
+        prevLvl.terrain?.mountainConfig === currentLevel.terrain?.mountainConfig &&
+        prevLvl.terrain?.surfaceVines === currentLevel.terrain?.surfaceVines &&
+        prevLvl.terrain?.mossLichenStrokes === currentLevel.terrain?.mossLichenStrokes &&
+        prevLvl.terrain?.scatter !== currentLevel.terrain?.scatter
+    );
+
+    if (isScatterOnlyChange && currentLevel) {
+      prevStoryWorldLevelRef.current = currentLevel;
+      if (
+        lastStoryScatterSigRef.current !== nextScatterSig &&
+        refs.worldHandles?.rebuildScatterOnlyInPlace
+      ) {
+        lastStoryScatterSigRef.current = nextScatterSig;
+        storyScatterSwapAbortRef.current?.abort();
+        const swapAc = new AbortController();
+        storyScatterSwapAbortRef.current = swapAc;
+        const missingOverrideTexIds = collectScatterOverrideTextureIds(scatterArr).filter(
+          (id) => !getRawCustomTextureSync(id)
+        );
+        const runSwap = async () => {
+          if (missingOverrideTexIds.length > 0) {
+            await Promise.allSettled(
+              missingOverrideTexIds.map((id) => loadCustomTextureToCache(id))
+            );
+            if (swapAc.signal.aborted) return;
+          }
+          await refs.worldHandles?.rebuildScatterOnlyInPlace?.(
+            currentLevel,
+            customAssets,
+            swapAc.signal
+          );
+        };
+        void runSwap().catch(() => {
+          // ignore if superseded by another rapid slider edit
+        });
+      }
+      return;
+    }
+
+    prevStoryWorldLevelRef.current = currentLevel ?? null;
+    prevStoryWorldSyncKeyRef.current = nextSyncKey;
+    lastStoryScatterSigRef.current = nextScatterSig;
+    storyScatterSwapAbortRef.current?.abort();
     const abortController = new AbortController();
 
     disposeFishFoodPellets(storyFishFoodPelletsRef.current);

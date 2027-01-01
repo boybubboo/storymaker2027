@@ -57,7 +57,11 @@ import type {
   StoryStoryboardShot,
   StoryTransformTool,
   StoryVoiceSourceKind,
+  ScatterItem,
 } from '../../types/maker';
+import { createInitialTerrain } from '../../utils/terrain';
+import { getScatterDisplayMeta } from '../../three/world/scatterMaterialOverride';
+import { WorldScatterInspectorPanel } from '../world/inspector/WorldScatterInspectorPanel';
 import { useAudioLibrary } from '../../utils/audio/useAudioLibrary';
 import {
   EMBOSSED_PANEL_CLASS,
@@ -485,6 +489,9 @@ interface StoryRightPanelProps {
   onUpdateLightShaft?: (id: string, patch: Partial<StoryLightShaft>) => void;
   onDeleteLightShaft?: (id: string) => void;
   onDeleteHeroSetPiece?: (id: string, label?: string) => void;
+  onCloseWorldScatter?: () => void;
+  onFocusWorldScatter?: (item: ScatterItem) => void;
+  onDeleteWorldScatter?: (id: string) => void;
   onStartDrawLightShaft?: (shaftId: string) => void;
   onCancelDrawLightShaft?: () => void;
   storyAnimPreview?: StoryAnimPreviewState | null;
@@ -779,6 +786,9 @@ export const StoryRightPanel: React.FC<StoryRightPanelProps> = ({
   onUpdateLightShaft,
   onDeleteLightShaft,
   onDeleteHeroSetPiece,
+  onCloseWorldScatter,
+  onFocusWorldScatter,
+  onDeleteWorldScatter,
   onStartDrawLightShaft,
   onCancelDrawLightShaft,
   storyAnimPreview = null,
@@ -943,6 +953,7 @@ export const StoryRightPanel: React.FC<StoryRightPanelProps> = ({
     resolvedContext?.kind !== 'sunShadows' &&
     resolvedContext?.kind !== 'cameraFraming' &&
     resolvedContext?.kind !== 'worldScenery' &&
+    resolvedContext?.kind !== 'worldScatter' &&
     resolvedContext?.kind !== 'livingElement' &&
     resolvedContext?.kind !== 'renderSettings' &&
     resolvedContext?.kind !== 'stageSenseTarget';
@@ -1176,6 +1187,13 @@ export const StoryRightPanel: React.FC<StoryRightPanelProps> = ({
         };
         return { name: domainNames[resolvedContext.domain] ?? 'SCENERY', type: 'SCENERY' };
       }
+      case 'worldScatter': {
+        const item = store.currentLevel?.terrain?.scatter?.find(
+          (s) => s.id === resolvedContext.scatterId
+        );
+        const meta = item ? getScatterDisplayMeta(item) : null;
+        return { name: meta?.label ?? 'World Prop', type: 'Texture & Transform' };
+      }
       case 'livingElement': {
         const nameMap = {
           fish: 'Brook Fish',
@@ -1205,7 +1223,7 @@ export const StoryRightPanel: React.FC<StoryRightPanelProps> = ({
       default:
         return { name: 'Properties', type: 'Inspector' };
     }
-  }, [faceStudioActive, selectedFaceRegion, activeCharacter?.name, inspectorChar, charInspectorTab, activePuppetPart, resolvedContext, sceneItem, sceneLight, sceneLightShaft, sceneCamera, sceneState.items, sceneState.cameraLookCues, sceneState.beats, storyboardShots, stageSenseTargets]);
+  }, [faceStudioActive, selectedFaceRegion, activeCharacter?.name, inspectorChar, charInspectorTab, activePuppetPart, resolvedContext, sceneItem, sceneLight, sceneLightShaft, sceneCamera, sceneState.items, sceneState.cameraLookCues, sceneState.beats, storyboardShots, stageSenseTargets, store.currentLevel?.terrain?.scatter]);
 
   const jumpBtnPrimary =
     `px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_YELLOW}`;
@@ -2168,6 +2186,28 @@ export const StoryRightPanel: React.FC<StoryRightPanelProps> = ({
               onDisarmBrush={() => onDisarmSceneryBrush?.()}
             />
           )}
+        {!faceStudioActive && resolvedContext?.kind === 'worldScatter' && (() => {
+          const scatterTerrain = store.currentLevel?.terrain ?? createInitialTerrain();
+          const scatterItem = scatterTerrain.scatter.find(
+            (s) => s.id === resolvedContext.scatterId
+          );
+          if (!scatterItem) return null;
+          return (
+            <WorldScatterInspectorPanel
+              ctx={{
+                store,
+                terrain: scatterTerrain,
+                asideScrollClass: 'space-y-3',
+                controlHintBadge: 'STORY PROP',
+              }}
+              item={scatterItem}
+              embedded
+              onClose={onCloseWorldScatter}
+              onFocusCamera={onFocusWorldScatter}
+              onDeleteItem={onDeleteWorldScatter}
+            />
+          );
+        })()}
         {!faceStudioActive && resolvedContext?.kind === 'livingElement' && (
           <StoryRightLivingSection
             element={resolvedContext.element}

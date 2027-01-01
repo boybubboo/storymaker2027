@@ -1139,7 +1139,10 @@ export const WorldStage: React.FC<{ store: MakerStore }> = ({ store }) => {
     }
     publishGuidanceHint(null);
     if (domainId === 'select') {
-      if (tool === 'terrain') setTool('move');
+      setTool('move');
+      setCameraNavMode('brush');
+      setDropPreset(null);
+      setActivePlacementAssetId(null);
       setPlaceFxTemplateId(null);
       setPlacePlatformerModuleId(null);
       return;
@@ -3652,7 +3655,7 @@ export const WorldStage: React.FC<{ store: MakerStore }> = ({ store }) => {
   );
 
   const handleSelectShapeDomain = (
-    domainId: 'mountains' | 'water' | 'caves' | 'grass' | 'dirtRoads' | 'flora'
+    domainId: 'select' | 'mountains' | 'water' | 'caves' | 'grass' | 'dirtRoads' | 'flora'
   ) => {
     if (aiPanelState.isOpen) setContextualAiPanelOpen(false);
     setRailPanelMode('inspector');
@@ -3783,6 +3786,7 @@ export const WorldStage: React.FC<{ store: MakerStore }> = ({ store }) => {
               activeWorldDomain={store.activeWorldDomain}
               selectedWaterBodyId={store.selectedWaterBodyId}
               selectedCaveId={store.selectedCaveId}
+              selectedScatterId={store.selectedScatterId}
               worldMap={wm}
               worldEditorScope={isWorldMapScope ? 'worldMap' : currentLevel.id}
               activeWorldRegionCode={store.activeWorldRegionCode}
@@ -3833,6 +3837,7 @@ export const WorldStage: React.FC<{ store: MakerStore }> = ({ store }) => {
               onSelectEntity={(id) => {
                 store.setSelectedEntityID(id);
                 if (id) {
+                  store.setSelectedScatterId(null);
                   store.setActiveWorldDomain('select');
                   setRailPanelMode('inspector');
                   setRightSheetOpen(true);
@@ -3842,6 +3847,7 @@ export const WorldStage: React.FC<{ store: MakerStore }> = ({ store }) => {
                 store.setSelectedWaterBodyId(id);
                 if (id) {
                   store.setSelectedEntityID(null);
+                  store.setSelectedScatterId(null);
                   store.setActiveWorldDomain('water');
                   setRailPanelMode('inspector');
                   setRightSheetOpen(true);
@@ -3851,10 +3857,32 @@ export const WorldStage: React.FC<{ store: MakerStore }> = ({ store }) => {
                 store.setSelectedCaveId(id);
                 if (id) {
                   store.setSelectedEntityID(null);
+                  store.setSelectedScatterId(null);
                   store.setActiveWorldDomain('caves');
                   setRailPanelMode('inspector');
                   setRightSheetOpen(true);
                 }
+              }}
+              onSelectScatter={(id) => {
+                store.setSelectedScatterId(id);
+                if (id) {
+                  store.setSelectedEntityID(null);
+                  store.setSelectedWaterBodyId(null);
+                  store.setSelectedCaveId(null);
+                  store.setActiveWorldDomain('select');
+                  setRailPanelMode('inspector');
+                  setRightSheetOpen(true);
+                }
+              }}
+              onPromoteWaterEcoProp={(prop) => {
+                const newId = store.promoteWaterEcoScatterProp(prop);
+                store.setSelectedScatterId(newId);
+                store.setSelectedEntityID(null);
+                store.setSelectedWaterBodyId(null);
+                store.setSelectedCaveId(null);
+                store.setActiveWorldDomain('select');
+                setRailPanelMode('inspector');
+                setRightSheetOpen(true);
               }}
               onSelectWorldLandFrom3D={(code) => {
                 store.setSelectedWorldLandCode(code);
@@ -4732,9 +4760,19 @@ export const WorldStage: React.FC<{ store: MakerStore }> = ({ store }) => {
           </>
         )}
 
-        {/* STEP 3 TOOLS: ONLY LAND SHAPING (NO WEATHER, NO CAST/FX CLUTTER) */}
+        {/* STEP 3 TOOLS: SELECT + LAND SHAPING (NO WEATHER, NO CAST/FX CLUTTER) */}
         {effectiveBuildStep === 'shapeLand' && (
           <>
+            <SkeuoToolButton
+              label="Select"
+              icon={<MousePointer2 size={leftToolLayout.compact ? 20 : 24} strokeWidth={2.4} />}
+              active={store.activeWorldDomain === 'select'}
+              compact={leftToolLayout.compact}
+              hoverTitle="Select Any Prop"
+              hoverDescription="Click any **LOG**, **CATTAIL**, **REED**, **ROCK**, **MUSHROOM**, or **TREE** to tweak its **TEXTURE**, **COLOR**, **BUMP**, or **SIZE** right in the Modify panel."
+              onClick={() => handleSelectShapeDomain('select')}
+              testId="tool-shape-select"
+            />
             <SkeuoToolButton
               label="Terrain"
               icon={<Mountain size={leftToolLayout.compact ? 21 : 25} strokeWidth={2.4} />}

@@ -77,38 +77,42 @@ export const GRASS_VARIETY_CATALOG: GrassVarietyMeta[] = [
   },
 ];
 
+export type GrassExtraPropCategory = 'ground' | 'ferns' | 'flowers' | 'pond';
+
 export interface GrassExtraPropMeta {
   kind: GrassExtraPropKind;
   label: string;
   hint: string;
+  category: GrassExtraPropCategory;
+  swatch: string;
 }
 
 export const GRASS_EXTRA_PROP_CATALOG: GrassExtraPropMeta[] = [
-  { kind: 'wildflowers', label: 'Meadow Wildflowers', hint: 'Oxeye daisies, purple knapweed, cornflowers & buttercups' },
-  { kind: 'wildCarrotYarrow', label: "Queen Anne's Lace & Yarrow", hint: 'Lacy white & blush flat meadow umbels on swaying stalks' },
-  { kind: 'foxgloveMullein', label: 'Great Mullein & Wild Thistle', hint: 'Tall golden mullein & violet thistle/teasel meadow spires' },
-  { kind: 'meadowsweetLoosestrife', label: 'Meadowsweet & Loosestrife', hint: 'Frothy cream meadowsweet plumes & purple loosestrife spires' },
-  { kind: 'chicoryBurnet', label: 'Chicory & Great Burnet', hint: 'Sky-blue chicory stars & bobbing crimson burnet heads' },
-  { kind: 'lavenderLupine', label: 'Lavender & Bluebell Spires', hint: 'Airy violet-indigo woodland & cottage flower spires' },
-  { kind: 'ferns', label: 'Woodland Ferns', hint: 'Arching pleated green woodland fern rosettes' },
-  { kind: 'brackenFern', label: 'Bracken & Royal Fern', hint: 'Tall stately tiered woodland bracken fronds' },
-  { kind: 'butterbur', label: 'Butterbur Parasol Leaves', hint: 'Broad folded shady forest glade & brook-bank leaves' },
-  { kind: 'woodAnemone', label: 'Wood Anemones', hint: 'Delicate cream-white star spring woodland blossoms' },
-  { kind: 'wildGarlic', label: 'Wild Garlic (Ramsons)', hint: 'Broad glossy woodland leaves & crisp white star clusters' },
-  { kind: 'hazelScrub', label: 'Woodland Hazel Bush', hint: 'Wild multi-stem forest hazel understory shrub' },
-  { kind: 'blackthornBramble', label: 'Blackthorn & Bramble Thicket', hint: 'Wild arching berry canes with white blossoms & blackberries' },
-  { kind: 'wheatGrain', label: 'Heritage Wheat & Barley', hint: 'Arched golden grain spikes with backlit translucent awns' },
-  { kind: 'marshMarigold', label: 'Marsh Marigolds', hint: 'Glossy pond-bank leaves topped with sunny golden cups' },
-  { kind: 'waterLilies', label: 'Water Lilies & Pads', hint: 'Cleft floating lilypads with cream & gold lotus blooms' },
-  { kind: 'duckweedFrogbit', label: 'Duckweed & Frogbit', hint: 'Floating emerald pond duckweed mats & tiny white frogbit blooms' },
-  { kind: 'arrowheadRush', label: 'Arrowhead & Flowering Rush', hint: 'Pond-edge arrow blades & rosy flowering rush umbels' },
-  { kind: 'horsetail', label: 'Great Horsetail', hint: 'Jointed damp-bank stems with emerald needle whorls' },
-  { kind: 'mushrooms', label: 'Mushrooms', hint: 'Spotted red, cream & golden woodland toadstools' },
-  { kind: 'reeds', label: 'Tall Reeds', hint: 'Slender swaying marsh stalks' },
-  { kind: 'cattails', label: 'Cattails', hint: 'Velvet-headed bulrush stalks' },
-  { kind: 'rocks', label: 'Small Rocks & Pebbles', hint: 'Smooth mossy field stones' },
-  { kind: 'twigsLeaves', label: 'Fallen Leaves & Twigs', hint: 'Cozy woodland floor scatter' },
-  { kind: 'berryTufts', label: 'Berry Tufts', hint: 'Low leafy sprigs dotted with red berries' },
+  { kind: 'wildflowers', label: 'Meadow Wildflowers', hint: 'Oxeye daisies, purple knapweed, cornflowers & buttercups', category: 'flowers', swatch: '#F4C430' },
+  { kind: 'wildCarrotYarrow', label: "Queen Anne's Lace & Yarrow", hint: 'Lacy white & blush flat meadow umbels on swaying stalks', category: 'flowers', swatch: '#F1EFE7' },
+  { kind: 'foxgloveMullein', label: 'Great Mullein & Thistle', hint: 'Tall golden mullein & violet thistle/teasel meadow spires', category: 'flowers', swatch: '#C084FC' },
+  { kind: 'meadowsweetLoosestrife', label: 'Meadowsweet & Loosestrife', hint: 'Frothy cream meadowsweet plumes & purple loosestrife spires', category: 'flowers', swatch: '#E289C8' },
+  { kind: 'chicoryBurnet', label: 'Chicory & Great Burnet', hint: 'Sky-blue chicory stars & bobbing crimson burnet heads', category: 'flowers', swatch: '#60A5FA' },
+  { kind: 'lavenderLupine', label: 'Lavender & Bluebell Spires', hint: 'Airy violet-indigo woodland & cottage flower spires', category: 'flowers', swatch: '#8B74F2' },
+  { kind: 'woodAnemone', label: 'Wood Anemones', hint: 'Delicate cream-white star spring woodland blossoms', category: 'flowers', swatch: '#F7F5E8' },
+  { kind: 'wheatGrain', label: 'Heritage Wheat & Barley', hint: 'Arched golden grain spikes with backlit translucent awns', category: 'flowers', swatch: '#E6B949' },
+  { kind: 'ferns', label: 'Woodland Ferns', hint: 'Arching pleated green woodland fern rosettes', category: 'ferns', swatch: '#358E44' },
+  { kind: 'brackenFern', label: 'Bracken & Royal Fern', hint: 'Tall stately tiered woodland bracken fronds', category: 'ferns', swatch: '#4B8B3B' },
+  { kind: 'butterbur', label: 'Butterbur Parasol Leaves', hint: 'Broad folded shady forest glade & brook-bank leaves', category: 'ferns', swatch: '#2E7D3E' },
+  { kind: 'hazelScrub', label: 'Woodland Hazel Bush', hint: 'Wild multi-stem forest hazel understory shrub', category: 'ferns', swatch: '#4A7C36' },
+  { kind: 'blackthornBramble', label: 'Blackthorn & Bramble', hint: 'Wild arching berry canes with white blossoms & blackberries', category: 'ferns', swatch: '#5B4E73' },
+  { kind: 'marshMarigold', label: 'Marsh Marigolds', hint: 'Glossy pond-bank leaves topped with sunny golden cups', category: 'pond', swatch: '#FACC15' },
+  { kind: 'waterLilies', label: 'Water Lilies & Pads', hint: 'Cleft floating lilypads with cream & gold lotus blooms', category: 'pond', swatch: '#F6C2D9' },
+  { kind: 'duckweedFrogbit', label: 'Duckweed & Frogbit', hint: 'Floating emerald pond duckweed mats & tiny white frogbit blooms', category: 'pond', swatch: '#65C452' },
+  { kind: 'arrowheadRush', label: 'Arrowhead & Rush', hint: 'Pond-edge arrow blades & rosy flowering rush umbels', category: 'pond', swatch: '#3E9366' },
+  { kind: 'horsetail', label: 'Great Horsetail', hint: 'Jointed damp-bank stems with emerald needle whorls', category: 'pond', swatch: '#46A358' },
+  { kind: 'reeds', label: 'Tall Reeds', hint: 'Slender swaying marsh stalks', category: 'pond', swatch: '#7FA34D' },
+  { kind: 'cattails', label: 'Cattails', hint: 'Velvet-headed bulrush stalks', category: 'pond', swatch: '#7D4E2B' },
+  { kind: 'mushrooms', label: 'Mushrooms', hint: 'Spotted red, cream & golden woodland toadstools', category: 'ground', swatch: '#DC4C3E' },
+  { kind: 'wildGarlic', label: 'Wild Garlic (Ramsons)', hint: 'Broad glossy woodland leaves & crisp white star clusters', category: 'ground', swatch: '#7CC668' },
+  { kind: 'berryTufts', label: 'Berry Tufts', hint: 'Low leafy sprigs dotted with red berries', category: 'ground', swatch: '#D93848' },
+  { kind: 'rocks', label: 'Small Rocks & Pebbles', hint: 'Smooth mossy field stones', category: 'ground', swatch: '#8B949E' },
+  { kind: 'twigsLeaves', label: 'Fallen Leaves & Twigs', hint: 'Cozy woodland floor scatter', category: 'ground', swatch: '#9E6E3B' },
 ];
 
 export const GRASS_PRESET_CODE_LIST: GrassPresetId[] = [
@@ -781,6 +785,9 @@ export function snapshotGrassZoneStyle(
     mixNoiseScale: cfg?.mixNoiseScale ?? 1.0,
     carexMix: cfg?.carexMix ?? def.patch.carexMix ?? 0.2,
     tuftClumpiness: cfg?.tuftClumpiness ?? def.patch.tuftClumpiness ?? 0.2,
+    bladeNoiseStyle: cfg?.bladeNoiseStyle ?? def.patch.bladeNoiseStyle ?? 'veins',
+    bladeNoiseStrength: cfg?.bladeNoiseStrength ?? def.patch.bladeNoiseStrength ?? 0.35,
+    bladeSheen: cfg?.bladeSheen ?? def.patch.bladeSheen ?? 0.22,
     grassVarieties: resolveGrassVarieties(cfg ?? def.patch).map((v) => ({ ...v })),
     extraProps: resolveGrassExtraProps(cfg ?? def.patch).map((p) => ({ ...p })),
     underlayerCoverage: cfg?.underlayerCoverage ?? 1.0,
@@ -817,6 +824,9 @@ export function resolveEffectiveGrassPresetConfig(
     carexMix: 0.2,
     tuftClumpiness: 0.2,
     grassCoverage: 1.8,
+    bladeNoiseStyle: rootCfg?.bladeNoiseStyle ?? 'veins',
+    bladeNoiseStrength: rootCfg?.bladeNoiseStrength ?? 0.35,
+    bladeSheen: rootCfg?.bladeSheen ?? 0.22,
     ...def.patch,
     ...(isActivePreset && rootCfg
       ? {
@@ -828,6 +838,9 @@ export function resolveEffectiveGrassPresetConfig(
           ...(typeof rootCfg.windWaveStrength === 'number' ? { windWaveStrength: rootCfg.windWaveStrength } : {}),
           ...(rootCfg.primaryColor ? { primaryColor: rootCfg.primaryColor } : {}),
           ...(rootCfg.secondaryColor ? { secondaryColor: rootCfg.secondaryColor } : {}),
+          ...(rootCfg.bladeNoiseStyle ? { bladeNoiseStyle: rootCfg.bladeNoiseStyle } : {}),
+          ...(typeof rootCfg.bladeNoiseStrength === 'number' ? { bladeNoiseStrength: rootCfg.bladeNoiseStrength } : {}),
+          ...(typeof rootCfg.bladeSheen === 'number' ? { bladeSheen: rootCfg.bladeSheen } : {}),
           ...(rootCfg.grassVarieties ? { grassVarieties: rootCfg.grassVarieties } : {}),
           ...(rootCfg.extraProps ? { extraProps: rootCfg.extraProps } : {}),
         }
@@ -1161,6 +1174,91 @@ export function freezeExistingGrassZones(
     prevActiveUsedOnGrid,
     gridChanged,
   };
+}
+
+export interface SavedCustomGrassPreset {
+  id: string;
+  label: string;
+  subtitle: string;
+  category: GrassPresetCategory;
+  swatch: string;
+  accentSwatch: string;
+  patch: Partial<GrassFieldConfig>;
+  createdAt: number;
+}
+
+export const CUSTOM_GRASS_PRESETS_STORAGE_KEY = 'maker.customGrassPresets.v1';
+export const CUSTOM_GRASS_PRESETS_CHANGED_EVENT = 'maker-custom-grass-presets-changed';
+
+export function loadCustomGrassPresets(): SavedCustomGrassPreset[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(CUSTOM_GRASS_PRESETS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is SavedCustomGrassPreset =>
+        Boolean(
+          item &&
+            typeof item === 'object' &&
+            typeof item.id === 'string' &&
+            typeof item.label === 'string' &&
+            item.patch &&
+            typeof item.patch === 'object'
+        )
+    );
+  } catch {
+    return [];
+  }
+}
+
+function persistCustomGrassPresets(presets: SavedCustomGrassPreset[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(CUSTOM_GRASS_PRESETS_STORAGE_KEY, JSON.stringify(presets));
+    window.dispatchEvent(new CustomEvent(CUSTOM_GRASS_PRESETS_CHANGED_EVENT));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function saveCustomGrassPreset(
+  label: string,
+  category: GrassPresetCategory,
+  cfg: GrassFieldConfig
+): SavedCustomGrassPreset {
+  const cleanLabel = label.trim() || 'My Grass Blend';
+  const snapshot = snapshotGrassZoneStyle(cfg);
+  const enabledFloraCount =
+    (snapshot.grassVarieties?.filter((v) => v.kind !== 'normal' && v.enabled).length ?? 0) +
+    (snapshot.extraProps?.filter((e) => e.enabled).length ?? 0);
+  const saved: SavedCustomGrassPreset = {
+    id: `custom-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    label: cleanLabel,
+    subtitle:
+      enabledFloraCount > 0
+        ? `Saved ${category} blend · ${enabledFloraCount} flora`
+        : `Saved ${category} turf blend`,
+    category,
+    swatch: cfg.primaryColor || '#2E7D32',
+    accentSwatch: cfg.secondaryColor || '#A8D84E',
+    patch: {
+      ...snapshot,
+      enabled: true,
+    },
+    createdAt: Date.now(),
+  };
+  const existing = loadCustomGrassPresets();
+  const next = [saved, ...existing].slice(0, 32);
+  persistCustomGrassPresets(next);
+  return saved;
+}
+
+export function deleteCustomGrassPreset(id: string): SavedCustomGrassPreset[] {
+  const next = loadCustomGrassPresets().filter((p) => p.id !== id);
+  persistCustomGrassPresets(next);
+  return next;
 }
 
 

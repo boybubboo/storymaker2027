@@ -2670,30 +2670,16 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
                     </button>
                   )}
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (logSlicePhase === 'off') {
-                        enterLogSliceMode();
-                      } else {
-                        exitLogSliceMode();
-                      }
-                    }}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-extrabold whitespace-nowrap transition-colors ${
-                      logSlicePhase !== 'off'
-                        ? 'bg-[#DEC37E] border-[#8F7434] text-[#1B1D19]'
-                        : 'bg-[#111412]/90 hover:bg-[#1E2420] border-[#5CE09B]/55 text-[#98F5C2]'
-                    }`}
-                  >
-                    <Scissors size={13} />
-                    <span>
-                      {logSlicePhase === 'off'
-                        ? 'Slice into Log'
-                        : logSlicePhase === 'crafted'
-                        ? 'Back to Tree'
-                        : 'Cancel Slice'}
-                    </span>
-                  </button>
+                  {logSlicePhase !== 'off' && (
+                    <button
+                      type="button"
+                      onClick={() => exitLogSliceMode()}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-extrabold whitespace-nowrap transition-colors bg-[#DEC37E] border-[#8F7434] text-[#1B1D19]"
+                    >
+                      <Scissors size={13} />
+                      <span>Back to Tree</span>
+                    </button>
+                  )}
                 </div>
               )}
             </div>

@@ -629,6 +629,27 @@ export type OtherTreeSpeciesId =
   | 'horseChestnut'
   | 'plane';
 
+export interface SculptedLogConfig {
+  /** Overall log scale multiplier (0.3..2.5, default 1.0) */
+  scale: number;
+  /** Horizontal log length in meters (1.2..6.5, default 3.2) */
+  length: number;
+  /** Number of gnarled outward branches rooted in the outer bark wall (0..8) */
+  branchCount: number;
+  /** Length multiplier for outward branches (0.15..1.4, default 0.55) */
+  branchLength: number;
+  /** Thickness multiplier for outward branches (0.4..1.8, default 1.0) */
+  branchThickness: number;
+  /** End-to-end diameter taper along the far end (0..0.65, default 0.18) */
+  taperEnd: number;
+  /** 0 = smooth unified bark edge on both ends; 1 = broken/splintered jagged bark edges */
+  barkEdgeRoughness: number;
+  /** When true, closes both hollow ends with recessed solid tree-ring end-grain caps */
+  solidEnds?: boolean;
+  /** Deterministic variation seed */
+  seed?: number;
+}
+
 export interface TreeScatterBrushConfig {
   enabledSpecies: Record<TreeScatterSpecies, boolean>;
   /** Enabled species when 'other' trees are active (Weeping Willow, Beech, Linden, Horse Chestnut, London Plane) */
@@ -645,6 +666,8 @@ export interface TreeScatterBrushConfig {
   sizeScale?: number;
   /** 0 = Same uniform height/size, 1 = Random wide size spread */
   sizeVariation?: number;
+  /** Contextual Gruffalo-bark hollow log shaping parameters when painting Log */
+  logConfig?: SculptedLogConfig;
 }
 
 export type SurfaceVineStyleId =
@@ -914,6 +937,8 @@ export interface ScatterItem {
   mossOverride?: TreeMossConfig;
   /** Optional per-item Silvan Oak slice-to-log override (lets one glade mix cut logs and upright oaks) */
   silvanLogSlice?: SilvanLogSliceConfig;
+  /** Direct sculpted Gruffalo-bark hollow log configuration captured when painting a Log */
+  logConfig?: SculptedLogConfig;
   /** Optional per-item Silvan Oak moss override (0..1) */
   silvanMoss?: number;
   /** Optional per-item Silvan Oak buttress root flare override (0.3..1.75) */
@@ -924,10 +949,32 @@ export interface ScatterItem {
   roadGenerated?: boolean;
   /** RoadsideScenerySlot ID that spawned this item */
   roadSlotId?: string;
+  /** Per-object contextual texture, bump & color override (promotes only this item to a standalone Hero Prop) */
+  materialOverride?: ScatterMaterialOverride;
   x: number;
   z: number;
   size: number;
   rotation: number;
+}
+
+export interface ScatterPartMaterialOverride {
+  /** Optional custom seamless texture + full tiling, normal/bump, HSV & weathering controls */
+  texture?: SurfaceTextureSettings;
+  /** Direct color tint hex (works immediately even without uploading a custom image) */
+  tintHex?: string;
+  /** Blend strength of tintHex (0..1) */
+  tintStrength?: number;
+  /** Organic tactile bump/relief depth (0..1) */
+  bumpStrength?: number;
+  /** Surface roughness override (0.05..1.0) */
+  roughness?: number;
+  /** Brightness / exposure lift (-0.45..+0.45) */
+  brightness?: number;
+}
+
+export interface ScatterMaterialOverride {
+  /** Part-keyed overrides (e.g. 'all', 'head', 'stems', 'bark', 'endGrain', 'inner', 'canopy', 'cap', 'stem', 'petals') */
+  parts: Record<string, ScatterPartMaterialOverride>;
 }
 
 export type MountainNoiseType = 'fbm' | 'ridged' | 'billow' | 'terraced';

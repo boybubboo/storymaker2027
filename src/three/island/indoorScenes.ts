@@ -36,6 +36,10 @@ import {
   applyWorldScaledBoxUVs,
 } from '../rendering/customTextureManager';
 import {
+  applyScatterMaterialOverrideToObject,
+  hasActiveScatterMaterialOverride,
+} from '../world/scatterMaterialOverride';
+import {
   getLevelWallBoxes,
   getSideScrollerConfig,
   getSideScrollerSegments,
@@ -1253,7 +1257,12 @@ export async function hydrateCustomScatterListAsync(
       if (inst) {
         inst.group.position.set(item.x, getGroundY(item), item.z);
         inst.group.rotation.y = item.rotation;
+        inst.group.userData.scatterId = item.id;
+        inst.group.userData.scatterKind = item.kind;
         applyBotwStyleToObject(inst.group, style, { rimStrengthScale: 0.82, shadowLiftScale: 0.85 });
+        if (hasActiveScatterMaterialOverride(item)) {
+          applyScatterMaterialOverrideToObject(inst.group, item);
+        }
         customScatterGroups.add(inst.group);
       }
     }

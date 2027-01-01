@@ -269,10 +269,10 @@ export const MUSHROOM_VARIETY_META: MushroomVarietyMeta[] = [
   {
     id: 'blueFairy',
     label: 'Blue Mycena',
-    shortDesc: 'Slender mossy-grove bell cap in misty forest slate-teal',
-    capHex: '#528794',
-    accentHex: '#9BC8CE',
-    stemHex: '#DCE2DA',
+    shortDesc: 'Delicate bell cap with an uneven deep-indigo to icy-blue vignette',
+    capHex: '#133673',
+    accentHex: '#9EE0FF',
+    stemHex: '#A7D7F0',
   },
 ];
 
@@ -472,6 +472,7 @@ export function resolveFloraScatterSettings(
           typeof rawTrees.sizeVariation === 'number'
             ? Math.max(0, Math.min(1, rawTrees.sizeVariation))
             : def.trees!.sizeVariation,
+        ...(rawTrees.logConfig ? { logConfig: { ...rawTrees.logConfig } } : {}),
       }
     : def.trees!;
 

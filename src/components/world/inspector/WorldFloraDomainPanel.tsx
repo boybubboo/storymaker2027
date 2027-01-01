@@ -1,12 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Dices,
   Droplets,
   Eraser,
   Flower2,
   Package,
   Paintbrush,
   Pencil,
-  Scissors,
   Search,
   Sparkles,
   Sprout,
@@ -18,8 +18,11 @@ import {
 import type {
   MushroomScatterBrushConfig,
   MushroomVarietyId,
+  SculptedLogConfig,
+  SurfaceVineStyleId,
   TerrainBrush,
 } from '../../../types/maker';
+import { resolveSculptedLogConfig } from '../../../three/foliage/gruffaloLogBuilder';
 import { BUSH_STARTER_RECIPES } from '../../../three/foliage/bushMakerBuilder';
 import {
   FLOWER_STARTER_RECIPES,
@@ -34,6 +37,11 @@ import {
   EXPANDED_FLORA_CATEGORIES,
   type ExpandedFloraCategory,
 } from '../../../three/world/expandedFloraCatalog';
+import {
+  MOSS_LICHEN_TYPE_META,
+  resolveMossLichenBrushConfig,
+} from '../../../three/world/mossLichenPainter';
+import type { FloraSpecimenPreviewTarget } from '../../../three/world/floraSpecimenStudioPreview';
 import {
   PINPOINT_MODE_MAX_RADIUS_M,
   brushRadiusToSliderPos,
@@ -54,14 +62,8 @@ import {
 } from '../../../utils/vaults/defaultTreeStyles';
 import { publishGuidanceFromControlEvent } from '../../../utils/storage/editorPrefs';
 import { FieldLabel } from '../../ui/MakerUI';
-import {
-  DrawnFloraCategoryIcon,
-  DrawnMushroomVarietyIcon,
-  DrawnSceneryCategoryIcon,
-  SceneryDomainHeader,
-  ScenerySectionHeader,
-  type FloraCategoryIconId,
-} from '../SceneryDetailedIcons';
+import { FloraSpecimenPreview } from '../FloraSpecimenPreview';
+import { ScenerySectionHeader } from '../SceneryDetailedIcons';
 import type { WorldInspectorPanelContext } from './worldInspectorShared';
 
 type FloraCategoryId =
@@ -232,6 +234,17 @@ export const WorldFloraDomainPanel: React.FC<WorldInspectorPanelContext> = ({
   const [focusedTreeId, setFocusedTreeId] = useState<string>('base:oak');
   const [focusedFlowerKey, setFocusedFlowerKey] = useState<string>('flower:meadowBlossom');
   const [focusedPlantKey, setFocusedPlantKey] = useState<string>('flora:woodFern');
+  const [focusedMushroomVariety, setFocusedMushroomVariety] =
+    useState<MushroomVarietyId>('flyAgaric');
+  const [hoveredTreeId, setHoveredTreeId] = useState<string | null>(null);
+  const [hoveredFlowerKey, setHoveredFlowerKey] = useState<string | null>(null);
+  const [hoveredPlantKey, setHoveredPlantKey] = useState<string | null>(null);
+  const [hoveredMushroomVariety, setHoveredMushroomVariety] =
+    useState<MushroomVarietyId | null>(null);
+  const [hoveredVineStyle, setHoveredVineStyle] = useState<SurfaceVineStyleId | null>(null);
+  const [hoveredRootStyle, setHoveredRootStyle] = useState<
+    'gnarledRoot' | 'mossyRoot' | null
+  >(null);
   const [plantSubCat, setPlantSubCat] = useState<'all' | ExpandedFloraCategory>('all');
   const [plantSearch, setPlantSearch] = useState<string>('');
 
@@ -252,6 +265,26 @@ export const WorldFloraDomainPanel: React.FC<WorldInspectorPanelContext> = ({
   );
 
   const treeCfg = floraCfg.trees ?? createDefaultTreeScatterConfig();
+  const logCfg = useMemo(
+    () => resolveSculptedLogConfig(treeCfg.logConfig),
+    [treeCfg.logConfig]
+  );
+  const patchLogConfig = (patch: Partial<SculptedLogConfig>) => {
+    patchFloraSettings((cur) => {
+      const curTrees = cur.trees ?? createDefaultTreeScatterConfig();
+      const nextLog = resolveSculptedLogConfig({
+        ...(curTrees.logConfig ?? {}),
+        ...patch,
+      });
+      return {
+        ...cur,
+        trees: {
+          ...curTrees,
+          logConfig: nextLog,
+        },
+      };
+    });
+  };
   const treeCatalog = useMemo(
     () => getUnifiedPaintableTreeCatalog(store.customAssets),
     [store.customAssets]
@@ -454,19 +487,323 @@ export const WorldFloraDomainPanel: React.FC<WorldInspectorPanelContext> = ({
     });
   };
 
-  const categoryMenuItems: Array<
-    { id: FloraCategoryId; label: string; iconId: FloraCategoryIconId } | { id: 'logs'; label: string; iconId: FloraCategoryIconId }
-  > = [
-    { id: 'trees', label: 'Trees', iconId: 'trees' },
-    { id: 'flowers', label: 'Flowers', iconId: 'flowers' },
-    { id: 'plants', label: 'Plants', iconId: 'plants' },
-    { id: 'mushrooms', label: 'Mushrooms', iconId: 'mushrooms' },
-    { id: 'moss', label: 'Moss', iconId: 'moss' },
-    { id: 'vines', label: 'Vines', iconId: 'vines' },
-    { id: 'roots', label: 'Roots', iconId: 'roots' },
-    { id: 'logs', label: 'Logs', iconId: 'logs' },
-    { id: 'custom', label: 'Custom', iconId: 'custom' },
+  const categoryMenuItems: Array<{ id: FloraCategoryId; label: string }> = [
+    { id: 'trees', label: 'Trees' },
+    { id: 'flowers', label: 'Flowers' },
+    { id: 'plants', label: 'Plants' },
+    { id: 'mushrooms', label: 'Mushrooms' },
+    { id: 'moss', label: 'Moss' },
+    { id: 'vines', label: 'Vines' },
+    { id: 'roots', label: 'Roots' },
+    { id: 'custom', label: 'Custom' },
   ];
+
+  const isHoverPreview = Boolean(
+    (activeCategory === 'trees' && hoveredTreeId) ||
+      (activeCategory === 'flowers' && hoveredFlowerKey) ||
+      (activeCategory === 'plants' && hoveredPlantKey) ||
+      (activeCategory === 'mushrooms' && hoveredMushroomVariety) ||
+      (activeCategory === 'vines' && hoveredVineStyle) ||
+      (activeCategory === 'roots' && hoveredRootStyle)
+  );
+
+  const previewTarget = useMemo<FloraSpecimenPreviewTarget>(() => {
+    const gnarlKey = Math.round((treeCfg.gnarl ?? 0.35) * 10);
+
+    if (activeCategory === 'trees') {
+      const targetId = hoveredTreeId ?? focusedTreeId;
+      if (targetId === 'base:log') {
+        const logKey = [
+          Math.round(logCfg.length * 10),
+          logCfg.branchCount,
+          Math.round(logCfg.branchLength * 20),
+          Math.round(logCfg.branchThickness * 20),
+          Math.round(logCfg.taperEnd * 50),
+          Math.round(logCfg.barkEdgeRoughness * 50),
+          logCfg.solidEnds ? 1 : 0,
+          logCfg.seed ?? 419,
+        ].join(':');
+        return {
+          kind: 'log',
+          cacheKey: `log:${logKey}`,
+          label: 'Log',
+          badge: 'Gruffalo Bark',
+          logConfig: logCfg,
+        };
+      }
+      const item =
+        treeCatalog.find((t) => t.id === targetId) ??
+        treeCatalog.find((t) => enabledTreeIdSet.has(t.id)) ??
+        treeCatalog[0];
+      const levelCanopyOverrides = store.currentLevel?.canopyEngine?.speciesProfiles;
+      return {
+        kind: 'tree',
+        cacheKey: `tree:${item.id}:g${gnarlKey}:${store.currentLevel?.visualStyle ?? 'painterlyPBR'}`,
+        label: item.label,
+        badge: item.groupLabel,
+        treeItem: item,
+        gnarl: treeCfg.gnarl ?? 0.35,
+        levelCanopyOverrides,
+        visualStyle: store.currentLevel?.visualStyle,
+      };
+    }
+
+    if (activeCategory === 'flowers') {
+      const targetKey = hoveredFlowerKey ?? focusedFlowerKey;
+      const item =
+        flowerCatalog.find((f) => f.key === targetKey) ??
+        flowerCatalog.find((f) => enabledFlowerSet.has(f.key)) ??
+        flowerCatalog[0];
+      const customAsset = item?.assetId
+        ? store.customAssets.find((a) => a.id === item.assetId)
+        : undefined;
+      return {
+        kind: 'flower',
+        cacheKey: `flower:${item?.key ?? 'flower:meadowBlossom'}`,
+        label: item?.label ?? 'Flower',
+        badge: item?.group ?? 'Flower',
+        key: item?.key ?? 'flower:meadowBlossom',
+        customAsset,
+      };
+    }
+
+    if (activeCategory === 'plants') {
+      const targetKey = hoveredPlantKey ?? focusedPlantKey;
+      const item =
+        plantCatalog.find((p) => p.key === targetKey) ??
+        plantCatalog.find((p) => enabledPlantSet.has(p.key)) ??
+        plantCatalog[0];
+      const customAsset = item?.assetId
+        ? store.customAssets.find((a) => a.id === item.assetId)
+        : undefined;
+      return {
+        kind: 'plant',
+        cacheKey: `plant:${item?.key ?? 'flora:woodFern'}`,
+        label: item?.label ?? 'Plant',
+        badge: item?.group ?? 'Plant',
+        key: item?.key ?? 'flora:woodFern',
+        floating: item?.floating,
+        submerged: item?.submerged,
+        customAsset,
+      };
+    }
+
+    if (activeCategory === 'mushrooms') {
+      const mushCfg = floraCfg.mushrooms ?? createDefaultMushroomScatterConfig();
+      const firstEnabled =
+        MUSHROOM_VARIETY_META.find((m) => Boolean(mushCfg.enabledVarieties?.[m.id]))?.id ??
+        'flyAgaric';
+      const variety = hoveredMushroomVariety ?? focusedMushroomVariety ?? firstEnabled;
+      const meta =
+        MUSHROOM_VARIETY_META.find((m) => m.id === variety) ?? MUSHROOM_VARIETY_META[0];
+      const cluster = mushCfg.growthMode !== 'individual';
+      const mutKey = Math.round((mushCfg.mutation ?? 0.35) * 20);
+      return {
+        kind: 'mushroom',
+        cacheKey: `mush:${variety}:${cluster ? 'cl' : 'sg'}:m${mutKey}`,
+        label: meta.label,
+        badge: cluster ? 'Cluster' : 'Single',
+        variety,
+        cluster,
+        mutation: mushCfg.mutation ?? 0.35,
+      };
+    }
+
+    if (activeCategory === 'vines' || activeCategory === 'roots') {
+      const vineCfg = resolveSurfaceVineBrushConfig(floraCfg.surfaceVineBrush);
+      const isRoot = activeCategory === 'roots';
+      const vineKind = isRoot
+        ? hoveredRootStyle ?? vineCfg.rootStyle
+        : hoveredVineStyle ?? vineCfg.vineStyle;
+      const styleMeta = SURFACE_VINE_STYLES.find((s) => s.id === vineKind);
+      const label = isRoot
+        ? vineKind === 'mossyRoot'
+          ? 'Mossy Roots'
+          : 'Gnarled Wood'
+        : styleMeta?.label ?? 'Woodland Vine';
+      const tKey = Math.round(vineCfg.thickness * 100);
+      const lKey = Math.round(vineCfg.leafDensity * 20);
+      const hKey = Math.round(vineCfg.hangLength * 10);
+      return {
+        kind: isRoot ? 'root' : 'vine',
+        cacheKey: `vine:${vineKind}:t${tKey}:l${lKey}:h${hKey}`,
+        label,
+        badge: isRoot ? 'Root' : 'Vine',
+        vineKind,
+        thickness: vineCfg.thickness,
+        leafDensity: vineCfg.leafDensity,
+        hangLength: isRoot ? 0 : vineCfg.hangLength,
+      };
+    }
+
+    if (activeCategory === 'moss') {
+      const mossCfg = resolveMossLichenBrushConfig(floraCfg.mossLichenBrush);
+      const meta =
+        MOSS_LICHEN_TYPE_META.find((m) => m.id === mossCfg.mossType) ??
+        MOSS_LICHEN_TYPE_META[0];
+      const colors: [string, string, string] = [
+        mossCfg.primaryColor || meta.defaultColors[0],
+        mossCfg.secondaryColor || meta.defaultColors[1],
+        mossCfg.accentColor || meta.defaultColors[2],
+      ];
+      return {
+        kind: 'moss',
+        cacheKey: `moss:${meta.id}:${colors.join(',')}:${Math.round((mossCfg.strength ?? 0.85) * 10)}`,
+        label: meta.label,
+        badge: meta.category === 'lichen' ? 'Lichen' : 'Moss',
+        mossType: meta.id,
+        colors,
+        strength: mossCfg.strength ?? 0.85,
+      };
+    }
+
+    const customAsset =
+      store.customAssets.find((a) => a.id === activeScatterAssetId) ?? store.customAssets[0];
+    return {
+      kind: 'custom',
+      cacheKey: `custom:${customAsset?.id ?? 'none'}`,
+      label: customAsset?.name ?? 'Custom Asset',
+      badge: customAsset?.category ?? 'Vault',
+      customAsset,
+    };
+  }, [
+    activeCategory,
+    activeScatterAssetId,
+    enabledFlowerSet,
+    enabledPlantSet,
+    enabledTreeIdSet,
+    floraCfg.mossLichenBrush,
+    floraCfg.mushrooms,
+    floraCfg.surfaceVineBrush,
+    flowerCatalog,
+    focusedFlowerKey,
+    focusedMushroomVariety,
+    focusedPlantKey,
+    focusedTreeId,
+    hoveredFlowerKey,
+    hoveredMushroomVariety,
+    hoveredPlantKey,
+    hoveredRootStyle,
+    hoveredTreeId,
+    hoveredVineStyle,
+    logCfg,
+    plantCatalog,
+    store.currentLevel?.canopyEngine?.speciesProfiles,
+    store.currentLevel?.visualStyle,
+    store.customAssets,
+    treeCatalog,
+    treeCfg.gnarl,
+  ]);
+
+  const supportsPaintSolo =
+    previewTarget.kind === 'tree' ||
+    previewTarget.kind === 'log' ||
+    previewTarget.kind === 'flower' ||
+    previewTarget.kind === 'plant' ||
+    previewTarget.kind === 'mushroom';
+
+  const isPreviewSoloActive = (() => {
+    if (isEraseMode || activeTool !== 'terrain') return false;
+    if (previewTarget.kind === 'log') {
+      return (
+        brush === 'scatterTree' &&
+        enabledTreeIds.length === 1 &&
+        enabledTreeIds[0] === 'base:log'
+      );
+    }
+    if (previewTarget.kind === 'tree') {
+      return (
+        brush === 'scatterTree' &&
+        enabledTreeIds.length === 1 &&
+        enabledTreeIds[0] === previewTarget.treeItem.id
+      );
+    }
+    if (previewTarget.kind === 'flower') {
+      return (
+        brush === 'scatterFlower' &&
+        enabledFlowerKeys.length === 1 &&
+        enabledFlowerKeys[0] === previewTarget.key
+      );
+    }
+    if (previewTarget.kind === 'plant') {
+      return (
+        brush === 'scatterPlant' &&
+        enabledPlantKeys.length === 1 &&
+        enabledPlantKeys[0] === previewTarget.key
+      );
+    }
+    if (previewTarget.kind === 'mushroom') {
+      const mushCfg = floraCfg.mushrooms ?? createDefaultMushroomScatterConfig();
+      const activeIds = MUSHROOM_VARIETY_META.filter((m) =>
+        Boolean(mushCfg.enabledVarieties?.[m.id])
+      );
+      return (
+        brush === 'scatterMushroom' &&
+        activeIds.length === 1 &&
+        activeIds[0].id === previewTarget.variety
+      );
+    }
+    return false;
+  })();
+
+  const handlePaintSoloSpecimen = () => {
+    setTool('terrain');
+    if (previewTarget.kind === 'log') {
+      setFocusedTreeId('base:log');
+      setBrush('scatterTree');
+      updateEnabledTreeIds(['base:log']);
+      patchFloraSettings((cur) => ({ ...cur, treePlacementMode: 'dot' }));
+      return;
+    }
+    if (previewTarget.kind === 'tree') {
+      const id = previewTarget.treeItem.id;
+      setFocusedTreeId(id);
+      setBrush('scatterTree');
+      updateEnabledTreeIds([id]);
+      return;
+    }
+    if (previewTarget.kind === 'flower') {
+      const key = previewTarget.key;
+      setFocusedFlowerKey(key);
+      setBrush('scatterFlower');
+      patchFloraSettings((cur) => ({
+        ...cur,
+        flowerEnabledKeys: [key],
+        flowerPaintAll: false,
+      }));
+      return;
+    }
+    if (previewTarget.kind === 'plant') {
+      const key = previewTarget.key;
+      setFocusedPlantKey(key);
+      setBrush('scatterPlant');
+      patchFloraSettings((cur) => ({
+        ...cur,
+        plantEnabledKeys: [key],
+        plantPaintAll: false,
+      }));
+      return;
+    }
+    if (previewTarget.kind === 'mushroom') {
+      const v = previewTarget.variety;
+      setFocusedMushroomVariety(v);
+      setBrush('scatterMushroom');
+      patchFloraSettings((cur) => ({
+        ...cur,
+        mushrooms: {
+          ...(cur.mushrooms ?? createDefaultMushroomScatterConfig()),
+          enabledVarieties: {
+            portobello: v === 'portobello',
+            flyAgaric: v === 'flyAgaric',
+            morel: v === 'morel',
+            chanterelle: v === 'chanterelle',
+            amethyst: v === 'amethyst',
+            blueFairy: v === 'blueFairy',
+          },
+        },
+      }));
+    }
+  };
 
   return (
     <aside
@@ -474,48 +811,24 @@ export const WorldFloraDomainPanel: React.FC<WorldInspectorPanelContext> = ({
       onFocusCapture={(e) => publishGuidanceFromControlEvent(e, controlHintBadge)}
       className={asideScrollClass}
     >
-      <SceneryDomainHeader
-        icon={<DrawnSceneryCategoryIcon category="flora" size={34} />}
-        title="FLORA"
-        subtitle="Trees, flowers, plants, moss & vines"
-        accentColor="#2BB673"
-      />
-
-      {/* Compact Top Menu: Color Icon Category Grid + Spray / Dot / Erase + Radius */}
-      <div className="space-y-2.5">
-        <div className="grid grid-cols-3 gap-1.5">
+      {/* Compact Top Category List + Spray / Dot / Erase + Radius */}
+      <div className="space-y-2">
+        <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-[#D1E2CE] dark:bg-[#0F1C14] border border-[#365B43]">
           {categoryMenuItems.map((item) => {
-            const isSelected =
-              item.id !== 'logs' && activeTool === 'terrain' && activeCategory === item.id;
+            const isSelected = activeTool === 'terrain' && activeCategory === item.id;
             return (
               <button
                 key={item.id}
                 type="button"
-                onClick={() => {
-                  if (item.id === 'logs') {
-                    store.openTreeMaker(undefined, 'oak', {
-                      startLogSlice: true,
-                      preserveTab: true,
-                    });
-                    return;
-                  }
-                  handleSelectCategory(item.id);
-                }}
-                title={
-                  item.id === 'logs'
-                    ? 'Open Tree Maker in trunk-slicing mode to carve a fallen or hollow log'
-                    : item.label
-                }
-                className={`py-1.5 px-1.5 rounded-xl text-[10px] font-display font-black uppercase tracking-tight border-2 flex flex-col items-center justify-center gap-1 transition-all ${
+                onClick={() => handleSelectCategory(item.id)}
+                title={item.label}
+                className={`py-1.5 px-1 rounded-lg text-[10px] font-display font-black tracking-tight text-center truncate transition-colors cursor-pointer ${
                   isSelected
-                    ? 'bg-[#F3C454] border-[#254230] text-[#171C18] shadow-sm'
-                    : item.id === 'logs'
-                    ? 'bg-[#DEC37E]/18 border-[#DEC37E]/55 text-[#856A28] dark:text-[#DEC37E] hover:border-[#F3C454]'
-                    : 'bg-[#E6F0E4] dark:bg-[#1B2F23] border-[#365B43]/80 text-slate-900 dark:text-[#EFE9DB] hover:border-[#F3C454]'
+                    ? 'bg-[#F3C454] text-[#171C18] shadow-sm'
+                    : 'bg-[#E6F0E4]/75 dark:bg-[#18291F] text-slate-900 dark:text-[#DCE8DF] hover:bg-[#E6F0E4] dark:hover:bg-[#22392B]'
                 }`}
               >
-                <DrawnFloraCategoryIcon category={item.iconId} size={28} />
-                <span className="truncate w-full text-center leading-none">{item.label}</span>
+                {item.label}
               </button>
             );
           })}
@@ -586,6 +899,32 @@ export const WorldFloraDomainPanel: React.FC<WorldInspectorPanelContext> = ({
           </span>
         </label>
       </div>
+
+      {/* Live 3D Flora Specimen Mini Viewport */}
+      <FloraSpecimenPreview
+        target={previewTarget}
+        sizeScale={
+          previewTarget.kind === 'log'
+            ? logCfg.scale
+            : activeCategory === 'trees'
+            ? treeCfg.sizeScale ?? 0.8
+            : activeCategory === 'flowers'
+            ? floraCfg.flowerSizeScale ?? 0.62
+            : activeCategory === 'plants'
+            ? floraCfg.plantSizeScale ?? 0.62
+            : activeCategory === 'mushrooms'
+            ? (() => {
+                const mc = floraCfg.mushrooms ?? createDefaultMushroomScatterConfig();
+                return Math.max(0.15, Math.min(2.2, (mc.minSize + mc.maxSize) * 0.5));
+              })()
+            : activeCategory === 'custom'
+            ? floraCfg.customSizeScale ?? 0.75
+            : 1.0
+        }
+        isHoverPreview={isHoverPreview}
+        onPaintSolo={supportsPaintSolo ? handlePaintSoloSpecimen : undefined}
+        isSoloActive={isPreviewSoloActive}
+      />
 
       {/* CUSTOM GLB */}
       {activeCategory === 'custom' && store.customAssets.length > 0 && (
@@ -665,7 +1004,10 @@ export const WorldFloraDomainPanel: React.FC<WorldInspectorPanelContext> = ({
             </div>
 
             {activeCategory === 'vines' ? (
-              <div className="grid grid-cols-2 gap-1">
+              <div
+                className="grid grid-cols-2 gap-1"
+                onMouseLeave={() => setHoveredVineStyle(null)}
+              >
                 {SURFACE_VINE_STYLES.map((st) => {
                   const isActive = vineCfg.vineStyle === st.id;
                   return (
@@ -673,6 +1015,7 @@ export const WorldFloraDomainPanel: React.FC<WorldInspectorPanelContext> = ({
                       key={st.id}
                       type="button"
                       title={st.hint}
+                      onMouseEnter={() => setHoveredVineStyle(st.id)}
                       onClick={() =>
                         patchFloraSettings((cur) => ({
                           ...cur,
@@ -702,7 +1045,10 @@ export const WorldFloraDomainPanel: React.FC<WorldInspectorPanelContext> = ({
                 })}
               </div>
             ) : (
-              <div className="grid grid-cols-2 gap-1.5">
+              <div
+                className="grid grid-cols-2 gap-1.5"
+                onMouseLeave={() => setHoveredRootStyle(null)}
+              >
                 {(
                   [
                     { id: 'gnarledRoot', label: 'Gnarled Wood' },
@@ -712,6 +1058,7 @@ export const WorldFloraDomainPanel: React.FC<WorldInspectorPanelContext> = ({
                   <button
                     key={st.id}
                     type="button"
+                    onMouseEnter={() => setHoveredRootStyle(st.id)}
                     onClick={() =>
                       patchFloraSettings((cur) => ({
                         ...cur,
@@ -829,7 +1176,11 @@ export const WorldFloraDomainPanel: React.FC<WorldInspectorPanelContext> = ({
                   <div className="flex items-center gap-1.5 text-[10px] font-bold">
                     <button
                       type="button"
-                      onClick={() => updateEnabledTreeIds(treeCatalog.map((t) => t.id))}
+                      onClick={() =>
+                        updateEnabledTreeIds(
+                          treeCatalog.filter((t) => t.id !== 'base:log').map((t) => t.id)
+                        )
+                      }
                       className="text-[#1D8A52] dark:text-[#6EE7B7] hover:underline whitespace-nowrap"
                     >
                       All
@@ -850,7 +1201,10 @@ export const WorldFloraDomainPanel: React.FC<WorldInspectorPanelContext> = ({
               />
 
               {/* Scrollable unified checkbox list matching Grass Mix style */}
-              <div className="max-h-72 overflow-y-auto pr-0.5 space-y-1">
+              <div
+                className="max-h-72 overflow-y-auto pr-0.5 space-y-1"
+                onMouseLeave={() => setHoveredTreeId(null)}
+              >
                 {treeCatalog.map((tree) => {
                   const isChecked = enabledTreeIdSet.has(tree.id);
                   const isFocused = focusedTree?.id === tree.id;
@@ -858,6 +1212,7 @@ export const WorldFloraDomainPanel: React.FC<WorldInspectorPanelContext> = ({
                     <div
                       key={tree.id}
                       title={tree.blurb}
+                      onMouseEnter={() => setHoveredTreeId(tree.id)}
                       onClick={() => {
                         setFocusedTreeId(tree.id);
                       }}
@@ -903,135 +1258,334 @@ export const WorldFloraDomainPanel: React.FC<WorldInspectorPanelContext> = ({
                 })}
               </div>
 
-              {/* Universal Active Tree Dock + Edit in Treemaker link */}
-              {focusedTree && (
-                <div className="p-2 rounded-xl bg-white dark:bg-[#141923] border border-emerald-400/55 space-y-2">
+              {/* Contextual Controls: Live Log Sculptor when Log is selected, otherwise standard Tree controls */}
+              {focusedTree?.id === 'base:log' ? (
+                <div className="p-2.5 rounded-xl bg-white dark:bg-[#141923] border border-[#8F513D]/60 space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5 min-w-0">
                       <span
-                        className="w-2.5 h-2.5 rounded-full border border-black/20 shrink-0"
-                        style={{ backgroundColor: focusedTree.swatchHex }}
+                        className="w-2.5 h-2.5 rounded-full border border-black/25 shrink-0"
+                        style={{ backgroundColor: '#8F513D' }}
                       />
                       <span className="text-[11px] font-extrabold truncate text-slate-900 dark:text-[#EFE9DB]">
-                        {focusedTree.label}
+                        Log · Gruffalo Bark
                       </span>
                     </div>
                     <button
                       type="button"
                       onClick={() =>
-                        store.openTreeMaker(focusedTree.customAssetId, focusedTree.studioSpecies, {
-                          preserveTab: true,
+                        patchLogConfig({
+                          seed: Math.floor(Math.random() * 8900) + 100,
                         })
                       }
-                      className="inline-flex items-center gap-1 text-[10px] font-extrabold text-[#1D8A52] dark:text-[#F3C454] hover:underline whitespace-nowrap shrink-0"
-                      title={`Open ${focusedTree.label} in Treemaker`}
+                      className="inline-flex items-center gap-1 text-[10px] font-extrabold text-[#856A28] dark:text-[#F3C454] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+                      title="Generate a fresh organic knot, branch & break variation"
                     >
-                      <Pencil size={10} />
-                      <span>Edit in Treemaker</span>
+                      <Dices size={10} />
+                      <span>Re-Roll</span>
                     </button>
                   </div>
 
-                  <BrushSizeVariationControls
-                    label="Size"
-                    sizeValue={treeCfg.sizeScale ?? 0.8}
-                    variationValue={treeCfg.sizeVariation ?? 0.45}
-                    onChangeSize={(val) =>
-                      patchFloraSettings((cur) => {
-                        const curTrees = cur.trees ?? createDefaultTreeScatterConfig();
-                        return { ...cur, trees: { ...curTrees, sizeScale: val } };
-                      })
-                    }
-                    onChangeVariation={(val) =>
-                      patchFloraSettings((cur) => {
-                        const curTrees = cur.trees ?? createDefaultTreeScatterConfig();
-                        return { ...cur, trees: { ...curTrees, sizeVariation: val } };
-                      })
-                    }
-                  />
+                  {/* Scale */}
+                  <label className="flex items-center gap-2">
+                    <span className="text-[10px] font-semibold text-[#3C5C47] dark:text-[#9CB0A3] w-20 shrink-0 truncate">
+                      Scale
+                    </span>
+                    <input
+                      type="range"
+                      min={0.3}
+                      max={2.5}
+                      step={0.05}
+                      value={logCfg.scale}
+                      onChange={(e) => patchLogConfig({ scale: Number(e.target.value) })}
+                      className="flex-1 h-1.5 accent-[#D99B26] cursor-pointer"
+                    />
+                    <span className="text-[10px] font-extrabold tabular-nums text-[#1D8A52] dark:text-[#F3C454] w-11 text-right shrink-0">
+                      {logCfg.scale.toFixed(2)}×
+                    </span>
+                  </label>
+
+                  {/* Length */}
+                  <label className="flex items-center gap-2">
+                    <span className="text-[10px] font-semibold text-[#3C5C47] dark:text-[#9CB0A3] w-20 shrink-0 truncate">
+                      Length
+                    </span>
+                    <input
+                      type="range"
+                      min={1.2}
+                      max={6.5}
+                      step={0.1}
+                      value={logCfg.length}
+                      onChange={(e) => patchLogConfig({ length: Number(e.target.value) })}
+                      className="flex-1 h-1.5 accent-[#D99B26] cursor-pointer"
+                    />
+                    <span className="text-[10px] font-extrabold tabular-nums text-[#1D8A52] dark:text-[#F3C454] w-11 text-right shrink-0">
+                      {logCfg.length.toFixed(1)}m
+                    </span>
+                  </label>
+
+                  {/* Branch Number */}
+                  <label className="flex items-center gap-2">
+                    <span className="text-[10px] font-semibold text-[#3C5C47] dark:text-[#9CB0A3] w-20 shrink-0 truncate">
+                      Branches
+                    </span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={8}
+                      step={1}
+                      value={logCfg.branchCount}
+                      onChange={(e) => patchLogConfig({ branchCount: Number(e.target.value) })}
+                      className="flex-1 h-1.5 accent-[#2BB673] cursor-pointer"
+                    />
+                    <span className="text-[10px] font-extrabold tabular-nums text-[#1D8A52] dark:text-[#F3C454] w-11 text-right shrink-0">
+                      {logCfg.branchCount}
+                    </span>
+                  </label>
+
+                  {/* Branch Length */}
+                  <label
+                    className={`flex items-center gap-2 transition-opacity ${
+                      logCfg.branchCount === 0 ? 'opacity-45' : ''
+                    }`}
+                  >
+                    <span className="text-[10px] font-semibold text-[#3C5C47] dark:text-[#9CB0A3] w-20 shrink-0 truncate">
+                      Branch Len
+                    </span>
+                    <input
+                      type="range"
+                      min={0.15}
+                      max={1.4}
+                      step={0.05}
+                      disabled={logCfg.branchCount === 0}
+                      value={logCfg.branchLength}
+                      onChange={(e) => patchLogConfig({ branchLength: Number(e.target.value) })}
+                      className="flex-1 h-1.5 accent-[#2BB673] cursor-pointer disabled:cursor-not-allowed"
+                    />
+                    <span className="text-[10px] font-extrabold tabular-nums text-[#1D8A52] dark:text-[#F3C454] w-11 text-right shrink-0">
+                      {Math.round(logCfg.branchLength * 100)}%
+                    </span>
+                  </label>
+
+                  {/* Branch Thickness */}
+                  <label
+                    className={`flex items-center gap-2 transition-opacity ${
+                      logCfg.branchCount === 0 ? 'opacity-45' : ''
+                    }`}
+                  >
+                    <span className="text-[10px] font-semibold text-[#3C5C47] dark:text-[#9CB0A3] w-20 shrink-0 truncate">
+                      Branch Thick
+                    </span>
+                    <input
+                      type="range"
+                      min={0.4}
+                      max={1.8}
+                      step={0.05}
+                      disabled={logCfg.branchCount === 0}
+                      value={logCfg.branchThickness}
+                      onChange={(e) => patchLogConfig({ branchThickness: Number(e.target.value) })}
+                      className="flex-1 h-1.5 accent-[#2BB673] cursor-pointer disabled:cursor-not-allowed"
+                    />
+                    <span className="text-[10px] font-extrabold tabular-nums text-[#1D8A52] dark:text-[#F3C454] w-11 text-right shrink-0">
+                      {Math.round(logCfg.branchThickness * 100)}%
+                    </span>
+                  </label>
+
+                  {/* Taper End */}
+                  <label className="flex items-center gap-2">
+                    <span className="text-[10px] font-semibold text-[#3C5C47] dark:text-[#9CB0A3] w-20 shrink-0 truncate">
+                      Taper End
+                    </span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={0.65}
+                      step={0.02}
+                      value={logCfg.taperEnd}
+                      onChange={(e) => patchLogConfig({ taperEnd: Number(e.target.value) })}
+                      className="flex-1 h-1.5 accent-[#D99B26] cursor-pointer"
+                    />
+                    <span className="text-[10px] font-extrabold tabular-nums text-[#1D8A52] dark:text-[#F3C454] w-11 text-right shrink-0">
+                      {logCfg.taperEnd <= 0.01 ? 'Even' : `${Math.round(logCfg.taperEnd * 100)}%`}
+                    </span>
+                  </label>
+
+                  {/* Bark Edge Roughness (Smooth Unified -> Split Flat Bark Staves) */}
+                  <label className="flex items-center gap-2">
+                    <span
+                      className="text-[10px] font-semibold text-[#3C5C47] dark:text-[#9CB0A3] w-20 shrink-0 truncate"
+                      title="Smooth unified cut bark rim (left) to chunky flat-ended split bark staves with organic step variation (right)"
+                    >
+                      Bark Edge
+                    </span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={1}
+                      step={0.02}
+                      value={logCfg.barkEdgeRoughness}
+                      onChange={(e) =>
+                        patchLogConfig({ barkEdgeRoughness: Number(e.target.value) })
+                      }
+                      className="flex-1 h-1.5 accent-[#F3C454] cursor-pointer"
+                    />
+                    <span className="text-[10px] font-extrabold tabular-nums text-[#1D8A52] dark:text-[#F3C454] w-11 text-right shrink-0">
+                      {logCfg.barkEdgeRoughness <= 0.04
+                        ? 'Smooth'
+                        : logCfg.barkEdgeRoughness >= 0.72
+                        ? 'Split'
+                        : `${Math.round(logCfg.barkEdgeRoughness * 100)}%`}
+                    </span>
+                  </label>
+
+                  {/* Close Hollow Ends with Concentric Tree Rings */}
+                  <label className="flex items-center justify-between gap-2 pt-1.5 mt-0.5 border-t border-black/10 dark:border-white/10 cursor-pointer select-none">
+                    <span
+                      className="text-[10px] font-semibold text-[#3C5C47] dark:text-[#C5D5CA]"
+                      title="Close both ends with recessed solid wood and concentric tree rings tucked inside the bark collar"
+                    >
+                      Close Hollow Ends (Tree Rings)
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(logCfg.solidEnds)}
+                      onChange={(e) => patchLogConfig({ solidEnds: e.target.checked })}
+                      className="w-3.5 h-3.5 rounded accent-[#2BB673] cursor-pointer shrink-0"
+                    />
+                  </label>
                 </div>
+              ) : (
+                focusedTree && (
+                  <div className="p-2 rounded-xl bg-white dark:bg-[#141923] border border-emerald-400/55 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span
+                          className="w-2.5 h-2.5 rounded-full border border-black/20 shrink-0"
+                          style={{ backgroundColor: focusedTree.swatchHex }}
+                        />
+                        <span className="text-[11px] font-extrabold truncate text-slate-900 dark:text-[#EFE9DB]">
+                          {focusedTree.label}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          store.openTreeMaker(focusedTree.customAssetId, focusedTree.studioSpecies, {
+                            preserveTab: true,
+                          })
+                        }
+                        className="inline-flex items-center gap-1 text-[10px] font-extrabold text-[#1D8A52] dark:text-[#F3C454] hover:underline whitespace-nowrap shrink-0"
+                        title={`Open ${focusedTree.label} in Treemaker`}
+                      >
+                        <Pencil size={10} />
+                        <span>Edit in Treemaker</span>
+                      </button>
+                    </div>
+
+                    <BrushSizeVariationControls
+                      label="Size"
+                      sizeValue={treeCfg.sizeScale ?? 0.8}
+                      variationValue={treeCfg.sizeVariation ?? 0.45}
+                      onChangeSize={(val) =>
+                        patchFloraSettings((cur) => {
+                          const curTrees = cur.trees ?? createDefaultTreeScatterConfig();
+                          return { ...cur, trees: { ...curTrees, sizeScale: val } };
+                        })
+                      }
+                      onChangeVariation={(val) =>
+                        patchFloraSettings((cur) => {
+                          const curTrees = cur.trees ?? createDefaultTreeScatterConfig();
+                          return { ...cur, trees: { ...curTrees, sizeVariation: val } };
+                        })
+                      }
+                    />
+                  </div>
+                )
               )}
             </div>
 
-            {/* Compact Tree Brush Controls */}
-            <div className="p-2.5 rounded-2xl bg-[#D1E2CE] dark:bg-[#0F1C14] border-2 border-[#365B43] space-y-2">
-              <label className="block space-y-0.5">
-                <div className="flex justify-between text-[10.5px] font-bold">
-                  <span>Spacing</span>
-                  <span className="tabular-nums text-[#1D8A52] dark:text-[#F3C454]">
-                    {Math.round(treeCfg.density * 100)}%
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={1}
-                  step={0.05}
-                  value={treeCfg.density}
-                  onChange={(e) =>
-                    patchFloraSettings((cur) => {
-                      const curTrees = cur.trees ?? createDefaultTreeScatterConfig();
-                      return {
-                        ...cur,
-                        trees: { ...curTrees, density: Number(e.target.value) },
-                      };
-                    })
-                  }
-                  className="w-full h-1.5 accent-[#2BB673]"
-                />
-              </label>
+            {/* Compact Tree Brush Controls (hidden while sculpting a Log to keep UI contextual & pure) */}
+            {focusedTree?.id !== 'base:log' && (
+              <div className="p-2.5 rounded-2xl bg-[#D1E2CE] dark:bg-[#0F1C14] border-2 border-[#365B43] space-y-2">
+                <label className="block space-y-0.5">
+                  <div className="flex justify-between text-[10.5px] font-bold">
+                    <span>Spacing</span>
+                    <span className="tabular-nums text-[#1D8A52] dark:text-[#F3C454]">
+                      {Math.round(treeCfg.density * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={treeCfg.density}
+                    onChange={(e) =>
+                      patchFloraSettings((cur) => {
+                        const curTrees = cur.trees ?? createDefaultTreeScatterConfig();
+                        return {
+                          ...cur,
+                          trees: { ...curTrees, density: Number(e.target.value) },
+                        };
+                      })
+                    }
+                    className="w-full h-1.5 accent-[#2BB673]"
+                  />
+                </label>
 
-              <label className="block space-y-0.5">
-                <div className="flex justify-between text-[10.5px] font-bold">
-                  <span>Variety</span>
-                  <span className="tabular-nums text-[#1D8A52] dark:text-[#F3C454]">
-                    {Math.round(treeCfg.randomness * 100)}%
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={1}
-                  step={0.05}
-                  value={treeCfg.randomness}
-                  onChange={(e) =>
-                    patchFloraSettings((cur) => {
-                      const curTrees = cur.trees ?? createDefaultTreeScatterConfig();
-                      return {
-                        ...cur,
-                        trees: { ...curTrees, randomness: Number(e.target.value) },
-                      };
-                    })
-                  }
-                  className="w-full h-1.5 accent-[#2BB673]"
-                />
-              </label>
+                <label className="block space-y-0.5">
+                  <div className="flex justify-between text-[10.5px] font-bold">
+                    <span>Variety</span>
+                    <span className="tabular-nums text-[#1D8A52] dark:text-[#F3C454]">
+                      {Math.round(treeCfg.randomness * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={treeCfg.randomness}
+                    onChange={(e) =>
+                      patchFloraSettings((cur) => {
+                        const curTrees = cur.trees ?? createDefaultTreeScatterConfig();
+                        return {
+                          ...cur,
+                          trees: { ...curTrees, randomness: Number(e.target.value) },
+                        };
+                      })
+                    }
+                    className="w-full h-1.5 accent-[#2BB673]"
+                  />
+                </label>
 
-              <label className="block space-y-0.5">
-                <div className="flex justify-between text-[10.5px] font-bold">
-                  <span>Trunk Gnarl</span>
-                  <span className="tabular-nums text-[#1D8A52] dark:text-[#F3C454]">
-                    {Math.round(treeCfg.gnarl * 100)}%
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={1}
-                  step={0.05}
-                  value={treeCfg.gnarl}
-                  onChange={(e) =>
-                    patchFloraSettings((cur) => {
-                      const curTrees = cur.trees ?? createDefaultTreeScatterConfig();
-                      return {
-                        ...cur,
-                        trees: { ...curTrees, gnarl: Number(e.target.value) },
-                      };
-                    })
-                  }
-                  className="w-full h-1.5 accent-[#2BB673]"
-                />
-              </label>
-            </div>
+                <label className="block space-y-0.5">
+                  <div className="flex justify-between text-[10.5px] font-bold">
+                    <span>Trunk Gnarl</span>
+                    <span className="tabular-nums text-[#1D8A52] dark:text-[#F3C454]">
+                      {Math.round(treeCfg.gnarl * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={treeCfg.gnarl}
+                    onChange={(e) =>
+                      patchFloraSettings((cur) => {
+                        const curTrees = cur.trees ?? createDefaultTreeScatterConfig();
+                        return {
+                          ...cur,
+                          trees: { ...curTrees, gnarl: Number(e.target.value) },
+                        };
+                      })
+                    }
+                    className="w-full h-1.5 accent-[#2BB673]"
+                  />
+                </label>
+              </div>
+            )}
           </div>
         );
       })()}
@@ -1077,7 +1631,10 @@ export const WorldFloraDomainPanel: React.FC<WorldInspectorPanelContext> = ({
               </div>
             </div>
 
-            <div className="max-h-72 overflow-y-auto pr-0.5 space-y-1">
+            <div
+              className="max-h-72 overflow-y-auto pr-0.5 space-y-1"
+              onMouseLeave={() => setHoveredFlowerKey(null)}
+            >
               {flowerCatalog.map((fl) => {
                 const isChecked = enabledFlowerSet.has(fl.key);
                 const isFocused = focusedFlower?.key === fl.key;
@@ -1085,6 +1642,7 @@ export const WorldFloraDomainPanel: React.FC<WorldInspectorPanelContext> = ({
                   <div
                     key={fl.key}
                     title={fl.hint}
+                    onMouseEnter={() => setHoveredFlowerKey(fl.key)}
                     onClick={() => setFocusedFlowerKey(fl.key)}
                     className={`px-2 py-1.5 rounded-xl border flex items-center justify-between gap-2 cursor-pointer transition-colors ${
                       isFocused
@@ -1276,7 +1834,10 @@ export const WorldFloraDomainPanel: React.FC<WorldInspectorPanelContext> = ({
               ))}
             </div>
 
-            <div className="max-h-72 overflow-y-auto pr-0.5 space-y-1">
+            <div
+              className="max-h-72 overflow-y-auto pr-0.5 space-y-1"
+              onMouseLeave={() => setHoveredPlantKey(null)}
+            >
               {visiblePlants.length === 0 ? (
                 <div className="py-4 px-2 text-center text-[11px] font-semibold text-[#3C5C47] dark:text-[#9CB0A3]">
                   No plants match.{' '}
@@ -1299,6 +1860,7 @@ export const WorldFloraDomainPanel: React.FC<WorldInspectorPanelContext> = ({
                     <div
                       key={pl.key}
                       title={pl.hint}
+                      onMouseEnter={() => setHoveredPlantKey(pl.key)}
                       onClick={() => setFocusedPlantKey(pl.key)}
                       className={`px-2 py-1.5 rounded-xl border flex items-center justify-between gap-2 cursor-pointer transition-colors ${
                         isFocused
@@ -1505,14 +2067,20 @@ export const WorldFloraDomainPanel: React.FC<WorldInspectorPanelContext> = ({
               ))}
             </div>
 
-            <div className="space-y-1">
+            <div
+              className="space-y-1"
+              onMouseLeave={() => setHoveredMushroomVariety(null)}
+            >
               {MUSHROOM_VARIETY_META.map((m) => {
                 const checked = Boolean(mushCfg.enabledVarieties?.[m.id]);
+                const isFocused = focusedMushroomVariety === m.id;
                 return (
                   <div
                     key={m.id}
                     title={m.shortDesc}
-                    onClick={() =>
+                    onMouseEnter={() => setHoveredMushroomVariety(m.id)}
+                    onClick={() => {
+                      setFocusedMushroomVariety(m.id);
                       patchMush((c) => ({
                         ...c,
                         enabledVarieties: {
@@ -1523,10 +2091,12 @@ export const WorldFloraDomainPanel: React.FC<WorldInspectorPanelContext> = ({
                           amethyst: m.id === 'amethyst',
                           blueFairy: m.id === 'blueFairy',
                         },
-                      }))
-                    }
+                      }));
+                    }}
                     className={`px-2 py-1.5 rounded-xl border flex items-center gap-2 cursor-pointer transition-colors ${
-                      checked
+                      isFocused
+                        ? 'bg-white dark:bg-[#192231] border-emerald-400 ring-1 ring-emerald-400/50 shadow-sm'
+                        : checked
                         ? 'bg-[#E6F0E4] dark:bg-[#171A23] border-emerald-400/50'
                         : 'bg-[#E6F0E4]/55 dark:bg-[#171A23]/45 border-transparent opacity-70 hover:opacity-100'
                     }`}
@@ -1547,12 +2117,11 @@ export const WorldFloraDomainPanel: React.FC<WorldInspectorPanelContext> = ({
                       }}
                       className="w-3.5 h-3.5 accent-[#2BB673] shrink-0 cursor-pointer"
                     />
-                    <DrawnMushroomVarietyIcon
-                      variety={m.id}
-                      capHex={m.capHex}
-                      accentHex={m.accentHex}
-                      stemHex={m.stemHex}
-                      size={24}
+                    <span
+                      className="w-2.5 h-2.5 rounded-full border border-black/20 shrink-0"
+                      style={{
+                        background: `linear-gradient(135deg, ${m.capHex} 58%, ${m.accentHex} 100%)`,
+                      }}
                     />
                     <span className="text-[11px] font-bold truncate text-slate-900 dark:text-[#EFE9DB]">
                       {m.label}

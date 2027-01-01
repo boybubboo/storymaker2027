@@ -235,6 +235,9 @@ export interface IslandSceneHandles {
   timeUniform: { value: number };
   windUniform: { value: number };
   customScatterGroups: THREE.Group;
+  instancedGroup?: THREE.Group;
+  canopyTreesGroup?: THREE.Group;
+  getRiverbedEcosystemGroup?: () => THREE.Group | null;
   torchLights: TorchLightHandle[];
   flameMeshes: { mesh: THREE.Object3D; baseY: number; phase: number }[];
   riverFish?: RiverFishHandle[];

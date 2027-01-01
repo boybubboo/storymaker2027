@@ -50,7 +50,7 @@ import {
 } from '../data/storybookAnimalSkills';
 import { applyHeroAssetSkillDefaults } from '../data/heroTraits';
 import { resolveActiveGrassStudioTarget } from '../three/world/floraScaleGhost';
-import { createDefaultStoryScene, HERO_START_ENTITY_ID } from '../types/maker';
+import { createDefaultStoryScene, HERO_START_ENTITY_ID, type ScatterItem } from '../types/maker';
 import {
   BUNDLED_DEFAULT_CHARACTER_ID_KEY,
   BUNDLED_DEFAULT_CHARACTER_SIG_KEY,
@@ -454,6 +454,7 @@ export function useMakerStore() {
   const [selectedWaterBodyId, setSelectedWaterBodyId] = useState<string | null>(null);
   const [selectedCaveId, setSelectedCaveId] = useState<string | null>(null);
   const [selectedRoadId, setSelectedRoadId] = useState<string | null>(null);
+  const [selectedScatterId, setSelectedScatterId] = useState<string | null>(null);
   const [showingAtmosphereDrawer, setShowingAtmosphereDrawer] = useState(false);
   const [showingSkybox, setShowingSkybox] = useState(false);
   const [showingPostFx, setShowingPostFx] = useState(false);
@@ -5330,6 +5331,103 @@ export function useMakerStore() {
           },
         };
       });
+      setSelectedScatterId((cur) => (cur === scatterId ? null : cur));
+    },
+    [updateLevel]
+  );
+
+  const updateScatterItem = useCallback(
+    (
+      scatterId: string,
+      updater: (item: ScatterItem) => ScatterItem,
+      recordUndo = false,
+      label = 'edit prop appearance'
+    ) => {
+      updateLevel(
+        label,
+        (lvl) => {
+          const baseTerrain = lvl.terrain ?? createInitialTerrain();
+          let changed = false;
+          const nextScatter = baseTerrain.scatter.map((item) => {
+            if (item.id !== scatterId) return item;
+            const nextItem = updater(item);
+            if (nextItem !== item) changed = true;
+            return nextItem;
+          });
+          if (!changed) return lvl;
+          return {
+            ...lvl,
+            terrain: {
+              ...baseTerrain,
+              scatter: nextScatter,
+            },
+          };
+        },
+        recordUndo
+      );
+    },
+    [updateLevel]
+  );
+
+  const updateScatterItemsBatch = useCallback(
+    (
+      predicate: (item: ScatterItem) => boolean,
+      updater: (item: ScatterItem) => ScatterItem,
+      recordUndo = true,
+      label = 'update nearby props'
+    ) => {
+      updateLevel(
+        label,
+        (lvl) => {
+          const baseTerrain = lvl.terrain ?? createInitialTerrain();
+          let changed = false;
+          const nextScatter = baseTerrain.scatter.map((item) => {
+            if (!predicate(item)) return item;
+            const nextItem = updater(item);
+            if (nextItem !== item) changed = true;
+            return nextItem;
+          });
+          if (!changed) return lvl;
+          return {
+            ...lvl,
+            terrain: {
+              ...baseTerrain,
+              scatter: nextScatter,
+            },
+          };
+        },
+        recordUndo
+      );
+    },
+    [updateLevel]
+  );
+
+  const promoteWaterEcoScatterProp = useCallback(
+    (prop: { kind: 'cattail' | 'reed' | 'lilypad'; x: number; z: number; rotation: number; size: number }): string => {
+      const newId = uid();
+      const newItem: ScatterItem = {
+        id: newId,
+        kind: prop.kind,
+        x: prop.x,
+        z: prop.z,
+        size: Math.max(0.45, Math.min(2.6, prop.size || 1)),
+        rotation: prop.rotation,
+      };
+      updateLevel(
+        `select ${prop.kind}`,
+        (lvl) => {
+          const baseTerrain = lvl.terrain ?? createInitialTerrain();
+          return {
+            ...lvl,
+            terrain: {
+              ...baseTerrain,
+              scatter: [...baseTerrain.scatter, newItem],
+            },
+          };
+        },
+        false
+      );
+      return newId;
     },
     [updateLevel]
   );
@@ -7732,6 +7830,8 @@ export function useMakerStore() {
     setSelectedCaveId,
     selectedRoadId,
     setSelectedRoadId,
+    selectedScatterId,
+    setSelectedScatterId,
     showingAtmosphereDrawer,
     setShowingAtmosphereDrawer,
     showingSkybox,
@@ -8253,6 +8353,9 @@ export function useMakerStore() {
     addFxTemplateAtPoint,
     addCanopyTreeEntity,
     deleteScatterItem,
+    updateScatterItem,
+    updateScatterItemsBatch,
+    promoteWaterEcoScatterProp,
     scatterCanopyGrove,
     applyDefaultTreeStylesToLevels,
     addMechanicalEntityToLevel,

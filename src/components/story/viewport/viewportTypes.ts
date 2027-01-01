@@ -233,6 +233,15 @@ export interface StoryViewport3DProps {
   onConsumeInitialCameraPose?: () => void;
   onCameraPoseChange?: (pose: StoryWorldBridgeCamera) => void;
   onSelectIds: (ids: string[]) => void;
+  selectedWorldScatterId?: string | null;
+  onSelectWorldScatter?: (scatterId: string | null) => void;
+  onPromoteWorldWaterEcoProp?: (prop: {
+    kind: 'cattail' | 'reed' | 'lilypad';
+    x: number;
+    z: number;
+    rotation: number;
+    size: number;
+  }) => void;
   onUpdateSceneItem: (id: string, patch: Partial<StorySceneItem>) => void;
   onUpdateLight: (id: string, patch: Partial<StoryLightItem>) => void;
   onUpdateLightShaft?: (id: string, patch: Partial<StoryLightShaft>) => void;

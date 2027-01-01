@@ -171,6 +171,7 @@ export type StoryModifyContext =
   | { kind: 'sunShadows' }
   | { kind: 'cameraFraming' }
   | { kind: 'worldScenery'; domain: StorySceneryDomainId }
+  | { kind: 'worldScatter'; scatterId: string }
   | {
       kind: 'livingElement';
       element: 'fish' | 'dragonflies' | 'birds' | 'wind' | 'heroSetPiece';
