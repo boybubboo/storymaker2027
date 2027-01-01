@@ -45,8 +45,9 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
-          maximumFileSizeToCacheInBytes: 20 * 1024 * 1024,
+          maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           globPatterns: ['**/*.{html,css,ico,png,webp,svg,woff,woff2}'],
+          globIgnores: ['assets/aistudio/**', 'defaults/**'],
           runtimeCaching: [
             {
               urlPattern: /\.js$/i,

@@ -428,47 +428,176 @@ function jp(
 export function buildSitTransitionPoseFrames(
   mode: 'sitDown' | 'standUp'
 ): TimedPuppetPoseFrame[] {
-  const seatedPose: Partial<Record<StoryPuppetPartId, StoryPuppetJointPose>> = {
-    hips: jp(-4, 0, 0, 0, -0.22, -0.04),
-    torso: jp(6, 0, 0),
-    head: jp(-2, 0, 0),
-    leftArm: jp(18, 0, 8),
-    rightArm: jp(18, 0, -8),
-    leftLowerArm: jp(-38, 0, 0),
-    rightLowerArm: jp(-38, 0, 0),
+  // Beat 1 (0..0.24): Slight knee crouch — bend elbows and rotate arms FORWARD to wind up the jump.
+  const crouchCoil: Partial<Record<StoryPuppetPartId, StoryPuppetJointPose>> = {
+    hips: jp(10, 0, 0, 0, -0.10, 0),
+    torso: jp(12, 0, 0),
+    head: jp(-8, 0, 0),
+    leftArm: jp(-34, 0, -8),
+    rightArm: jp(-34, 0, 8),
+    leftLowerArm: jp(-32, 0, 0),
+    rightLowerArm: jp(-32, 0, 0),
+    leftHand: jp(-6, 0, 0),
+    rightHand: jp(-6, 0, 0),
+    leftLeg: jp(-26, -2, -2),
+    leftLowerLeg: jp(48, 0, 0),
+    leftFoot: jp(-20, 0, 0),
+    rightLeg: jp(-26, 2, 2),
+    rightLowerLeg: jp(48, 0, 0),
+    rightFoot: jp(-20, 0, 0),
+  };
+
+  // Beat 2 (0.24..0.34): Abrupt propulsive spring BACK onto the log (minimal upward rise) —
+  // bent arms swing sharply BACK behind the torso as legs tuck briskly.
+  const springLaunch: Partial<Record<StoryPuppetPartId, StoryPuppetJointPose>> = {
+    hips: jp(-6, 0, 0, 0, -0.12, -0.02),
+    torso: jp(-4, 0, 0),
+    head: jp(3, 0, 0),
+    leftArm: jp(38, 0, -14),
+    rightArm: jp(38, 0, 14),
+    leftLowerArm: jp(-40, 0, 0),
+    rightLowerArm: jp(-40, 0, 0),
+    leftHand: jp(-12, 0, 0),
+    rightHand: jp(-12, 0, 0),
+    leftLeg: jp(-64, -3, -3),
+    leftLowerLeg: jp(74, 0, 0),
+    leftFoot: jp(10, 0, 0),
+    rightLeg: jp(-64, 3, 3),
+    rightLowerLeg: jp(74, 0, 0),
+    rightFoot: jp(10, 0, 0),
+  };
+
+  // Beat 3 (0.34..0.54): Bum hits the log top — arms rotate briskly BACK DOWN right to his sides
+  // while elbows are still slightly bent, then straighten out through the bump settle.
+  const landSquash: Partial<Record<StoryPuppetPartId, StoryPuppetJointPose>> = {
+    hips: jp(-1, 0, 0, 0, -0.78, -0.03),
+    torso: jp(14, 0, 0),
+    head: jp(-8, 0, 0),
+    leftArm: jp(6, 0, -8),
+    rightArm: jp(6, 0, 8),
+    leftLowerArm: jp(-22, 0, 0),
+    rightLowerArm: jp(-22, 0, 0),
+    leftHand: jp(2, 0, 0),
+    rightHand: jp(2, 0, 0),
     leftLeg: jp(-82, -4, -4),
+    leftLowerLeg: jp(88, 0, 0),
+    leftFoot: jp(6, 0, 0),
+    rightLeg: jp(-82, 4, 4),
+    rightLowerLeg: jp(88, 0, 0),
+    rightFoot: jp(6, 0, 0),
+  };
+
+  // Beat 3b (0.54..0.68): Little bump UP off the log top while elbows straighten out.
+  const landBumpUp: Partial<Record<StoryPuppetPartId, StoryPuppetJointPose>> = {
+    hips: jp(-4, 0, 0, 0, -0.63, -0.02),
+    torso: jp(1, 0, 0),
+    head: jp(1, 0, 0),
+    leftArm: jp(2, 0, -5),
+    rightArm: jp(2, 0, 5),
+    leftLowerArm: jp(-10, 0, 0),
+    rightLowerArm: jp(-10, 0, 0),
+    leftHand: jp(0, 0, 0),
+    rightHand: jp(0, 0, 0),
+    leftLeg: jp(-74, -4, -4),
+    leftLowerLeg: jp(79, 0, 0),
+    leftFoot: jp(3, 0, 0),
+    rightLeg: jp(-74, 4, 4),
+    rightLowerLeg: jp(79, 0, 0),
+    rightFoot: jp(3, 0, 0),
+  };
+
+  // Beat 3c (0.68..0.84): Little secondary bump DOWN — arms hanging straight by his sides.
+  const landBumpDown: Partial<Record<StoryPuppetPartId, StoryPuppetJointPose>> = {
+    hips: jp(-2, 0, 0, 0, -0.71, -0.02),
+    torso: jp(8, 0, 0),
+    head: jp(-4, 0, 0),
+    leftArm: jp(0, 0, -2),
+    rightArm: jp(0, 0, 2),
+    leftLowerArm: jp(-3, 0, 0),
+    rightLowerArm: jp(-3, 0, 0),
+    leftHand: jp(0, 0, 0),
+    rightHand: jp(0, 0, 0),
+    leftLeg: jp(-77, -4, -4),
+    leftLowerLeg: jp(84, 0, 0),
+    leftFoot: jp(5, 0, 0),
+    rightLeg: jp(-77, 4, 4),
+    rightLowerLeg: jp(84, 0, 0),
+    rightFoot: jp(5, 0, 0),
+  };
+
+  // Beat 4 (0.84..1.00): Soft settle with straight relaxed arms hanging naturally by his sides.
+  const seatedPose: Partial<Record<StoryPuppetPartId, StoryPuppetJointPose>> = {
+    hips: jp(-3, 0, 0, 0, -0.68, -0.02),
+    torso: jp(5, 0, 0),
+    head: jp(-2, 0, 0),
+    leftArm: jp(0, 0, 0),
+    rightArm: jp(0, 0, 0),
+    leftLowerArm: jp(0, 0, 0),
+    rightLowerArm: jp(0, 0, 0),
+    leftHand: jp(0, 0, 0),
+    rightHand: jp(0, 0, 0),
+    leftLeg: jp(-76, -4, -4),
     leftLowerLeg: jp(82, 0, 0),
     leftFoot: jp(4, 0, 0),
-    rightLeg: jp(-82, 4, 4),
+    rightLeg: jp(-76, 4, 4),
     rightLowerLeg: jp(82, 0, 0),
     rightFoot: jp(4, 0, 0),
-  };
-  const midCrouch: Partial<Record<StoryPuppetPartId, StoryPuppetJointPose>> = {
-    hips: jp(8, 0, 0, 0, -0.14, -0.02),
-    torso: jp(16, 0, 0),
-    head: jp(-8, 0, 0),
-    leftArm: jp(-14, 0, 6),
-    rightArm: jp(-14, 0, -6),
-    leftLowerArm: jp(-24, 0, 0),
-    rightLowerArm: jp(-24, 0, 0),
-    leftLeg: jp(-44, 0, -2),
-    leftLowerLeg: jp(52, 0, 0),
-    leftFoot: jp(-8, 0, 0),
-    rightLeg: jp(-44, 0, 2),
-    rightLowerLeg: jp(52, 0, 0),
-    rightFoot: jp(-8, 0, 0),
   };
 
   if (mode === 'sitDown') {
     return [
       { u: 0, curvePreset: 'smooth', puppetPose: NEUTRAL_STEP_PUPPET_POSE },
-      { u: 0.45, curvePreset: 'smooth', puppetPose: midCrouch },
+      { u: 0.24, curvePreset: 'smooth', puppetPose: crouchCoil },
+      { u: 0.34, curvePreset: 'linear', puppetPose: springLaunch },
+      { u: 0.54, curvePreset: 'linear', puppetPose: landSquash },
+      { u: 0.68, curvePreset: 'smooth', puppetPose: landBumpUp },
+      { u: 0.84, curvePreset: 'smooth', puppetPose: landBumpDown },
       { u: 1, curvePreset: 'smooth', puppetPose: seatedPose },
     ];
   }
+  // Stand-up (slide off log — NO hop!):
+  // Beat 1 (0.00..0.45): Slide straight forward & down off the edge of the log, elbows bent & arms out a little.
+  const slideOffLog: Partial<Record<StoryPuppetPartId, StoryPuppetJointPose>> = {
+    hips: jp(4, 0, 0, 0, -0.44, 0),
+    torso: jp(10, 0, 0),
+    head: jp(-6, 0, 0),
+    leftArm: jp(-10, 0, -18),
+    rightArm: jp(-10, 0, 18),
+    leftLowerArm: jp(-36, 0, 0),
+    rightLowerArm: jp(-36, 0, 0),
+    leftHand: jp(-4, 0, 0),
+    rightHand: jp(-4, 0, 0),
+    leftLeg: jp(-42, -3, -3),
+    leftLowerLeg: jp(58, 0, 0),
+    leftFoot: jp(-14, 0, 0),
+    rightLeg: jp(-42, 3, 3),
+    rightLowerLeg: jp(58, 0, 0),
+    rightFoot: jp(-14, 0, 0),
+  };
+
+  // Beat 2 (0.45..0.56): Feet hit the ground solidly — knees absorb the weight, elbows still bent & arms out a little.
+  const landFeetSolid: Partial<Record<StoryPuppetPartId, StoryPuppetJointPose>> = {
+    hips: jp(6, 0, 0, 0, -0.18, 0),
+    torso: jp(10, 0, 0),
+    head: jp(-6, 0, 0),
+    leftArm: jp(-8, 0, -16),
+    rightArm: jp(-8, 0, 16),
+    leftLowerArm: jp(-34, 0, 0),
+    rightLowerArm: jp(-34, 0, 0),
+    leftHand: jp(-2, 0, 0),
+    rightHand: jp(-2, 0, 0),
+    leftLeg: jp(-24, -2, -2),
+    leftLowerLeg: jp(42, 0, 0),
+    leftFoot: jp(-16, 0, 0),
+    rightLeg: jp(-24, 2, 2),
+    rightLowerLeg: jp(42, 0, 0),
+    rightFoot: jp(-16, 0, 0),
+  };
+
   return [
     { u: 0, curvePreset: 'smooth', puppetPose: seatedPose },
-    { u: 0.48, curvePreset: 'smooth', puppetPose: midCrouch },
+    { u: 0.45, curvePreset: 'linear', puppetPose: slideOffLog },
+    { u: 0.56, curvePreset: 'smooth', puppetPose: landFeetSolid },
     { u: 1, curvePreset: 'smooth', puppetPose: NEUTRAL_STEP_PUPPET_POSE },
   ];
 }
@@ -576,16 +705,13 @@ export function findBestProximityTrigger(params: {
         if (surfaceDist > Math.min(maxDist, 1.9)) continue;
         score += backFacingBonus + reverseBonus;
 
-        // Seat dock: sit cleanly on the contactPin facing outward away from the prop center
+        // Respect the animator's exact backed-up placement in front of the log — NEVER force a
+        // step forward to a hardcoded standDist before sitting.
         const outwardX = horizDist > 0.05 ? -dirX : fwdX;
         const outwardZ = horizDist > 0.05 ? -dirZ : fwdZ;
-        const standDist = Math.max(0.32, Math.min(0.65, radiusPad + 0.16));
-        entryPosXZ = [
-          target.contactPin[0] + outwardX * standDist,
-          target.contactPin[2] + outwardZ * standDist,
-        ];
+        entryPosXZ = [actorPos[0], actorPos[2]];
         exitPosXZ = [target.contactPin[0], target.contactPin[2]];
-        entryYawRad = Math.atan2(outwardX, outwardZ);
+        entryYawRad = facingDot < -0.15 ? actorYawRad : Math.atan2(outwardX, outwardZ);
       } else if (tag === 'stepOver') {
         // Must be generally in front of actor / along movement direction
         if (facingDot < 0.22 && moveDot < 0.35) continue;
@@ -726,7 +852,7 @@ export function triggerLiveDirectorAction(params: {
       entryYawRad: runtime.yawRad,
       endYawRad: runtime.yawRad,
       warpDurationSec: 0,
-      actionDurationSec: 0.65,
+      actionDurationSec: 0.72,
       elapsedSec: 0,
       poseFrames: buildSitTransitionPoseFrames('standUp'),
     };
@@ -737,11 +863,21 @@ export function triggerLiveDirectorAction(params: {
   // Contextual proximity prop action when Spacebar pressed without a forced override
   const cand = !forcedAction ? runtime.nearestCandidate : null;
   if (cand) {
-    const warpSec = config.autoAlignWarp ? (cand.actionKind === 'sit' ? 0.28 : 0.18) : 0;
+    // Never walk/warp forward before sitting — launch the reach-back & palm-pivot lift right where the actor stands.
+    const warpSec =
+      cand.actionKind === 'sit'
+        ? 0
+        : config.autoAlignWarp
+        ? 0.18
+        : 0;
     const entryY = sampleGroundY(cand.entryPosXZ[0], cand.entryPosXZ[1]);
+    // In slot='sit', proceduralRigAnimator shifts hips by -0.8 * refLen (leaving hips at rootY + 0.2 * refLen).
+    // Offset rootY below cand.seatY so the butt rests right on the log top and the upper body/hands stay
+    // level with standing height instead of lifting a foot above the log.
+    const sitRootOffset = Math.max(0.06, Math.min(0.28, legLengthMeters * 0.14));
     const exitY =
       cand.actionKind === 'sit'
-        ? cand.seatY
+        ? Math.max(entryY, cand.seatY - sitRootOffset)
         : cand.actionKind === 'climb' && cand.target.ledgePin
         ? cand.target.ledgePin[1]
         : sampleGroundY(cand.exitPosXZ[0], cand.exitPosXZ[1]);
@@ -764,7 +900,7 @@ export function triggerLiveDirectorAction(params: {
       actionDur = clampNum(0.72 + propD * 0.35, 0.72, 1.25);
     } else if (cand.actionKind === 'sit') {
       poseFrames = buildSitTransitionPoseFrames('sitDown');
-      actionDur = 0.74;
+      actionDur = 0.78;
     } else if (cand.actionKind === 'pickup') {
       actionDur = 0.92;
     } else if (cand.actionKind === 'climb') {
@@ -853,7 +989,9 @@ export function triggerLiveDirectorAction(params: {
 function actionKindToClipSlot(kind: LiveDirectorContextActionKind): CustomClipSlot {
   switch (kind) {
     case 'sit':
-      return 'sit';
+      // Drive the reach-back -> palm-pivot lift -> settle transition cleanly on 'idle' so
+      // it never snaps into sitting legs early or double-bends the knees before reaching the log.
+      return 'idle';
     case 'jump':
     case 'climb':
       return 'jump';
@@ -866,8 +1004,9 @@ function actionKindToClipSlot(kind: LiveDirectorContextActionKind): CustomClipSl
     case 'attack':
     case 'pickup':
       return 'attack';
-    case 'stepOver':
     case 'standUp':
+      return 'idle';
+    case 'stepOver':
     default:
       return 'walk';
   }
@@ -977,33 +1116,161 @@ export function stepLiveDirectorFrame(params: {
           0,
           1
         );
-        const eased = smoothstep01(au);
-        runtime.pos[0] = lerpNum(act.entryPos[0], act.endPos[0], eased);
-        runtime.pos[2] = lerpNum(act.entryPos[2], act.endPos[2], eased);
-
-        if (act.kind === 'jump') {
-          const groundY = sampleGroundY(runtime.pos[0], runtime.pos[2]);
-          const arcY = Math.sin(au * Math.PI) * 0.62;
-          runtime.pos[1] = groundY + arcY;
-        } else if (act.kind === 'sit') {
-          runtime.pos[1] = lerpNum(act.entryPos[1], act.endPos[1], eased);
-        } else if (act.kind === 'standUp') {
-          runtime.pos[1] = lerpNum(act.entryPos[1], act.endPos[1], eased);
-        } else if (act.kind === 'climb') {
-          const groundY = lerpNum(act.entryPos[1], act.endPos[1], eased);
-          runtime.pos[1] = groundY + Math.sin(au * Math.PI) * 0.25;
+        if (act.kind === 'sit') {
+          // Abrupt backward spring onto the log top (propels BACK more than UP):
+          //  - 0.00..0.24: Stay planted while knees crouch & bent arms swing forward.
+          //  - 0.24..0.54: Sharp explosive spring straight back onto endPos (zero clearing hop).
+          //  - 0.54..1.00: Firmly landed on log while a clear bump up & down sells the weight.
+          const jumpU = clampNum((au - 0.24) / 0.30, 0, 1);
+          const backEase = 1 - Math.pow(1 - jumpU, 4.2);
+          runtime.pos[0] = lerpNum(act.entryPos[0], act.endPos[0], backEase);
+          runtime.pos[2] = lerpNum(act.entryPos[2], act.endPos[2], backEase);
+          runtime.pos[1] = lerpNum(act.entryPos[1], act.endPos[1], backEase);
+          const dyawSit = wrapAngleRad(act.endYawRad - act.entryYawRad);
+          runtime.yawRad = wrapAngleRad(act.entryYawRad + dyawSit * backEase);
         } else {
-          runtime.pos[1] = sampleGroundY(runtime.pos[0], runtime.pos[2]);
-        }
+          const eased = smoothstep01(au);
+          runtime.pos[0] = lerpNum(act.entryPos[0], act.endPos[0], eased);
+          runtime.pos[2] = lerpNum(act.entryPos[2], act.endPos[2], eased);
 
-        const dyaw = wrapAngleRad(act.endYawRad - act.entryYawRad);
-        runtime.yawRad = wrapAngleRad(act.entryYawRad + dyaw * eased);
+          if (act.kind === 'jump') {
+            const groundY = sampleGroundY(runtime.pos[0], runtime.pos[2]);
+            const arcY = Math.sin(au * Math.PI) * 0.62;
+            runtime.pos[1] = groundY + arcY;
+          } else if (act.kind === 'standUp') {
+            // Slide forward & downward off the log cleanly with zero upward hop:
+            //  - 0.00..0.48: root glides smoothly forward & down onto endPos (feet hit ground solidly).
+            //  - 0.48..1.00: firmly planted on ground while straightening up.
+            const slideU = clampNum(au / 0.48, 0, 1);
+            const slideEase = slideU * slideU * (3 - 2 * slideU);
+            runtime.pos[0] = lerpNum(act.entryPos[0], act.endPos[0], slideEase);
+            runtime.pos[2] = lerpNum(act.entryPos[2], act.endPos[2], slideEase);
+            runtime.pos[1] = lerpNum(act.entryPos[1], act.endPos[1], slideEase);
+          } else if (act.kind === 'climb') {
+            const groundY = lerpNum(act.entryPos[1], act.endPos[1], eased);
+            runtime.pos[1] = groundY + Math.sin(au * Math.PI) * 0.25;
+          } else {
+            runtime.pos[1] = sampleGroundY(runtime.pos[0], runtime.pos[2]);
+          }
+
+          const dyaw = wrapAngleRad(act.endYawRad - act.entryYawRad);
+          runtime.yawRad = wrapAngleRad(act.entryYawRad + dyaw * eased);
+        }
         runtime.phase = act.kind === 'standUp' ? 'standUp' : 'actionActive';
         outSlot = actionKindToClipSlot(act.kind);
         outAnimTimeSec = au * act.actionDurationSec;
 
-        if (act.poseFrames) {
-          puppetPose = sampleTimedPuppetPoseFrames(act.poseFrames, au);
+        if (act.poseFrames && outSlot !== 'sit') {
+          let poseSampleU = au;
+          if (act.kind === 'sit') {
+            // Shape non-linear abrupt spring & quick drop curve:
+            //   0.24..0.34: ultra-abrupt snap launch (easeOutQuint)
+            //   0.34..0.54: crisp fast drop onto the log & rapid arm drop (easeInQuad)
+            if (au > 0.24 && au <= 0.34) {
+              const t = (au - 0.24) / 0.10;
+              poseSampleU = 0.24 + (1 - Math.pow(1 - t, 5.0)) * 0.10;
+            } else if (au > 0.34 && au <= 0.54) {
+              const t = (au - 0.34) / 0.20;
+              poseSampleU = 0.34 + t * t * 0.20;
+            }
+          }
+          const sampledPose = sampleTimedPuppetPoseFrames(act.poseFrames, poseSampleU);
+          if (act.kind === 'sit' && sampledPose.hips) {
+            // Drive hips in WORLD space so rising runtime.pos[1] onto the log NEVER stacks on top of
+            // hips.offsetY to launch the character upward. He propels back at low height, hits the log
+            // with a weighted squash, bumps UP, bumps DOWN, and settles seamlessly into slot='sit'.
+            const targetSitDrop = clampNum(legLengthMeters * 0.8, 0.32, 0.9);
+            const standHipsWorldY = act.entryPos[1] + legLengthMeters;
+            const seatedHipsWorldY = act.endPos[1] + legLengthMeters - targetSitDrop;
+            const crouchHipsWorldY = standHipsWorldY - legLengthMeters * 0.095;
+            // Minimal rise — stays below standing hip height so the spring reads as propelling BACK.
+            const springPeakHipsWorldY = Math.min(
+              standHipsWorldY - legLengthMeters * 0.04,
+              Math.max(standHipsWorldY - legLengthMeters * 0.04, seatedHipsWorldY)
+            );
+            const squashHipsWorldY = seatedHipsWorldY - legLengthMeters * 0.085;
+            const bumpUpHipsWorldY = seatedHipsWorldY + legLengthMeters * 0.048;
+            const bumpDownHipsWorldY = seatedHipsWorldY - legLengthMeters * 0.028;
+
+            let desiredHipsWorldY = seatedHipsWorldY;
+            if (au <= 0.24) {
+              desiredHipsWorldY = lerpNum(
+                standHipsWorldY,
+                crouchHipsWorldY,
+                smoothstep01(au / 0.24)
+              );
+            } else if (au <= 0.34) {
+              const t = (au - 0.24) / 0.10;
+              const springOut = 1 - Math.pow(1 - t, 5.0);
+              desiredHipsWorldY = lerpNum(crouchHipsWorldY, springPeakHipsWorldY, springOut);
+            } else if (au <= 0.54) {
+              const t = (au - 0.34) / 0.20;
+              desiredHipsWorldY = lerpNum(springPeakHipsWorldY, squashHipsWorldY, t * t);
+            } else if (au <= 0.68) {
+              desiredHipsWorldY = lerpNum(
+                squashHipsWorldY,
+                bumpUpHipsWorldY,
+                smoothstep01((au - 0.54) / 0.14)
+              );
+            } else if (au <= 0.84) {
+              desiredHipsWorldY = lerpNum(
+                bumpUpHipsWorldY,
+                bumpDownHipsWorldY,
+                smoothstep01((au - 0.68) / 0.16)
+              );
+            } else {
+              desiredHipsWorldY = lerpNum(
+                bumpDownHipsWorldY,
+                seatedHipsWorldY,
+                smoothstep01((au - 0.84) / 0.16)
+              );
+            }
+
+            const compensatedOffsetY = desiredHipsWorldY - (runtime.pos[1] + legLengthMeters);
+            puppetPose = {
+              ...sampledPose,
+              hips: {
+                ...sampledPose.hips,
+                offsetY: clampNum(compensatedOffsetY, -0.96, 0.2),
+              },
+            };
+          } else if (act.kind === 'standUp' && sampledPose.hips) {
+            // World-space hips strictly SLIDE DOWN off the log until feet hit ground solidly
+            // (zero upward hop!), hold a brief grounded knee absorb, then stand up straight.
+            const targetSitDrop = clampNum(legLengthMeters * 0.8, 0.32, 0.9);
+            const seatedHipsWorldY = act.entryPos[1] + legLengthMeters - targetSitDrop;
+            const standHipsWorldY = act.endPos[1] + legLengthMeters;
+            const landDipHipsWorldY = Math.min(
+              seatedHipsWorldY,
+              standHipsWorldY - legLengthMeters * 0.15
+            );
+
+            let desiredHipsWorldY = standHipsWorldY;
+            if (au <= 0.45) {
+              const t = au / 0.45;
+              // Crisp gravity slide downward off the log edge
+              desiredHipsWorldY = lerpNum(seatedHipsWorldY, landDipHipsWorldY, t * t);
+            } else if (au <= 0.56) {
+              desiredHipsWorldY = landDipHipsWorldY;
+            } else {
+              desiredHipsWorldY = lerpNum(
+                landDipHipsWorldY,
+                standHipsWorldY,
+                smoothstep01((au - 0.56) / 0.44)
+              );
+            }
+
+            const compensatedOffsetY = desiredHipsWorldY - (runtime.pos[1] + legLengthMeters);
+            puppetPose = {
+              ...sampledPose,
+              hips: {
+                ...sampledPose.hips,
+                offsetY: clampNum(compensatedOffsetY, -0.96, 0.2),
+              },
+            };
+          } else {
+            puppetPose = sampledPose;
+          }
         }
 
         if (act.elapsedSec >= totalDur) {
@@ -1049,7 +1316,15 @@ export function stepLiveDirectorFrame(params: {
       runtime.phase = 'seated';
       outSlot = 'sit';
       outAnimTimeSec = runtime.saccadeClockSec;
-      puppetPose = sampleTimedPuppetPoseFrames(buildSitTransitionPoseFrames('sitDown'), 1);
+      // slot='sit' already drives the full seated leg pose (never double-bend legs!).
+      // Layer an arms-only cancel pose (+24° upper arm, +36° forearm) to offset slot='sit's
+      // lap-bent arms (-0.42/-0.62 rad) so arms stay straight down by his sides with zero pop.
+      puppetPose = {
+        leftArm: jp(24, 0, 0),
+        rightArm: jp(24, 0, 0),
+        leftLowerArm: jp(36, 0, 0),
+        rightLowerArm: jp(36, 0, 0),
+      };
     } else {
       // 2. Biomechanical Human Locomotion & Gradual Pixar-Style Turning
       // Principles (Hollands, Patla & Vickers human steering kinematics):

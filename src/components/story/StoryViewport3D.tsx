@@ -11191,6 +11191,7 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
             }
 
             let liveDirHandledFullBody = false;
+            let liveDirSitOrStandActive = false;
             let liveDirFootLockFrame: {
               dt: number;
               isLocomotion: boolean;
@@ -11284,6 +11285,9 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
                 });
               }
 
+              const measuredWorldLegLd =
+                (inst.getMeasuredLegLengthMeters?.() ?? 0.78) * Math.max(0.25, item.scale[1] || 1);
+
               while (ldWrap.pendingTriggers.length > 0) {
                 const trig = ldWrap.pendingTriggers.shift()!;
                 // Context action: pressing Space beside the brook with no higher-priority prop tosses fish crumbs!
@@ -11320,6 +11324,7 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
                     forcedAction: trig.action,
                     upperBodyOnly: trig.upperBodyOnly,
                     sampleGroundY: sampleLdGroundY,
+                    legLengthMeters: measuredWorldLegLd,
                   });
                 }
               }
@@ -11332,9 +11337,6 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
               // During 0.5x slow-mo recording, slow-step simulation to match playhead rate
               const effectiveLdDt =
                 ldCfg.mode === 'record' ? dt * Math.max(0.25, ldCfg.recordSpeed) : dt;
-
-              const measuredWorldLegLd =
-                (inst.getMeasuredLegLengthMeters?.() ?? 0.78) * Math.max(0.25, item.scale[1] || 1);
 
               const ldOut = stepLiveDirectorFrame({
                 runtime: ldWrap.state,
@@ -11359,6 +11361,11 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
 
               if (ldCfg.passMask === 'fullBody') {
                 liveDirHandledFullBody = true;
+                liveDirSitOrStandActive = Boolean(
+                  ldWrap.state.isSeated ||
+                    ldWrap.state.activeAction?.kind === 'sit' ||
+                    ldWrap.state.activeAction?.kind === 'standUp'
+                );
                 entry.group.position.set(ldOut.position[0], ldOut.position[1], ldOut.position[2]);
                 const appliedGroupYawRad = ldOut.yawRad - ldWrap.localForwardOffsetRad;
                 if (Math.abs(ldWrap.basePitchRad) < 0.01 && Math.abs(ldWrap.baseRollRad) < 0.01) {
@@ -11771,9 +11778,9 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
                         )
                       : 0;
                   const supportFloorY =
-                    item.keepFeetPlanted !== false
+                    !liveDirSitOrStandActive && item.keepFeetPlanted !== false
                       ? Math.max(worldGroundY, entry.group.position.y)
-                      : entry.group.position.y;
+                      : worldGroundY;
                   const absHipsRx = Math.abs(activePuppetPose.hips?.rxDeg ?? 0);
                   const lyingBlendNow = THREE.MathUtils.clamp((absHipsRx - 18) / 58, 0, 1);
                   clampPuppetSkeletonAboveFloor({
@@ -11968,7 +11975,8 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
                 dt,
                 physicsState: physState,
                 isDraggingLimb: draggedPinForChar,
-                isSeatedOrReclined: isPuppetPoseSeatedOrReclined(activePuppetPose),
+                isSeatedOrReclined:
+                  isPuppetPoseSeatedOrReclined(activePuppetPose) || liveDirSitOrStandActive,
               });
 
               if (

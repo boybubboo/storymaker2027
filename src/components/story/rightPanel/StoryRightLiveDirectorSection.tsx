@@ -39,6 +39,7 @@ import {
 } from '../storyLiveDirector';
 import { STORY_WALK_GAIT_PRESETS } from '../storyWalkGait';
 import { SliderNumericPair } from './StoryRightShared';
+import { StrideBlendPanel } from './StrideBlendPanel';
 
 export interface LiveDirectorHudSnapshot {
   promptText: string;
@@ -661,6 +662,14 @@ export const StoryRightLiveDirectorSection: React.FC<
           )}
         </div>
       </div>
+
+      {/* 3b. STRIDE STYLE & BLEND (MIT jakey/stride v0.2.2) */}
+      <StrideBlendPanel
+        walkGait={config.walkGait}
+        handling={1 - Math.max(0, Math.min(1, config.inertia))}
+        onApplyGait={(nextGait) => onChangeConfig({ walkGait: nextGait })}
+        onChangeHandling={(h) => onChangeConfig({ inertia: Number((1 - h).toFixed(2)) })}
+      />
 
       {/* 4. NATURAL GAZE & LIVING MOTION */}
       <div className="p-3 rounded-xl bg-[#D1E2CE]/65 dark:bg-[#0F1C14] border border-[#365B43] space-y-2.5">

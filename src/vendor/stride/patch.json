@@ -1,0 +1,274 @@
+{
+  "project": "jakey/stride",
+  "version": "0.2.2",
+  "channel": "private",
+  "recipe": {
+    "components": [
+      {
+        "id": "game",
+        "file": ""
+      }
+    ],
+    "launch": {
+      "kind": "browser",
+      "component": "game",
+      "entry": "index.html"
+    },
+    "block": {
+      "controls": [
+        {
+          "id": "motion",
+          "label": "Movement",
+          "type": "choice",
+          "essential": true,
+          "default": "tour",
+          "options": [
+            {
+              "value": "tour",
+              "label": "Free run"
+            },
+            {
+              "value": "sprint",
+              "label": "Sprint course"
+            },
+            {
+              "value": "run",
+              "label": "Run course"
+            },
+            {
+              "value": "walk",
+              "label": "Walk"
+            },
+            {
+              "value": "low",
+              "label": "Crouch"
+            },
+            {
+              "value": "idle",
+              "label": "Idle"
+            },
+            {
+              "value": "manual",
+              "label": "Play"
+            }
+          ]
+        },
+        {
+          "id": "view",
+          "label": "Framing",
+          "type": "choice",
+          "essential": true,
+          "default": "left",
+          "options": [
+            {
+              "value": "left",
+              "label": "Runner left"
+            },
+            {
+              "value": "center",
+              "label": "Centered"
+            },
+            {
+              "value": "right",
+              "label": "Runner right"
+            }
+          ]
+        },
+        {
+          "id": "weight",
+          "label": "Weight",
+          "type": "number",
+          "min": -1,
+          "max": 1,
+          "step": 0.05,
+          "default": 0,
+          "essential": true
+        },
+        {
+          "id": "presentation",
+          "label": "Feminine to masculine",
+          "type": "number",
+          "min": -1,
+          "max": 1,
+          "step": 0.05,
+          "default": 0,
+          "essential": true
+        },
+        {
+          "id": "handling",
+          "label": "Responsiveness",
+          "type": "number",
+          "min": 0,
+          "max": 1,
+          "step": 0.05,
+          "default": 1,
+          "essential": true
+        },
+        {
+          "id": "height",
+          "label": "Height",
+          "type": "number",
+          "min": 145,
+          "max": 207,
+          "step": 1,
+          "default": 175,
+          "unit": "cm"
+        },
+        {
+          "id": "build",
+          "label": "Build",
+          "type": "number",
+          "min": -1,
+          "max": 1,
+          "step": 0.05,
+          "default": 0
+        },
+        {
+          "id": "proportions",
+          "label": "Proportions",
+          "type": "number",
+          "min": -1,
+          "max": 1,
+          "step": 0.05,
+          "default": 0
+        },
+        {
+          "id": "footwork",
+          "label": "Light feet",
+          "type": "number",
+          "min": -1,
+          "max": 1,
+          "step": 0.05,
+          "default": 0
+        },
+        {
+          "id": "cadence",
+          "label": "Cadence",
+          "type": "number",
+          "min": -1,
+          "max": 1,
+          "step": 0.05,
+          "default": 0
+        },
+        {
+          "id": "swing",
+          "label": "Arm swing",
+          "type": "number",
+          "min": -1,
+          "max": 1,
+          "step": 0.05,
+          "default": 0
+        },
+        {
+          "id": "elbow",
+          "label": "Elbow bend",
+          "type": "number",
+          "min": -1,
+          "max": 1,
+          "step": 0.05,
+          "default": 0
+        },
+        {
+          "id": "carriage",
+          "label": "Arm spacing",
+          "type": "number",
+          "min": -1,
+          "max": 1,
+          "step": 0.05,
+          "default": 0
+        },
+        {
+          "id": "energy",
+          "label": "Energy",
+          "type": "number",
+          "min": -1,
+          "max": 1,
+          "step": 0.05,
+          "default": 0
+        },
+        {
+          "id": "swagger",
+          "label": "Swagger",
+          "type": "number",
+          "min": -1,
+          "max": 1,
+          "step": 0.05,
+          "default": 0
+        },
+        {
+          "id": "confidence",
+          "label": "Confidence",
+          "type": "number",
+          "min": -1,
+          "max": 1,
+          "step": 0.05,
+          "default": 0
+        },
+        {
+          "id": "bank",
+          "label": "Turn lean",
+          "type": "number",
+          "min": -1,
+          "max": 1,
+          "step": 0.05,
+          "default": 0
+        },
+        {
+          "id": "stride",
+          "label": "Stride length",
+          "type": "number",
+          "min": -1,
+          "max": 1,
+          "step": 0.05,
+          "default": 0
+        },
+        {
+          "id": "posture",
+          "label": "Forward lean",
+          "type": "number",
+          "min": -1,
+          "max": 1,
+          "step": 0.05,
+          "default": 0
+        },
+        {
+          "id": "bounce",
+          "label": "Vertical motion",
+          "type": "number",
+          "min": -1,
+          "max": 1,
+          "step": 0.05,
+          "default": 0
+        },
+        {
+          "id": "relax",
+          "label": "Arm looseness",
+          "type": "number",
+          "min": -1,
+          "max": 1,
+          "step": 0.05,
+          "default": 0
+        },
+        {
+          "id": "pace",
+          "label": "Run speed",
+          "type": "number",
+          "min": -1,
+          "max": 1,
+          "step": 0.05,
+          "default": 0
+        },
+        {
+          "id": "lean",
+          "label": "Running lean",
+          "type": "number",
+          "min": -1,
+          "max": 1,
+          "step": 0.05,
+          "default": 0
+        }
+      ]
+    }
+  },
+  "files": "dist"
+}
