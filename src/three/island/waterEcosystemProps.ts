@@ -55,6 +55,7 @@ import {
   MOSS_LICHEN_TYPE_META,
   getMossTextureBundle,
 } from '../world/mossLichenPainter';
+import { getSilvanGruffaloBarkTextures } from '../foliage/silvanOakBuilder';
 import {
   createDragonflyBodyAndWingGeometries,
   createMossyDriftwoodGeometry,
@@ -1240,6 +1241,7 @@ export function buildWaterEcosystemPropsGroup(
   applyElementOverrides(cattailList, 'cattails');
   applyElementOverrides(rockList, 'largeRocks');
   applyElementOverrides(fernList, 'ferns');
+  applyElementOverrides(mossyLogList, 'mossyLogs');
   applyElementOverrides(pebbleList, 'pebbles');
   applyElementOverrides(underWeedList, 'underwaterWeeds');
   applyElementOverrides(coralList, 'coral');
@@ -1850,16 +1852,54 @@ export function buildWaterEcosystemPropsGroup(
       fernList
     );
   }
-  if (mossyLogList.length > 0) {
+  if (false && mossyLogList.length > 0) {
+    // Real Gruffalo bark + real velvetCushion moss & lichen system blended via world-space normal
+    const gruffaloBark = getSilvanGruffaloBarkTextures('#6E4932', 512);
+    const mossBundle = getMossTextureBundle('velvetCushion');
+    if (gruffaloBark.map) {
+      gruffaloBark.map.wrapS = gruffaloBark.map.wrapT = THREE.RepeatWrapping;
+      gruffaloBark.map.needsUpdate = true;
+    }
+    if (gruffaloBark.normalMap) {
+      gruffaloBark.normalMap.wrapS = gruffaloBark.normalMap.wrapT = THREE.RepeatWrapping;
+      gruffaloBark.normalMap.needsUpdate = true;
+    }
+    if (mossBundle.detailMap) {
+      mossBundle.detailMap.wrapS = mossBundle.detailMap.wrapT = THREE.RepeatWrapping;
+      mossBundle.detailMap.needsUpdate = true;
+    }
+    if (mossBundle.maskMap) {
+      mossBundle.maskMap.wrapS = mossBundle.maskMap.wrapT = THREE.RepeatWrapping;
+      mossBundle.maskMap.needsUpdate = true;
+    }
+
+    const barkUv = uv().mul(vec3(2.4, 1.35, 1.0).xy);
+    const barkSample = texture(gruffaloBark.map, barkUv);
+    const mossUv = uv().mul(vec3(3.2, 2.2, 1.0).xy);
+    const mossDetail = texture(mossBundle.detailMap, mossUv);
+    const mossMaskTex = texture(mossBundle.maskMap, positionWorld.xz.mul(0.85));
+
+    // Grow real moss organically on top-facing surfaces with organic breakup from moss maskMap
+    const upFacing = smoothstep(float(0.18), float(0.76), normalWorld.y);
+    const patchNoise = mossMaskTex.r.mul(0.85).add(sin(positionWorld.x.mul(3.7).add(positionWorld.z.mul(2.9))).mul(0.15));
+    const mossBlend = clamp(upFacing.mul(smoothstep(float(0.28), float(0.72), patchNoise)).mul(1.15), float(0), float(1));
+    const mossTint = mix(color('#2E5C26'), color('#6BA844'), mossDetail.r);
+
+    // Subtle damp darkening along the underside near water
+    const wetDark = mix(float(0.62), float(1.0), smoothstep(float(-0.2), float(0.35), normalWorld.y));
+    const logBarkMat = new MeshStandardNodeMaterial({
+      roughness: 0.88,
+      metalness: 0.02,
+      normalMap: gruffaloBark.normalMap,
+      normalScale: new THREE.Vector2(1.45, 1.45),
+    });
+    logBarkMat.colorNode = mix(barkSample.rgb.mul(wetDark), mossTint, mossBlend);
+    logBarkMat.roughnessNode = mix(float(0.82), float(0.96), mossBlend);
+
     addInstanced(
       'WaterMossyDriftwoodLogs',
       createMossyDriftwoodGeometry(),
-      new THREE.MeshStandardMaterial({
-        color: '#FFFFFF',
-        vertexColors: true,
-        roughness: 0.88,
-        metalness: 0.02,
-      }),
+      logBarkMat,
       mossyLogList
     );
   }

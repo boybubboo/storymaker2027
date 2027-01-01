@@ -92,7 +92,6 @@ const WATER_FLORA_KINDS: WaterEcosystemPropKind[] = [
   'bankWeeds',
   'wildflowers',
   'ferns',
-  'mossyLogs',
   'lilypads',
   'duckweed',
   'underwaterWeeds',

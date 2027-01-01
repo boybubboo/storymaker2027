@@ -62,6 +62,8 @@ import { AudioEngine } from '../../utils/audio/audio';
 import { resolveStoryItemLinkedAssetId } from '../../utils/storySync';
 import {
   IslandTerrain,
+  clearSelectedGrassMask,
+  clearSelectedTextureMask,
   clearSelectedWaterMask,
   createDefaultWaterMakerConfig,
   createInitialTerrain,
@@ -6533,34 +6535,56 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
                           >
                             Isolate
                           </button>
-                          {(() => {
-                            const hasWaterSel = Boolean(
-                              (currentLevel?.terrain?.selectedWaterMask ?? []).some((v) => v > 0.1) ||
-                                (currentLevel?.terrain?.paintedWaterStrokes ?? []).some((s) => s.highlighted) ||
-                                (currentLevel?.terrain?.waterBodies ?? []).some((wb) => wb.highlighted)
-                            );
-                            if (!hasWaterSel) return null;
-                            return (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  store.updateLevel(
-                                    'clear orange water selection',
-                                    (lvl) => ({
-                                      ...lvl,
-                                      terrain: clearSelectedWaterMask(lvl.terrain ?? createInitialTerrain()),
-                                    }),
-                                    true
-                                  );
-                                }}
-                                title="Clear the orange isolated water selection"
-                                className="px-2 py-1 rounded-lg border border-[#F97316] bg-[#F97316]/20 hover:bg-[#F97316] text-[#FDBA74] hover:text-white text-[10px] font-bold flex items-center gap-1 whitespace-nowrap transition-colors"
-                              >
-                                <X size={11} />
-                                <span>Clear Selection</span>
-                              </button>
-                            );
-                          })()}
+                      {(() => {
+                        const hasWaterSel = Boolean(
+                          (currentLevel?.terrain?.selectedWaterMask ?? []).some((v) => v > 0.1) ||
+                            (currentLevel?.terrain?.paintedWaterStrokes ?? []).some((s) => s.highlighted) ||
+                            (currentLevel?.terrain?.waterBodies ?? []).some((wb) => wb.highlighted)
+                        );
+                        const hasGrassSel = Boolean(
+                          (currentLevel?.terrain?.selectedGrassMask ?? []).some((v) => v > 0.1)
+                        );
+                        const hasTexSel = Boolean(
+                          (currentLevel?.terrain?.selectedTextureMask ?? []).some((v) => v > 0.05)
+                        );
+                        const showClearSel =
+                          activeSceneryDomain === 'water'
+                            ? hasWaterSel
+                            : activeSceneryDomain === 'grass'
+                            ? hasGrassSel
+                            : activeSceneryDomain === 'mountains'
+                            ? hasTexSel
+                            : false;
+                        if (!showClearSel) return null;
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              store.updateLevel(
+                                `clear ${activeSceneryDomain} selection`,
+                                (lvl) => {
+                                  const t = lvl.terrain ?? createInitialTerrain();
+                                  return {
+                                    ...lvl,
+                                    terrain:
+                                      activeSceneryDomain === 'water'
+                                        ? clearSelectedWaterMask(t)
+                                        : activeSceneryDomain === 'grass'
+                                        ? clearSelectedGrassMask(t)
+                                        : clearSelectedTextureMask(t),
+                                  };
+                                },
+                                true
+                              );
+                            }}
+                            title="Clear orange isolated selection (sliders return to global)"
+                            className="px-2 py-1 rounded-lg border border-[#F97316] bg-[#F97316]/20 hover:bg-[#F97316] text-[#FDBA74] hover:text-white text-[10px] font-bold flex items-center gap-1 whitespace-nowrap transition-colors"
+                          >
+                            <X size={11} />
+                            <span>Clear Selection</span>
+                          </button>
+                        );
+                      })()}
                         </>
                       ) : (
                         <button

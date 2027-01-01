@@ -3405,18 +3405,27 @@ export function applySelectedTextureElevation(
     ...patch,
   };
 
-  const baseMask =
+  let baseMask =
     terrain.selectedTextureBaselineMask &&
     terrain.selectedTextureBaselineMask.length === cellCount
       ? terrain.selectedTextureBaselineMask
       : terrain.selectedTextureMask;
 
+  // Global-unless-isolated rule: if nothing is painted in orange, automatically target
+  // all painted cells matching the ticked texture across the entire terrain.
   if (!baseMask || baseMask.length !== cellCount || !baseMask.some((v) => v > 0.001)) {
-    return {
+    const autoSel = selectAllTickedTextureCells({
       ...terrain,
       texturePaletteSettings: nextCfg,
-      revision: terrain.revision + 1,
-    };
+    });
+    baseMask = autoSel.selectedTextureBaselineMask ?? autoSel.selectedTextureMask;
+    if (!baseMask || baseMask.length !== cellCount || !baseMask.some((v) => v > 0.001)) {
+      return {
+        ...terrain,
+        texturePaletteSettings: nextCfg,
+        revision: terrain.revision + 1,
+      };
+    }
   }
 
   const baseLayers =

@@ -1010,54 +1010,36 @@ export function createMossyDriftwoodGeometry(): THREE.BufferGeometry {
   const trunkNI = trunkGeo.toNonIndexed();
   trunkGeo.dispose();
   for (const a of Object.keys(trunkNI.attributes)) {
-    if (a !== 'position' && a !== 'normal' && a !== 'color') trunkNI.deleteAttribute(a);
+    if (a !== 'position' && a !== 'normal' && a !== 'color' && a !== 'uv') {
+      trunkNI.deleteAttribute(a);
+    }
   }
   parts.push(trunkNI);
 
-  // Stub broken branch fork
+  // Stub broken branch fork (keep UVs so Gruffalo bark wraps smoothly over the fork too)
   const branchCurve = new THREE.CatmullRomCurve3([
     new THREE.Vector3(0.06, 0.04, 0.02),
     new THREE.Vector3(0.18, 0.14, 0.14),
     new THREE.Vector3(0.28, 0.22, 0.24),
   ]);
   const branchGeo = new THREE.TubeGeometry(branchCurve, 6, 0.055, 6, false);
-  parts.push(prepColorGeo(branchGeo, '#4B3828'));
+  const bNI = branchGeo.toNonIndexed();
   branchGeo.dispose();
-
-  // Soft velvet moss cushions resting along top ridge of driftwood
-  const mossSpots: Array<[number, number, number, number, number, number]> = [
-    [-0.32, 0.11, -0.01, 0.24, 0.065, 0.13],
-    [0.02, 0.14, 0.02, 0.28, 0.075, 0.14],
-    [0.34, 0.12, 0.03, 0.22, 0.06, 0.12],
-  ];
-  const cMossDeep = new THREE.Color('#2E5A27');
-  const cMossLush = new THREE.Color('#5A8E3D');
-  for (const [mx, my, mz, sx, sy, sz] of mossSpots) {
-    const pad = new THREE.SphereGeometry(1.0, 9, 6);
-    pad.scale(sx, sy, sz);
-    const pPos = pad.attributes.position as THREE.BufferAttribute;
-    const pCols = new Float32Array(pPos.count * 3);
-    for (let i = 0; i < pPos.count; i++) {
-      const py = pPos.getY(i);
-      const px = pPos.getX(i);
-      const lump = Math.sin(px * 18.0 + pPos.getZ(i) * 16.0) * 0.012;
-      pPos.setY(i, py + lump);
-      const topF = THREE.MathUtils.clamp(py / Math.max(0.01, sy) * 0.5 + 0.5, 0, 1);
-      tmpC.copy(cMossDeep).lerp(cMossLush, topF);
-      pCols[i * 3] = tmpC.r;
-      pCols[i * 3 + 1] = tmpC.g;
-      pCols[i * 3 + 2] = tmpC.b;
-    }
-    pad.setAttribute('color', new THREE.BufferAttribute(pCols, 3));
-    pad.translate(mx, my, mz);
-    pad.computeVertexNormals();
-    const padNI = pad.toNonIndexed();
-    pad.dispose();
-    for (const a of Object.keys(padNI.attributes)) {
-      if (a !== 'position' && a !== 'normal' && a !== 'color') padNI.deleteAttribute(a);
-    }
-    parts.push(padNI);
+  const bPos = bNI.attributes.position as THREE.BufferAttribute;
+  const bCols = new Float32Array(bPos.count * 3);
+  const cBranch = new THREE.Color('#4B3828');
+  for (let i = 0; i < bPos.count; i++) {
+    bCols[i * 3] = cBranch.r;
+    bCols[i * 3 + 1] = cBranch.g;
+    bCols[i * 3 + 2] = cBranch.b;
   }
+  bNI.setAttribute('color', new THREE.BufferAttribute(bCols, 3));
+  for (const a of Object.keys(bNI.attributes)) {
+    if (a !== 'position' && a !== 'normal' && a !== 'color' && a !== 'uv') {
+      bNI.deleteAttribute(a);
+    }
+  }
+  parts.push(bNI);
 
   return mergePartsSafe(parts);
 }
