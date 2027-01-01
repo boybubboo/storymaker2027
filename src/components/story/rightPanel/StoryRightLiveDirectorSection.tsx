@@ -212,7 +212,7 @@ export const StoryRightLiveDirectorSection: React.FC<
               )}
             </div>
             <p className="text-[10.5px] leading-snug text-slate-600 dark:text-[#9CB0A3] mt-0.5">
-              Drive with ↑↓←→/WASD, press Space near rocks or logs to step over or sit, then compile cleanly to the timeline.
+              Drive with ↑↓←→/WASD, press Space near props to interact, Alt for held-item actions, and 1–5 for pure gestures.
             </p>
           </div>
         </div>
@@ -349,7 +349,25 @@ export const StoryRightLiveDirectorSection: React.FC<
         )}
       </div>
 
-      {/* 2. SPACEBAR ACTION & PROXIMITY TRIGGERS */}
+      {/* 2. CHARACTER STYLE (CONTEXTUAL WALK, IDLE, RUN & ALL 35 STRIDE CONTROLS) */}
+      <StrideBlendPanel
+        characterName={targetChar.name}
+        walkGait={config.walkGait}
+        handling={1 - Math.max(0, Math.min(1, config.inertia))}
+        activeWalkPresetId={config.strideWalkPresetId ?? 'neutral'}
+        activeIdlePresetId={config.strideIdlePresetId ?? 'calm'}
+        activeRunPresetId={config.strideRunPresetId ?? 'neutral'}
+        strideStyle={config.strideStyle}
+        defaultExpanded={true}
+        onApplyGait={(nextGait) => onChangeConfig({ walkGait: nextGait })}
+        onSelectWalkPreset={(presetId) => onChangeConfig({ strideWalkPresetId: presetId })}
+        onSelectIdlePreset={(presetId) => onChangeConfig({ strideIdlePresetId: presetId })}
+        onSelectRunPreset={(presetId) => onChangeConfig({ strideRunPresetId: presetId })}
+        onChangeStrideStyle={(nextStyle) => onChangeConfig({ strideStyle: nextStyle })}
+        onChangeHandling={(h) => onChangeConfig({ inertia: Number((1 - h).toFixed(2)) })}
+      />
+
+      {/* 3. SPACE ACTION, SECONDARY ACTION & PURE GESTURES (1-5) */}
       <div className="p-3 rounded-xl bg-[#D1E2CE]/65 dark:bg-[#0F1C14] border border-[#365B43] space-y-2.5">
         <div className="flex items-center justify-between gap-2">
           <span className="text-[11px] font-black uppercase tracking-wider text-slate-800 dark:text-[#E5ECE6] inline-flex items-center gap-1.5">
@@ -388,9 +406,9 @@ export const StoryRightLiveDirectorSection: React.FC<
         <SliderNumericPair
           label="Proximity Trigger Radius"
           value={config.proximityRadius}
-          min={0.8}
+          min={0.4}
           max={4.5}
-          step={0.1}
+          step={0.05}
           unit="m"
           onChange={(v) => onChangeConfig({ proximityRadius: v })}
         />
@@ -416,6 +434,50 @@ export const StoryRightLiveDirectorSection: React.FC<
           </label>
         </div>
 
+        {/* Auto-Clear Low Obstacles & Secondary Held-Item Key */}
+        <label className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[#E6F0E4] dark:bg-[#15251B] border border-[#2BB673]/50 text-[10.5px] font-extrabold text-slate-800 dark:text-[#E5ECE6] cursor-pointer">
+          <span className="inline-flex items-center gap-1.5">
+            <input
+              type="checkbox"
+              checked={config.autoClearObstacles !== false}
+              onChange={(e) => onChangeConfig({ autoClearObstacles: e.target.checked })}
+              className="accent-[#2BB673]"
+            />
+            <span>Auto-Clear Low Obstacles</span>
+          </span>
+          <span className="text-[9.5px] font-bold text-[#208A56] dark:text-[#6EE7B7]">
+            No Space
+          </span>
+        </label>
+
+        <div className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg bg-[#E6F0E4] dark:bg-[#15251B] border border-[#365B43]/70">
+          <span className="text-[10px] font-bold text-slate-700 dark:text-[#9CB0A3]">
+            Secondary Held-Item Key
+          </span>
+          <div className="inline-flex items-center gap-1">
+            {(
+              [
+                { id: 'Alt', label: 'Alt' },
+                { id: 'KeyF', label: 'F' },
+                { id: 'KeyE', label: 'E' },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => onChangeConfig({ secondaryActionKey: opt.id })}
+                className={`px-2 py-0.5 rounded text-[10px] font-black border transition-colors ${
+                  (config.secondaryActionKey ?? 'Alt') === opt.id
+                    ? 'bg-[#DEC37E] border-[#856A28] text-[#171C18]'
+                    : 'bg-[#D1E2CE]/60 dark:bg-[#0F1C14] border-[#365B43]/70 text-slate-700 dark:text-[#9CB0A3]'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
         <label className="block space-y-1">
           <span className="text-[10px] font-bold text-slate-700 dark:text-[#9CB0A3]">
             Spacebar Fallback (when no prop is nearby)
@@ -437,11 +499,11 @@ export const StoryRightLiveDirectorSection: React.FC<
           </select>
         </label>
 
-        {/* Quick Hotkeys 1-5 */}
+        {/* Pure Gesture Hotkeys 1-5 */}
         <div className="space-y-1">
           <span className="text-[10px] font-black uppercase tracking-wider text-slate-700 dark:text-[#9CB0A3] inline-flex items-center gap-1">
             <Hand size={10} />
-            <span>Quick Action Keys (1–5)</span>
+            <span>Gesture Keys (1–5)</span>
           </span>
           <div className="grid grid-cols-5 gap-1">
             {config.hotkeySlots.map((hk) => (
@@ -495,7 +557,7 @@ export const StoryRightLiveDirectorSection: React.FC<
                 : 'bg-[#E6F0E4] dark:bg-[#15251B] border-[#365B43] text-slate-700 dark:text-[#9CB0A3]'
             }`}
           >
-            Camera Dir (Alt Back)
+            Camera Dir (B Back)
           </button>
         </div>
 
@@ -515,6 +577,19 @@ export const StoryRightLiveDirectorSection: React.FC<
               {preset.shortLabel}
             </button>
           ))}
+        </div>
+
+        {/* Continuous Crouch Depth (0..1) */}
+        <div className="pt-1 border-t border-[#365B43]/35">
+          <SliderNumericPair
+            label="Crouch Depth (Posture)"
+            value={Math.round((config.crouchDepth ?? 0) * 100)}
+            min={0}
+            max={100}
+            step={5}
+            unit="%"
+            onChange={(v) => onChangeConfig({ crouchDepth: v / 100 })}
+          />
         </div>
 
         <div className="space-y-2">
@@ -662,14 +737,6 @@ export const StoryRightLiveDirectorSection: React.FC<
           )}
         </div>
       </div>
-
-      {/* 3b. STRIDE STYLE & BLEND (MIT jakey/stride v0.2.2) */}
-      <StrideBlendPanel
-        walkGait={config.walkGait}
-        handling={1 - Math.max(0, Math.min(1, config.inertia))}
-        onApplyGait={(nextGait) => onChangeConfig({ walkGait: nextGait })}
-        onChangeHandling={(h) => onChangeConfig({ inertia: Number((1 - h).toFixed(2)) })}
-      />
 
       {/* 4. NATURAL GAZE & LIVING MOTION */}
       <div className="p-3 rounded-xl bg-[#D1E2CE]/65 dark:bg-[#0F1C14] border border-[#365B43] space-y-2.5">

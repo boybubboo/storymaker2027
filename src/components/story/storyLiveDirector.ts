@@ -23,6 +23,12 @@ import {
 import { STAGE_SENSE_TAG_META, type StageSenseScannedTarget } from './storyStageSense';
 import { stageSenseTargetToBounds } from './storyStageSenseBridge';
 import { DEFAULT_STORY_WALK_GAIT } from './storyWalkGait';
+import {
+  chooseStrideJumpClip,
+  getStrideJumpDuration,
+  sampleStrideJumpRoot,
+  type StrideJumpClipKey,
+} from '../../motion/strideJumpPlayer';
 
 export type LiveDirectorMode = 'off' | 'rehearse' | 'countdown' | 'record';
 export type LiveDirectorPassMask = 'fullBody' | 'armsOnly' | 'headFace';
@@ -39,6 +45,9 @@ export type LiveDirectorContextActionKind =
   | 'jump'
   | 'wave'
   | 'talk'
+  | 'point'
+  | 'shrug'
+  | 'laugh'
   | 'dance'
   | 'attack';
 
@@ -61,7 +70,7 @@ export interface LiveDirectorConfig {
   turnSpeed: number; // 0.35..2.2 (multiplier on human pivot/arc angular rate)
   turnSmoothing: number; // 0..1 (gradual spring ease, head/shoulder lead & back-foot pivot feel)
   recordSpeed: LiveDirectorRecordSpeed;
-  proximityRadius: number; // meters (0.8..4.5)
+  proximityRadius: number; // meters (0.4..4.5)
   autoAlignWarp: boolean;
   autoStepHeightFit: boolean;
   fallbackSpaceAction: Exclude<
@@ -77,14 +86,24 @@ export interface LiveDirectorConfig {
   /** Priority zero-slide foot lock: caps movement speed to physical stride reach and drives root from locked stance foot */
   noSlideFootLock: boolean;
   walkGait: StoryWalkGaitSettings;
+  strideWalkPresetId?: string;
+  strideIdlePresetId?: string;
+  strideRunPresetId?: string;
+  strideStyle?: Record<string, number>;
+  /** Continuous crouch depth (0 = standing, 1 = full crouch) */
+  crouchDepth?: number;
+  /** Automatically step over low obstacles while walking toward them without pressing Space */
+  autoClearObstacles?: boolean;
+  /** Secondary key for held-object actions (default 'Alt') */
+  secondaryActionKey?: 'Alt' | 'KeyF' | 'KeyE';
 }
 
 export const DEFAULT_LIVE_DIRECTOR_HOTKEYS: LiveDirectorHotkeySlot[] = [
   { key: '1', action: 'wave', label: 'Wave', upperBodyOnly: true },
-  { key: '2', action: 'talk', label: 'Gesture / Talk', upperBodyOnly: true },
-  { key: '3', action: 'jump', label: 'Hop / Jump', upperBodyOnly: false },
-  { key: '4', action: 'sit', label: 'Sit / Stand', upperBodyOnly: false },
-  { key: '5', action: 'dance', label: 'Celebrate', upperBodyOnly: false },
+  { key: '2', action: 'talk', label: 'Talk', upperBodyOnly: true },
+  { key: '3', action: 'point', label: 'Point', upperBodyOnly: true },
+  { key: '4', action: 'shrug', label: 'Shrug', upperBodyOnly: true },
+  { key: '5', action: 'laugh', label: 'Laugh', upperBodyOnly: true },
 ];
 
 export function createDefaultLiveDirectorConfig(
@@ -102,7 +121,7 @@ export function createDefaultLiveDirectorConfig(
     turnSpeed: 1.0,
     turnSmoothing: 0.62,
     recordSpeed: 1.0,
-    proximityRadius: 2.35,
+    proximityRadius: 1.1,
     autoAlignWarp: true,
     autoStepHeightFit: true,
     fallbackSpaceAction: 'jump',
@@ -114,6 +133,12 @@ export function createDefaultLiveDirectorConfig(
     terrainFootIk: true,
     noSlideFootLock: true,
     walkGait: { ...DEFAULT_STORY_WALK_GAIT, ...(walkGait ?? {}) },
+    strideWalkPresetId: 'neutral',
+    strideIdlePresetId: 'calm',
+    strideRunPresetId: 'neutral',
+    crouchDepth: 0,
+    autoClearObstacles: true,
+    secondaryActionKey: 'Alt',
   };
 }
 
@@ -143,6 +168,13 @@ export function extractLiveDirectorDefaults(
     terrainFootIk: config.terrainFootIk,
     noSlideFootLock: config.noSlideFootLock,
     walkGait: { ...config.walkGait },
+    strideWalkPresetId: config.strideWalkPresetId ?? 'neutral',
+    strideIdlePresetId: config.strideIdlePresetId ?? 'calm',
+    strideRunPresetId: config.strideRunPresetId ?? 'neutral',
+    ...(config.strideStyle ? { strideStyle: { ...config.strideStyle } } : {}),
+    crouchDepth: config.crouchDepth ?? 0,
+    autoClearObstacles: config.autoClearObstacles ?? true,
+    secondaryActionKey: config.secondaryActionKey ?? 'Alt',
   };
 }
 
@@ -177,6 +209,25 @@ export function applyLiveDirectorDefaults(
     walkGait: saved.walkGait
       ? { ...base.walkGait, ...saved.walkGait }
       : { ...base.walkGait },
+    ...(saved.strideWalkPresetId !== undefined
+      ? { strideWalkPresetId: saved.strideWalkPresetId }
+      : {}),
+    ...(saved.strideIdlePresetId !== undefined
+      ? { strideIdlePresetId: saved.strideIdlePresetId }
+      : {}),
+    ...(saved.strideRunPresetId !== undefined
+      ? { strideRunPresetId: saved.strideRunPresetId }
+      : {}),
+    ...(saved.strideStyle ? { strideStyle: { ...saved.strideStyle } } : {}),
+    ...(typeof saved.crouchDepth === 'number'
+      ? { crouchDepth: clampNum(saved.crouchDepth, 0, 1) }
+      : {}),
+    ...(typeof saved.autoClearObstacles === 'boolean'
+      ? { autoClearObstacles: saved.autoClearObstacles }
+      : {}),
+    ...(saved.secondaryActionKey !== undefined
+      ? { secondaryActionKey: saved.secondaryActionKey }
+      : {}),
   };
 }
 
@@ -237,6 +288,8 @@ export interface LiveDirectorActiveAction {
   elapsedSec: number;
   /** Optional sculpted puppet pose timeline (e.g. obstacle-fitted step-over or sit) */
   poseFrames?: TimedPuppetPoseFrame[];
+  /** Authentic Stride v0.2.2 jump clip key (`Jump`, `Hop`, `Leap`, `Bound`) driving live pose & root arc */
+  strideClipKey?: StrideJumpClipKey;
 }
 
 export interface LiveDirectorRecordedSample {
@@ -286,6 +339,19 @@ export interface LiveDirectorRuntimeState {
     durationSec: number;
   } | null;
   nearestCandidate: LiveDirectorProximityCandidate | null;
+  /** Currently carried prop (set after picking up an interactive item) */
+  carriedItemId?: string;
+  carriedItemName?: string;
+  /** Active secondary held-item action state (press-and-hold wind-up -> release, or single-press) */
+  secondaryAction?: {
+    phase: 'holding' | 'releasing';
+    kind: 'throw' | 'poke' | 'swing' | 'raise' | 'custom';
+    mode: 'singlePress' | 'holdRelease';
+    elapsedSec: number;
+    durationSec: number;
+    label: string;
+    itemId?: string;
+  } | null;
   /** Smoothly damped head additive pose [tiltFBDeg, turnLRDeg, tiltLRDeg] */
   headPoseDeg: [number, number, number];
   /** Smooth eye saccade timer */
@@ -358,6 +424,7 @@ export function createLiveDirectorRuntime(
     activeAction: null,
     upperGesture: null,
     nearestCandidate: null,
+    secondaryAction: null,
     headPoseDeg: [0, 0, 0],
     saccadeClockSec: 0,
     recordedSamples: [],
@@ -670,7 +737,7 @@ export function findBestProximityTrigger(params: {
   }
 
   let best: LiveDirectorProximityCandidate | null = null;
-  const maxDist = Math.max(0.8, proximityRadius);
+  const maxDist = Math.max(0.4, proximityRadius);
 
   for (const target of stageSenseTargets) {
     const effectiveTags =
@@ -683,7 +750,14 @@ export function findBestProximityTrigger(params: {
     const horizDist = Math.hypot(dx, dz);
     const radiusPad = Math.max(target.size[0], target.size[2]) * 0.5;
     const surfaceDist = Math.max(0, horizDist - radiusPad);
-    if (surfaceDist > maxDist) continue;
+    const sourceItem =
+      target.sourceKind === 'sceneItem'
+        ? sceneItems.find((it) => it.id === target.sourceId)
+        : undefined;
+    const effectiveMaxDist = sourceItem?.propSetup?.primaryTriggerRadius
+      ? Math.max(0.4, sourceItem.propSetup.primaryTriggerRadius)
+      : maxDist;
+    if (surfaceDist > effectiveMaxDist) continue;
 
     const dirX = horizDist > 1e-4 ? dx / horizDist : fwdX;
     const dirZ = horizDist > 1e-4 ? dz / horizDist : fwdZ;
@@ -692,17 +766,23 @@ export function findBestProximityTrigger(params: {
 
     // Score each eligible tag on this target
     for (const tag of effectiveTags) {
-      let score = (1 - surfaceDist / maxDist) * 1.4;
+      let score = (1 - surfaceDist / Math.max(0.4, effectiveMaxDist)) * 1.4;
+      let reportedDist = surfaceDist;
       let entryPosXZ: [number, number] = [actorPos[0], actorPos[2]];
       let exitPosXZ: [number, number] = [actorPos[0], actorPos[2]];
       let entryYawRad = actorYawRad;
       let clearance: ObstacleClearanceAssessment | undefined;
 
       if (tag === 'sit') {
+        // Measure sit reach from the contact pin using the seat's narrow depth (not a long log's full half-length)
+        const seatPad = Math.min(target.size[0], target.size[2]) * 0.5;
+        const sitSurfaceDist = Math.max(0, horizDist - seatPad);
+        if (sitSurfaceDist > Math.min(effectiveMaxDist, 1.9)) continue;
+        reportedDist = sitSurfaceDist;
+        score = (1 - sitSurfaceDist / Math.max(0.4, effectiveMaxDist)) * 1.4;
         // Huge natural bonus when facing AWAY from the log/stump (backed up right in front of it!)
         const backFacingBonus = facingDot < -0.15 ? 1.45 + (-facingDot) * 0.9 : 0.25;
         const reverseBonus = isReversing ? 0.85 : 0;
-        if (surfaceDist > Math.min(maxDist, 1.9)) continue;
         score += backFacingBonus + reverseBonus;
 
         // Respect the animator's exact backed-up placement in front of the log — NEVER force a
@@ -770,7 +850,7 @@ export function findBestProximityTrigger(params: {
           actionKind: tag,
           label: `${meta.label} · ${target.name}`,
           accentHex: meta.colorHex,
-          distance: Number(surfaceDist.toFixed(2)),
+          distance: Number(reportedDist.toFixed(2)),
           score,
           entryPosXZ,
           entryYawRad,
@@ -795,6 +875,7 @@ export function triggerLiveDirectorAction(params: {
   upperBodyOnly?: boolean;
   sampleGroundY: (x: number, z: number) => number;
   legLengthMeters?: number;
+  hasMoveInput?: boolean;
 }): boolean {
   const {
     runtime,
@@ -803,26 +884,40 @@ export function triggerLiveDirectorAction(params: {
     upperBodyOnly = false,
     sampleGroundY,
     legLengthMeters = 0.86,
+    hasMoveInput,
   } = params;
 
-  // Pass 2 (armsOnly) or upper-body hotkey fires a non-blocking upper-body gesture while walking!
-  if (
-    config.passMask === 'armsOnly' ||
-    (upperBodyOnly && forcedAction && (forcedAction === 'wave' || forcedAction === 'talk' || forcedAction === 'dance'))
-  ) {
+  // Pass 2 (armsOnly) or upper-body hotkey fires a non-blocking gesture while walking or idling!
+  const isGestureKind =
+    forcedAction === 'wave' ||
+    forcedAction === 'talk' ||
+    forcedAction === 'point' ||
+    forcedAction === 'shrug' ||
+    forcedAction === 'laugh' ||
+    forcedAction === 'dance';
+  if (config.passMask === 'armsOnly' || (upperBodyOnly && isGestureKind)) {
     const gestureAct = forcedAction ?? 'wave';
+    const labelMap: Record<string, string> = {
+      wave: 'Wave',
+      talk: 'Talk',
+      point: 'Point',
+      shrug: 'Shrug',
+      laugh: 'Laugh',
+      dance: 'Celebrate',
+    };
+    const durMap: Record<string, number> = {
+      wave: 1.45,
+      talk: 1.7,
+      point: 1.25,
+      shrug: 1.15,
+      laugh: 1.6,
+      dance: 1.65,
+    };
     runtime.upperGesture = {
       action: gestureAct,
-      label:
-        gestureAct === 'wave'
-          ? 'Wave'
-          : gestureAct === 'talk'
-          ? 'Gesture / Talk'
-          : gestureAct === 'dance'
-          ? 'Celebrate'
-          : 'Action',
+      label: labelMap[gestureAct] ?? 'Action',
       elapsedSec: 0,
-      durationSec: gestureAct === 'wave' ? 1.45 : gestureAct === 'talk' ? 1.7 : 1.6,
+      durationSec: durMap[gestureAct] ?? 1.4,
     };
     return true;
   }
@@ -952,20 +1047,44 @@ export function triggerLiveDirectorAction(params: {
     return true;
   }
 
+  if (act === 'jump') {
+    const horizSpeed = Math.hypot(runtime.velXZ[0], runtime.velXZ[1]);
+    const movingNow = hasMoveInput ?? horizSpeed >= 0.2;
+    const strideClipKey = chooseStrideJumpClip(horizSpeed, movingNow);
+    const jumpDur = getStrideJumpDuration(strideClipKey);
+    const fullRoot = sampleStrideJumpRoot(strideClipKey, jumpDur, legLengthMeters);
+    const endX = runtime.pos[0] + Math.sin(runtime.yawRad) * fullRoot.forwardTravelMeters;
+    const endZ = runtime.pos[2] + Math.cos(runtime.yawRad) * fullRoot.forwardTravelMeters;
+    const endY = sampleGroundY(endX, endZ);
+
+    runtime.activeAction = {
+      id: `act_${uid()}`,
+      kind: 'jump',
+      label: strideClipKey,
+      upperBodyOnly: false,
+      startPos: [...runtime.pos],
+      entryPos: [...runtime.pos],
+      endPos: [endX, endY, endZ],
+      startYawRad: runtime.yawRad,
+      entryYawRad: runtime.yawRad,
+      endYawRad: runtime.yawRad,
+      warpDurationSec: 0,
+      actionDurationSec: jumpDur,
+      elapsedSec: 0,
+      strideClipKey,
+    };
+    runtime.phase = 'actionActive';
+    return true;
+  }
+
   const dur =
-    act === 'jump'
-      ? 0.68
-      : act === 'wave'
+    act === 'wave'
       ? 1.35
       : act === 'talk'
       ? 1.5
       : act === 'dance'
       ? 1.8
       : 0.75;
-  const fwdDist = act === 'jump' ? Math.hypot(runtime.velXZ[0], runtime.velXZ[1]) * 0.55 : 0;
-  const endX = runtime.pos[0] + Math.sin(runtime.yawRad) * fwdDist;
-  const endZ = runtime.pos[2] + Math.cos(runtime.yawRad) * fwdDist;
-  const endY = sampleGroundY(endX, endZ);
 
   runtime.activeAction = {
     id: `act_${uid()}`,
@@ -974,7 +1093,7 @@ export function triggerLiveDirectorAction(params: {
     upperBodyOnly: false,
     startPos: [...runtime.pos],
     entryPos: [...runtime.pos],
-    endPos: [endX, endY, endZ],
+    endPos: [...runtime.pos],
     startYawRad: runtime.yawRad,
     entryYawRad: runtime.yawRad,
     endYawRad: runtime.yawRad,
@@ -998,6 +1117,9 @@ function actionKindToClipSlot(kind: LiveDirectorContextActionKind): CustomClipSl
     case 'wave':
       return 'wave';
     case 'talk':
+    case 'point':
+    case 'shrug':
+    case 'laugh':
       return 'talk';
     case 'dance':
       return 'dance';
@@ -1010,6 +1132,180 @@ function actionKindToClipSlot(kind: LiveDirectorContextActionKind): CustomClipSl
     default:
       return 'walk';
   }
+}
+
+function evaluateUpperGesturePose(
+  action: LiveDirectorContextActionKind,
+  elapsedSec: number,
+  durationSec: number
+): Partial<Record<StoryPuppetPartId, StoryPuppetJointPose>> | null {
+  const u = clampNum(elapsedSec / Math.max(0.2, durationSec), 0, 1);
+  const env = Math.sin(u * Math.PI);
+  if (action === 'point') {
+    const reach = smoothstep01(Math.min(1, u / 0.25)) * smoothstep01(Math.min(1, (1 - u) / 0.3));
+    return {
+      rightArm: jp(-78 * reach, 6 * reach, -8 * reach),
+      rightLowerArm: jp(-10 * reach, 0, 0),
+      torso: jp(4 * reach, -10 * reach, 0),
+      head: jp(-2 * reach, -8 * reach, 0),
+    };
+  }
+  if (action === 'shrug') {
+    const lift = smoothstep01(Math.min(1, u / 0.28)) * smoothstep01(Math.min(1, (1 - u) / 0.32));
+    return {
+      leftArm: jp(-18 * lift, -10 * lift, 32 * lift),
+      rightArm: jp(-18 * lift, 10 * lift, -32 * lift),
+      leftLowerArm: jp(-78 * lift, -18 * lift, 0),
+      rightLowerArm: jp(-78 * lift, 18 * lift, 0),
+      head: jp(-4 * lift, 0, 9 * lift),
+      torso: jp(-3 * lift, 0, 0),
+    };
+  }
+  if (action === 'laugh') {
+    const shake = Math.sin(elapsedSec * 16) * env;
+    return {
+      torso: jp(-14 * env + shake * 4, 0, shake * 2),
+      head: jp(-18 * env + shake * 5, 0, shake * 3),
+      leftArm: jp(-24 * env, 0, 14 * env),
+      rightArm: jp(-24 * env, 0, -14 * env),
+      leftLowerArm: jp(-64 * env, 0, 0),
+      rightLowerArm: jp(-64 * env, 0, 0),
+    };
+  }
+  return null;
+}
+
+function evaluateSecondaryActionPose(
+  sec: NonNullable<LiveDirectorRuntimeState['secondaryAction']>
+): Partial<Record<StoryPuppetPartId, StoryPuppetJointPose>> {
+  const u = clampNum(sec.elapsedSec / Math.max(0.15, sec.durationSec), 0, 1);
+  if (sec.phase === 'holding') {
+    const wind = smoothstep01(Math.min(1, sec.elapsedSec / 0.26));
+    if (sec.kind === 'throw') {
+      return {
+        torso: jp(-8 * wind, 28 * wind, 0),
+        rightArm: jp(-132 * wind, 18 * wind, -28 * wind),
+        rightLowerArm: jp(-64 * wind, 0, 0),
+        leftArm: jp(-34 * wind, 0, 22 * wind),
+        head: jp(-4 * wind, -14 * wind, 0),
+      };
+    }
+    if (sec.kind === 'raise') {
+      return {
+        rightArm: jp(-148 * wind, 0, -10 * wind),
+        rightLowerArm: jp(-18 * wind, 0, 0),
+      };
+    }
+    return {
+      torso: jp(-5 * wind, 18 * wind, 0),
+      rightArm: jp(-68 * wind, 12 * wind, -18 * wind),
+      rightLowerArm: jp(-72 * wind, 0, 0),
+    };
+  }
+  const snap = Math.sin(u * Math.PI);
+  if (sec.kind === 'throw') {
+    return {
+      torso: jp(22 * snap, -30 * snap, 0),
+      rightArm: jp(-42 * (1 - u) + 18 * u, -16 * snap, -8 * snap),
+      rightLowerArm: jp(-18 * (1 - u), 0, 0),
+      leftArm: jp(24 * snap, 0, 16 * snap),
+    };
+  }
+  if (sec.kind === 'poke') {
+    const thrust = Math.sin(u * Math.PI);
+    return {
+      torso: jp(10 * thrust, -14 * thrust, 0),
+      rightArm: jp(-86 * thrust, -6 * thrust, 0),
+      rightLowerArm: jp(-8 * (1 - thrust), 0, 0),
+    };
+  }
+  if (sec.kind === 'swing') {
+    const sweep = Math.sin(u * Math.PI);
+    return {
+      torso: jp(8 * sweep, -36 * u + 20 * (1 - u), 0),
+      rightArm: jp(-76 * sweep, -42 * u + 32 * (1 - u), -14 * sweep),
+      rightLowerArm: jp(-22 * sweep, 0, 0),
+    };
+  }
+  return {
+    rightArm: jp(-130 * snap, 0, -8 * snap),
+    rightLowerArm: jp(-20 * snap, 0, 0),
+  };
+}
+
+/**
+ * Triggers the held-object secondary action (e.g. Alt key).
+ * Supports both `holdRelease` (wind arm back until released) and `singlePress` (e.g. poke).
+ */
+export function triggerLiveDirectorSecondaryPress(params: {
+  runtime: LiveDirectorRuntimeState;
+  sceneItems?: StorySceneItem[];
+}): boolean {
+  const { runtime, sceneItems = [] } = params;
+  if (runtime.activeAction || runtime.isSeated) return false;
+  const item = runtime.carriedItemId
+    ? sceneItems.find((it) => it.id === runtime.carriedItemId)
+    : undefined;
+  const secCfg = item?.propSetup?.secondaryAction;
+  const kind = secCfg?.enabled ? secCfg.kind : 'poke';
+  const mode = secCfg?.enabled ? secCfg.mode : 'singlePress';
+  const label =
+    mode === 'holdRelease'
+      ? secCfg?.holdLabel || (kind === 'throw' ? 'Winding Throw' : `Holding ${kind}`)
+      : secCfg?.label || kind.charAt(0).toUpperCase() + kind.slice(1);
+
+  if (mode === 'holdRelease') {
+    runtime.secondaryAction = {
+      phase: 'holding',
+      kind,
+      mode,
+      elapsedSec: 0,
+      durationSec: 0.45,
+      label,
+      itemId: item?.id,
+    };
+  } else {
+    runtime.secondaryAction = {
+      phase: 'releasing',
+      kind,
+      mode,
+      elapsedSec: 0,
+      durationSec: kind === 'swing' ? 0.56 : 0.46,
+      label,
+      itemId: item?.id,
+    };
+  }
+  return true;
+}
+
+/**
+ * Completes a `holdRelease` secondary action when the key is let go (e.g., releasing Alt throws the stick).
+ */
+export function releaseLiveDirectorSecondary(params: {
+  runtime: LiveDirectorRuntimeState;
+  sceneItems?: StorySceneItem[];
+}): { releasedThrowItemId?: string } {
+  const { runtime, sceneItems = [] } = params;
+  const sec = runtime.secondaryAction;
+  if (!sec || sec.phase !== 'holding') return {};
+  const item = sec.itemId ? sceneItems.find((it) => it.id === sec.itemId) : undefined;
+  const secCfg = item?.propSetup?.secondaryAction;
+  runtime.secondaryAction = {
+    phase: 'releasing',
+    kind: sec.kind,
+    mode: sec.mode,
+    elapsedSec: 0,
+    durationSec: sec.kind === 'throw' ? 0.58 : 0.48,
+    label: secCfg?.releaseLabel || (sec.kind === 'throw' ? 'Throw!' : sec.kind),
+    itemId: sec.itemId,
+  };
+  if (sec.kind === 'throw' && runtime.carriedItemId) {
+    const thrownId = runtime.carriedItemId;
+    runtime.carriedItemId = undefined;
+    runtime.carriedItemName = undefined;
+    return { releasedThrowItemId: thrownId };
+  }
+  return {};
 }
 
 /**
@@ -1128,6 +1424,33 @@ export function stepLiveDirectorFrame(params: {
           runtime.pos[1] = lerpNum(act.entryPos[1], act.endPos[1], backEase);
           const dyawSit = wrapAngleRad(act.endYawRad - act.entryYawRad);
           runtime.yawRad = wrapAngleRad(act.entryYawRad + dyawSit * backEase);
+        } else if (act.kind === 'jump' && act.strideClipKey) {
+          // Drive exact root travel & pelvis height arc from Jakey's Stride clip
+          const localElapsed = Math.max(0, act.elapsedSec - act.warpDurationSec);
+          const rootSample = sampleStrideJumpRoot(
+            act.strideClipKey,
+            localElapsed,
+            legLengthMeters
+          );
+          const fwdX = Math.sin(act.entryYawRad);
+          const fwdZ = Math.cos(act.entryYawRad);
+          const rightX = Math.cos(act.entryYawRad);
+          const rightZ = -Math.sin(act.entryYawRad);
+          runtime.pos[0] =
+            act.entryPos[0] +
+            fwdX * rootSample.forwardTravelMeters +
+            rightX * rootSample.sideTravelMeters;
+          runtime.pos[2] =
+            act.entryPos[2] +
+            fwdZ * rootSample.forwardTravelMeters +
+            rightZ * rootSample.sideTravelMeters;
+          const groundY = sampleGroundY(runtime.pos[0], runtime.pos[2]);
+          runtime.pos[1] = groundY + rootSample.hipHeightDeltaMeters;
+          runtime.yawRad = act.entryYawRad;
+          runtime.phase = 'actionActive';
+          // Keep clean 'idle' underneath while StrideJumpRetargeter drives the full body pose
+          outSlot = 'idle';
+          outAnimTimeSec = runtime.saccadeClockSec;
         } else {
           const eased = smoothstep01(au);
           runtime.pos[0] = lerpNum(act.entryPos[0], act.endPos[0], eased);
@@ -1155,10 +1478,10 @@ export function stepLiveDirectorFrame(params: {
 
           const dyaw = wrapAngleRad(act.endYawRad - act.entryYawRad);
           runtime.yawRad = wrapAngleRad(act.entryYawRad + dyaw * eased);
+          runtime.phase = act.kind === 'standUp' ? 'standUp' : 'actionActive';
+          outSlot = actionKindToClipSlot(act.kind);
+          outAnimTimeSec = au * act.actionDurationSec;
         }
-        runtime.phase = act.kind === 'standUp' ? 'standUp' : 'actionActive';
-        outSlot = actionKindToClipSlot(act.kind);
-        outAnimTimeSec = au * act.actionDurationSec;
 
         if (act.poseFrames && outSlot !== 'sit') {
           let poseSampleU = au;
@@ -1295,6 +1618,29 @@ export function stepLiveDirectorFrame(params: {
               Math.cos(runtime.yawRad) * carrySpd,
             ];
             runtime.phase = carrySpd > 0.1 ? 'walk' : 'idle';
+          } else if (act.kind === 'pickup') {
+            if (act.targetId) {
+              runtime.carriedItemId = act.targetId;
+              runtime.carriedItemName = act.targetName ?? 'Item';
+            }
+            runtime.phase = 'idle';
+          } else if (act.kind === 'jump' && act.strideClipKey) {
+            runtime.pos[1] = sampleGroundY(runtime.pos[0], runtime.pos[2]);
+            const stillMoving = Boolean(input.forward || input.left || input.right);
+            if (stillMoving && act.strideClipKey !== 'Jump') {
+              const carrySpd =
+                input.run || act.strideClipKey === 'Leap' || act.strideClipKey === 'Bound'
+                  ? config.runSpeed * 0.85
+                  : config.walkSpeed * 0.9;
+              runtime.velXZ = [
+                Math.sin(runtime.yawRad) * carrySpd,
+                Math.cos(runtime.yawRad) * carrySpd,
+              ];
+              runtime.phase = input.run ? 'run' : 'walk';
+            } else {
+              runtime.velXZ = [0, 0];
+              runtime.phase = 'idle';
+            }
           } else {
             runtime.phase = 'idle';
           }
@@ -1656,6 +2002,23 @@ export function stepLiveDirectorFrame(params: {
       stageSenseTargets,
       sceneItems,
     });
+
+    // Optional Auto-Clear Low Obstacles: automatically step over low obstacles while walking toward them
+    if (
+      config.autoClearObstacles &&
+      !runtime.activeAction &&
+      !runtime.isSeated &&
+      input.forward &&
+      runtime.nearestCandidate?.actionKind === 'stepOver' &&
+      runtime.nearestCandidate.distance < 0.72
+    ) {
+      triggerLiveDirectorAction({
+        runtime,
+        config,
+        sampleGroundY,
+        legLengthMeters,
+      });
+    }
   }
 
   // 3. Natural Head & Eye Gaze (Lazy World-Space Follow, Reverse Glance, Cursor Aim, Micro-Saccades)
@@ -1736,12 +2099,53 @@ export function stepLiveDirectorFrame(params: {
     tiltLRDeg: Number(runtime.headPoseDeg[2].toFixed(2)),
   };
 
-  // Overlay active upper-body gesture slot if running while idle/walking
-  if (runtime.upperGesture && !runtime.activeAction && config.passMask === 'fullBody') {
-    if (runtime.phase === 'idle') {
+  // Advance active secondary held-item action timer
+  if (runtime.secondaryAction) {
+    runtime.secondaryAction.elapsedSec += dt;
+    if (
+      runtime.secondaryAction.phase === 'releasing' &&
+      runtime.secondaryAction.elapsedSec >= runtime.secondaryAction.durationSec
+    ) {
+      runtime.secondaryAction = null;
+    }
+  }
+
+  // Layer continuous crouch depth (0..1) cleanly when standing or walking (not during seated/actions)
+  const crouchDepth = clampNum(config.crouchDepth ?? 0, 0, 1);
+  if (crouchDepth > 0.02 && !runtime.isSeated && !runtime.activeAction) {
+    const cDrop = -0.26 * crouchDepth;
+    const cPose: Partial<Record<StoryPuppetPartId, StoryPuppetJointPose>> = {
+      hips: jp(0, 0, 0, 0, Number(cDrop.toFixed(3)), 0),
+      torso: jp(Number((18 * crouchDepth).toFixed(1)), 0, 0),
+      head: jp(Number((-12 * crouchDepth).toFixed(1)), 0, 0),
+      leftLeg: jp(Number((-28 * crouchDepth).toFixed(1)), 0, 0),
+      rightLeg: jp(Number((-28 * crouchDepth).toFixed(1)), 0, 0),
+      leftLowerLeg: jp(Number((48 * crouchDepth).toFixed(1)), 0, 0),
+      rightLowerLeg: jp(Number((48 * crouchDepth).toFixed(1)), 0, 0),
+    };
+    puppetPose = puppetPose ? { ...puppetPose, ...cPose } : cPose;
+  }
+
+  // Overlay active upper-body gesture slot & custom gesture pose (point/shrug/laugh)
+  if (runtime.upperGesture && !runtime.activeAction) {
+    if (config.passMask === 'fullBody' && runtime.phase === 'idle') {
       outSlot = actionKindToClipSlot(runtime.upperGesture.action);
       outAnimTimeSec = runtime.upperGesture.elapsedSec;
     }
+    const gPose = evaluateUpperGesturePose(
+      runtime.upperGesture.action,
+      runtime.upperGesture.elapsedSec,
+      runtime.upperGesture.durationSec
+    );
+    if (gPose) {
+      puppetPose = puppetPose ? { ...puppetPose, ...gPose } : gPose;
+    }
+  }
+
+  // Layer active held-object secondary action (wind-up / throw / poke / swing / raise)
+  if (runtime.secondaryAction && !runtime.activeAction) {
+    const sPose = evaluateSecondaryActionPose(runtime.secondaryAction);
+    puppetPose = puppetPose ? { ...puppetPose, ...sPose } : sPose;
   }
 
   // 4. Record performance sample into lightweight buffer when Recording
@@ -1777,12 +2181,34 @@ export function stepLiveDirectorFrame(params: {
   // 5. Build crisp non-recorded HUD trigger prompt
   let hudPromptText = '';
   let hudPromptAccent = '#DEC37E';
-  if (runtime.isSeated) {
+  const secKeyLabel =
+    config.secondaryActionKey === 'KeyF'
+      ? 'F'
+      : config.secondaryActionKey === 'KeyE'
+      ? 'E'
+      : 'ALT';
+  if (runtime.secondaryAction) {
+    hudPromptText =
+      runtime.secondaryAction.phase === 'holding'
+        ? `[Release ${secKeyLabel}] ${runtime.secondaryAction.label}`
+        : runtime.secondaryAction.label;
+    hudPromptAccent = '#DEC37E';
+  } else if (runtime.isSeated) {
     hudPromptText = `[SPACE] Stand Up${runtime.seatedPropName ? ` · ${runtime.seatedPropName}` : ''}`;
     hudPromptAccent = '#CF8B57';
   } else if (runtime.nearestCandidate) {
     hudPromptText = `[SPACE] ${runtime.nearestCandidate.label}`;
     hudPromptAccent = runtime.nearestCandidate.accentHex;
+  } else if (runtime.carriedItemId) {
+    const heldItem = sceneItems?.find((it) => it.id === runtime.carriedItemId);
+    const heldSec = heldItem?.propSetup?.secondaryAction;
+    const heldHint = heldSec?.enabled
+      ? heldSec.mode === 'holdRelease'
+        ? `Hold ${secKeyLabel} to ${heldSec.holdLabel ?? heldSec.kind}`
+        : `Tap ${secKeyLabel} to ${heldSec.label ?? heldSec.kind}`
+      : `Tap ${secKeyLabel} to Poke`;
+    hudPromptText = `Holding ${runtime.carriedItemName ?? 'Item'} · [${heldHint}]`;
+    hudPromptAccent = '#6398B5';
   } else {
     const fb = config.fallbackSpaceAction;
     hudPromptText = `[SPACE] ${fb.charAt(0).toUpperCase() + fb.slice(1)}`;

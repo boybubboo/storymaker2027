@@ -158,6 +158,11 @@ import {
 } from './storyStageSense';
 import { StoryStageSenseVisuals } from './storyStageSenseVisuals';
 import { computeTerrainFootIkPose } from './storyTerrainFootIk';
+import { evaluateIdleStyleMotion } from '../../motion/strideAdapter';
+import {
+  computeStrideJumpBlendWeight,
+  StrideJumpRetargeter,
+} from '../../motion/strideJumpPlayer';
 import {
   resolveAnchorBoneBinding,
   SpringBoneRuntime,
@@ -254,8 +259,10 @@ import type { HeadPuppetSettings } from './rightPanel/StoryRightFaceStudio';
 import {
   compileLiveDirectorTake,
   createLiveDirectorRuntime,
+  releaseLiveDirectorSecondary,
   stepLiveDirectorFrame,
   triggerLiveDirectorAction,
+  triggerLiveDirectorSecondaryPress,
   type LiveDirectorConfig,
   type LiveDirectorContextActionKind,
   type LiveDirectorProximityCandidate,
@@ -1268,6 +1275,8 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
       backLock: boolean;
     };
     pendingTriggers: Array<{ action?: LiveDirectorContextActionKind; upperBodyOnly?: boolean }>;
+    pendingSecondaryEvents: Array<'press' | 'release'>;
+    strideJump: StrideJumpRetargeter;
   }>({
     state: null,
     footLock: createLiveDirectorFootLockState(),
@@ -1287,6 +1296,8 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
       backLock: false,
     },
     pendingTriggers: [],
+    pendingSecondaryEvents: [],
+    strideJump: new StrideJumpRetargeter(),
   });
 
   // Live Motion Director keyboard driving (Arrows/WASD move, Shift run, Alt back-up lock, Space smart action, 1-5 hotkeys)
@@ -1303,6 +1314,7 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
         backLock: false,
       };
       rt.pendingTriggers = [];
+      rt.pendingSecondaryEvents = [];
       setLiveDirectorHudState(null);
       stateRef.current.onLiveDirectorHudUpdate?.(null);
       return;
@@ -1333,6 +1345,12 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
         return;
       }
 
+      const secKey = curLd.secondaryActionKey ?? 'Alt';
+      const isSecKey =
+        secKey === 'Alt'
+          ? ev.key === 'Alt' || ev.code === 'AltLeft' || ev.code === 'AltRight'
+          : ev.code === secKey;
+
       if (ev.key === 'ArrowUp' || low === 'w') {
         ev.preventDefault();
         rt.keys.forward = true;
@@ -1347,9 +1365,14 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
         rt.keys.right = true;
       } else if (ev.key === 'Shift') {
         rt.keys.run = true;
-      } else if (ev.key === 'Alt') {
+      } else if (ev.code === 'KeyB') {
         ev.preventDefault();
         rt.keys.backLock = true;
+      } else if (isSecKey) {
+        ev.preventDefault();
+        if (!ev.repeat) {
+          rt.pendingSecondaryEvents.push('press');
+        }
       } else if (ev.code === 'Space' && !ev.repeat) {
         ev.preventDefault();
         ev.stopPropagation();
@@ -1371,13 +1394,22 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
 
     const onKeyUp = (ev: KeyboardEvent) => {
       const rt = liveDirectorRuntimeRef.current;
+      const curLd = stateRef.current.liveDirector;
+      const secKey = curLd?.secondaryActionKey ?? 'Alt';
+      const isSecKey =
+        secKey === 'Alt'
+          ? ev.key === 'Alt' || ev.code === 'AltLeft' || ev.code === 'AltRight'
+          : ev.code === secKey;
       const low = ev.key.toLowerCase();
       if (ev.key === 'ArrowUp' || low === 'w') rt.keys.forward = false;
       else if (ev.key === 'ArrowDown' || low === 's') rt.keys.backward = false;
       else if (ev.key === 'ArrowLeft' || low === 'a') rt.keys.left = false;
       else if (ev.key === 'ArrowRight' || low === 'd') rt.keys.right = false;
       else if (ev.key === 'Shift') rt.keys.run = false;
-      else if (ev.key === 'Alt') rt.keys.backLock = false;
+      else if (ev.code === 'KeyB') rt.keys.backLock = false;
+      else if (isSecKey) {
+        rt.pendingSecondaryEvents.push('release');
+      }
     };
 
     const onBlur = () => {
@@ -1389,6 +1421,7 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
         run: false,
         backLock: false,
       };
+      liveDirectorRuntimeRef.current.pendingSecondaryEvents = [];
     };
 
     window.addEventListener('keydown', onKeyDown, true);
@@ -1433,6 +1466,7 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
     };
     const onStoryKey = (ev: KeyboardEvent) => {
       if (ev.key.toLowerCase() !== 'b' || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+      if (stateRef.current.liveDirector && stateRef.current.liveDirector.mode !== 'off') return;
       const tag = (ev.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       tossFromStory();
@@ -11188,6 +11222,7 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
               ldWrap.lastMode = 'off';
               ldWrap.state = null;
               ldWrap.footLock = createLiveDirectorFootLockState();
+              ldWrap.strideJump.reset();
             }
 
             let liveDirHandledFullBody = false;
@@ -11325,6 +11360,28 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
                     upperBodyOnly: trig.upperBodyOnly,
                     sampleGroundY: sampleLdGroundY,
                     legLengthMeters: measuredWorldLegLd,
+                    hasMoveInput: Boolean(
+                      ldWrap.keys.forward ||
+                        ldWrap.keys.backward ||
+                        ldWrap.keys.left ||
+                        ldWrap.keys.right
+                    ),
+                  });
+                }
+              }
+
+              // Drain held-item secondary action press / release events (e.g. Alt wind-up -> throw)
+              while (ldWrap.pendingSecondaryEvents.length > 0) {
+                const evType = ldWrap.pendingSecondaryEvents.shift();
+                if (evType === 'press') {
+                  triggerLiveDirectorSecondaryPress({
+                    runtime: ldWrap.state,
+                    sceneItems: cur.sceneState.items,
+                  });
+                } else if (evType === 'release') {
+                  releaseLiveDirectorSecondary({
+                    runtime: ldWrap.state,
+                    sceneItems: cur.sceneState.items,
                   });
                 }
               }
@@ -11394,6 +11451,39 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
                   activeLiveGait,
                   baseMix
                 );
+                // Overlay Jakey's authentic Stride jump clip (`Jump`/`Hop`/`Leap`/`Bound`) onto body bones
+                const activeLdJump = ldWrap.state.activeAction;
+                if (
+                  activeLdJump?.kind === 'jump' &&
+                  activeLdJump.strideClipKey &&
+                  rig
+                ) {
+                  const jumpElapsed = Math.max(
+                    0,
+                    activeLdJump.elapsedSec - activeLdJump.warpDurationSec
+                  );
+                  const jumpWeight = computeStrideJumpBlendWeight(
+                    jumpElapsed,
+                    activeLdJump.actionDurationSec
+                  );
+                  if (
+                    ldWrap.strideJump.bindIfNeeded(
+                      item.id,
+                      rig,
+                      entry.group,
+                      ldWrap.localForwardOffsetRad,
+                      ldWrap.basePitchRad,
+                      ldWrap.baseRollRad
+                    )
+                  ) {
+                    ldWrap.strideJump.applyPose(
+                      activeLdJump.strideClipKey,
+                      jumpElapsed,
+                      ldOut.yawRad,
+                      jumpWeight
+                    );
+                  }
+                }
                 inst.applyStoryPostPoseFaceAndLook?.(realStepDt, {
                   allowHeadLookAt,
                   allowFaceOverrides,
@@ -13271,10 +13361,52 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
               }
             }
 
-            // Living-Life subtle breathing (works even during holdPose / static idle)
+            // Living-Life subtle breathing + per-character Stride Idle Style (works even during holdPose / static idle)
+            const charIdleTimeSec = cur.isPlaying ? showTimeSec : now * 0.001;
+            const charIdleStyleId = isLiveDirTarget
+              ? ldCfg?.strideIdlePresetId ?? item.liveDirectorDefaults?.strideIdlePresetId
+              : item.liveDirectorDefaults?.strideIdlePresetId;
+            const idleStyleEval = evaluateIdleStyleMotion(charIdleStyleId, charIdleTimeSec);
             if (life.enabled && life.breathing) {
-              const breathTime = cur.isPlaying ? showTimeSec : now * 0.001;
-              inst.applyBreathing?.(breathTime, evalMotion.holdPose ? 0.95 : 0.65);
+              const breathTime = charIdleTimeSec * idleStyleEval.breathRate;
+              const baseBreathIntensity = evalMotion.holdPose ? 0.95 : 0.65;
+              inst.applyBreathing?.(
+                breathTime,
+                baseBreathIntensity * idleStyleEval.breathIntensity
+              );
+            }
+            const isRestingIdleForStyle =
+              item.poseAssist?.physicsMode !== 'ragdoll' &&
+              !evalMotion.holdPose &&
+              (isLiveDirTarget
+                ? Boolean(
+                    ldWrap.state?.phase === 'idle' &&
+                      !ldWrap.state.isSeated &&
+                      !ldWrap.state.activeAction
+                  )
+                : evalMotion.slot === 'idle');
+            if (isRestingIdleForStyle && rig && idleStyleEval.preset.id !== 'calm') {
+              const spineNodeIdle = resolveCharacterBoneNode(entry, 'spine');
+              const chestNodeIdle = resolveCharacterBoneNode(entry, 'chest');
+              if (spineNodeIdle && chestNodeIdle && spineNodeIdle !== chestNodeIdle) {
+                rig.applyCharSpaceAdditiveBoneAngles('spine', idleStyleEval.spineAnglesDeg);
+                rig.applyCharSpaceAdditiveBoneAngles('chest', idleStyleEval.chestAnglesDeg);
+              } else if (chestNodeIdle) {
+                rig.applyCharSpaceAdditiveBoneAngles('chest', [
+                  idleStyleEval.spineAnglesDeg[0] + idleStyleEval.chestAnglesDeg[0],
+                  idleStyleEval.spineAnglesDeg[1] + idleStyleEval.chestAnglesDeg[1],
+                  idleStyleEval.spineAnglesDeg[2] + idleStyleEval.chestAnglesDeg[2],
+                ]);
+              } else if (spineNodeIdle) {
+                rig.applyCharSpaceAdditiveBoneAngles('spine', [
+                  idleStyleEval.spineAnglesDeg[0] + idleStyleEval.chestAnglesDeg[0],
+                  idleStyleEval.spineAnglesDeg[1] + idleStyleEval.chestAnglesDeg[1],
+                  idleStyleEval.spineAnglesDeg[2] + idleStyleEval.chestAnglesDeg[2],
+                ]);
+              }
+              if (allowHeadLookAt && resolveCharacterBoneNode(entry, 'head')) {
+                rig.applyCharSpaceAdditiveBoneAngles('head', idleStyleEval.headAnglesDeg);
+              }
             }
 
             // Prevent foot sliding/sinking on embedded clips when standing and feet-planted is enabled,

@@ -17,7 +17,8 @@ export interface MotionKeyBindings {
   primaryAction: string[]; // Spacebar
   secondaryRun: string[]; // Optional pace modifier (Shift)
   secondaryCrouch: string[]; // Optional stance/crawl toggle (C / Control)
-  backLock: string[]; // Optional face-locked reverse/strafe (Alt)
+  backLock: string[]; // Optional face-locked reverse/strafe (B)
+  secondaryAction: string[]; // Held-object secondary action (Alt)
 }
 
 export const DEFAULT_MOTION_KEY_BINDINGS: MotionKeyBindings = {
@@ -28,7 +29,8 @@ export const DEFAULT_MOTION_KEY_BINDINGS: MotionKeyBindings = {
   primaryAction: ['Space'],
   secondaryRun: ['ShiftLeft', 'ShiftRight'],
   secondaryCrouch: ['KeyC', 'ControlLeft', 'ControlRight'],
-  backLock: ['AltLeft', 'AltRight'],
+  backLock: ['KeyB'],
+  secondaryAction: ['AltLeft', 'AltRight'],
 };
 
 export interface ControlsTimingConfig {

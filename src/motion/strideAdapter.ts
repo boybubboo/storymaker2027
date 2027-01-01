@@ -129,6 +129,175 @@ export const STRIDE_STYLE_PRESETS: StrideStylePreset[] = [
   },
 ];
 
+export interface StrideIdleStylePreset {
+  id: string;
+  label: string;
+  shortLabel: string;
+  description: string;
+  /** Breathing tempo multiplier (1.0 = normal resting breath) */
+  breathRate: number;
+  /** Breathing depth multiplier */
+  breathIntensity: number;
+  /** Static resting forward(+)/back(-) pitch on spine/chest in degrees */
+  posturePitchDeg: number;
+  /** Gentle resting weight-shift roll amplitude in degrees */
+  swayRollDeg: number;
+  /** Gentle resting torso yaw wander amplitude in degrees */
+  swayYawDeg: number;
+  /** Subtle head lift(-) / droop(+) pitch in degrees */
+  headPitchDeg: number;
+  /** Subtle head bob/tilt amplitude in degrees */
+  headDriftDeg: number;
+  /** Secondary sway speed multiplier */
+  swayRate: number;
+}
+
+/** Curated per-character idle personality styles layered non-destructively while standing still. */
+export const STRIDE_IDLE_STYLE_PRESETS: StrideIdleStylePreset[] = [
+  {
+    id: 'calm',
+    label: 'Calm',
+    shortLabel: 'Calm',
+    description: 'Relaxed everyday breathing and easy weight shift',
+    breathRate: 1.0,
+    breathIntensity: 1.0,
+    posturePitchDeg: 0,
+    swayRollDeg: 0.8,
+    swayYawDeg: 0.6,
+    headPitchDeg: 0,
+    headDriftDeg: 0.7,
+    swayRate: 0.75,
+  },
+  {
+    id: 'bouncy',
+    label: 'Bouncy / Eager',
+    shortLabel: 'Bouncy',
+    description: 'Upbeat breathing, bright posture, and lively little bob',
+    breathRate: 1.55,
+    breathIntensity: 1.35,
+    posturePitchDeg: -2.5,
+    swayRollDeg: 1.9,
+    swayYawDeg: 1.8,
+    headPitchDeg: -3.2,
+    headDriftDeg: 2.2,
+    swayRate: 1.75,
+  },
+  {
+    id: 'wry',
+    label: 'Calm & Wry',
+    shortLabel: 'Wry',
+    description: 'Slow unhurried breathing and unbothered minimal sway',
+    breathRate: 0.72,
+    breathIntensity: 0.82,
+    posturePitchDeg: 1.2,
+    swayRollDeg: 0.35,
+    swayYawDeg: 0.25,
+    headPitchDeg: -0.8,
+    headDriftDeg: 0.45,
+    swayRate: 0.48,
+  },
+  {
+    id: 'alert',
+    label: 'Fidgety / Alert',
+    shortLabel: 'Alert',
+    description: 'Quick attentive breathing and curious side-to-side poise',
+    breathRate: 1.7,
+    breathIntensity: 1.05,
+    posturePitchDeg: 1.5,
+    swayRollDeg: 1.4,
+    swayYawDeg: 2.4,
+    headPitchDeg: -2.0,
+    headDriftDeg: 2.5,
+    swayRate: 2.1,
+  },
+  {
+    id: 'tired',
+    label: 'Sleepy / Slumped',
+    shortLabel: 'Sleepy',
+    description: 'Deep slow sighs, gentle forward slouch, and heavy settle',
+    breathRate: 0.58,
+    breathIntensity: 1.45,
+    posturePitchDeg: 5.5,
+    swayRollDeg: 1.25,
+    swayYawDeg: 0.4,
+    headPitchDeg: 5.2,
+    headDriftDeg: 1.6,
+    swayRate: 0.42,
+  },
+  {
+    id: 'heroic',
+    label: 'Poised / Proud',
+    shortLabel: 'Proud',
+    description: 'Chest open, chin up, steady grounded presence',
+    breathRate: 0.88,
+    breathIntensity: 1.15,
+    posturePitchDeg: -4.2,
+    swayRollDeg: 0.45,
+    swayYawDeg: 0.4,
+    headPitchDeg: -3.8,
+    headDriftDeg: 0.5,
+    swayRate: 0.58,
+  },
+];
+
+export function getStrideStylePreset(id?: string | null): StrideStylePreset {
+  if (!id) return STRIDE_STYLE_PRESETS[0];
+  return STRIDE_STYLE_PRESETS.find((p) => p.id === id) ?? STRIDE_STYLE_PRESETS[0];
+}
+
+export function getStrideIdleStylePreset(id?: string | null): StrideIdleStylePreset {
+  if (!id) return STRIDE_IDLE_STYLE_PRESETS[0];
+  return (
+    STRIDE_IDLE_STYLE_PRESETS.find((p) => p.id === id) ?? STRIDE_IDLE_STYLE_PRESETS[0]
+  );
+}
+
+export interface EvaluatedIdleStyleMotion {
+  preset: StrideIdleStylePreset;
+  breathRate: number;
+  breathIntensity: number;
+  spineAnglesDeg: [number, number, number];
+  chestAnglesDeg: [number, number, number];
+  headAnglesDeg: [number, number, number];
+}
+
+/**
+ * Evaluates a subtle, non-destructive additive idle style layer for a resting character.
+ * Uses smooth prime-ratio oscillators so characters feel alive without looping mechanically.
+ */
+export function evaluateIdleStyleMotion(
+  id: string | null | undefined,
+  timeSec: number
+): EvaluatedIdleStyleMotion {
+  const preset = getStrideIdleStylePreset(id);
+  const s = timeSec * preset.swayRate;
+  const waveA = Math.sin(s * 0.92);
+  const waveB = Math.sin(s * 1.47 + 1.1);
+  const waveC = Math.sin(s * 0.63 + 2.4);
+  const bobPitch = Math.abs(Math.sin(s * 1.85)) * (preset.id === 'bouncy' ? -1.4 : 0);
+
+  const spinePitch = preset.posturePitchDeg * 0.45 + bobPitch * 0.5 + waveB * 0.35;
+  const spineYaw = waveC * preset.swayYawDeg * 0.45;
+  const spineRoll = waveA * preset.swayRollDeg * 0.55;
+
+  const chestPitch = preset.posturePitchDeg * 0.55 + bobPitch * 0.5 + waveA * 0.45;
+  const chestYaw = waveC * preset.swayYawDeg * 0.55;
+  const chestRoll = waveA * preset.swayRollDeg * 0.45;
+
+  const headPitch = preset.headPitchDeg + waveB * preset.headDriftDeg * 0.65;
+  const headYaw = Math.sin(s * 0.78 + 0.6) * preset.headDriftDeg * 0.95;
+  const headRoll = Math.sin(s * 1.12 + 1.9) * preset.headDriftDeg * 0.45;
+
+  return {
+    preset,
+    breathRate: preset.breathRate,
+    breathIntensity: preset.breathIntensity,
+    spineAnglesDeg: [spinePitch, spineYaw, spineRoll],
+    chestAnglesDeg: [chestPitch, chestYaw, chestRoll],
+    headAnglesDeg: [headPitch, headYaw, headRoll],
+  };
+}
+
 /** Canonical mapping from Stride's calibrated skeleton bone names to the app's RigBoneRole keys. */
 export const STRIDE_TO_RIG_ROLE: ReadonlyArray<[string, RigBoneRole]> = [
   ['Hips', 'hips'],
@@ -218,7 +387,7 @@ export function strideStyleToStoryWalkGait(
 
 /** Shared lazy motion rig so multiple characters reuse cached motion-matching tables. */
 let sharedMotionRig: StrideMotionRig | null = null;
-function getSharedStrideMotionRig(): StrideMotionRig {
+export function getSharedStrideMotionRig(): StrideMotionRig {
   if (!sharedMotionRig) {
     sharedMotionRig = createMotionRig();
   }

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Boxes,
+  ChevronLeft,
   Clapperboard,
   Layers,
   Package,
@@ -278,6 +279,8 @@ interface StoryLeftPanelProps {
   onDeleteSavedPoseByTarget?: (actorTarget: MotionActorTarget, poseId: string) => void;
   stageSenseTargets?: StageSenseScannedTarget[];
   mobileDrawerMode?: boolean;
+  isOpen?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }
 
 const LEFT_TABS: {
@@ -289,7 +292,7 @@ const LEFT_TABS: {
 }[] = [
   { id: 'scene', label: 'Scene', fullLabel: 'Scene Outliner', helpId: 'tabScene', icon: Boxes },
   { id: 'assets', label: 'Assets', fullLabel: 'Assets Library', helpId: 'tabAssets', icon: Package },
-  { id: 'animate', label: 'Anim', fullLabel: 'Animate & Pose', helpId: 'tabAnimate', icon: PersonStanding },
+  { id: 'animate', label: 'Anim', fullLabel: 'Animation & Pose', helpId: 'tabAnimate', icon: PersonStanding },
   { id: 'layers', label: 'Layers', fullLabel: 'Animation Layers', helpId: 'tabLayers', icon: Layers },
   { id: 'look', label: 'Look', fullLabel: 'Lighting & Look', helpId: 'tabLook', icon: Sun },
   { id: 'storyboard', label: 'Board', fullLabel: 'Storyboard', helpId: 'tabBoard', icon: Clapperboard },
@@ -443,6 +446,8 @@ export const StoryLeftPanel: React.FC<StoryLeftPanelProps> = ({
   onOverwriteSavedCharacterPose,
   onDeleteSavedPoseByTarget,
   mobileDrawerMode = false,
+  isOpen = false,
+  onOpenChange,
 }) => {
   const { showTips, hoverBind } = useStoryToolHelp();
   const { clips: audioClips } = useAudioLibrary();
@@ -674,48 +679,11 @@ export const StoryLeftPanel: React.FC<StoryLeftPanelProps> = ({
     return picked ?? activeCharacter ?? null;
   }, [selectedIds, sceneState.items, activeCharacter]);
 
-  return (
-    <aside
-      aria-label="Story Left Studio Dock"
-      data-ai-dock-anchor="left-panel"
-      className={
-        mobileDrawerMode
-          ? `w-full flex-1 h-full min-h-0 flex flex-col rounded-2xl overflow-hidden ${EMBOSSED_PANEL_CLASS}`
-          : `w-full lg:w-[310px] xl:w-[336px] shrink-0 min-h-0 flex flex-col rounded-2xl overflow-hidden ${EMBOSSED_PANEL_CLASS}`
-      }
-    >
-      {/* 6 Top-Level Tabs in a Streamlined Single-Row Strip */}
-      <div
-        role="tablist"
-        aria-label="Story Studio Sections"
-        className="shrink-0 p-1.5 bg-[#E7ECE5] dark:bg-[#0E110F] border-b border-[#BAC4BB] dark:border-[#2C352F] grid grid-cols-6 gap-1"
-      >
-        {LEFT_TABS.map((tab) => {
-          const active = activeTab === tab.id;
-          const Icon = tab.icon;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              aria-label={tab.fullLabel}
-              title={showTips ? undefined : tab.fullLabel}
-              onClick={() => onChangeTab(tab.id)}
-              {...hoverBind(tab.helpId)}
-              className={`py-1.5 px-1 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[9.5px] leading-none tracking-tight uppercase whitespace-nowrap ${EMBOSSED_TAB_BASE} ${
-                active ? `${EMBOSSED_TAB_YELLOW} font-black` : `${EMBOSSED_TAB_DARKER} font-extrabold`
-              }`}
-            >
-              <Icon size={16} strokeWidth={active ? 2.6 : 2.3} className="shrink-0" />
-              <span>{tab.label}</span>
-            </button>
-          );
-        })}
-      </div>
+  const activeTabMeta = LEFT_TABS.find((t) => t.id === activeTab) ?? LEFT_TABS[0];
+  const ActiveTabIcon = activeTabMeta.icon;
 
-      {/* Tab Body */}
-      <div className="flex-1 min-h-0 overflow-y-auto maker-scroll p-3 space-y-4">
+  const panelBody = (
+    <div className="flex-1 min-h-0 overflow-y-auto maker-scroll p-3 space-y-4">
         {activeTab === 'scene' && (
           <StoryLeftSceneTab
             sceneState={sceneState}
@@ -929,20 +897,173 @@ export const StoryLeftPanel: React.FC<StoryLeftPanelProps> = ({
             stageSenseTargets={stageSenseTargets}
           />
         )}
-      </div>
+    </div>
+  );
 
-      {pendingFilePreload && (
-        <PreloadReviewModal
-          open
-          title="Review Files Before Import"
-          subtitle="Choose which assets, audio clips, or embedded animations to load and rename or recategorize them first."
-          items={pendingFilePreload}
-          busy={committingFilePreload}
-          confirmLabel="Import Selected"
-          onCancel={() => setPendingFilePreload(null)}
-          onConfirm={handleConfirmFilePreload}
-        />
-      )}
-    </aside>
+  const preloadModal = pendingFilePreload ? (
+    <PreloadReviewModal
+      open
+      title="Review Files Before Import"
+      subtitle="Choose which assets, audio clips, or embedded animations to load and rename or recategorize them first."
+      items={pendingFilePreload}
+      busy={committingFilePreload}
+      confirmLabel="Import Selected"
+      onCancel={() => setPendingFilePreload(null)}
+      onConfirm={handleConfirmFilePreload}
+    />
+  ) : null;
+
+  if (mobileDrawerMode) {
+    return (
+      <>
+        <aside
+          aria-label="Story Left Studio Dock"
+          data-ai-dock-anchor="left-panel"
+          className={`w-full flex-1 h-full min-h-0 flex flex-col rounded-2xl overflow-hidden ${EMBOSSED_PANEL_CLASS}`}
+        >
+          <div
+            role="tablist"
+            aria-label="Story Studio Sections"
+            className="shrink-0 p-1.5 bg-[#E7ECE5] dark:bg-[#0E110F] border-b border-[#BAC4BB] dark:border-[#2C352F] grid grid-cols-6 gap-1"
+          >
+            {LEFT_TABS.map((tab) => {
+              const active = activeTab === tab.id;
+              const Icon = tab.icon;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  aria-label={tab.fullLabel}
+                  title={showTips ? undefined : tab.fullLabel}
+                  onClick={() => onChangeTab(tab.id)}
+                  {...hoverBind(tab.helpId)}
+                  className={`py-1.5 px-1 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[9.5px] leading-none tracking-tight uppercase whitespace-nowrap ${EMBOSSED_TAB_BASE} ${
+                    active ? `${EMBOSSED_TAB_YELLOW} font-black` : `${EMBOSSED_TAB_DARKER} font-extrabold`
+                  }`}
+                >
+                  <Icon size={16} strokeWidth={active ? 2.6 : 2.3} className="shrink-0" />
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
+          {panelBody}
+        </aside>
+        {preloadModal}
+      </>
+    );
+  }
+
+  return (
+    <>
+      <div className="pointer-events-none absolute inset-y-0 left-0 z-30 flex items-stretch">
+        <div
+          className={`flex items-stretch h-full transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none will-change-transform ${
+            isOpen ? 'translate-x-0' : '-translate-x-[calc(100%-46px)]'
+          }`}
+        >
+          {/* Sliding Panel Drawer */}
+          <aside
+            aria-label="Story Left Studio Dock"
+            aria-hidden={!isOpen}
+            data-ai-dock-anchor={isOpen ? 'left-panel' : undefined}
+            className={`relative z-10 w-[310px] xl:w-[336px] shrink-0 h-full min-h-0 flex flex-col rounded-r-2xl overflow-hidden border-l-0 ${EMBOSSED_PANEL_CLASS} transition-shadow duration-200 ${
+              isOpen
+                ? 'pointer-events-auto shadow-[10px_0_32px_rgba(0,0,0,0.34)]'
+                : 'pointer-events-none shadow-none'
+            }`}
+          >
+            {/* Full-width Clickable Top Header to Slide Panel Back In */}
+            <button
+              type="button"
+              onClick={() => onOpenChange?.(false)}
+              aria-label={`Hide ${activeTabMeta.fullLabel} panel`}
+              title="Click to slide panel back in"
+              tabIndex={isOpen ? 0 : -1}
+              className="group shrink-0 w-full px-3.5 py-2.5 flex items-center justify-between gap-2.5 bg-[#E7ECE5] dark:bg-[#0E110F] hover:bg-[#DCE3D9] dark:hover:bg-[#171D19] border-b border-[#BAC4BB] dark:border-[#2C352F] text-left transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#DEC37E]"
+            >
+              <span className="flex items-center gap-2.5 min-w-0">
+                <span className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0 bg-[#DEC37E] border border-[#9B854B]/75 text-[#1B1D19] shadow-[inset_0_1px_0_rgba(255,255,255,0.58)]">
+                  <ActiveTabIcon size={15} strokeWidth={2.5} />
+                </span>
+                <span className="flex flex-col min-w-0">
+                  <span className="text-[12px] font-black tracking-wide uppercase text-slate-900 dark:text-[#EEF2EC] truncate leading-tight">
+                    {activeTabMeta.fullLabel}
+                  </span>
+                  <span className="text-[10px] font-medium text-slate-500 dark:text-[#8E9B92] leading-tight group-hover:text-slate-700 dark:group-hover:text-[#B8C5BC] transition-colors">
+                    Click to tuck away
+                  </span>
+                </span>
+              </span>
+              <span className="shrink-0 w-7 h-7 rounded-lg flex items-center justify-center border border-[#BAC4BB]/70 dark:border-[#2C352F] bg-white/40 dark:bg-[#1A201C] text-slate-600 dark:text-[#A9B7AD] group-hover:text-slate-900 dark:group-hover:text-[#DEC37E] group-hover:border-[#9B854B]/60 transition-colors">
+                <ChevronLeft
+                  size={16}
+                  strokeWidth={2.5}
+                  className="transition-transform duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:-translate-x-0.5"
+                />
+              </span>
+            </button>
+
+            {panelBody}
+          </aside>
+
+          {/* Vertical Edge Tabs (always tucked cleanly against the panel / left screen edge) */}
+          <div
+            role="tablist"
+            aria-orientation="vertical"
+            aria-label="Story Studio Sections"
+            className="relative z-0 w-[46px] shrink-0 self-center flex flex-col gap-1.5 pointer-events-none"
+          >
+            {LEFT_TABS.map((tab) => {
+              const isSelected = activeTab === tab.id;
+              const isVisuallyOpen = isOpen && isSelected;
+              const Icon = tab.icon;
+              return (
+                <div key={tab.id} className="relative h-[40px] w-[46px]">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={isVisuallyOpen}
+                    aria-expanded={isVisuallyOpen}
+                    aria-label={tab.fullLabel}
+                    title={showTips ? undefined : tab.fullLabel}
+                    onClick={() => {
+                      if (isOpen && isSelected) {
+                        onOpenChange?.(false);
+                      } else {
+                        onChangeTab(tab.id);
+                        onOpenChange?.(true);
+                      }
+                    }}
+                    {...hoverBind(tab.helpId)}
+                    className={`group pointer-events-auto absolute right-0 top-0 h-[40px] w-[132px] rounded-r-xl border border-l-0 flex items-center justify-end cursor-pointer transition-transform duration-[180ms] ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none will-change-transform hover:translate-x-[86px] focus-visible:translate-x-[86px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#DEC37E] ${
+                      isVisuallyOpen
+                        ? `${EMBOSSED_TAB_YELLOW} shadow-[3px_2px_10px_rgba(0,0,0,0.28)]`
+                        : isSelected
+                        ? 'bg-[#E7ECE5]/95 dark:bg-[#19201B]/95 border-[#9B854B]/70 dark:border-[#6F6239] text-slate-900 dark:text-[#DEC37E] shadow-[2px_2px_8px_rgba(0,0,0,0.24)] backdrop-blur-sm hover:bg-[#ECEFE9] dark:hover:bg-[#212A24]'
+                        : 'bg-[#E7ECE5]/92 dark:bg-[#141815]/92 border-[#BAC4BB] dark:border-[#2E3831] text-slate-700 dark:text-[#CBD3CD] shadow-[2px_2px_8px_rgba(0,0,0,0.22)] backdrop-blur-sm hover:bg-[#F3F5F2] dark:hover:bg-[#1F2722] hover:text-slate-950 dark:hover:text-[#F4F7F4]'
+                    }`}
+                  >
+                    <span
+                      className={`flex-1 pl-3 pr-1 text-left text-[11px] font-extrabold uppercase tracking-wide whitespace-nowrap opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity duration-150 ${
+                        isVisuallyOpen ? 'text-[#1B1D19]' : ''
+                      }`}
+                    >
+                      {tab.label}
+                    </span>
+                    <span className="w-[46px] h-full shrink-0 flex items-center justify-center">
+                      <Icon size={18} strokeWidth={isVisuallyOpen || isSelected ? 2.5 : 2.1} />
+                    </span>
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+      {preloadModal}
+    </>
   );
 };

@@ -32,11 +32,16 @@ import type {
   StoryHandPose,
   StoryMaterialFinish,
   StoryObjectInteractionCapability,
+  StoryPropApproachFacing,
+  StoryPropClimbPathPoint,
   StoryPropColliderSettings,
   StoryPropColliderShape,
   StoryPropHandShape,
   StoryPropPhysicsSettings,
   StoryPropPickupHeight,
+  StoryPropSecondaryActionKey,
+  StoryPropSecondaryActionKind,
+  StoryPropSecondaryActionMode,
   StoryPropSetup,
   StoryPropSetupRole,
   StorySceneItem,
@@ -1205,6 +1210,314 @@ export const StoryRightObjectSection: React.FC<StoryRightObjectSectionProps> = (
                 )}
               </div>
             )}
+
+            {/* Primary Trigger Radius & Approach Facing */}
+            <div className="p-2 rounded-lg bg-[#DCE3DA]/60 dark:bg-[#0E110F] border border-[#BAC4BB] dark:border-[#2C352F] space-y-2">
+              <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-700 dark:text-[#DCE2DC]">
+                Spacebar Trigger Zone
+              </div>
+              <SliderNumericPair
+                label="Trigger Radius"
+                value={Number((propSetup.primaryTriggerRadius ?? 2.2).toFixed(1))}
+                min={0.6}
+                max={5.0}
+                step={0.1}
+                unit="m"
+                onChange={(primaryTriggerRadius) => updatePropSetup({ primaryTriggerRadius })}
+              />
+              <div className="space-y-1">
+                <div className="text-[9.5px] font-bold text-slate-600 dark:text-[#9AA39C]">
+                  Approach Facing
+                </div>
+                <div className="grid grid-cols-4 gap-1">
+                  {(
+                    [
+                      { id: 'any', label: 'Any' },
+                      { id: 'front', label: 'Front' },
+                      { id: 'back', label: 'Back' },
+                      { id: 'side', label: 'Side' },
+                    ] as Array<{ id: StoryPropApproachFacing; label: string }>
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => updatePropSetup({ approachFacing: opt.id })}
+                      className={`py-1 rounded text-[10px] font-extrabold border ${
+                        (propSetup.approachFacing ?? 'any') === opt.id
+                          ? 'bg-[#DEC37E] text-[#171C18] border-[#A88B44]'
+                          : 'bg-[#F3F5F2] dark:bg-[#111412] text-slate-700 dark:text-[#DCE2DC] border-[#BAC4BB] dark:border-[#2C352F]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* Secondary Action (When Held in Hand) */}
+            {(propSetup.role === 'handheld' ||
+              propSetup.role === 'interactive' ||
+              propSetup.capability === 'pickup' ||
+              propSetup.capability === 'throwable') && (() => {
+              const sec = propSetup.secondaryAction ?? {
+                enabled: false,
+                mode: 'holdRelease' as StoryPropSecondaryActionMode,
+                kind: 'throw' as StoryPropSecondaryActionKind,
+                key: 'Alt' as StoryPropSecondaryActionKey,
+              };
+              const updateSec = (patch: Partial<typeof sec>) =>
+                updatePropSetup({ secondaryAction: { ...sec, ...patch } });
+              return (
+                <div className="p-2 rounded-lg bg-[#DCE3DA]/60 dark:bg-[#0E110F] border border-[#BAC4BB] dark:border-[#2C352F] space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#2D4F3E] dark:text-[#DEC37E]">
+                      Secondary Action (When Held)
+                    </span>
+                    <label className="inline-flex items-center gap-1 text-[10px] font-bold cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={sec.enabled}
+                        onChange={(e) => updateSec({ enabled: e.target.checked })}
+                        className="accent-[#2BB673]"
+                      />
+                      <span>On</span>
+                    </label>
+                  </div>
+
+                  {sec.enabled && (
+                    <div className="space-y-2 pt-0.5">
+                      <div className="grid grid-cols-2 gap-1">
+                        {(
+                          [
+                            { id: 'singlePress', label: 'Single Press' },
+                            { id: 'holdRelease', label: 'Hold → Release' },
+                          ] as Array<{ id: StoryPropSecondaryActionMode; label: string }>
+                        ).map((m) => (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => updateSec({ mode: m.id })}
+                            className={`py-1 rounded text-[10px] font-extrabold border ${
+                              sec.mode === m.id
+                                ? 'bg-[#5A8770] text-white border-[#4A705C]'
+                                : 'bg-[#F3F5F2] dark:bg-[#111412] text-slate-700 dark:text-[#DCE2DC] border-[#BAC4BB] dark:border-[#2C352F]'
+                            }`}
+                          >
+                            {m.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="grid grid-cols-4 gap-1">
+                        {(
+                          [
+                            { id: 'throw', label: 'Throw' },
+                            { id: 'poke', label: 'Poke' },
+                            { id: 'swing', label: 'Swing' },
+                            { id: 'raise', label: 'Raise' },
+                          ] as Array<{ id: StoryPropSecondaryActionKind; label: string }>
+                        ).map((k) => (
+                          <button
+                            key={k.id}
+                            type="button"
+                            onClick={() => updateSec({ kind: k.id })}
+                            className={`py-1 rounded text-[10px] font-extrabold border ${
+                              sec.kind === k.id
+                                ? 'bg-[#DEC37E] text-[#171C18] border-[#A88B44]'
+                                : 'bg-[#F3F5F2] dark:bg-[#111412] text-slate-700 dark:text-[#DCE2DC] border-[#BAC4BB] dark:border-[#2C352F]'
+                            }`}
+                          >
+                            {k.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[9.5px] font-bold text-slate-600 dark:text-[#9AA39C]">
+                          Trigger Key
+                        </span>
+                        <div className="inline-flex gap-1">
+                          {(
+                            [
+                              { id: 'Alt', label: 'Alt' },
+                              { id: 'KeyF', label: 'F' },
+                              { id: 'KeyE', label: 'E' },
+                            ] as Array<{ id: StoryPropSecondaryActionKey; label: string }>
+                          ).map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => updateSec({ key: opt.id })}
+                              className={`px-2 py-0.5 rounded text-[10px] font-black border ${
+                                (sec.key ?? 'Alt') === opt.id
+                                  ? 'bg-[#6398B5] text-white border-[#4A7791]'
+                                  : 'bg-[#F3F5F2] dark:bg-[#111412] text-slate-700 dark:text-[#DCE2DC] border-[#BAC4BB] dark:border-[#2C352F]'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {sec.mode === 'holdRelease' ? (
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <input
+                            type="text"
+                            value={sec.holdLabel ?? ''}
+                            onChange={(e) => updateSec({ holdLabel: e.target.value })}
+                            placeholder="Hold label (e.g. Wind Up)"
+                            className="px-2 py-1 rounded bg-[#F3F5F2] dark:bg-[#111412] border border-[#BAC4BB] dark:border-[#2C352F] text-[10px] text-slate-800 dark:text-white"
+                          />
+                          <input
+                            type="text"
+                            value={sec.releaseLabel ?? ''}
+                            onChange={(e) => updateSec({ releaseLabel: e.target.value })}
+                            placeholder="Release label (e.g. Throw!)"
+                            className="px-2 py-1 rounded bg-[#F3F5F2] dark:bg-[#111412] border border-[#BAC4BB] dark:border-[#2C352F] text-[10px] text-slate-800 dark:text-white"
+                          />
+                        </div>
+                      ) : (
+                        <input
+                          type="text"
+                          value={sec.label ?? ''}
+                          onChange={(e) => updateSec({ label: e.target.value })}
+                          placeholder="Action label (e.g. Poke)"
+                          className="w-full px-2 py-1 rounded bg-[#F3F5F2] dark:bg-[#111412] border border-[#BAC4BB] dark:border-[#2C352F] text-[10px] text-slate-800 dark:text-white"
+                        />
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
+            {/* Climb Spline Path Points (for Trees, Cliffs, Rocks, Stairs, Ropes) */}
+            {(propSetup.role === 'obstacle' ||
+              propSetup.role === 'surface' ||
+              propSetup.capability === 'climbOnto' ||
+              propSetup.capability === 'climbVertical' ||
+              propSetup.capability === 'ladder' ||
+              propSetup.capability === 'rope' ||
+              propSetup.capability === 'vaultOver' ||
+              propSetup.capability === 'stairs') && (() => {
+              const pts: StoryPropClimbPathPoint[] = propSetup.climbPathPoints ?? [];
+              const addPoint = () => {
+                const prev = pts[pts.length - 1];
+                const nextPt: StoryPropClimbPathPoint = {
+                  id: `cp_${uid()}`,
+                  localPos: prev
+                    ? [
+                        Number(prev.localPos[0].toFixed(2)),
+                        Number((prev.localPos[1] + 0.45).toFixed(2)),
+                        Number(prev.localPos[2].toFixed(2)),
+                      ]
+                    : [0, 0.3, 0.35],
+                  side: pts.length % 2 === 0 ? 'left' : 'right',
+                };
+                updatePropSetup({ climbPathPoints: [...pts, nextPt] });
+              };
+              const updatePt = (idx: number, patch: Partial<StoryPropClimbPathPoint>) => {
+                const next = pts.map((p, i) => (i === idx ? { ...p, ...patch } : p));
+                updatePropSetup({ climbPathPoints: next });
+              };
+              const removePt = (idx: number) => {
+                updatePropSetup({ climbPathPoints: pts.filter((_, i) => i !== idx) });
+              };
+              return (
+                <div className="p-2 rounded-lg bg-[#DCE3DA]/60 dark:bg-[#0E110F] border border-[#BAC4BB] dark:border-[#2C352F] space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#2D4F3E] dark:text-[#DEC37E]">
+                      Climb Spline Path ({pts.length})
+                    </span>
+                    <div className="inline-flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={addPoint}
+                        className="px-2 py-0.5 rounded bg-[#5A8770] text-white text-[9.5px] font-extrabold inline-flex items-center gap-0.5"
+                      >
+                        <Plus size={10} />
+                        <span>Add Point</span>
+                      </button>
+                      {pts.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => updatePropSetup({ climbPathPoints: [] })}
+                          className="px-1.5 py-0.5 rounded bg-[#F3F5F2] dark:bg-[#111412] border border-[#BAC4BB] dark:border-[#2C352F] text-[9.5px] font-bold text-slate-600 dark:text-[#9AA39C]"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {pts.length === 0 ? (
+                    <div className="text-[9.5px] text-slate-500 dark:text-[#8B978E] leading-snug">
+                      Add ordered local contact points for hands and feet along a trunk, rock face, or slope.
+                    </div>
+                  ) : (
+                    <div className="space-y-1.5 max-h-48 overflow-y-auto pr-0.5">
+                      {pts.map((pt, idx) => (
+                        <div
+                          key={pt.id}
+                          className="p-1.5 rounded bg-[#F3F5F2] dark:bg-[#111412] border border-[#BAC4BB] dark:border-[#2C352F] space-y-1"
+                        >
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="text-[9.5px] font-black text-slate-700 dark:text-[#DCE2DC]">
+                              #{idx + 1} Contact
+                            </span>
+                            <div className="inline-flex items-center gap-1">
+                              {(['left', 'right', 'both'] as const).map((side) => (
+                                <button
+                                  key={side}
+                                  type="button"
+                                  onClick={() => updatePt(idx, { side })}
+                                  className={`px-1.5 py-0.5 rounded text-[8.5px] font-extrabold capitalize border ${
+                                    (pt.side ?? 'both') === side
+                                      ? 'bg-[#DEC37E] text-[#171C18] border-[#A88B44]'
+                                      : 'bg-transparent text-slate-500 dark:text-[#9AA39C] border-[#BAC4BB]/70 dark:border-[#2C352F]'
+                                  }`}
+                                >
+                                  {side}
+                                </button>
+                              ))}
+                              <button
+                                type="button"
+                                onClick={() => removePt(idx)}
+                                className="p-0.5 text-slate-400 hover:text-red-500"
+                                title="Remove point"
+                              >
+                                <Trash2 size={11} />
+                              </button>
+                            </div>
+                          </div>
+                          <div className="grid grid-cols-3 gap-1">
+                            {(['X', 'Y', 'Z'] as const).map((axis, ai) => (
+                              <label key={axis} className="flex items-center gap-1 text-[9px] font-bold text-slate-500 dark:text-[#9AA39C]">
+                                <span>{axis}</span>
+                                <input
+                                  type="number"
+                                  step={0.05}
+                                  value={pt.localPos[ai]}
+                                  onChange={(e) => {
+                                    const val = parseFloat(e.target.value);
+                                    if (!Number.isFinite(val)) return;
+                                    const nextPos: [number, number, number] = [...pt.localPos];
+                                    nextPos[ai] = Number(val.toFixed(2));
+                                    updatePt(idx, { localPos: nextPos });
+                                  }}
+                                  className="w-full min-w-0 px-1 py-0.5 rounded bg-[#DCE3DA]/60 dark:bg-[#0E110F] border border-[#BAC4BB] dark:border-[#2C352F] text-[9.5px] font-mono text-slate-800 dark:text-white"
+                                />
+                              </label>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             <button
               type="button"

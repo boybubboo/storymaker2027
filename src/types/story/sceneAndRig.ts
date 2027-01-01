@@ -461,7 +461,16 @@ export interface StoryLiveDirectorDefaults {
   proximityRadius?: number;
   autoAlignWarp?: boolean;
   autoStepHeightFit?: boolean;
-  fallbackSpaceAction?: 'jump' | 'wave' | 'talk' | 'sit' | 'dance' | 'attack';
+  fallbackSpaceAction?:
+    | 'jump'
+    | 'wave'
+    | 'talk'
+    | 'sit'
+    | 'dance'
+    | 'attack'
+    | 'point'
+    | 'shrug'
+    | 'laugh';
   gazeMode?: 'pathAhead' | 'activeProp' | 'camera' | 'cursor';
   autoAnticipationGaze?: boolean;
   glanceBackOnReverse?: boolean;
@@ -469,6 +478,20 @@ export interface StoryLiveDirectorDefaults {
   terrainFootIk?: boolean;
   noSlideFootLock?: boolean;
   walkGait?: StoryWalkGaitSettings;
+  /** Selected Stride walking style preset id (e.g. 'jaunty', 'wry', 'sneaky') */
+  strideWalkPresetId?: string;
+  /** Selected character idle personality style preset id (e.g. 'calm', 'bouncy', 'wry') */
+  strideIdlePresetId?: string;
+  /** Optional separate Stride run style preset id blended via Stride's run blend */
+  strideRunPresetId?: string;
+  /** Full 35-control Stride style tuning map persisted per character */
+  strideStyle?: Record<string, number>;
+  /** Continuous crouch depth (0 = standing, 1 = full crouch) */
+  crouchDepth?: number;
+  /** Automatically step/hop over low obstacles when walking toward them without needing Spacebar */
+  autoClearObstacles?: boolean;
+  /** Secondary action trigger key when carrying an interactive object */
+  secondaryActionKey?: 'Alt' | 'KeyF' | 'KeyE';
 }
 
 export interface StoryCharacterDefaults {

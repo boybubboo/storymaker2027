@@ -293,6 +293,14 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
   );
 
   const [leftTab, setLeftTab] = useState<StoryLeftTab>('scene');
+  const [leftPanelOpen, setLeftPanelOpen] = useState<boolean>(false);
+  const setLeftTabAndOpen: React.Dispatch<React.SetStateAction<StoryLeftTab>> = useCallback(
+    (action) => {
+      setLeftTab(action);
+      setLeftPanelOpen(true);
+    },
+    []
+  );
   const [lookSubTab, setLookSubTab] = useState<StoryLookSubTab>('scenery');
   const [sceneryTool, setSceneryTool] = useState<ViewportTool>('move');
   const [sceneryBrush, setSceneryBrush] = useState<TerrainBrush>('raiseGround');
@@ -729,11 +737,17 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
         }
       );
 
+      if (patch.liveDirectorDefaults && lastHydratedLiveDirCharRef.current === id) {
+        const nextDefaults = patch.liveDirectorDefaults;
+        setLiveDirector((prev) => applyLiveDirectorDefaults(prev, nextDefaults));
+      }
+
       if (
         'lipSyncProfile' in patch ||
         'characterVisemeDefaults' in patch ||
         'defaultFaceParams' in patch ||
-        'faceTeethConfig' in patch
+        'faceTeethConfig' in patch ||
+        'liveDirectorDefaults' in patch
       ) {
         const curItem = sceneStateRef.current.items.find(
           (it) => it.id === id && it.kind === 'character'
@@ -800,7 +814,7 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
     setSelectedIds,
     setModifyContext,
     setTransformTool,
-    setLeftTab,
+    setLeftTab: setLeftTabAndOpen,
   });
 
   const {
@@ -1007,7 +1021,7 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
     playheadRef,
     updateStoryScene,
     setSelectedIds,
-    setLeftTab,
+    setLeftTab: setLeftTabAndOpen,
     setAnimateSubTab,
     setModifyContext,
     setIsPlaying,
@@ -1123,7 +1137,7 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
     viewportActionsRef,
     updateStoryScene,
     handleUpdateSceneItem,
-    setLeftTab,
+    setLeftTab: setLeftTabAndOpen,
     setAnimateSubTab,
     setSelectedIds,
     setModifyContext,
@@ -4621,7 +4635,7 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
         handleToggleWorldSet(true);
       }
       store.setActiveWorldDomain(domain);
-      setLeftTab('look');
+      setLeftTabAndOpen('look');
       setLookSubTab('scenery');
       setModifyContext({ kind: 'worldScenery', domain });
       if (domain === 'buildings') {
@@ -5407,7 +5421,7 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
           onToggleWorldImport={() => handleToggleWorldSet(!sceneState.worldImported)}
           onEditWorldFromStory={() => {
             if (activeSceneryDomain) {
-              setLeftTab('look');
+              setLeftTabAndOpen('look');
               setLookSubTab('scenery');
             } else {
               handleSelectSceneryDomain('mountains');
@@ -5491,7 +5505,7 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
             ? 'flex-1 min-h-0 flex flex-col relative overflow-hidden'
             : isPhone
             ? 'flex-1 min-h-0 flex flex-col overflow-hidden'
-            : 'flex-1 min-h-0 p-2 sm:p-2.5 flex flex-col gap-2 overflow-hidden'
+            : 'flex-1 min-h-0 py-2 sm:py-2.5 pr-2 sm:pr-2.5 pl-0 flex flex-col gap-2 overflow-hidden'
         }
       >
         <div
@@ -5513,10 +5527,13 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
             >
             <StoryLeftPanel
               mobileDrawerMode={isPhone}
+              isOpen={leftPanelOpen}
+              onOpenChange={setLeftPanelOpen}
               store={store}
               activeTab={leftTab}
               onChangeTab={(nextTab) => {
                 setLeftTab(nextTab);
+                setLeftPanelOpen(true);
                 if (nextTab === 'look') {
                   if (
                     lookSubTab === 'scenery' &&
@@ -6064,7 +6081,7 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
             onSaveCharacterPose={handleSaveCharacterPose}
             onResetCharacterPose={handleResetCharacterPose}
             onOpenPosesInAssets={() => {
-              setLeftTab('assets');
+              setLeftTabAndOpen('assets');
               setOpenPosesInAssetsNonce((n) => n + 1);
             }}
             onDropAssetAt={(asset, pos) => handleAddAssetToScene(asset, pos)}
@@ -6701,7 +6718,7 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
                 );
               }}
               onOpenFxAssets={() => {
-                setLeftTab('assets');
+                setLeftTabAndOpen('assets');
               }}
               activeCharacter={activeCharacter}
               playhead={playhead}
@@ -6937,11 +6954,11 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
                 })
               }
               onOpenPinPath={() => {
-                setLeftTab('animate');
+                setLeftTabAndOpen('animate');
                 setAnimateSubTab('pinPath');
               }}
               onReturnToPinPath={() => {
-                setLeftTab('animate');
+                setLeftTabAndOpen('animate');
                 setAnimateSubTab('pinPath');
                 if (activeCharacter) {
                   setModifyContext({ kind: 'sceneItem', itemId: activeCharacter.id });
@@ -6987,7 +7004,7 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
                 if (Object.keys(patch).length > 0) {
                   handleInitOrUpdatePinPlan(payload.characterId, patch);
                 }
-                setLeftTab('animate');
+                setLeftTabAndOpen('animate');
                 setAnimateSubTab('pinPath');
                 setModifyContext({ kind: 'sceneItem', itemId: payload.characterId });
               }}
@@ -7365,13 +7382,13 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
               isPickingMixSlotB={isPickingMixSlotB}
               onTogglePickMixSlotB={(picking) => {
                 setIsPickingMixSlotB(picking);
-                if (picking) setLeftTab('assets');
+                if (picking) setLeftTabAndOpen('assets');
               }}
               onOpenMixer={handleOpenMixer}
               onCloseMixer={handleCloseMixer}
               onBakeMixedMotion={handleBakeMixedMotion}
               onSavedMixedMotion={() => {
-                setLeftTab('assets');
+                setLeftTabAndOpen('assets');
               }}
               onAddMixedToTimeline={(charId, savedPreset) => {
                 handleCommitAnimToTimeline(
@@ -7426,7 +7443,7 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
 
         {/* Full-Width Drag-Resizable Bottom 3-Track Timeline & Curve Editor (auto-tucked while sculpting scenery) */}
         {!isPreviewMode && !isPhone && timelineTucked ? (
-          <div className="shrink-0 h-8 px-3 rounded-xl bg-[#E7ECE5] dark:bg-[#141715] border border-[#BAC4BB] dark:border-[#2C352F] flex items-center justify-between gap-3">
+          <div className="shrink-0 ml-2 sm:ml-2.5 h-8 px-3 rounded-xl bg-[#E7ECE5] dark:bg-[#141715] border border-[#BAC4BB] dark:border-[#2C352F] flex items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               <button
                 type="button"
@@ -7461,6 +7478,7 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
             </button>
           </div>
         ) : !isPreviewMode && (
+          <div className={isPhone || isPreviewMode ? 'contents' : 'shrink-0 pl-2 sm:pl-2.5'}>
           <MaybeMobileTimelineDock
             enabled={isPhone}
             open={mobileTimelineOpen}
@@ -7652,6 +7670,7 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
             onSelectTimelinePhoneme={handleSelectTimelinePhoneme}
           />
           </MaybeMobileTimelineDock>
+          </div>
         )}
 
         {/* Floating Fullscreen Play Show Controls */}

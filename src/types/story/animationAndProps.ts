@@ -320,12 +320,40 @@ export type StoryObjectInteractionCapability =
   | 'throwable'
   | 'sit';
 
+export type StoryPropApproachFacing = 'any' | 'front' | 'back' | 'side';
+export type StoryPropSecondaryActionMode = 'singlePress' | 'holdRelease';
+export type StoryPropSecondaryActionKind = 'throw' | 'poke' | 'swing' | 'raise' | 'custom';
+export type StoryPropSecondaryActionKey = 'Alt' | 'KeyF' | 'KeyE';
+
+export interface StoryPropSecondaryAction {
+  enabled: boolean;
+  mode: StoryPropSecondaryActionMode;
+  kind: StoryPropSecondaryActionKind;
+  key?: StoryPropSecondaryActionKey;
+  label?: string;
+  holdLabel?: string;
+  releaseLabel?: string;
+}
+
+export interface StoryPropClimbPathPoint {
+  id: string;
+  /** Local-space point relative to the prop center (meters) */
+  localPos: [number, number, number];
+  /** Optional outward surface normal for hand/foot placement */
+  normal?: [number, number, number];
+  side?: 'left' | 'right' | 'both';
+}
+
 export interface StoryPropSetup {
   role?: StoryPropSetupRole;
   /** Assigned Action Chain interaction capability (Feet / Hands / Carry & Throw) */
   capability?: StoryObjectInteractionCapability;
   /** Whether the assigned capability is currently live/active for Action Chains (default true) */
   capabilityActive?: boolean;
+  /** Optional custom proximity radius (meters) overriding director default for primary Space action */
+  primaryTriggerRadius?: number;
+  /** Optional approach facing hint for primary Space interaction */
+  approachFacing?: StoryPropApproachFacing;
   /** Local X/Y/Z offset from prop top/center where the character's hips land */
   seatOffset?: [number, number, number];
   /** Default sitting spot preset across wide seats (bench/log) */
@@ -340,6 +368,10 @@ export interface StoryPropSetup {
   pickupHeight?: StoryPropPickupHeight;
   /** Saved grip placement and hand shape for handheld props */
   gripPreset?: StoryPropGripPreset;
+  /** Secondary action triggered (e.g. Alt key) while the character carries this object */
+  secondaryAction?: StoryPropSecondaryAction;
+  /** Ordered spline contact points along curved trunks, cliffs, or rocks for climb hand/foot IK */
+  climbPathPoints?: StoryPropClimbPathPoint[];
   savedAt?: string;
 }
 
