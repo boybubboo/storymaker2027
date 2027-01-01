@@ -133,10 +133,13 @@ function getClipData(key: StrideJumpClipKey): CachedJumpClipData | null {
  */
 export function chooseStrideJumpClip(
   speedMetersPerSec: number,
-  hasMoveInput: boolean
+  hasMoveInput: boolean,
+  isRunning = false
 ): StrideJumpClipKey {
-  if (speedMetersPerSec >= 4.2) return 'Bound';
-  if (speedMetersPerSec >= 1.9) return 'Leap';
+  if (speedMetersPerSec >= 3.8 || (isRunning && speedMetersPerSec >= 3.2)) return 'Bound';
+  if ((isRunning && (hasMoveInput || speedMetersPerSec >= 0.4)) || speedMetersPerSec >= 1.75) {
+    return 'Leap';
+  }
   if (hasMoveInput || speedMetersPerSec >= 0.25) return 'Hop';
   return 'Jump';
 }

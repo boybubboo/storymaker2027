@@ -29,7 +29,7 @@ import {
   Unlock,
   X,
 } from 'lucide-react';
-import type { SavedPosePreset } from '../../types/maker';
+import type { CustomClipSlot, SavedPosePreset, StoryWalkGaitSettings } from '../../types/maker';
 import { StoryViewportPoseControls } from './StoryViewportPoseControls';
 import * as THREE from 'three';
 import type { WebGPURenderer } from 'three/webgpu';
@@ -1277,6 +1277,18 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
     pendingTriggers: Array<{ action?: LiveDirectorContextActionKind; upperBodyOnly?: boolean }>;
     pendingSecondaryEvents: Array<'press' | 'release'>;
     strideJump: StrideJumpRetargeter;
+    gaitBlend: {
+      activeSlot: CustomClipSlot | null;
+      lastAnimTimeSec: number;
+      lastSpeedScale: number;
+      lastGait: StoryWalkGaitSettings | null;
+      fromSlot: CustomClipSlot | null;
+      fromAnimTimeSec: number;
+      fromSpeedScale: number;
+      fromGait: StoryWalkGaitSettings | null;
+      elapsedSec: number;
+      durationSec: number;
+    };
   }>({
     state: null,
     footLock: createLiveDirectorFootLockState(),
@@ -1298,6 +1310,18 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
     pendingTriggers: [],
     pendingSecondaryEvents: [],
     strideJump: new StrideJumpRetargeter(),
+    gaitBlend: {
+      activeSlot: null,
+      lastAnimTimeSec: 0,
+      lastSpeedScale: 1,
+      lastGait: null,
+      fromSlot: null,
+      fromAnimTimeSec: 0,
+      fromSpeedScale: 1,
+      fromGait: null,
+      elapsedSec: 0,
+      durationSec: 0.24,
+    },
   });
 
   // Live Motion Director keyboard driving (Arrows/WASD move, Shift run, Alt back-up lock, Space smart action, 1-5 hotkeys)
@@ -1338,6 +1362,7 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
       if (!curLd || curLd.mode === 'off') return;
       const rt = liveDirectorRuntimeRef.current;
       const low = ev.key.toLowerCase();
+      if (ev.shiftKey) rt.keys.run = true;
 
       if (ev.key === 'Escape') {
         ev.preventDefault();
@@ -1401,11 +1426,12 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
           ? ev.key === 'Alt' || ev.code === 'AltLeft' || ev.code === 'AltRight'
           : ev.code === secKey;
       const low = ev.key.toLowerCase();
+      if (ev.key === 'Shift') rt.keys.run = false;
+      else rt.keys.run = ev.shiftKey;
       if (ev.key === 'ArrowUp' || low === 'w') rt.keys.forward = false;
       else if (ev.key === 'ArrowDown' || low === 's') rt.keys.backward = false;
       else if (ev.key === 'ArrowLeft' || low === 'a') rt.keys.left = false;
       else if (ev.key === 'ArrowRight' || low === 'd') rt.keys.right = false;
-      else if (ev.key === 'Shift') rt.keys.run = false;
       else if (ev.code === 'KeyB') rt.keys.backLock = false;
       else if (isSecKey) {
         rt.pendingSecondaryEvents.push('release');
@@ -11223,6 +11249,8 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
               ldWrap.state = null;
               ldWrap.footLock = createLiveDirectorFootLockState();
               ldWrap.strideJump.reset();
+              ldWrap.gaitBlend.activeSlot = null;
+              ldWrap.gaitBlend.fromSlot = null;
             }
 
             let liveDirHandledFullBody = false;
@@ -11366,6 +11394,7 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
                         ldWrap.keys.left ||
                         ldWrap.keys.right
                     ),
+                    isRunning: Boolean(ldWrap.keys.run),
                   });
                 }
               }
@@ -11438,6 +11467,39 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
                 const activeLiveGait = ldOut.isLocomotion
                   ? ldOut.gaitOverride ?? ldCfg.walkGait
                   : null;
+                const gb = ldWrap.gaitBlend;
+                const isLocoSlot =
+                  ldOut.slot === 'idle' || ldOut.slot === 'walk' || ldOut.slot === 'run';
+                const canBlendGait =
+                  isLocoSlot &&
+                  !ldWrap.state.isSeated &&
+                  (!ldWrap.state.activeAction || ldWrap.state.activeAction.kind === 'stepOver');
+                if (canBlendGait) {
+                  if (
+                    gb.activeSlot &&
+                    gb.activeSlot !== ldOut.slot &&
+                    (gb.activeSlot === 'idle' || gb.activeSlot === 'walk' || gb.activeSlot === 'run')
+                  ) {
+                    gb.fromSlot = gb.activeSlot;
+                    gb.fromAnimTimeSec = gb.lastAnimTimeSec;
+                    gb.fromSpeedScale = gb.lastSpeedScale;
+                    gb.fromGait = gb.lastGait ? { ...gb.lastGait } : null;
+                    gb.elapsedSec = 0;
+                    gb.durationSec =
+                      (gb.activeSlot === 'walk' && ldOut.slot === 'run') ||
+                      (gb.activeSlot === 'run' && ldOut.slot === 'walk')
+                        ? 0.26
+                        : 0.20;
+                  }
+                  gb.activeSlot = ldOut.slot;
+                  gb.lastAnimTimeSec = ldOut.animTimeSec;
+                  gb.lastSpeedScale = ldOut.speedScale;
+                  gb.lastGait = activeLiveGait ? { ...activeLiveGait } : null;
+                } else {
+                  gb.activeSlot = ldOut.slot;
+                  gb.fromSlot = null;
+                }
+
                 inst.setWalkGaitOverride?.(activeLiveGait);
                 inst.setTestOverride(null);
                 inst.evaluateDeterministicAtTime(
@@ -11451,6 +11513,27 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
                   activeLiveGait,
                   baseMix
                 );
+                if (gb.fromSlot && inst.crossfadeScrubFrom) {
+                  gb.elapsedSec += effectiveLdDt;
+                  const rawU = Math.min(1, Math.max(0, gb.elapsedSec / Math.max(0.05, gb.durationSec)));
+                  const smoothU = rawU * rawU * (3 - 2 * rawU);
+                  if (smoothU < 0.995) {
+                    gb.fromAnimTimeSec += effectiveLdDt * Math.max(0.25, gb.fromSpeedScale);
+                    inst.crossfadeScrubFrom(
+                      gb.fromSlot,
+                      gb.fromAnimTimeSec,
+                      gb.fromSpeedScale,
+                      false,
+                      false,
+                      smoothU,
+                      gb.fromGait,
+                      true,
+                      baseMix
+                    );
+                  } else {
+                    gb.fromSlot = null;
+                  }
+                }
                 // Overlay Jakey's authentic Stride jump clip (`Jump`/`Hop`/`Leap`/`Bound`) onto body bones
                 const activeLdJump = ldWrap.state.activeAction;
                 if (

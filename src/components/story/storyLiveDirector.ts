@@ -290,6 +290,8 @@ export interface LiveDirectorActiveAction {
   poseFrames?: TimedPuppetPoseFrame[];
   /** Authentic Stride v0.2.2 jump clip key (`Jump`, `Hop`, `Leap`, `Bound`) driving live pose & root arc */
   strideClipKey?: StrideJumpClipKey;
+  /** Multiplier on Stride travel so a running jump never slows down below incoming momentum */
+  jumpTravelScale?: number;
 }
 
 export interface LiveDirectorRecordedSample {
@@ -356,6 +358,12 @@ export interface LiveDirectorRuntimeState {
   headPoseDeg: [number, number, number];
   /** Smooth eye saccade timer */
   saccadeClockSec: number;
+  /** Stride-style dual-timescale inertial follow-through state (pelvis velocity delta -> torso/head/arms lag & settle) */
+  inertiaFastVel: [number, number, number];
+  inertiaSlowVel: [number, number, number];
+  inertiaTail: [number, number, number];
+  inertiaPrevPos: [number, number, number];
+  inertiaSamples: number;
   /** Recorded performance samples during active take */
   recordedSamples: LiveDirectorRecordedSample[];
   lastRecordTimeNorm: number;
@@ -427,6 +435,11 @@ export function createLiveDirectorRuntime(
     secondaryAction: null,
     headPoseDeg: [0, 0, 0],
     saccadeClockSec: 0,
+    inertiaFastVel: [0, 0, 0],
+    inertiaSlowVel: [0, 0, 0],
+    inertiaTail: [0, 0, 0],
+    inertiaPrevPos: [initialPos[0], initialPos[1], initialPos[2]],
+    inertiaSamples: 0,
     recordedSamples: [],
     lastRecordTimeNorm: -1,
     recordingStartTimeNorm: 0,
@@ -487,6 +500,32 @@ function jp(
   offsetZ = 0
 ): StoryPuppetJointPose {
   return { rxDeg, ryDeg, rzDeg, offsetX, offsetY, offsetZ };
+}
+
+function mergeAdditivePuppetPose(
+  base: Partial<Record<StoryPuppetPartId, StoryPuppetJointPose>> | null,
+  add: Partial<Record<StoryPuppetPartId, StoryPuppetJointPose>> | null
+): Partial<Record<StoryPuppetPartId, StoryPuppetJointPose>> | null {
+  if (!add) return base;
+  if (!base) return add;
+  const out: Partial<Record<StoryPuppetPartId, StoryPuppetJointPose>> = { ...base };
+  for (const [k, v] of Object.entries(add) as Array<[StoryPuppetPartId, StoryPuppetJointPose]>) {
+    if (!v) continue;
+    const prev = out[k];
+    if (!prev) {
+      out[k] = v;
+    } else {
+      out[k] = {
+        rxDeg: Number((prev.rxDeg + v.rxDeg).toFixed(2)),
+        ryDeg: Number((prev.ryDeg + v.ryDeg).toFixed(2)),
+        rzDeg: Number((prev.rzDeg + v.rzDeg).toFixed(2)),
+        offsetX: Number(((prev.offsetX ?? 0) + (v.offsetX ?? 0)).toFixed(4)),
+        offsetY: Number(((prev.offsetY ?? 0) + (v.offsetY ?? 0)).toFixed(4)),
+        offsetZ: Number(((prev.offsetZ ?? 0) + (v.offsetZ ?? 0)).toFixed(4)),
+      };
+    }
+  }
+  return out;
 }
 
 /**
@@ -876,6 +915,7 @@ export function triggerLiveDirectorAction(params: {
   sampleGroundY: (x: number, z: number) => number;
   legLengthMeters?: number;
   hasMoveInput?: boolean;
+  isRunning?: boolean;
 }): boolean {
   const {
     runtime,
@@ -885,6 +925,7 @@ export function triggerLiveDirectorAction(params: {
     sampleGroundY,
     legLengthMeters = 0.86,
     hasMoveInput,
+    isRunning,
   } = params;
 
   // Pass 2 (armsOnly) or upper-body hotkey fires a non-blocking gesture while walking or idling!
@@ -1050,11 +1091,20 @@ export function triggerLiveDirectorAction(params: {
   if (act === 'jump') {
     const horizSpeed = Math.hypot(runtime.velXZ[0], runtime.velXZ[1]);
     const movingNow = hasMoveInput ?? horizSpeed >= 0.2;
-    const strideClipKey = chooseStrideJumpClip(horizSpeed, movingNow);
+    const runningNow = Boolean(
+      isRunning || runtime.phase === 'run' || horizSpeed >= Math.max(1.5, config.walkSpeed * 1.3)
+    );
+    const strideClipKey = chooseStrideJumpClip(horizSpeed, movingNow, runningNow);
     const jumpDur = getStrideJumpDuration(strideClipKey);
     const fullRoot = sampleStrideJumpRoot(strideClipKey, jumpDur, legLengthMeters);
-    const endX = runtime.pos[0] + Math.sin(runtime.yawRad) * fullRoot.forwardTravelMeters;
-    const endZ = runtime.pos[2] + Math.cos(runtime.yawRad) * fullRoot.forwardTravelMeters;
+    const naturalAvgSpeed = jumpDur > 0.05 ? fullRoot.forwardTravelMeters / jumpDur : 0;
+    const jumpTravelScale =
+      strideClipKey !== 'Jump' && naturalAvgSpeed > 0.25 && horizSpeed > naturalAvgSpeed
+        ? clampNum(horizSpeed / naturalAvgSpeed, 1.0, 1.65)
+        : 1.0;
+    const totalFwdTravel = fullRoot.forwardTravelMeters * jumpTravelScale;
+    const endX = runtime.pos[0] + Math.sin(runtime.yawRad) * totalFwdTravel;
+    const endZ = runtime.pos[2] + Math.cos(runtime.yawRad) * totalFwdTravel;
     const endY = sampleGroundY(endX, endZ);
 
     runtime.activeAction = {
@@ -1072,6 +1122,7 @@ export function triggerLiveDirectorAction(params: {
       actionDurationSec: jumpDur,
       elapsedSec: 0,
       strideClipKey,
+      jumpTravelScale,
     };
     runtime.phase = 'actionActive';
     return true;
@@ -1317,16 +1368,20 @@ export function computeNoSlideMaxGroundSpeed(params: {
   stepSpeed: number;
   stepLengthScale: number;
   isReversing?: boolean;
+  isRunning?: boolean;
 }): { maxStepLengthMeters: number; stepDurationSec: number; maxGroundSpeed: number } {
   const effLeg = clampNum(params.legLengthMeters, 0.24, 1.85);
   const safeStepLenScale = clampNum(params.stepLengthScale, 0.55, 1.5);
   const safeStepSpeed = clampNum(params.stepSpeed, 0.25, 2.5);
+  const strideMult = params.isReversing ? 0.46 : params.isRunning ? 1.02 : 0.62;
+  const maxStrideMult = params.isReversing ? 0.54 : params.isRunning ? 1.24 : 0.72;
+  const baseStepDur = params.isRunning ? 0.31 : 0.52;
   const maxStepLengthMeters = clampNum(
-    effLeg * (params.isReversing ? 0.46 : 0.62) * safeStepLenScale,
+    effLeg * strideMult * safeStepLenScale,
     effLeg * 0.14,
-    effLeg * (params.isReversing ? 0.54 : 0.72)
+    effLeg * maxStrideMult
   );
-  const stepDurationSec = clampNum((0.52 * safeStepLenScale) / safeStepSpeed, 0.18, 1.6);
+  const stepDurationSec = clampNum((baseStepDur * safeStepLenScale) / safeStepSpeed, 0.14, 1.6);
   return {
     maxStepLengthMeters,
     stepDurationSec,
@@ -1436,21 +1491,29 @@ export function stepLiveDirectorFrame(params: {
           const fwdZ = Math.cos(act.entryYawRad);
           const rightX = Math.cos(act.entryYawRad);
           const rightZ = -Math.sin(act.entryYawRad);
+          const tScale = act.jumpTravelScale ?? 1.0;
+          const fwdTravel = rootSample.forwardTravelMeters * tScale;
           runtime.pos[0] =
             act.entryPos[0] +
-            fwdX * rootSample.forwardTravelMeters +
+            fwdX * fwdTravel +
             rightX * rootSample.sideTravelMeters;
           runtime.pos[2] =
             act.entryPos[2] +
-            fwdZ * rootSample.forwardTravelMeters +
+            fwdZ * fwdTravel +
             rightZ * rootSample.sideTravelMeters;
           const groundY = sampleGroundY(runtime.pos[0], runtime.pos[2]);
           runtime.pos[1] = groundY + rootSample.hipHeightDeltaMeters;
           runtime.yawRad = act.entryYawRad;
           runtime.phase = 'actionActive';
-          // Keep clean 'idle' underneath while StrideJumpRetargeter drives the full body pose
-          outSlot = 'idle';
-          outAnimTimeSec = runtime.saccadeClockSec;
+          // Keep clean 'idle' (or 'run' for Leap/Bound) underneath so takeoff/landing blends seamlessly
+          outSlot =
+            act.strideClipKey === 'Leap' || act.strideClipKey === 'Bound'
+              ? 'run'
+              : act.strideClipKey === 'Hop'
+              ? 'walk'
+              : 'idle';
+          outAnimTimeSec =
+            outSlot === 'idle' ? runtime.saccadeClockSec : runtime.stridePhaseSec;
         } else {
           const eased = smoothstep01(au);
           runtime.pos[0] = lerpNum(act.entryPos[0], act.endPos[0], eased);
@@ -1630,13 +1693,16 @@ export function stepLiveDirectorFrame(params: {
             if (stillMoving && act.strideClipKey !== 'Jump') {
               const carrySpd =
                 input.run || act.strideClipKey === 'Leap' || act.strideClipKey === 'Bound'
-                  ? config.runSpeed * 0.85
-                  : config.walkSpeed * 0.9;
+                  ? config.runSpeed
+                  : config.walkSpeed * 0.95;
               runtime.velXZ = [
                 Math.sin(runtime.yawRad) * carrySpd,
                 Math.cos(runtime.yawRad) * carrySpd,
               ];
-              runtime.phase = input.run ? 'run' : 'walk';
+              runtime.phase =
+                input.run || act.strideClipKey === 'Leap' || act.strideClipKey === 'Bound'
+                  ? 'run'
+                  : 'walk';
             } else {
               runtime.velXZ = [0, 0];
               runtime.phase = 'idle';
@@ -1732,6 +1798,13 @@ export function stepLiveDirectorFrame(params: {
         stepLengthScale: config.walkGait.stepLength ?? 1.0,
         isReversing: false,
       }).maxGroundSpeed;
+      const noSlideRunCap = computeNoSlideMaxGroundSpeed({
+        legLengthMeters,
+        stepSpeed: config.stepSpeed ?? 1.0,
+        stepLengthScale: config.walkGait.stepLength ?? 1.0,
+        isReversing: false,
+        isRunning: true,
+      }).maxGroundSpeed;
       const noSlideRevCap = computeNoSlideMaxGroundSpeed({
         legLengthMeters,
         stepSpeed: config.stepSpeed ?? 1.0,
@@ -1739,7 +1812,7 @@ export function stepLiveDirectorFrame(params: {
         isReversing: true,
       }).maxGroundSpeed;
       const effWalkSpeed = noSlideOn ? Math.min(config.walkSpeed, noSlideFwdCap) : config.walkSpeed;
-      const effRunSpeed = noSlideOn ? Math.min(config.runSpeed, noSlideFwdCap) : config.runSpeed;
+      const effRunSpeed = noSlideOn ? Math.min(config.runSpeed, noSlideRunCap) : config.runSpeed;
       const effReverseSpeed = noSlideOn
         ? Math.min(config.reverseSpeed, noSlideRevCap)
         : config.reverseSpeed;
@@ -1909,7 +1982,10 @@ export function stepLiveDirectorFrame(params: {
 
       if (finalSpeed > 0.08) {
         moveDirXZ = [runtime.velXZ[0] / finalSpeed, runtime.velXZ[1] / finalSpeed];
-        const isRunningNow = !isReversing && finalSpeed > (config.walkSpeed + config.runSpeed) * 0.48;
+        const isRunningNow =
+          !isReversing &&
+          effRunSpeed > effWalkSpeed + 0.1 &&
+          finalSpeed > (effWalkSpeed + effRunSpeed) * 0.48;
         runtime.phase = isReversing ? 'reverse' : isRunningNow ? 'run' : 'walk';
         outSlot = isRunningNow ? 'run' : 'walk';
         isLocomotion = true;
@@ -2110,6 +2186,120 @@ export function stepLiveDirectorFrame(params: {
     }
   }
 
+  // Stride-style dual-timescale pelvis velocity-delta inertia physics:
+  // At constant walk/run speed fastVel === slowVel (zero offset). Whenever speed changes
+  // (Walk -> Run burst, Run -> Walk/Stop brake, or hard lateral carve), spine, chest,
+  // neck/head, and arms absorb & follow through naturally like real body mass.
+  const canApplyBodyInertia =
+    config.passMask === 'fullBody' &&
+    !runtime.isSeated &&
+    (!runtime.activeAction || runtime.activeAction.kind === 'stepOver');
+
+  if (canApplyBodyInertia && dt > 1e-4 && dt <= 0.16) {
+    const legRefScale = clampNum(legLengthMeters / 0.86, 0.35, 1.85);
+    const vx = (runtime.pos[0] - runtime.inertiaPrevPos[0]) / (legRefScale * dt);
+    const vy = (runtime.pos[1] - runtime.inertiaPrevPos[1]) / (legRefScale * dt);
+    const vz = (runtime.pos[2] - runtime.inertiaPrevPos[2]) / (legRefScale * dt);
+    runtime.inertiaPrevPos[0] = runtime.pos[0];
+    runtime.inertiaPrevPos[1] = runtime.pos[1];
+    runtime.inertiaPrevPos[2] = runtime.pos[2];
+
+    const vSq = vx * vx + vy * vy + vz * vz;
+    if (vSq > 256) {
+      runtime.inertiaSamples = 0;
+      runtime.inertiaFastVel = [0, 0, 0];
+      runtime.inertiaSlowVel = [0, 0, 0];
+      runtime.inertiaTail = [0, 0, 0];
+    } else {
+      runtime.inertiaSamples += 1;
+      if (runtime.inertiaSamples === 2) {
+        runtime.inertiaFastVel = [vx, vy, vz];
+        runtime.inertiaSlowVel = [vx, vy, vz];
+      } else if (runtime.inertiaSamples >= 3) {
+        const sWeight = clampNum(config.strideStyle?.weight ?? 0, -1, 1);
+        const sEnergy = clampNum(config.strideStyle?.energy ?? 0, -1, 1);
+        const h = dt * (1 - 0.14 * sWeight + 0.09 * sEnergy);
+        const gainFast = -Math.expm1(-h * 34);
+        const gainSlow = -Math.expm1(-h * 6.5);
+        const gainTail = -Math.expm1(-h * 11.5);
+
+        runtime.inertiaFastVel[0] += (vx - runtime.inertiaFastVel[0]) * gainFast;
+        runtime.inertiaFastVel[1] += (vy - runtime.inertiaFastVel[1]) * gainFast;
+        runtime.inertiaFastVel[2] += (vz - runtime.inertiaFastVel[2]) * gainFast;
+
+        runtime.inertiaSlowVel[0] += (vx - runtime.inertiaSlowVel[0]) * gainSlow;
+        runtime.inertiaSlowVel[1] += (vy - runtime.inertiaSlowVel[1]) * gainSlow;
+        runtime.inertiaSlowVel[2] += (vz - runtime.inertiaSlowVel[2]) * gainSlow;
+
+        const bodyWorldX = runtime.inertiaFastVel[0] - runtime.inertiaSlowVel[0];
+        const bodyWorldY = runtime.inertiaFastVel[1] - runtime.inertiaSlowVel[1];
+        const bodyWorldZ = runtime.inertiaFastVel[2] - runtime.inertiaSlowVel[2];
+
+        runtime.inertiaTail[0] += (bodyWorldX - runtime.inertiaTail[0]) * gainTail;
+        runtime.inertiaTail[1] += (bodyWorldY - runtime.inertiaTail[1]) * gainTail;
+        runtime.inertiaTail[2] += (bodyWorldZ - runtime.inertiaTail[2]) * gainTail;
+
+        // Project world velocity delta onto character-local axes:
+        // forward = (sin(yaw), cos(yaw)), right = (-cos(yaw), sin(yaw))
+        const sy = Math.sin(runtime.yawRad);
+        const cy = Math.cos(runtime.yawRad);
+        const localBodyZ = bodyWorldX * sy + bodyWorldZ * cy;
+        const localBodyX = -bodyWorldX * cy + bodyWorldZ * sy;
+        const localBodyY = bodyWorldY;
+
+        const localTailZ = runtime.inertiaTail[0] * sy + runtime.inertiaTail[2] * cy;
+        const localTailX = -runtime.inertiaTail[0] * cy + runtime.inertiaTail[2] * sy;
+        const localTailY = runtime.inertiaTail[1];
+
+        const surge = Math.tanh(localBodyZ * 2.15);
+        const side = Math.tanh(localBodyX * 1.65);
+        const rise = Math.tanh(localBodyY * 1.9);
+
+        const drag = Math.tanh(localTailZ * 2.35);
+        const bankTail = Math.tanh(localTailX * 1.75);
+        const release = Math.tanh(localTailY * 2.1);
+
+        const intensity = clampNum(1 + 0.22 * sWeight + 0.18 * sEnergy, 0.55, 1.5);
+        const impulseMag = Math.hypot(surge, side, rise);
+        if (impulseMag > 0.015 || Math.hypot(drag, bankTail, release) > 0.015) {
+          // Positive surge (Walk -> Run): torso lags back (-rx), chest yields, hips absorb slightly;
+          // Negative surge (Run -> Walk/Stop): upper body pitches smoothly forward (+rx) then settles.
+          const trunkPitchDeg = clampNum((-12.5 * surge + 5.5 * rise) * intensity, -16, 16);
+          const trunkRollDeg = clampNum((-7.5 * side) * intensity, -12, 12);
+          const neckPitchDeg = clampNum((-4.8 * surge - 1.8 * trunkPitchDeg * 0.22) * intensity, -10, 10);
+          const headPitchDeg = clampNum((6.2 * drag - 3.2 * release - 0.2 * trunkPitchDeg) * intensity, -12, 12);
+          const headRollDeg = clampNum((4.4 * bankTail) * intensity, -9, 9);
+
+          const armPitchDeg = clampNum((15.5 * surge - 6.2 * drag) * intensity, -22, 22);
+          const armRollDeg = clampNum((-6.2 * side + 3.0 * release) * intensity, -12, 12);
+          const forePitchDeg = clampNum((-11.0 * drag + 5.8 * surge) * intensity, -18, 18);
+          const hipDipY = -clampNum((Math.abs(surge) * 0.024 + Math.max(0, -rise) * 0.014) * intensity, 0, 0.034);
+
+          const inertiaPose: Partial<Record<StoryPuppetPartId, StoryPuppetJointPose>> = {
+            hips: jp(0, 0, Number((trunkRollDeg * 0.25).toFixed(2)), 0, Number(hipDipY.toFixed(4)), 0),
+            torso: jp(Number((trunkPitchDeg * 0.56).toFixed(2)), 0, Number((trunkRollDeg * 0.58).toFixed(2))),
+            chest: jp(Number((trunkPitchDeg * 0.62).toFixed(2)), 0, Number((trunkRollDeg * 0.44).toFixed(2))),
+            neck: jp(Number(neckPitchDeg.toFixed(2)), 0, Number((-trunkRollDeg * 0.28).toFixed(2))),
+            head: jp(Number(headPitchDeg.toFixed(2)), 0, Number(headRollDeg.toFixed(2))),
+            leftArm: jp(Number(armPitchDeg.toFixed(2)), 0, Number(armRollDeg.toFixed(2))),
+            rightArm: jp(Number(armPitchDeg.toFixed(2)), 0, Number(armRollDeg.toFixed(2))),
+            leftLowerArm: jp(Number(forePitchDeg.toFixed(2)), 0, 0),
+            rightLowerArm: jp(Number(forePitchDeg.toFixed(2)), 0, 0),
+          };
+          puppetPose = mergeAdditivePuppetPose(puppetPose, inertiaPose);
+        }
+      }
+    }
+  } else {
+    runtime.inertiaPrevPos[0] = runtime.pos[0];
+    runtime.inertiaPrevPos[1] = runtime.pos[1];
+    runtime.inertiaPrevPos[2] = runtime.pos[2];
+    runtime.inertiaSamples = 1;
+    runtime.inertiaFastVel = [0, 0, 0];
+    runtime.inertiaSlowVel = [0, 0, 0];
+    runtime.inertiaTail = [0, 0, 0];
+  }
+
   // Layer continuous crouch depth (0..1) cleanly when standing or walking (not during seated/actions)
   const crouchDepth = clampNum(config.crouchDepth ?? 0, 0, 1);
   if (crouchDepth > 0.02 && !runtime.isSeated && !runtime.activeAction) {
@@ -2123,7 +2313,7 @@ export function stepLiveDirectorFrame(params: {
       leftLowerLeg: jp(Number((48 * crouchDepth).toFixed(1)), 0, 0),
       rightLowerLeg: jp(Number((48 * crouchDepth).toFixed(1)), 0, 0),
     };
-    puppetPose = puppetPose ? { ...puppetPose, ...cPose } : cPose;
+    puppetPose = mergeAdditivePuppetPose(puppetPose, cPose);
   }
 
   // Overlay active upper-body gesture slot & custom gesture pose (point/shrug/laugh)
