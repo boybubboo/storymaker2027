@@ -62,6 +62,7 @@ import { AudioEngine } from '../../utils/audio/audio';
 import { resolveStoryItemLinkedAssetId } from '../../utils/storySync';
 import {
   IslandTerrain,
+  clearSelectedWaterMask,
   createDefaultWaterMakerConfig,
   createInitialTerrain,
   levelWorldToBoard,
@@ -6401,7 +6402,7 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
             onSceneryDragPreviewChange={setSceneryDragPreview}
             onSceneryEraseTargetCountChange={setSceneryEraseTargetCount}
           />
-          {sceneryBrushActive && !isPreviewMode && (() => {
+          {activeSceneryDomain && sceneState.worldImported && !isPreviewMode && (() => {
             const isErasingUi = sceneryEraseActive || isEraseTerrainBrush(sceneryBrush);
             const actionInfo = describeSceneryBrushAction(
               activeSceneryDomain,
@@ -6417,7 +6418,7 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
               sceneryBrush,
               currentLevel?.terrain?.floraScatterSettings
             );
-            const showRadiusSlider = sceneryTool === 'terrain' && previewKind !== 'dot';
+            const showRadiusSlider = previewKind !== 'dot';
             return (
               <div className="pointer-events-none absolute inset-x-0 bottom-3 z-30 flex justify-center px-3">
                 <div
@@ -6480,19 +6481,102 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
                           </span>
                         </label>
                       )}
-                      <button
-                        type="button"
-                        onClick={() => setSceneryEraseLock((v) => !v)}
-                        title="Toggle contextual erase mode (or hold Alt while brushing)"
-                        className={`px-2 py-1 rounded-lg border text-[10px] font-bold flex items-center gap-1 whitespace-nowrap transition-colors ${
-                          isErasingUi
-                            ? 'bg-[#F2545B] text-white border-[#FF858B]'
-                            : 'bg-[#D3DDD1] dark:bg-[#1E2420] border-[#BAC4BB] dark:border-[#2C352F] text-slate-700 dark:text-[#C5D1C8] hover:text-slate-900 dark:hover:text-white'
-                        }`}
-                      >
-                        <Eraser size={11} />
-                        <span>{sceneryAltHeld ? 'Erasing (Alt)' : sceneryEraseLock ? 'Erase On' : 'Erase (Alt)'}</span>
-                      </button>
+                      {activeSceneryDomain === 'water' ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSceneryEraseLock(false);
+                              setSceneryTool('terrain');
+                              if (sceneryBrush !== 'carveRiver' && sceneryBrush !== 'paintWaterLake') {
+                                setSceneryBrush('paintWaterLake');
+                              }
+                            }}
+                            className={`px-2.5 py-1 rounded-lg border text-[10px] font-bold whitespace-nowrap transition-colors ${
+                              sceneryTool === 'terrain' &&
+                              !isErasingUi &&
+                              sceneryBrush !== 'selectWater'
+                                ? 'bg-[#0EA5E9] text-white border-[#0284C7]'
+                                : 'bg-[#D3DDD1] dark:bg-[#1E2420] border-[#BAC4BB] dark:border-[#2C352F] text-slate-700 dark:text-[#C5D1C8]'
+                            }`}
+                          >
+                            Brush
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSceneryEraseLock(false);
+                              setSceneryTool('terrain');
+                              setSceneryBrush('eraseWater');
+                            }}
+                            className={`px-2.5 py-1 rounded-lg border text-[10px] font-bold flex items-center gap-1 whitespace-nowrap transition-colors ${
+                              isErasingUi || sceneryBrush === 'eraseWater'
+                                ? 'bg-[#F2545B] text-white border-[#FF858B]'
+                                : 'bg-[#D3DDD1] dark:bg-[#1E2420] border-[#BAC4BB] dark:border-[#2C352F] text-slate-700 dark:text-[#C5D1C8]'
+                            }`}
+                          >
+                            <Eraser size={11} />
+                            <span>Erase</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSceneryEraseLock(false);
+                              setSceneryTool('terrain');
+                              setSceneryBrush('selectWater');
+                            }}
+                            className={`px-2.5 py-1 rounded-lg border text-[10px] font-bold whitespace-nowrap transition-colors ${
+                              sceneryBrush === 'selectWater'
+                                ? 'bg-[#F97316] text-white border-[#EA580C]'
+                                : 'bg-[#D3DDD1] dark:bg-[#1E2420] border-[#BAC4BB] dark:border-[#2C352F] text-slate-700 dark:text-[#C5D1C8]'
+                            }`}
+                          >
+                            Isolate
+                          </button>
+                          {(() => {
+                            const hasWaterSel = Boolean(
+                              (currentLevel?.terrain?.selectedWaterMask ?? []).some((v) => v > 0.1) ||
+                                (currentLevel?.terrain?.paintedWaterStrokes ?? []).some((s) => s.highlighted) ||
+                                (currentLevel?.terrain?.waterBodies ?? []).some((wb) => wb.highlighted)
+                            );
+                            if (!hasWaterSel) return null;
+                            return (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  store.updateLevel(
+                                    'clear orange water selection',
+                                    (lvl) => ({
+                                      ...lvl,
+                                      terrain: clearSelectedWaterMask(lvl.terrain ?? createInitialTerrain()),
+                                    }),
+                                    true
+                                  );
+                                }}
+                                title="Clear the orange isolated water selection"
+                                className="px-2 py-1 rounded-lg border border-[#F97316] bg-[#F97316]/20 hover:bg-[#F97316] text-[#FDBA74] hover:text-white text-[10px] font-bold flex items-center gap-1 whitespace-nowrap transition-colors"
+                              >
+                                <X size={11} />
+                                <span>Clear Selection</span>
+                              </button>
+                            );
+                          })()}
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setSceneryEraseLock((v) => !v)}
+                          title="Toggle contextual erase mode (or hold Alt while brushing)"
+                          className={`px-2 py-1 rounded-lg border text-[10px] font-bold flex items-center gap-1 whitespace-nowrap transition-colors ${
+                            isErasingUi
+                              ? 'bg-[#F2545B] text-white border-[#FF858B]'
+                              : 'bg-[#D3DDD1] dark:bg-[#1E2420] border-[#BAC4BB] dark:border-[#2C352F] text-slate-700 dark:text-[#C5D1C8] hover:text-slate-900 dark:hover:text-white'
+                          }`}
+                        >
+                          <Eraser size={11} />
+                          <span>{sceneryAltHeld ? 'Erasing (Alt)' : sceneryEraseLock ? 'Erase On' : 'Erase (Alt)'}</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         disabled={!store.canUndo}

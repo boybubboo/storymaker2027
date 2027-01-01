@@ -1803,61 +1803,13 @@ export function applyTerrainBrush(
       }
     }
 
-    const strokes = (terrain.paintedWaterStrokes ?? []).map((st) => {
-      if (st.highlighted) return st;
-      const baseW = Math.max(1.5, (st.config?.defaultWidth ?? terrain.waterMakerConfig?.defaultWidth ?? 5.0) * (st.widthScale ?? 1));
-      const hitDist = radius + baseW * 1.35;
-      let hit = false;
-      if (st.points.length === 1) {
-        hit = Math.hypot(st.points[0][0] - x, st.points[0][1] - z) <= hitDist;
-      } else {
-        for (let pi = 0; pi < st.points.length - 1; pi++) {
-          const ax = st.points[pi][0];
-          const az = st.points[pi][1];
-          const bx = st.points[pi + 1][0];
-          const bz = st.points[pi + 1][1];
-          const abx = bx - ax;
-          const abz = bz - az;
-          const lenSq = abx * abx + abz * abz;
-          const t = lenSq > 0.0001 ? Math.max(0, Math.min(1, ((x - ax) * abx + (z - az) * abz) / lenSq)) : 0;
-          const dx = x - (ax + abx * t);
-          const dz = z - (az + abz * t);
-          if (Math.hypot(dx, dz) <= hitDist) {
-            hit = true;
-            break;
-          }
-        }
-      }
-      return hit ? { ...st, highlighted: true } : st;
-    });
-
-    const updatedWaterBodies = (terrain.waterBodies ?? []).map((wb) => {
-      if (wb.id.startsWith('water-stroke-')) {
-        const strokeId = wb.id.slice('water-stroke-'.length);
-        const st = strokes.find((s) => s.id === strokeId);
-        return st ? { ...wb, highlighted: Boolean(st.highlighted) } : wb;
-      }
-      if (wb.highlighted) return wb;
-      const hitDist = radius + Math.max(wb.width * 0.6, wb.radiusX, wb.radiusZ, 3.0);
-      let hit = Math.hypot(wb.center[0] - x, wb.center[1] - z) <= hitDist;
-      if (!hit && wb.points && wb.points.length >= 2) {
-        for (const [px, pz] of wb.points) {
-          if (Math.hypot(px - x, pz - z) <= radius + (wb.width || 4.0) * 0.8) {
-            hit = true;
-            break;
-          }
-        }
-      }
-      return hit ? { ...wb, highlighted: true } : wb;
-    });
-
+    // Only highlight the exact cells painted inside the brush radius (do NOT mark the entire
+    // river stroke/body as highlighted, otherwise the whole river turns orange at once).
     return {
       ...terrain,
       selectedWaterMask: nextMask,
       selectedTextureMask: undefined,
       selectedGrassMask: undefined,
-      paintedWaterStrokes: strokes,
-      waterBodies: updatedWaterBodies,
       revision: terrain.revision + 1,
     };
   }

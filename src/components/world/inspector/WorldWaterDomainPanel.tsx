@@ -71,11 +71,36 @@ import {
 } from '../../../utils/terrain';
 
 import { publishGuidanceFromControlEvent } from '../../../utils/storage/editorPrefs';
+import {
+  DrawnSceneryCategoryIcon,
+  DrawnWaterBankStyleIcon,
+  DrawnWaterSurfaceIcon,
+  DrawnWaterSystemIcon,
+  SceneryDomainHeader,
+  ScenerySectionHeader,
+  type WaterSystemIconId,
+} from '../SceneryDetailedIcons';
 import { WaterCrossSectionPreview } from '../WaterCrossSectionPreview';
 import { SkeuoHoverTip } from '../WorldBuilderGuide';
 import type { WorldInspectorPanelContext } from './worldInspectorShared';
 
-type WaterStudioTab = 'carve' | 'banks' | 'water' | 'life';
+type WaterStudioTab = 'flora' | 'fauna' | 'rocks' | 'ground' | 'water';
+
+const WATER_FLORA_KINDS: WaterEcosystemPropKind[] = [
+  'reeds',
+  'cattails',
+  'bankWeeds',
+  'wildflowers',
+  'ferns',
+  'mossyLogs',
+  'lilypads',
+  'duckweed',
+  'underwaterWeeds',
+  'seaweed',
+  'coral',
+];
+const WATER_FAUNA_KINDS: WaterEcosystemPropKind[] = ['fish', 'dragonflies'];
+const WATER_ROCK_KINDS: WaterEcosystemPropKind[] = ['largeRocks', 'pebbles', 'shells'];
 
 function getCurrentWaterViewTarget(): { x: number; z: number; yaw: number } {
   type ViewTarget = { x: number; y: number; z: number; camX: number; camZ: number };
@@ -284,15 +309,19 @@ export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
   asideScrollClass,
   controlHintBadge,
 }) => {
-  const [activeTab, setActiveTab] = useState<WaterStudioTab>('carve');
+  const [activeTab, setActiveTab] = useState<WaterStudioTab>('flora');
+  const [shapeSlidersOpen, setShapeSlidersOpen] = useState(false);
+  const [addFloraKind, setAddFloraKind] = useState<string>('');
+  const [addFaunaKind, setAddFaunaKind] = useState<string>('');
+  const [addRockKind, setAddRockKind] = useState<string>('');
   const [presetCategory, setPresetCategory] = useState<'all' | WaterPresetCategory>('all');
   const [presetGridOpen, setPresetGridOpen] = useState(false);
-  const [carveFineOpen, setCarveFineOpen] = useState(false);
+  const [carveFineOpen, setCarveFineOpen] = useState(true);
   const [sideWallsOpen, setSideWallsOpen] = useState(false);
   const [oceanLayerExpanded, setOceanLayerExpanded] = useState(false);
-  const [shorelineEdgeOpen, setShorelineEdgeOpen] = useState(false);
+  const [shorelineEdgeOpen, setShorelineEdgeOpen] = useState(true);
   const [riverRocksOpen, setRiverRocksOpen] = useState(false);
-  const [opticalGridOpen, setOpticalGridOpen] = useState(false);
+  const [opticalGridOpen, setOpticalGridOpen] = useState(true);
   const [aboveWaterOpen, setAboveWaterOpen] = useState(true);
   const [belowWaterOpen, setBelowWaterOpen] = useState(false);
   const [iceSectionOpen, setIceSectionOpen] = useState(false);
@@ -481,9 +510,13 @@ export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
           'foliagePalette' in patch ||
           'rockStyle' in patch;
 
+        // If nothing is isolated in orange, every slider & preset applies globally
+        // to all existing water strokes & bodies. If something IS isolated, edits
+        // scope strictly to the isolated water.
+        const applyGlobally = !isScopedToHighlight;
         const nextStrokes = curStrokes.map((st) => {
           const lockedCfg = resolveStrokeWaterConfig(st, curCfg);
-          if (isScopedToHighlight && st.highlighted) {
+          if ((isScopedToHighlight && st.highlighted) || applyGlobally) {
             return {
               ...st,
               config: {
@@ -496,14 +529,15 @@ export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
         });
 
         const shouldRebuildPainted =
-          isScopedToHighlight &&
-          hasHighlightedStrokes &&
-          (WATER_REBUILD_KEYS.some((k) => k in patch) || 'ecosystemProps' in patch);
+          (applyGlobally && curStrokes.length > 0) ||
+          (isScopedToHighlight &&
+            hasHighlightedStrokes &&
+            (WATER_REBUILD_KEYS.some((k) => k in patch) || 'ecosystemProps' in patch));
 
         const nextBodies =
-          isScopedToHighlight && hasLiveVisualPatch && curBodies.length > 0
+          (applyGlobally || (isScopedToHighlight && hasLiveVisualPatch)) && curBodies.length > 0
             ? curBodies.map((wb) => {
-                if (!wb.highlighted) return wb;
+                if (isScopedToHighlight && !wb.highlighted) return wb;
                 const targetCfg: WaterMakerConfig = {
                   ...curCfg,
                   ...patch,
@@ -652,7 +686,13 @@ export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
 
   const updateEcoProp = (
     kind: WaterEcosystemPropKind,
-    propPatch: { enabled?: boolean; density?: number },
+    propPatch: {
+      enabled?: boolean;
+      density?: number;
+      scale?: number;
+      clumping?: number;
+      depthOffset?: number;
+    },
     recordUndo = false
   ) => {
     const nextProps = ecoProps.map((slot) =>
@@ -977,11 +1017,270 @@ export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
   const lockDepthOn = wmc.lockDepth !== false;
 
   const tabs: Array<{ id: WaterStudioTab; label: string; icon: React.ReactNode }> = [
-    { id: 'carve', label: 'Carve', icon: <PenTool size={12} /> },
-    { id: 'banks', label: 'Materials', icon: <Mountain size={12} /> },
-    { id: 'water', label: 'Water & Ice', icon: <Droplets size={12} /> },
-    { id: 'life', label: 'Foliage', icon: <TreePine size={12} /> },
+    { id: 'flora', label: 'Flora', icon: <TreePine size={11} /> },
+    { id: 'fauna', label: 'Fauna', icon: <Sparkles size={11} /> },
+    { id: 'rocks', label: 'Rocks', icon: <Mountain size={11} /> },
+    { id: 'ground', label: 'Ground', icon: <Layers size={11} /> },
+    { id: 'water', label: 'Water', icon: <Droplets size={11} /> },
   ];
+
+  const renderElementCategoryPanel = (
+    title: string,
+    accent: string,
+    allowedKinds: WaterEcosystemPropKind[],
+    addValue: string,
+    setAddValue: (v: string) => void,
+    emptyHint: string
+  ) => {
+    const catalogForTab = WATER_ECOSYSTEM_PROP_CATALOG.filter((c) =>
+      allowedKinds.includes(c.kind)
+    );
+    const activeItems = catalogForTab.filter(
+      (it) => ecoProps.find((p) => p.kind === it.kind)?.enabled
+    );
+    const addableItems = catalogForTab.filter(
+      (it) => !ecoProps.find((p) => p.kind === it.kind)?.enabled
+    );
+
+    return (
+      <div className="p-2.5 rounded-2xl bg-slate-100 dark:bg-[#1F2430] border border-slate-200/70 dark:border-white/5 space-y-2">
+        <ScenerySectionHeader
+          title={title}
+          badge={`${activeItems.length} in preset`}
+          accentColor={accent}
+        />
+
+        {activeItems.length === 0 ? (
+          <p className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 px-0.5">
+            {emptyHint}
+          </p>
+        ) : (
+          <div className="space-y-1.5">
+            {activeItems.map((item) => {
+              const slot = ecoProps.find((p) => p.kind === item.kind) ?? {
+                id: `wprop-${item.kind}`,
+                kind: item.kind,
+                enabled: true,
+                density: 0.65,
+              };
+              const spec = (() => {
+                switch (item.kind) {
+                  case 'dragonflies':
+                    return {
+                      densityLabel: 'Swarm Count',
+                      sizeLabel: 'Wing Size',
+                      clumpLabel: 'Flight Spread',
+                      depthLabel: 'Hover Height',
+                      showDepth: true,
+                    };
+                  case 'fish':
+                    return {
+                      densityLabel: 'School Size',
+                      sizeLabel: 'Fish Size',
+                      clumpLabel: 'School Tightness',
+                      depthLabel: 'Swim Depth',
+                      showDepth: true,
+                    };
+                  case 'lilypads':
+                  case 'duckweed':
+                    return {
+                      densityLabel: 'Surface Coverage',
+                      sizeLabel: 'Pad Size',
+                      clumpLabel: 'Cluster',
+                      depthLabel: '',
+                      showDepth: false,
+                    };
+                  case 'mossyLogs':
+                    return {
+                      densityLabel: 'Log Count',
+                      sizeLabel: 'Log Size',
+                      clumpLabel: 'Grouping',
+                      depthLabel: 'Sink Depth',
+                      showDepth: true,
+                    };
+                  case 'largeRocks':
+                    return {
+                      densityLabel: 'Boulder Count',
+                      sizeLabel: 'Boulder Size',
+                      clumpLabel: 'Cluster',
+                      depthLabel: 'Sink Depth',
+                      showDepth: true,
+                    };
+                  case 'pebbles':
+                  case 'shells':
+                    return {
+                      densityLabel: 'Bed Coverage',
+                      sizeLabel: 'Stone Size',
+                      clumpLabel: 'Cluster',
+                      depthLabel: '',
+                      showDepth: false,
+                    };
+                  case 'underwaterWeeds':
+                  case 'seaweed':
+                  case 'coral':
+                    return {
+                      densityLabel: 'Reef Density',
+                      sizeLabel: 'Frond Size',
+                      clumpLabel: 'Patchiness',
+                      depthLabel: 'Bed Depth',
+                      showDepth: true,
+                    };
+                  default:
+                    return {
+                      densityLabel: 'Lushness',
+                      sizeLabel: 'Height / Size',
+                      clumpLabel: 'Clumping',
+                      depthLabel: 'Waterline Shift',
+                      showDepth: true,
+                    };
+                }
+              })();
+              return (
+                <div
+                  key={item.kind}
+                  className="p-2 rounded-xl bg-white dark:bg-[#171A23] border border-slate-200/80 dark:border-white/10 space-y-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-extrabold leading-tight truncate">
+                        {item.label}
+                      </div>
+                      <div className="text-[9px] text-slate-500 dark:text-slate-400 truncate">
+                        {item.hint}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => updateEcoProp(item.kind, { enabled: false }, true)}
+                      title={`Remove ${item.label} from this water system`}
+                      className="p-1 rounded-md text-slate-400 hover:text-rose-500 hover:bg-rose-500/10 transition shrink-0"
+                    >
+                      <Trash2 size={11} />
+                    </button>
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="space-y-0.5">
+                      <div className="flex justify-between text-[9.5px] font-bold text-slate-500 dark:text-slate-400">
+                        <span>{spec.densityLabel}</span>
+                        <span className="tabular-nums">{Math.round(slot.density * 100)}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0.05}
+                        max={1.5}
+                        step={0.05}
+                        value={slot.density}
+                        onChange={(e) =>
+                          updateEcoProp(item.kind, { density: Number(e.target.value) })
+                        }
+                        className="w-full h-1.5 accent-[#2BB673] cursor-pointer"
+                      />
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="space-y-0.5">
+                        <div className="flex justify-between text-[9px] font-bold text-slate-500 dark:text-slate-400">
+                          <span>{spec.sizeLabel}</span>
+                          <span className="tabular-nums">{(slot.scale ?? 1.0).toFixed(2)}×</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0.35}
+                          max={2.2}
+                          step={0.05}
+                          value={slot.scale ?? 1.0}
+                          onChange={(e) =>
+                            updateEcoProp(item.kind, { scale: Number(e.target.value) })
+                          }
+                          className="w-full h-1.5 accent-[#F3C454] cursor-pointer"
+                        />
+                      </div>
+                      <div className="space-y-0.5">
+                        <div className="flex justify-between text-[9px] font-bold text-slate-500 dark:text-slate-400">
+                          <span>{spec.clumpLabel}</span>
+                          <span className="tabular-nums">{Math.round((slot.clumping ?? 0.35) * 100)}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={1}
+                          step={0.05}
+                          value={slot.clumping ?? 0.35}
+                          onChange={(e) =>
+                            updateEcoProp(item.kind, { clumping: Number(e.target.value) })
+                          }
+                          className="w-full h-1.5 accent-[#38BDF8] cursor-pointer"
+                        />
+                      </div>
+                    </div>
+                    {spec.showDepth && (
+                      <div className="space-y-0.5">
+                        <div className="flex justify-between text-[9px] font-bold text-slate-500 dark:text-slate-400">
+                          <span>{spec.depthLabel}</span>
+                          <span className="tabular-nums">
+                            {(slot.depthOffset ?? 0) >= 0 ? '+' : ''}
+                            {(slot.depthOffset ?? 0).toFixed(2)}m
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={-0.8}
+                          max={0.8}
+                          step={0.04}
+                          value={slot.depthOffset ?? 0}
+                          onChange={(e) =>
+                            updateEcoProp(item.kind, { depthOffset: Number(e.target.value) })
+                          }
+                          className="w-full h-1.5 accent-[#0EA5E9] cursor-pointer"
+                        />
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {/* + Add Element dropdown */}
+        <div className="pt-1.5 border-t border-slate-200/70 dark:border-white/10 flex items-center gap-1.5">
+          <select
+            value={addValue}
+            onChange={(e) => setAddValue(e.target.value)}
+            aria-label={`Add ${title} element`}
+            className="flex-1 min-w-0 px-2 py-1.5 rounded-lg bg-white dark:bg-[#171A23] border border-slate-300/70 dark:border-white/15 text-[10.5px] font-bold"
+          >
+            <option value="">
+              {addableItems.length > 0
+                ? `Add ${title.toLowerCase()} element...`
+                : `All ${title.toLowerCase()} added`}
+            </option>
+            {addableItems.map((it) => (
+              <option key={it.kind} value={it.kind}>
+                {it.label} — {it.hint}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            disabled={!addValue}
+            onClick={() => {
+              if (!addValue) return;
+              updateEcoProp(
+                addValue as WaterEcosystemPropKind,
+                { enabled: true, density: 0.65 },
+                true
+              );
+              setAddValue('');
+            }}
+            className="px-2.5 py-1.5 rounded-lg bg-[#2BB673] hover:bg-[#239c62] disabled:opacity-40 text-[#0D1A12] text-[10px] font-display font-black uppercase inline-flex items-center gap-1 shrink-0 transition"
+          >
+            <Plus size={11} /> Add
+          </button>
+        </div>
+      </div>
+    );
+  };
 
   const filteredPresets = useMemo(
     () =>
@@ -1007,156 +1306,283 @@ export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
       onFocusCapture={(e) => publishGuidanceFromControlEvent(e, controlHintBadge)}
       className={asideScrollClass}
     >
-      {/* Compact Header */}
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <Waves size={20} strokeWidth={2.5} className="text-[#0EA5E9] shrink-0" />
-          <h2 className="text-base font-display font-black uppercase tracking-[0.06em] truncate">WATER</h2>
-        </div>
-        {paintedWaterCount > 0 && (
-          <button
-            type="button"
-            onClick={handleClearAllWater}
-            className="flex items-center gap-1 px-2 py-1 rounded-lg bg-rose-500/12 hover:bg-rose-500/22 text-rose-600 dark:text-rose-400 text-[10px] font-bold transition shrink-0"
-            title="Erase all painted water and restore underlying ground"
-          >
-            <Trash2 size={11} /> Clear
-          </button>
-        )}
-      </div>
+      {/* COMPACT 3×5 WATER SYSTEMS GRID (14 Major Systems + Slot 15 = Clear All Water) */}
+      <div className="grid grid-cols-3 gap-1">
+        {(
+          [
+            { id: 'river', presetId: 'river', label: 'River', draw: 'carveRiver' },
+            { id: 'stream', presetId: 'stream', label: 'Stream', draw: 'carveRiver' },
+            { id: 'creek', presetId: 'creek', label: 'Creek', draw: 'carveRiver' },
+            { id: 'pond', presetId: 'pond', label: 'Pond', draw: 'paintWaterLake' },
+            { id: 'lake', presetId: 'lake', label: 'Lake', draw: 'paintWaterLake' },
+            { id: 'rapids', presetId: 'rapids', label: 'Rapids', draw: 'carveRiver' },
+            { id: 'beach', presetId: 'beach', label: 'Beach', draw: 'paintWaterLake' },
+            { id: 'waterfall', presetId: 'waterfall', label: 'Waterfall', draw: 'carveRiver' },
+            { id: 'lagoon', presetId: 'lagoon', label: 'Lagoon', draw: 'paintWaterLake' },
+            { id: 'mangroves', presetId: 'mangroves', label: 'Mangroves', draw: 'paintWaterLake' },
+            { id: 'openSea', presetId: 'openSea', label: 'Open Sea', draw: 'paintWaterLake' },
+            { id: 'icicles', presetId: 'icicles', label: 'Icicles', draw: 'carveRiver' },
+            { id: 'frozen', presetId: 'glacier', label: 'Frozen', draw: 'paintWaterLake' },
+            { id: 'cove', presetId: 'oceanReef', label: 'Cove', draw: 'paintWaterLake' },
+          ] as Array<{
+            id: WaterSystemIconId;
+            presetId: string;
+            label: string;
+            draw: 'carveRiver' | 'paintWaterLake';
+          }>
+        ).map((sys) => {
+          const preset =
+            WATER_ECOSYSTEM_PRESETS.find((p) => p.id === sys.presetId) ??
+            WATER_ECOSYSTEM_PRESETS[0];
+          const isSelected = wmc.presetId === preset.id;
+          return (
+            <button
+              key={sys.id}
+              type="button"
+              data-testid={`water-system-${sys.id}`}
+              onClick={() => {
+                selectPresetKeepDrawMode(preset);
+                if (!hasWaterHighlight) {
+                  setTool('terrain');
+                  setBrush(sys.draw);
+                }
+              }}
+              title={`${sys.label} — ${preset.subtitle}`}
+              className={`p-1 rounded-lg border text-center flex flex-col gap-0.5 transition-all active:translate-y-[0.5px] ${
+                isSelected
+                  ? 'bg-[#0EA5E9] border-[#0369A1] text-white shadow-sm ring-1 ring-[#BAE6FD]'
+                  : 'bg-white dark:bg-[#171A23] border-slate-200/80 dark:border-white/10 text-slate-900 dark:text-[#F0F4F8] hover:border-[#0EA5E9]'
+              }`}
+            >
+              <DrawnWaterSystemIcon system={sys.id} />
+              <span className="text-[9px] font-display font-black uppercase tracking-tight leading-tight truncate w-full">
+                {sys.label}
+              </span>
+            </button>
+          );
+        })}
 
-      {/* Primary Brush Dock (Draw Spline & Paint Basin stay independent of Preset!) */}
-      <div className="grid grid-cols-4 gap-1">
-        <SkeuoHoverTip
-          title="Draw Water Spline"
-          description="Drag a smooth curve across your ground to carve any stream, river, rapids, or icy channel using **whichever preset you choose**."
-          tip="Right-click drag orbits the camera while drawing."
-          placement="left"
-        >
-          <button
-            type="button"
-            onClick={() => {
-              setTool('terrain');
-              setBrush('carveRiver');
-            }}
-            className={`w-full py-2 px-1 rounded-xl text-[9.5px] font-extrabold border flex flex-col items-center justify-center gap-0.5 transition ${
-              activeTool === 'terrain' && brush === 'carveRiver'
-                ? 'bg-[#0EA5E9] border-[#0EA5E9] text-white shadow-sm'
-                : 'bg-slate-100 dark:bg-[#1F2430] border-transparent hover:border-[#0EA5E9]/50'
-            }`}
-          >
-            <PenTool size={12} />
-            <span className="whitespace-nowrap">Draw Spline</span>
-          </button>
-        </SkeuoHoverTip>
-        <SkeuoHoverTip
-          title="Paint Basin / Pond"
-          description="Brush directly on the ground to carve ponds, lakes, lagoons, ice sheets, or puddles using **any preset**."
-          placement="left"
-        >
-          <button
-            type="button"
-            onClick={() => {
-              setTool('terrain');
-              setBrush('paintWaterLake');
-            }}
-            className={`w-full py-2 px-1 rounded-xl text-[9.5px] font-extrabold border flex flex-col items-center justify-center gap-0.5 transition ${
-              activeTool === 'terrain' && brush === 'paintWaterLake'
-                ? 'bg-[#0284C7] border-[#0284C7] text-white shadow-sm'
-                : 'bg-slate-100 dark:bg-[#1F2430] border-transparent hover:border-[#0284C7]/50'
-            }`}
-          >
-            <Waves size={12} />
-            <span className="whitespace-nowrap">Paint Basin</span>
-          </button>
-        </SkeuoHoverTip>
-        <SkeuoHoverTip
-          title="Isolate Water Body"
-          description="Brush over an existing stream or pond to **highlight it in orange** and edit its depth, materials, ice, or foliage alone."
-          placement="left"
-        >
-          <button
-            type="button"
-            data-testid="water-brush-selectWater"
-            onClick={() => {
-              setTool('terrain');
-              setBrush('selectWater');
-            }}
-            className={`w-full py-2 px-1 rounded-xl text-[9.5px] font-extrabold border flex flex-col items-center justify-center gap-0.5 transition ${
-              activeTool === 'terrain' && brush === 'selectWater'
-                ? 'bg-[#F97316] border-[#F97316] text-white shadow-sm'
-                : hasWaterHighlight
-                  ? 'bg-[#F97316]/15 border-[#F97316]/70 text-[#EA580C] dark:text-[#FDBA74]'
-                  : 'bg-slate-100 dark:bg-[#1F2430] border-transparent hover:border-[#F97316]/60'
-            }`}
-          >
-            <Highlighter size={12} />
-            <span className="whitespace-nowrap">Isolate</span>
-          </button>
-        </SkeuoHoverTip>
-        <SkeuoHoverTip
-          title="Erase Water"
-          description="Paints away water and restores the original ground beneath."
-          placement="left"
-        >
-          <button
-            type="button"
-            onClick={() => {
-              setTool('terrain');
-              setBrush('eraseWater');
-            }}
-            className={`w-full py-2 px-1 rounded-xl text-[9.5px] font-extrabold border flex flex-col items-center justify-center gap-0.5 transition ${
-              activeTool === 'terrain' && brush === 'eraseWater'
-                ? 'bg-rose-600 border-rose-600 text-white shadow-sm'
-                : 'bg-slate-100 dark:bg-[#1F2430] border-transparent hover:border-rose-500/50'
-            }`}
-          >
-            <Eraser size={12} />
-            <span className="whitespace-nowrap">Erase</span>
-          </button>
-        </SkeuoHoverTip>
-      </div>
-
-      {/* Slim Contextual Live Target Strip */}
-      {hasExistingWater && (
-        <div
-          className={`px-2.5 py-1.5 rounded-xl border flex items-center justify-between gap-2 transition-colors ${
-            hasWaterHighlight
-              ? 'bg-amber-500/12 border-amber-500/60 text-amber-900 dark:text-amber-100'
-              : 'bg-sky-500/10 border-sky-500/35 text-sky-900 dark:text-sky-100'
+        {/* Slot 15: Clear All Painted Water (removes all water & restores ground) */}
+        <button
+          type="button"
+          onClick={handleClearAllWater}
+          disabled={paintedWaterCount === 0}
+          title={
+            paintedWaterCount > 0
+              ? 'Erase all painted water and restore the original ground'
+              : 'No painted water to clear yet'
+          }
+          className={`p-1 rounded-lg border text-center flex flex-col items-center justify-center gap-0.5 transition-all ${
+            paintedWaterCount > 0
+              ? 'bg-rose-500/15 hover:bg-rose-500/25 border-rose-500/60 text-rose-600 dark:text-rose-300 cursor-pointer'
+              : 'bg-slate-200/40 dark:bg-white/[0.03] border-slate-300/40 dark:border-white/10 text-slate-400 dark:text-slate-600 cursor-not-allowed'
           }`}
         >
-          <span className="text-[10px] font-bold truncate">
-            {hasWaterHighlight
-              ? `Editing ${Math.max(highlightedStrokeCount + highlightedBodyCount, 1)} isolated body live`
-              : 'Configuring next water stroke'}
+          <Trash2 size={14} />
+          <span className="text-[8.5px] font-display font-black uppercase tracking-tight leading-tight">
+            Clear All
           </span>
-          {hasWaterHighlight ? (
-            <button
-              type="button"
-              onClick={handleClearWaterHighlight}
-              className="px-2 py-0.5 rounded-md bg-amber-500 hover:bg-amber-600 text-slate-950 text-[9.5px] font-extrabold shrink-0 transition"
-            >
-              Done
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={handleSelectAllWater}
-              className="px-2 py-0.5 rounded-md bg-sky-500/20 hover:bg-sky-500/30 text-sky-700 dark:text-sky-200 text-[9.5px] font-extrabold shrink-0 transition"
-              title="Highlight all water bodies in orange to re-carve them together"
-            >
-              Select All
-            </button>
-          )}
+        </button>
+      </div>
+
+      {/* Slim Contextual Live Target Strip (only when editing an isolated body) */}
+      {hasWaterHighlight && (
+        <div className="px-2.5 py-1.5 rounded-xl border flex items-center justify-between gap-2 bg-amber-500/12 border-amber-500/60 text-amber-900 dark:text-amber-100">
+          <span className="text-[10px] font-bold truncate">
+            Editing {Math.max(highlightedStrokeCount + highlightedBodyCount, 1)} isolated body live
+          </span>
+          <button
+            type="button"
+            onClick={handleClearWaterHighlight}
+            className="px-2 py-0.5 rounded-md bg-amber-500 hover:bg-amber-600 text-slate-950 text-[9.5px] font-extrabold shrink-0 transition"
+          >
+            Done
+          </button>
         </div>
       )}
 
-      {/* Logical 4-Step Workflow Tabs: Carve -> Materials -> Water & Ice -> Foliage */}
+      {/* ALWAYS VISIBLE: Channel & Basin Profile + Overall Shape Sliders */}
+      <div className="p-2.5 rounded-2xl bg-slate-100 dark:bg-[#1F2430] space-y-2 border border-slate-200/70 dark:border-white/5">
+        <ScenerySectionHeader
+          title="Channel & Basin Profile"
+          accentColor="#0EA5E9"
+          rightSlot={
+            <button
+              type="button"
+              onClick={handleShallowBankLevel}
+              className="px-2 py-0.5 rounded-md bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/60 text-sky-700 dark:text-sky-300 text-[9.5px] font-bold transition shrink-0 whitespace-nowrap"
+              title="Make a gentle, shallow brook sitting nearly level with the surrounding banks"
+            >
+              Shallow Brook
+            </button>
+          }
+        />
+
+        <WaterCrossSectionPreview
+          config={wmc}
+          onChange={(patch, recordUndo) =>
+            patchWaterMaker('adjust water cross-section', patch, recordUndo)
+          }
+        />
+
+        <button
+          type="button"
+          onClick={() => setShapeSlidersOpen((v) => !v)}
+          aria-expanded={shapeSlidersOpen}
+          className="w-full px-2 py-1 rounded-lg bg-white/70 dark:bg-[#171A23] border border-slate-200/80 dark:border-white/10 flex items-center justify-between text-[10px] font-display font-black uppercase tracking-wide text-slate-700 dark:text-slate-200 hover:border-[#0EA5E9] transition"
+        >
+          <span className="flex items-center gap-1">
+            {shapeSlidersOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+            Channel &amp; Basin Sliders
+          </span>
+          <span className="tabular-nums text-[9.5px] font-bold text-slate-500 dark:text-slate-400">
+            {(liveWidth * 2).toFixed(0)}m · {wmc.depth.toFixed(1)}m deep
+          </span>
+        </button>
+
+        {shapeSlidersOpen && (
+          <div className="space-y-2 pt-1">
+
+        <SliderRow
+          label="Channel / Basin Width"
+          valueLabel={`${(liveWidth * 2).toFixed(1)}m`}
+          value={liveWidth}
+          min={1.8}
+          max={16.0}
+          step={0.2}
+          onChange={(nextW) => {
+            patchWaterMaker('adjust water width', { defaultWidth: nextW });
+            setBrushRadius(Math.max(2, Math.min(24, Math.round(nextW * 2) / 2)));
+          }}
+        />
+
+        <div className="space-y-0.5">
+          <div className="flex items-center justify-between text-[10.5px] font-semibold">
+            <span>Bed Depth</span>
+            <div className="flex items-center gap-1.5">
+              <span className="tabular-nums text-[10px] text-slate-500">
+                {wmc.depth.toFixed(2)}m
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  patchWaterMaker('toggle lock water depth', { lockDepth: !lockDepthOn }, true)
+                }
+                className={`flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-[9px] font-bold border transition ${
+                  lockDepthOn
+                    ? 'bg-sky-500/20 border-sky-400 text-sky-600 dark:text-sky-300'
+                    : 'bg-white dark:bg-[#171A23] border-slate-300/60 dark:border-white/15 text-slate-500'
+                }`}
+                title="Lock uniform bed depth while painting"
+              >
+                {lockDepthOn ? <Lock size={9} /> : <Unlock size={9} />}
+                {lockDepthOn ? 'Locked' : 'Free'}
+              </button>
+            </div>
+          </div>
+          <input
+            type="range"
+            min={0.05}
+            max={4.5}
+            step={0.05}
+            value={wmc.depth}
+            onChange={(e) => patchWaterMaker('adjust water depth', { depth: Number(e.target.value) })}
+            className="w-full accent-[#0EA5E9]"
+          />
+        </div>
+
+        <div className="space-y-0.5">
+          <div className="flex items-center justify-between text-[10.5px] font-semibold">
+            <span>Water Surface Altitude</span>
+            <div className="flex items-center gap-1.5">
+              <span className="tabular-nums text-[10px] text-slate-500">
+                {(wmc.waterLevelOffset ?? 0.04) >= 0 ? '+' : ''}
+                {(wmc.waterLevelOffset ?? 0.04).toFixed(2)}m
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  patchWaterMaker(
+                    'toggle auto hug ground altitude',
+                    { autoHugGround: !wmc.autoHugGround },
+                    true
+                  )
+                }
+                className={`px-1.5 py-0.5 rounded-md text-[9px] font-bold border transition ${
+                  wmc.autoHugGround
+                    ? 'bg-emerald-500/20 border-emerald-400 text-emerald-700 dark:text-emerald-300'
+                    : 'bg-white dark:bg-[#171A23] border-slate-300/60 dark:border-white/15 text-slate-500'
+                }`}
+                title="Automatically match surface height to surrounding ground when painting"
+              >
+                {wmc.autoHugGround ? 'Hug Bank' : 'Sea Level'}
+              </button>
+            </div>
+          </div>
+          <input
+            type="range"
+            min={-2.0}
+            max={8.0}
+            step={0.05}
+            value={wmc.waterLevelOffset ?? 0.04}
+            onChange={(e) =>
+              patchWaterMaker('adjust water surface altitude', {
+                waterLevelOffset: Number(e.target.value),
+              })
+            }
+            className="w-full accent-[#0EA5E9]"
+          />
+        </div>
+
+        <div className="grid grid-cols-2 gap-2 pt-1 border-t border-slate-200/70 dark:border-white/10">
+          <SliderRow
+            label="Bank Slope"
+            valueLabel={`${Math.round(wmc.bankSlope * 100)}%`}
+            value={wmc.bankSlope}
+            min={0.1}
+            max={1.0}
+            step={0.05}
+            accentClass="accent-[#F59E0B]"
+            onChange={(v) => patchWaterMaker('adjust bank slope', { bankSlope: v })}
+          />
+          <SliderRow
+            label="Wading Shelf"
+            valueLabel={`${Math.round((wmc.bankBench ?? 0.34) * 100)}%`}
+            value={wmc.bankBench ?? 0.34}
+            min={0}
+            max={1.0}
+            step={0.05}
+            accentClass="accent-[#10B981]"
+            onChange={(v) => patchWaterMaker('adjust shallow wading shelf', { bankBench: v })}
+          />
+          <SliderRow
+            label="Shore Wobble"
+            valueLabel={`${Math.round((wmc.edgeRoughness ?? 0.48) * 100)}%`}
+            value={wmc.edgeRoughness ?? 0.48}
+            min={0}
+            max={1}
+            step={0.05}
+            onChange={(v) => patchWaterMaker('adjust shore edge roughness', { edgeRoughness: v })}
+          />
+          <SliderRow
+            label="Bed Roughness"
+            valueLabel={`${Math.round((wmc.bedRoughness ?? 0.35) * 100)}%`}
+            value={wmc.bedRoughness ?? 0.35}
+            min={0}
+            max={1}
+            step={0.05}
+            onChange={(v) => patchWaterMaker('adjust bed roughness', { bedRoughness: v })}
+          />
+        </div>
+          </div>
+        )}
+      </div>
+
+      {/* 5 ELEMENT TABS: FLORA | FAUNA | ROCKS | GROUND | WATER */}
       <div
         role="tablist"
-        aria-label="Water studio sections"
-        className="sticky top-0 z-20 grid grid-cols-4 gap-1 p-1 rounded-xl bg-slate-200/80 dark:bg-[#141822]/95 backdrop-blur-md border border-slate-300/60 dark:border-white/10"
+        aria-label="Water element tabs"
+        className="sticky top-0 z-20 grid grid-cols-5 gap-1 p-1 rounded-2xl bg-[#13261B] border-[2.5px] border-[#365B43]"
       >
         {tabs.map((tab) => {
           const active = activeTab === tab.id;
@@ -1167,10 +1593,10 @@ export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
               role="tab"
               aria-selected={active}
               onClick={() => setActiveTab(tab.id)}
-              className={`py-1.5 px-1 rounded-lg text-[10px] font-extrabold flex items-center justify-center gap-1 transition whitespace-nowrap shrink-0 ${
+              className={`py-1.5 px-0.5 rounded-xl text-[9px] font-display font-black uppercase tracking-tight flex flex-col items-center justify-center gap-0.5 transition whitespace-nowrap ${
                 active
-                  ? 'bg-white dark:bg-[#232A3B] text-sky-600 dark:text-sky-300 shadow-sm'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                  ? 'bg-[#0EA5E9] text-white shadow-sm border border-[#7DD3FC]/60'
+                  : 'bg-[#1D3526] text-[#DCE8DF] hover:text-white border border-[#365B43]'
               }`}
             >
               {tab.icon}
@@ -1180,21 +1606,156 @@ export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
         })}
       </div>
 
+      {/* ELEMENT TAB 1: FLORA (only active preset plants + Add Flora dropdown + Curated Palette) */}
+      {activeTab === 'flora' && (
+        <div className="space-y-2.5">
+          {renderElementCategoryPanel(
+            'Flora',
+            '#2BB673',
+            WATER_FLORA_KINDS,
+            addFloraKind,
+            setAddFloraKind,
+            'No flora active in this preset yet — pick one below to add.'
+          )}
+          <div className="p-2.5 rounded-2xl bg-slate-100 dark:bg-[#1F2430] border border-slate-200/70 dark:border-white/5 space-y-2">
+            <ScenerySectionHeader
+              title="Vegetation Palette"
+              accentColor="#2BB673"
+              rightSlot={
+                <button
+                  type="button"
+                  onClick={() =>
+                    patchWaterMaker(
+                      wmc.vegetationEnabled === false ? 'enable water vegetation' : 'disable water vegetation',
+                      { vegetationEnabled: wmc.vegetationEnabled === false },
+                      true
+                    )
+                  }
+                  className={`px-2 py-0.5 rounded-md text-[9.5px] font-black uppercase border ${
+                    wmc.vegetationEnabled !== false
+                      ? 'bg-emerald-500/20 border-emerald-400 text-emerald-700 dark:text-emerald-300'
+                      : 'bg-white dark:bg-[#171A23] border-slate-300 dark:border-white/15 text-slate-500'
+                  }`}
+                >
+                  {wmc.vegetationEnabled !== false ? 'On' : 'Off'}
+                </button>
+              }
+            />
+            <select
+              value={wmc.foliagePalette ?? 'woodlandFernsIrises'}
+              onChange={(e) => applyFoliagePalette(e.target.value as WaterFoliagePaletteId)}
+              aria-label="Curated foliage palette"
+              className="w-full px-2.5 py-1.5 rounded-xl bg-white dark:bg-[#171A23] border border-slate-300/60 dark:border-white/10 text-[10.5px] font-bold"
+            >
+              {WATER_FOLIAGE_PALETTES.map((pal) => (
+                <option key={pal.id} value={pal.id}>
+                  {pal.recommendedFor.includes(wmc.presetId ?? 'creek') ? `★ ${pal.label}` : pal.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+      )}
+
+      {/* ELEMENT TAB 2: FAUNA (only active preset creatures + Add Fauna dropdown) */}
+      {activeTab === 'fauna' && (
+        <div className="space-y-3">
+          {renderElementCategoryPanel(
+            'Fauna',
+            '#38BDF8',
+            WATER_FAUNA_KINDS,
+            addFaunaKind,
+            setAddFaunaKind,
+            'No fauna active in this preset yet — add fish or dragonflies below.'
+          )}
+        </div>
+      )}
+
+      {/* ELEMENT TAB 3: ROCKS (only active preset stones + Rock Style & Wet/Moss Controls) */}
+      {activeTab === 'rocks' && (
+        <div className="space-y-2.5">
+          {renderElementCategoryPanel(
+            'Rocks & Stones',
+            '#94A3B8',
+            WATER_ROCK_KINDS,
+            addRockKind,
+            setAddRockKind,
+            'No rocks active in this preset yet — add boulders, pebbles, or shells below.'
+          )}
+          <div className="p-2.5 rounded-2xl bg-slate-100 dark:bg-[#1F2430] border border-slate-200/70 dark:border-white/5 space-y-2">
+            <ScenerySectionHeader title="Rock Style & Moss" accentColor="#94A3B8" />
+            <div className="grid grid-cols-2 gap-1">
+              {WATER_ROCK_STYLE_OPTIONS.map((ro) => (
+                <button
+                  key={ro.id}
+                  type="button"
+                  onClick={() =>
+                    patchWaterMaker(`set rock style ${ro.label}`, { rockStyle: ro.id as WaterRockStyleId }, true)
+                  }
+                  className={`py-1 px-2 rounded-lg text-[10px] font-bold border truncate transition ${
+                    (wmc.rockStyle ?? 'granite') === ro.id
+                      ? 'bg-[#0EA5E9] border-[#0369A1] text-white'
+                      : 'bg-white dark:bg-[#171A23] border-slate-200/80 dark:border-white/10'
+                  }`}
+                >
+                  {ro.label}
+                </button>
+              ))}
+            </div>
+            <SliderRow
+              label="Wet Boulder Waterline"
+              valueLabel={`${Math.round((wmc.boulderWaterline ?? 1.05) * 100)}%`}
+              value={wmc.boulderWaterline ?? 1.05}
+              min={0}
+              max={1.5}
+              step={0.05}
+              onChange={(v) => patchWaterMaker('adjust boulder waterline', { boulderWaterline: v })}
+            />
+            <SliderRow
+              label="Boulder Moss Coverage"
+              valueLabel={`${Math.round((wmc.rockMossLichen ?? 1.0) * 100)}%`}
+              value={wmc.rockMossLichen ?? 1.0}
+              min={0}
+              max={1.5}
+              step={0.05}
+              accentClass="accent-[#22C55E]"
+              onChange={(v) => patchWaterMaker('adjust rock moss', { rockMossLichen: v })}
+            />
+            <SliderRow
+              label="Rock Specular Shine"
+              valueLabel={`${Math.round((wmc.rockSpecular ?? 0.35) * 100)}%`}
+              value={wmc.rockSpecular ?? 0.35}
+              min={0}
+              max={1}
+              step={0.05}
+              onChange={(v) => patchWaterMaker('adjust rock shine', { rockSpecular: v })}
+            />
+            <SliderRow
+              label="Stone & Moss 3D Relief"
+              valueLabel={`${Math.round((wmc.rockMossBump ?? 1.15) * 100)}%`}
+              value={wmc.rockMossBump ?? 1.15}
+              min={0}
+              max={1.8}
+              step={0.05}
+              accentClass="accent-[#15803D]"
+              onChange={(v) => patchWaterMaker('adjust rock moss relief', { rockMossBump: v })}
+            />
+          </div>
+        </div>
+      )}
+
       {/* =================================================================== */}
-      {/* TAB 1: CARVE & SHAPE                                                */}
+      {/* HIDDEN LEGACY CARVE BLOCK (kept inert to avoid churn)               */}
       {/* =================================================================== */}
-      {activeTab === 'carve' && (
+      {false && (
         <div className="space-y-3">
           {/* Curated Look & Mood Preset Strip (works with BOTH Draw Spline & Paint Basin) */}
           <div className="p-2.5 rounded-2xl bg-slate-100 dark:bg-[#1F2430] space-y-2 border border-slate-200/70 dark:border-white/5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                Look &amp; Preset
-              </span>
-              <div className="flex items-center gap-1.5">
-                <span className="tabular-nums text-[10px] text-slate-400">
-                  {filteredPresets.length} / {WATER_ECOSYSTEM_PRESETS.length}
-                </span>
+            <ScenerySectionHeader
+              title="Water Presets"
+              badge={`${filteredPresets.length}/${WATER_ECOSYSTEM_PRESETS.length}`}
+              accentColor="#0EA5E9"
+              rightSlot={
                 <button
                   type="button"
                   onClick={() => {
@@ -1213,8 +1774,8 @@ export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
                 >
                   <RotateCcw size={9} /> Scratch
                 </button>
-              </div>
-            </div>
+              }
+            />
 
             {/* Category Filter Bar */}
             <div className="grid grid-cols-5 gap-1">
@@ -1548,27 +2109,28 @@ export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
       )}
 
       {/* =================================================================== */}
-      {/* TAB 2: BANK & BED MATERIALS                                         */}
+      {/* ELEMENT TAB 4: GROUND (Edge Overhang, Bank, Bed, Water Stain)       */}
       {/* =================================================================== */}
-      {activeTab === 'banks' && (
+      {activeTab === 'ground' && (
         <div className="space-y-3">
           {/* Quick Bank Style + Auto-Layer */}
           <div className="p-2.5 rounded-2xl bg-slate-100 dark:bg-[#1F2430] space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                Bank Mood
-              </span>
-              <button
-                type="button"
-                data-testid="auto-layer-river-btn"
-                onClick={handleAutoLayerBanksAndBed}
-                className="px-2 py-0.5 rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-700 dark:text-emerald-300 text-[9.5px] font-extrabold transition"
-                title="Apply Rim, Bank, and Bed soil tiers to all carved shorelines"
-              >
-                Auto-Layer Banks
-              </button>
-            </div>
-            <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-white dark:bg-[#171A23] border border-slate-200/70 dark:border-white/5">
+            <ScenerySectionHeader
+              title="Bank & Bed Style"
+              accentColor="#F59E0B"
+              rightSlot={
+                <button
+                  type="button"
+                  data-testid="auto-layer-river-btn"
+                  onClick={handleAutoLayerBanksAndBed}
+                  className="px-2 py-0.5 rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-700 dark:text-emerald-300 text-[9.5px] font-extrabold transition"
+                  title="Apply Rim, Bank, and Bed soil tiers to all carved shorelines"
+                >
+                  Auto-Layer
+                </button>
+              }
+            />
+            <div className="grid grid-cols-3 gap-1.5">
               {BANK_STYLE_OPTIONS.map((opt) => {
                 const active = (wmc.bankStyle ?? 'wildDirt') === opt.id;
                 return (
@@ -1577,26 +2139,32 @@ export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
                     type="button"
                     title={opt.hint}
                     onClick={() => applyBankStyle(opt.id)}
-                    className={`px-1.5 py-1.5 rounded-lg text-[10px] font-extrabold transition cursor-pointer ${
+                    className={`p-1.5 rounded-xl border-2 flex flex-col items-center gap-1 text-[9.5px] font-black transition cursor-pointer ${
                       active
-                        ? 'bg-[#0EA5E9] text-white shadow-sm'
-                        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/5'
+                        ? 'bg-[#0EA5E9] border-[#0369A1] text-white shadow-sm'
+                        : 'bg-white dark:bg-[#171A23] border-slate-200/80 dark:border-white/10 text-slate-700 dark:text-slate-200 hover:border-[#0EA5E9]'
                     }`}
                   >
-                    {opt.label}
+                    <DrawnWaterBankStyleIcon styleId={opt.id} size={36} />
+                    <span className="leading-tight text-center">{opt.label}</span>
                   </button>
                 );
               })}
             </div>
 
-            {/* Clean Hairline-Separated 3-Tier Soil Stack */}
+            {/* Clean Hairline-Separated 3-Tier Soil Stack: EDGE -> BANK -> BED */}
             <div className="rounded-xl bg-white dark:bg-[#171A23] border border-slate-200/70 dark:border-white/5 divide-y divide-slate-100 dark:divide-white/5">
-              {/* Tier 1: Top Rim */}
+              {/* Tier 1: EDGE (Where the bank meets the surrounding ground) */}
               <div className="p-2.5 space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[10px] font-bold uppercase tracking-wide text-emerald-600 dark:text-emerald-400">
-                    Top Rim
-                  </span>
+                  <div className="min-w-0">
+                    <span className="text-[11px] font-display font-black uppercase tracking-wide text-emerald-600 dark:text-emerald-400">
+                      Edge
+                    </span>
+                    <span className="ml-1.5 text-[9px] font-semibold text-slate-500 dark:text-slate-400">
+                      meets ground
+                    </span>
+                  </div>
                   <span className="text-[10px] font-semibold text-slate-600 dark:text-slate-300">
                     {WATER_SOIL_OPTIONS.find((o) => o.value === wmc.topRimSoil)?.label ?? wmc.topRimSoil}
                   </span>
@@ -1605,27 +2173,74 @@ export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
                   value={wmc.topRimSoil}
                   accentRingClass="border-emerald-400 ring-emerald-500/70"
                   onChange={(next) =>
-                    patchWaterMaker('change top rim soil', { topRimSoil: next }, true)
+                    patchWaterMaker('change edge soil', { topRimSoil: next }, true)
                   }
                 />
-                <SliderRow
-                  label="Rim Height Above Water"
-                  valueLabel={`+${wmc.topRimAltitude.toFixed(2)}m`}
-                  value={wmc.topRimAltitude}
-                  min={0.05}
-                  max={1.2}
-                  step={0.05}
-                  accentClass="accent-[#22C55E]"
-                  onChange={(v) => patchWaterMaker('adjust top rim altitude', { topRimAltitude: v })}
-                />
+                <div className="grid grid-cols-2 gap-2 pt-0.5">
+                  <SliderRow
+                    label="Depth"
+                    valueLabel={`${(wmc.edgeDepth ?? 0.35).toFixed(2)}m`}
+                    value={wmc.edgeDepth ?? 0.35}
+                    min={0.05}
+                    max={1.5}
+                    step={0.05}
+                    accentClass="accent-[#22C55E]"
+                    onChange={(v) => patchWaterMaker('adjust edge depth', { edgeDepth: v })}
+                  />
+                  <SliderRow
+                    label="Size"
+                    valueLabel={`${wmc.topRimAltitude.toFixed(2)}m`}
+                    value={wmc.topRimAltitude}
+                    min={0.05}
+                    max={1.2}
+                    step={0.05}
+                    accentClass="accent-[#22C55E]"
+                    onChange={(v) => patchWaterMaker('adjust edge size', { topRimAltitude: v })}
+                  />
+                  <SliderRow
+                    label="Transition"
+                    valueLabel={
+                      (wmc.edgeTransition ?? wmc.layerContrast ?? 1.0) < 0.6
+                        ? 'Smooth'
+                        : (wmc.edgeTransition ?? wmc.layerContrast ?? 1.0) > 1.1
+                        ? 'Sharp'
+                        : 'Mid'
+                    }
+                    value={wmc.edgeTransition ?? wmc.layerContrast ?? 1.0}
+                    min={0.15}
+                    max={1.5}
+                    step={0.05}
+                    accentClass="accent-[#10B981]"
+                    onChange={(v) =>
+                      patchWaterMaker('adjust edge transition', { edgeTransition: v, layerContrast: v })
+                    }
+                  />
+                  <SliderRow
+                    label="Edge Noise"
+                    valueLabel={`${Math.round((wmc.edgeNoise ?? wmc.edgeRoughness ?? 0.48) * 100)}%`}
+                    value={wmc.edgeNoise ?? wmc.edgeRoughness ?? 0.48}
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    accentClass="accent-[#34D399]"
+                    onChange={(v) =>
+                      patchWaterMaker('adjust edge noise', { edgeNoise: v, edgeRoughness: v })
+                    }
+                  />
+                </div>
               </div>
 
-              {/* Tier 2: Bank Wall */}
+              {/* Tier 2: BANK (The sloping side wall) */}
               <div className="p-2.5 space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[10px] font-bold uppercase tracking-wide text-amber-600 dark:text-amber-400">
-                    Bank Wall
-                  </span>
+                  <div className="min-w-0">
+                    <span className="text-[11px] font-display font-black uppercase tracking-wide text-amber-600 dark:text-amber-400">
+                      Bank
+                    </span>
+                    <span className="ml-1.5 text-[9px] font-semibold text-slate-500 dark:text-slate-400">
+                      side slope
+                    </span>
+                  </div>
                   <div className="flex items-center gap-1.5">
                     <span className="text-[10px] font-semibold text-slate-600 dark:text-slate-300">
                       {WATER_SOIL_OPTIONS.find((o) => o.value === wmc.bankSoil)?.label ?? wmc.bankSoil}
@@ -1648,28 +2263,71 @@ export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
                     patchWaterMaker('change bank soil', { bankSoil: next }, true)
                   }
                 />
-                <SliderRow
-                  label="Bank → Bed Transition"
-                  valueLabel={`${wmc.bankTransitionAltitude >= 0 ? '+' : ''}${wmc.bankTransitionAltitude.toFixed(2)}m`}
-                  value={wmc.bankTransitionAltitude}
-                  min={-1.4}
-                  max={0.2}
-                  step={0.05}
-                  accentClass="accent-[#F59E0B]"
-                  onChange={(v) =>
-                    patchWaterMaker('adjust bank transition altitude', {
-                      bankTransitionAltitude: v,
-                    })
-                  }
-                />
+                <div className="grid grid-cols-2 gap-2 pt-0.5">
+                  <SliderRow
+                    label="Depth"
+                    valueLabel={`${(wmc.bankDepth ?? 0.65).toFixed(2)}m`}
+                    value={wmc.bankDepth ?? 0.65}
+                    min={0.1}
+                    max={2.0}
+                    step={0.05}
+                    accentClass="accent-[#F59E0B]"
+                    onChange={(v) => patchWaterMaker('adjust bank depth', { bankDepth: v })}
+                  />
+                  <SliderRow
+                    label="Size"
+                    valueLabel={`${wmc.bankTransitionAltitude >= 0 ? '+' : ''}${wmc.bankTransitionAltitude.toFixed(2)}m`}
+                    value={wmc.bankTransitionAltitude}
+                    min={-1.4}
+                    max={0.2}
+                    step={0.05}
+                    accentClass="accent-[#F59E0B]"
+                    onChange={(v) =>
+                      patchWaterMaker('adjust bank size', { bankTransitionAltitude: v })
+                    }
+                  />
+                  <SliderRow
+                    label="Transition"
+                    valueLabel={
+                      (wmc.bankTransition ?? wmc.layerContrast ?? 1.0) < 0.6
+                        ? 'Smooth'
+                        : (wmc.bankTransition ?? wmc.layerContrast ?? 1.0) > 1.1
+                        ? 'Sharp'
+                        : 'Mid'
+                    }
+                    value={wmc.bankTransition ?? wmc.layerContrast ?? 1.0}
+                    min={0.15}
+                    max={1.5}
+                    step={0.05}
+                    accentClass="accent-[#D97706]"
+                    onChange={(v) =>
+                      patchWaterMaker('adjust bank transition', { bankTransition: v, layerContrast: v })
+                    }
+                  />
+                  <SliderRow
+                    label="Edge Noise"
+                    valueLabel={`${Math.round((wmc.bankNoise ?? 0.45) * 100)}%`}
+                    value={wmc.bankNoise ?? 0.45}
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    accentClass="accent-[#FBBF24]"
+                    onChange={(v) => patchWaterMaker('adjust bank edge noise', { bankNoise: v })}
+                  />
+                </div>
               </div>
 
-              {/* Tier 3: Water Bed */}
+              {/* Tier 3: BED (The bottom floor under water) */}
               <div className="p-2.5 space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[10px] font-bold uppercase tracking-wide text-sky-600 dark:text-sky-400">
-                    Submerged Bed
-                  </span>
+                  <div className="min-w-0">
+                    <span className="text-[11px] font-display font-black uppercase tracking-wide text-sky-600 dark:text-sky-400">
+                      Bed
+                    </span>
+                    <span className="ml-1.5 text-[9px] font-semibold text-slate-500 dark:text-slate-400">
+                      bottom floor
+                    </span>
+                  </div>
                   <div className="flex items-center gap-1.5">
                     <span className="text-[10px] font-semibold text-slate-600 dark:text-slate-300">
                       {WATER_SOIL_OPTIONS.find((o) => o.value === wmc.bedSoil)?.label ?? wmc.bedSoil}
@@ -1692,9 +2350,118 @@ export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
                     patchWaterMaker('change bed soil', { bedSoil: next }, true)
                   }
                 />
+                <div className="grid grid-cols-2 gap-2 pt-0.5">
+                  <SliderRow
+                    label="Depth"
+                    valueLabel={`${wmc.depth.toFixed(2)}m`}
+                    value={wmc.depth}
+                    min={0.05}
+                    max={4.5}
+                    step={0.05}
+                    accentClass="accent-[#0EA5E9]"
+                    onChange={(v) => patchWaterMaker('adjust bed depth', { depth: v })}
+                  />
+                  <SliderRow
+                    label="Size"
+                    valueLabel={`${Math.round((wmc.bedSize ?? 1.0) * 100)}%`}
+                    value={wmc.bedSize ?? 1.0}
+                    min={0.3}
+                    max={1.8}
+                    step={0.05}
+                    accentClass="accent-[#0EA5E9]"
+                    onChange={(v) => patchWaterMaker('adjust bed size', { bedSize: v })}
+                  />
+                  <SliderRow
+                    label="Transition"
+                    valueLabel={
+                      (wmc.bedTransition ?? wmc.layerContrast ?? 1.0) < 0.6
+                        ? 'Smooth'
+                        : (wmc.bedTransition ?? wmc.layerContrast ?? 1.0) > 1.1
+                        ? 'Sharp'
+                        : 'Mid'
+                    }
+                    value={wmc.bedTransition ?? wmc.layerContrast ?? 1.0}
+                    min={0.15}
+                    max={1.5}
+                    step={0.05}
+                    accentClass="accent-[#0284C7]"
+                    onChange={(v) =>
+                      patchWaterMaker('adjust bed transition', { bedTransition: v, layerContrast: v })
+                    }
+                  />
+                  <SliderRow
+                    label="Edge Noise"
+                    valueLabel={`${Math.round((wmc.bedRoughness ?? 0.35) * 100)}%`}
+                    value={wmc.bedRoughness ?? 0.35}
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    accentClass="accent-[#38BDF8]"
+                    onChange={(v) => patchWaterMaker('adjust bed edge noise', { bedRoughness: v })}
+                  />
+                </div>
               </div>
 
-              {/* Tier 4: Collapsible Sides / Canyon Walls Material */}
+                {/* Water Stain Line (real wet waterline & mud darkening right where water meets the bank) */}
+                <div className="p-2.5 space-y-1.5 bg-teal-500/[0.06] dark:bg-teal-500/[0.08]">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="text-[11px] font-display font-black uppercase tracking-wide text-teal-700 dark:text-teal-300">
+                        Water Stain Line
+                      </span>
+                      <span className="ml-1.5 text-[9px] font-semibold text-slate-500 dark:text-slate-400">
+                        wet darkening
+                      </span>
+                    </div>
+                    <span className="tabular-nums text-[9.5px] font-bold text-teal-700 dark:text-teal-300">
+                      {Math.round((wmc.shoreWetness ?? 1.0) * 100)}%
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <SliderRow
+                      label="Darkness / Sheen"
+                      valueLabel={`${Math.round((wmc.shoreWetness ?? 1.0) * 100)}%`}
+                      value={wmc.shoreWetness ?? 1.0}
+                      min={0}
+                      max={1.5}
+                      step={0.05}
+                      accentClass="accent-[#14B8A6]"
+                      onChange={(v) => patchWaterMaker('adjust water stain wetness', { shoreWetness: v })}
+                    />
+                    <SliderRow
+                      label="Stain Height"
+                      valueLabel={`${Math.round((wmc.shoreMarginDepth ?? 1.0) * 100)}%`}
+                      value={wmc.shoreMarginDepth ?? 1.0}
+                      min={0}
+                      max={2.0}
+                      step={0.05}
+                      accentClass="accent-[#0D9488]"
+                      onChange={(v) => patchWaterMaker('adjust water stain height', { shoreMarginDepth: v })}
+                    />
+                    <SliderRow
+                      label="Mud & Silt Mix"
+                      valueLabel={`${Math.round((wmc.shoreGravelMix ?? 0.9) * 100)}%`}
+                      value={wmc.shoreGravelMix ?? 0.9}
+                      min={0}
+                      max={1.4}
+                      step={0.05}
+                      accentClass="accent-[#D97706]"
+                      onChange={(v) => patchWaterMaker('adjust water stain mud mix', { shoreGravelMix: v })}
+                    />
+                    <SliderRow
+                      label="Rock Waterline"
+                      valueLabel={`${Math.round((wmc.boulderWaterline ?? 1.05) * 100)}%`}
+                      value={wmc.boulderWaterline ?? 1.05}
+                      min={0}
+                      max={1.5}
+                      step={0.05}
+                      accentClass="accent-[#0EA5E9]"
+                      onChange={(v) => patchWaterMaker('adjust rock waterline stain', { boulderWaterline: v })}
+                    />
+                  </div>
+                </div>
+
+              {/* Optional: 3D Canyon / Cliff Walls (only for steep gorges & ravines) */}
               <div>
                 <button
                   type="button"
@@ -2220,7 +2987,8 @@ export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
             )}
 
             {/* Quick Surface Feel + Shallow/Deep Tint Row */}
-            <div className="grid grid-cols-4 gap-1">
+            <ScenerySectionHeader title="Surface Motion" accentColor="#0EA5E9" />
+            <div className="grid grid-cols-3 gap-1.5">
               {WATER_SURFACE_STYLE_META.map((st) => {
                 const active = wmc.surfaceStyle === st.id;
                 return (
@@ -2228,13 +2996,14 @@ export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
                     key={st.id}
                     type="button"
                     onClick={() => patchWaterMaker(`set ${st.label} water`, st.patch, true)}
-                    className={`py-1 px-1 rounded-lg text-[9px] font-bold border transition truncate whitespace-nowrap ${
+                    className={`p-1.5 rounded-xl text-[9.5px] font-black border-2 flex flex-col items-center gap-1 transition ${
                       active
-                        ? 'bg-[#0EA5E9] border-[#0EA5E9] text-white'
-                        : 'bg-white dark:bg-[#171A23] border-transparent hover:border-sky-400/60'
+                        ? 'bg-[#0EA5E9] border-[#0369A1] text-white shadow-sm'
+                        : 'bg-white dark:bg-[#171A23] border-slate-200/80 dark:border-white/10 hover:border-sky-400'
                     }`}
                   >
-                    {st.label}
+                    <DrawnWaterSurfaceIcon surface={st.id} size={24} />
+                    <span className="truncate w-full text-center leading-tight">{st.label}</span>
                   </button>
                 );
               })}
@@ -2849,9 +3618,9 @@ export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
       )}
 
       {/* =================================================================== */}
-      {/* TAB 4: FOLIAGE PALETTES, MASTER VEGETATION & WATER LAYERS           */}
+      {/* LEGACY ALL-IN-ONE LIFE BLOCK (kept hidden)                          */}
       {/* =================================================================== */}
-      {activeTab === 'life' && (
+      {false && (
         <div className="space-y-3">
           {/* Master Vegetation Toggle + Curated Foliage Palette */}
           <div className="p-2.5 rounded-2xl bg-slate-100 dark:bg-[#1F2430] space-y-2 border border-slate-200/70 dark:border-white/5">

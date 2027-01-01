@@ -54,6 +54,14 @@ import {
 } from '../../../utils/vaults/defaultTreeStyles';
 import { publishGuidanceFromControlEvent } from '../../../utils/storage/editorPrefs';
 import { FieldLabel } from '../../ui/MakerUI';
+import {
+  DrawnFloraCategoryIcon,
+  DrawnMushroomVarietyIcon,
+  DrawnSceneryCategoryIcon,
+  SceneryDomainHeader,
+  ScenerySectionHeader,
+  type FloraCategoryIconId,
+} from '../SceneryDetailedIcons';
 import type { WorldInspectorPanelContext } from './worldInspectorShared';
 
 type FloraCategoryId =
@@ -447,17 +455,17 @@ export const WorldFloraDomainPanel: React.FC<WorldInspectorPanelContext> = ({
   };
 
   const categoryMenuItems: Array<
-    { id: FloraCategoryId; label: string; icon: React.ReactNode } | { id: 'logs'; label: string; icon: React.ReactNode }
+    { id: FloraCategoryId; label: string; iconId: FloraCategoryIconId } | { id: 'logs'; label: string; iconId: FloraCategoryIconId }
   > = [
-    { id: 'trees', label: 'Trees', icon: <Trees size={12} /> },
-    { id: 'flowers', label: 'Flowers', icon: <Flower2 size={12} /> },
-    { id: 'plants', label: 'Plants', icon: <Sprout size={12} /> },
-    { id: 'mushrooms', label: 'Mushrooms', icon: <Sparkles size={12} /> },
-    { id: 'moss', label: 'Moss', icon: <Wand2 size={12} /> },
-    { id: 'vines', label: 'Vines', icon: <Sprout size={12} /> },
-    { id: 'roots', label: 'Roots', icon: <Trees size={12} /> },
-    { id: 'logs', label: 'Logs', icon: <Scissors size={12} /> },
-    { id: 'custom', label: 'Custom', icon: <Package size={12} /> },
+    { id: 'trees', label: 'Trees', iconId: 'trees' },
+    { id: 'flowers', label: 'Flowers', iconId: 'flowers' },
+    { id: 'plants', label: 'Plants', iconId: 'plants' },
+    { id: 'mushrooms', label: 'Mushrooms', iconId: 'mushrooms' },
+    { id: 'moss', label: 'Moss', iconId: 'moss' },
+    { id: 'vines', label: 'Vines', iconId: 'vines' },
+    { id: 'roots', label: 'Roots', iconId: 'roots' },
+    { id: 'logs', label: 'Logs', iconId: 'logs' },
+    { id: 'custom', label: 'Custom', iconId: 'custom' },
   ];
 
   return (
@@ -466,14 +474,16 @@ export const WorldFloraDomainPanel: React.FC<WorldInspectorPanelContext> = ({
       onFocusCapture={(e) => publishGuidanceFromControlEvent(e, controlHintBadge)}
       className={asideScrollClass}
     >
-      <div className="flex items-center gap-2.5">
-        <Trees size={20} strokeWidth={2.5} className="text-[#20B46A] shrink-0" />
-        <h2 className="text-base font-display font-black uppercase tracking-[0.06em]">FLORA</h2>
-      </div>
+      <SceneryDomainHeader
+        icon={<DrawnSceneryCategoryIcon category="flora" size={34} />}
+        title="FLORA"
+        subtitle="Trees, flowers, plants, moss & vines"
+        accentColor="#2BB673"
+      />
 
-      {/* Compact Top Menu: Category Grid + Spray / Dot / Erase + Radius */}
-      <div className="space-y-2">
-        <div className="grid grid-cols-3 gap-1">
+      {/* Compact Top Menu: Color Icon Category Grid + Spray / Dot / Erase + Radius */}
+      <div className="space-y-2.5">
+        <div className="grid grid-cols-3 gap-1.5">
           {categoryMenuItems.map((item) => {
             const isSelected =
               item.id !== 'logs' && activeTool === 'terrain' && activeCategory === item.id;
@@ -496,15 +506,16 @@ export const WorldFloraDomainPanel: React.FC<WorldInspectorPanelContext> = ({
                     ? 'Open Tree Maker in trunk-slicing mode to carve a fallen or hollow log'
                     : item.label
                 }
-                className={`py-1.5 px-1.5 rounded-lg text-[10.5px] font-extrabold border inline-flex items-center justify-center gap-1 whitespace-nowrap truncate transition-colors ${
+                className={`py-1.5 px-1.5 rounded-xl text-[10px] font-display font-black uppercase tracking-tight border-2 flex flex-col items-center justify-center gap-1 transition-all ${
                   isSelected
-                    ? 'bg-[#F3C454] border-[#2F503B] text-[#171C18]'
+                    ? 'bg-[#F3C454] border-[#254230] text-[#171C18] shadow-sm'
                     : item.id === 'logs'
-                    ? 'bg-[#DEC37E]/15 border-[#DEC37E]/45 text-[#856A28] dark:text-[#DEC37E] hover:border-[#F3C454]'
+                    ? 'bg-[#DEC37E]/18 border-[#DEC37E]/55 text-[#856A28] dark:text-[#DEC37E] hover:border-[#F3C454]'
                     : 'bg-[#E6F0E4] dark:bg-[#1B2F23] border-[#365B43]/80 text-slate-900 dark:text-[#EFE9DB] hover:border-[#F3C454]'
                 }`}
               >
-                <span className="truncate">{item.label}</span>
+                <DrawnFloraCategoryIcon category={item.iconId} size={28} />
+                <span className="truncate w-full text-center leading-none">{item.label}</span>
               </button>
             );
           })}
@@ -810,31 +821,33 @@ export const WorldFloraDomainPanel: React.FC<WorldInspectorPanelContext> = ({
         return (
           <div className="space-y-2.5">
             <div className="p-2.5 rounded-2xl bg-[#D1E2CE] dark:bg-[#0F1C14] border-2 border-[#365B43] space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <FieldLabel text={`Trees (${enabledTreeIds.length})`} />
-                </div>
-                <div className="flex items-center gap-1.5 text-[10px] font-bold">
-                  <button
-                    type="button"
-                    onClick={() => updateEnabledTreeIds(treeCatalog.map((t) => t.id))}
-                    className="text-[#1D8A52] dark:text-[#6EE7B7] hover:underline whitespace-nowrap"
-                  >
-                    All
-                  </button>
-                  <span aria-hidden="true" className="text-[#3C5C47]/50">·</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const solo = focusedTree?.id ?? enabledTreeIds[0] ?? 'base:oak';
-                      updateEnabledTreeIds([solo]);
-                    }}
-                    className="text-[#1D8A52] dark:text-[#6EE7B7] hover:underline whitespace-nowrap"
-                  >
-                    Solo
-                  </button>
-                </div>
-              </div>
+              <ScenerySectionHeader
+                title="Tree Species"
+                badge={`${enabledTreeIds.length} active`}
+                accentColor="#2BB673"
+                rightSlot={
+                  <div className="flex items-center gap-1.5 text-[10px] font-bold">
+                    <button
+                      type="button"
+                      onClick={() => updateEnabledTreeIds(treeCatalog.map((t) => t.id))}
+                      className="text-[#1D8A52] dark:text-[#6EE7B7] hover:underline whitespace-nowrap"
+                    >
+                      All
+                    </button>
+                    <span aria-hidden="true" className="text-[#3C5C47]/50">·</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const solo = focusedTree?.id ?? enabledTreeIds[0] ?? 'base:oak';
+                        updateEnabledTreeIds([solo]);
+                      }}
+                      className="text-[#1D8A52] dark:text-[#6EE7B7] hover:underline whitespace-nowrap"
+                    >
+                      Solo
+                    </button>
+                  </div>
+                }
+              />
 
               {/* Scrollable unified checkbox list matching Grass Mix style */}
               <div className="max-h-72 overflow-y-auto pr-0.5 space-y-1">
@@ -1534,11 +1547,12 @@ export const WorldFloraDomainPanel: React.FC<WorldInspectorPanelContext> = ({
                       }}
                       className="w-3.5 h-3.5 accent-[#2BB673] shrink-0 cursor-pointer"
                     />
-                    <span
-                      className="w-3 h-3 rounded-full border border-black/25 shrink-0"
-                      style={{
-                        background: `radial-gradient(circle at 35% 30%, ${m.accentHex} 0%, ${m.capHex} 58%, ${m.stemHex} 100%)`,
-                      }}
+                    <DrawnMushroomVarietyIcon
+                      variety={m.id}
+                      capHex={m.capHex}
+                      accentHex={m.accentHex}
+                      stemHex={m.stemHex}
+                      size={24}
                     />
                     <span className="text-[11px] font-bold truncate text-slate-900 dark:text-[#EFE9DB]">
                       {m.label}

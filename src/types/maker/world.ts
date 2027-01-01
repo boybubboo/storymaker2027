@@ -1184,6 +1184,12 @@ export interface WaterEcosystemPropSlot {
   kind: WaterEcosystemPropKind;
   /** 0.05 (sparse) .. 1.5 (dense) */
   density: number;
+  /** 0.35 (small) .. 2.2 (large), default 1.0 */
+  scale?: number;
+  /** 0 (even scatter) .. 1 (tight natural clumps), default 0.35 */
+  clumping?: number;
+  /** Vertical / waterline depth offset in meters (-0.8 .. +0.8), default 0 */
+  depthOffset?: number;
 }
 
 export interface PaintedWaterStroke {
@@ -1230,6 +1236,15 @@ export interface WaterMakerConfig {
   bankTransitionAltitude: number;
   /** 0.15 (soft gradual blend) .. 1.5 (crisp contrasting soil tiers & grass lip) */
   layerContrast: number;
+  /** Optional per-layer controls for Edge (top rim), Bank (side wall), and Bed (bottom) */
+  edgeDepth?: number;
+  edgeTransition?: number;
+  edgeNoise?: number;
+  bankDepth?: number;
+  bankTransition?: number;
+  bankNoise?: number;
+  bedSize?: number;
+  bedTransition?: number;
   /** Enable 3D overhanging grass lip at the top of water banks */
   grassOverhangEnabled: boolean;
   /** Quick one-click shoreline mood preset */

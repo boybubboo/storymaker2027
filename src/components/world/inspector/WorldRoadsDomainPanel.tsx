@@ -20,6 +20,11 @@ import {
 } from '../../../utils/terrain';
 import { publishGuidanceFromControlEvent } from '../../../utils/storage/editorPrefs';
 import { FieldLabel } from '../../ui/MakerUI';
+import {
+  DrawnSceneryCategoryIcon,
+  SceneryDomainHeader,
+  ScenerySectionHeader,
+} from '../SceneryDetailedIcons';
 import { RoadCrossSectionPreview } from '../RoadCrossSectionPreview';
 import type { WorldInspectorPanelContext } from './worldInspectorShared';
 
@@ -503,22 +508,24 @@ export const WorldRoadsDomainPanel: React.FC<WorldInspectorPanelContext> = ({
       onFocusCapture={(e) => publishGuidanceFromControlEvent(e, controlHintBadge)}
       className={asideScrollClass}
     >
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2.5">
-          <Route size={20} strokeWidth={2.5} className="text-[#C2854E] shrink-0" />
-          <h2 className="text-base font-display font-black uppercase tracking-[0.06em]">PATHS</h2>
-        </div>
-        {paintedStrokeCount > 0 && (
-          <button
-            type="button"
-            onClick={handleClearAllRoads}
-            className="flex items-center gap-1 px-2 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-600 dark:text-rose-400 text-[10px] font-bold transition"
-            title="Erase all painted roads and restore underlying ground"
-          >
-            <Trash2 size={11} /> Clear Roads
-          </button>
-        )}
-      </div>
+      <SceneryDomainHeader
+        icon={<DrawnSceneryCategoryIcon category="dirtRoads" size={34} />}
+        title="PATHS"
+        subtitle="Trails, roads & wooden bridges"
+        accentColor="#C2854E"
+        rightSlot={
+          paintedStrokeCount > 0 ? (
+            <button
+              type="button"
+              onClick={handleClearAllRoads}
+              className="flex items-center gap-1 px-2 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-600 dark:text-rose-400 text-[10px] font-black uppercase transition"
+              title="Erase all painted roads and restore underlying ground"
+            >
+              <Trash2 size={11} /> Clear
+            </button>
+          ) : undefined
+        }
+      />
 
       {/* Paint & Erase Road Action Bar */}
       <div className="space-y-1.5">
@@ -642,52 +649,67 @@ export const WorldRoadsDomainPanel: React.FC<WorldInspectorPanelContext> = ({
         </div>
       </div>
 
-      {/* STEP 1: START FROM SCRATCH OR PICK A PRESET */}
+      {/* STEP 1: PICK A PATH STYLE */}
       <div className="p-3 rounded-2xl bg-slate-100 dark:bg-[#1F2430] space-y-2">
-        <div className="flex items-center justify-between gap-2">
-          <FieldLabel text="1. Start Style (Presets or Scratch)" />
-          <button
-            type="button"
-            onClick={() => {
-              patchDirt('start road from scratch', scratchRoadPatch, true);
-              setTool('terrain');
-              setBrush('paintRoad');
-            }}
-            className="flex items-center gap-1 px-2 py-1 rounded-lg bg-white dark:bg-[#171A23] border border-slate-300/70 dark:border-white/15 hover:border-[#C2854E] text-[10px] font-extrabold transition shrink-0"
-            title="Clear selections to a bare road so you can tick and build every detail from scratch"
-          >
-            <RotateCcw size={10} /> Start from Scratch
-          </button>
-        </div>
-        <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-snug">
-          {paintedStrokeCount > 0
-            ? 'Presets & every control below update your painted road live—or paint more roads with these settings.'
-            : 'Pick a preset or Start from Scratch, tick your options below, then paint your finished road in one go.'}
-        </p>
-        <div className="grid grid-cols-2 gap-1.5">
-          {roadPresets.map((p) => (
+        <ScenerySectionHeader
+          title="1. Pick a Style"
+          accentColor="#C2854E"
+          rightSlot={
             <button
-              key={p.label}
               type="button"
               onClick={() => {
-                patchDirt(`apply ${p.label}`, p.patch, true);
+                patchDirt('start road from scratch', scratchRoadPatch, true);
                 setTool('terrain');
                 setBrush('paintRoad');
               }}
-              className="px-2 py-1.5 rounded-xl bg-white dark:bg-[#171A23] text-left hover:border-[#C2854E] border border-transparent transition"
+              className="flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white dark:bg-[#171A23] border border-slate-300/70 dark:border-white/15 hover:border-[#C2854E] text-[9.5px] font-extrabold transition shrink-0"
+              title="Clear selections to a bare road so you can tick and build every detail from scratch"
             >
-              <div className="text-[10px] font-extrabold leading-tight">{p.label}</div>
-              <div className="text-[9px] text-slate-500 dark:text-slate-400 leading-tight mt-0.5">
-                {p.subtitle}
-              </div>
+              <RotateCcw size={10} /> Scratch
             </button>
-          ))}
+          }
+        />
+        <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-snug">
+          {paintedStrokeCount > 0
+            ? 'Updates your painted path live — or paint more trails with these settings.'
+            : 'Pick a style below, then drag right on the ground to draw your path.'}
+        </p>
+        <div className="grid grid-cols-2 gap-1.5">
+          {roadPresets.map((p) => {
+            const heroHex = (p.patch.heroColor as string) ?? '#8B6239';
+            const secHex = (p.patch.secondaryColor as string) ?? '#5E4229';
+            return (
+              <button
+                key={p.label}
+                type="button"
+                onClick={() => {
+                  patchDirt(`apply ${p.label}`, p.patch, true);
+                  setTool('terrain');
+                  setBrush('paintRoad');
+                }}
+                className="p-2 rounded-xl bg-white dark:bg-[#171A23] text-left hover:border-[#C2854E] border-2 border-slate-200/70 dark:border-white/10 transition flex items-start gap-2"
+              >
+                <span
+                  className="w-6 h-6 rounded-lg shrink-0 border border-black/20 shadow-inner mt-0.5"
+                  style={{
+                    background: `linear-gradient(135deg, ${heroHex} 0%, ${secHex} 100%)`,
+                  }}
+                />
+                <div className="min-w-0">
+                  <div className="text-[10.5px] font-display font-black leading-tight truncate">{p.label}</div>
+                  <div className="text-[9px] font-semibold text-slate-500 dark:text-slate-400 leading-tight mt-0.5">
+                    {p.subtitle}
+                  </div>
+                </div>
+              </button>
+            );
+          })}
         </div>
       </div>
 
-      {/* STEP 2: ROAD SHAPE & CROSS-SECTION */}
+      {/* STEP 2: SHAPE & WIDTH */}
       <div className="p-3 rounded-2xl bg-slate-100 dark:bg-[#1F2430] space-y-2.5">
-        <FieldLabel text="2. Road Shape &amp; Size (Live)" />
+        <ScenerySectionHeader title="2. Shape & Width" accentColor="#10B981" />
         <RoadCrossSectionPreview
           config={dc}
           onChange={(patch, recordUndo) => patchDirt('adjust road cross-section', patch, recordUndo)}
@@ -822,9 +844,9 @@ export const WorldRoadsDomainPanel: React.FC<WorldInspectorPanelContext> = ({
         </div>
       </div>
 
-      {/* STEP 3: DIRT TYPE */}
+      {/* STEP 3: SURFACE & COLOR */}
       <div className="p-3 rounded-2xl bg-slate-100 dark:bg-[#1F2430] space-y-2.5">
-        <FieldLabel text="3. Road Color &amp; Texture" />
+        <ScenerySectionHeader title="3. Surface & Color" accentColor="#D99B26" />
 
         <div className="grid grid-cols-3 gap-1.5">
           <label className="flex items-center justify-between px-2 py-1.5 rounded-xl bg-white dark:bg-[#171A23] text-[10px] font-semibold">
@@ -975,18 +997,21 @@ export const WorldRoadsDomainPanel: React.FC<WorldInspectorPanelContext> = ({
         })}
       </div>
 
-      {/* STEP 4: ROADSIDE SCENERY */}
+      {/* STEP 4: EDGE PLANTS & STONES */}
       <div className="p-3 rounded-2xl bg-slate-100 dark:bg-[#1F2430] space-y-2">
-        <div className="flex items-center justify-between">
-          <FieldLabel text="4. Roadside Scenery (Live)" />
-          <button
-            type="button"
-            onClick={addRoadsideSlot}
-            className="flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white dark:bg-[#171A23] text-[10px] font-bold hover:text-[#C2854E]"
-          >
-            <Plus size={11} /> Add
-          </button>
-        </div>
+        <ScenerySectionHeader
+          title="4. Edge Plants & Stones"
+          accentColor="#2BB673"
+          rightSlot={
+            <button
+              type="button"
+              onClick={addRoadsideSlot}
+              className="flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white dark:bg-[#171A23] border border-slate-300/70 dark:border-white/10 text-[10px] font-bold hover:text-[#C2854E]"
+            >
+              <Plus size={11} /> Add
+            </button>
+          }
+        />
         <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-snug">
           Tick before painting—or toggle &amp; slide after painting to hide, reveal, or thicken roadside objects live.
         </p>
@@ -1080,9 +1105,9 @@ export const WorldRoadsDomainPanel: React.FC<WorldInspectorPanelContext> = ({
         </div>
       </div>
 
-      {/* STEP 5: ON-ROAD SURFACE 3D OBJECTS */}
+      {/* STEP 5: ON-ROAD DETAILS */}
       <div className="p-3 rounded-2xl bg-slate-100 dark:bg-[#1F2430] space-y-2.5">
-        <FieldLabel text="5. On-Road Surface Objects (Live)" />
+        <ScenerySectionHeader title="5. Road Details" accentColor="#38BDF8" />
 
         {/* 3A. Actual Water Puddles */}
         <div className="p-2.5 rounded-xl bg-white dark:bg-[#171A23] space-y-2">

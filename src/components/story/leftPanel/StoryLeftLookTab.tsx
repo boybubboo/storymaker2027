@@ -49,6 +49,10 @@ import {
   EMBOSSED_TAB_GREEN,
   EMBOSSED_TAB_YELLOW,
 } from '../../world/DrawnWorldIcons';
+import {
+  DrawnSceneryCategoryIcon,
+  type SceneryCategoryIconId,
+} from '../../world/SceneryDetailedIcons';
 
 const LookSectionLabel: React.FC<{ title: string; icon?: React.ReactNode }> = ({ title, icon }) => (
   <div className="flex items-center gap-1.5 text-[10.5px] font-black uppercase tracking-[0.08em] text-slate-600 dark:text-[#9AA39C] px-0.5">
@@ -86,47 +90,49 @@ export interface StoryLeftLookTabProps {
   onUpdateLook: (patch: Partial<StoryLookSettings>) => void;
 }
 
-const SCENERY_CATEGORIES: Array<{
+interface SceneryCatEntry {
   id: StorySceneryDomainId;
+  iconId: SceneryCategoryIconId;
   label: string;
-  accent: string;
-  Icon: React.FC<{ size?: number; strokeWidth?: number; className?: string }>;
-}> = [
+  subtitle: string;
+}
+
+const SCENERY_CATEGORIES: SceneryCatEntry[] = [
   {
     id: 'mountains',
+    iconId: 'mountains',
     label: 'TERRAIN',
-    accent: '#CF8B57',
-    Icon: Mountain,
+    subtitle: 'Sculpt, Paint, Rocks & Caves',
   },
   {
     id: 'water',
+    iconId: 'water',
     label: 'WATER',
-    accent: '#6398B5',
-    Icon: Waves,
+    subtitle: 'Rivers, Ponds, Banks & Ice',
   },
   {
     id: 'grass',
+    iconId: 'grass',
     label: 'GRASS',
-    accent: '#5A8770',
-    Icon: Sprout,
+    subtitle: 'Meadows, Blades & Clovers',
   },
   {
     id: 'dirtRoads',
+    iconId: 'dirtRoads',
     label: 'PATHS',
-    accent: '#B88454',
-    Icon: Route,
+    subtitle: 'Trails, Roads & Bridges',
   },
   {
     id: 'flora',
+    iconId: 'flora',
     label: 'FLORA',
-    accent: '#5A8770',
-    Icon: Trees,
+    subtitle: 'Trees, Flowers, Moss & Vines',
   },
   {
     id: 'buildings',
+    iconId: 'buildings',
     label: 'BUILDINGS',
-    accent: '#CF8B57',
-    Icon: Box,
+    subtitle: 'Structures & World Props',
   },
 ];
 
@@ -284,33 +290,30 @@ export const StoryLeftLookTab: React.FC<StoryLeftLookTabProps> = ({
             )}
           </div>
 
-          {/* Scenery Categories (Left = Choose, Right = Tune & Brush) */}
+          {/* Unified Scenery Categories List (no step separation) */}
           <div className="space-y-1.5">
             {SCENERY_CATEGORIES.map((cat) => {
-              const Icon = cat.Icon;
               const active = activeSceneryDomain === cat.id;
               return (
                 <button
                   key={cat.id}
                   type="button"
                   onClick={() => onSelectSceneryDomain(cat.id)}
-                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-left transition-all ${EMBOSSED_TAB_BASE} ${
+                  className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left transition-all ${EMBOSSED_TAB_BASE} ${
                     active ? EMBOSSED_TAB_YELLOW : EMBOSSED_TAB_DARK
                   }`}
                 >
-                  <span
-                    className="w-9 h-9 rounded-xl border border-[#BAC4BB] dark:border-[#2C352F] flex items-center justify-center shrink-0"
-                    style={
-                      active
-                        ? { backgroundColor: 'rgba(27,29,25,0.14)', color: '#1B1D19' }
-                        : { backgroundColor: `${cat.accent}24`, color: cat.accent }
-                    }
-                  >
-                    <Icon size={20} strokeWidth={2.5} />
-                  </span>
+                  <DrawnSceneryCategoryIcon category={cat.iconId} size={34} className="shrink-0" />
                   <div className="min-w-0 flex-1">
-                    <div className="text-[14px] font-display font-black uppercase tracking-[0.07em] leading-none truncate">
+                    <div className="text-[13.5px] font-display font-black uppercase tracking-[0.07em] leading-tight truncate">
                       {cat.label}
+                    </div>
+                    <div
+                      className={`text-[10px] font-bold leading-tight truncate mt-0.5 ${
+                        active ? 'text-[#2B2E28]' : 'text-slate-600 dark:text-[#9AA39C]'
+                      }`}
+                    >
+                      {cat.subtitle}
                     </div>
                   </div>
                   <ChevronRight
@@ -329,30 +332,30 @@ export const StoryLeftLookTab: React.FC<StoryLeftLookTabProps> = ({
               <button
                 type="button"
                 onClick={onOpenPanoramaVista}
-                className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-left transition-all ${EMBOSSED_TAB_BASE} ${
+                className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left transition-all ${EMBOSSED_TAB_BASE} ${
                   isPanoramaVistaOpen ? EMBOSSED_TAB_YELLOW : EMBOSSED_TAB_DARK
                 }`}
               >
-                <span
-                  className="w-9 h-9 rounded-xl border border-[#BAC4BB] dark:border-[#2C352F] flex items-center justify-center shrink-0"
-                  style={
-                    isPanoramaVistaOpen
-                      ? { backgroundColor: 'rgba(27,29,25,0.14)', color: '#1B1D19' }
-                      : { backgroundColor: '#5A877024', color: '#5A8770' }
-                  }
-                >
-                  <ImageIcon size={20} strokeWidth={2.5} />
-                </span>
-                <div className="min-w-0 flex-1 flex items-center gap-2">
-                  <div className="text-[14px] font-display font-black uppercase tracking-[0.07em] leading-none truncate">
-                    VISTA
+                <DrawnSceneryCategoryIcon category="vista" size={34} className="shrink-0" />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2">
+                    <div className="text-[13.5px] font-display font-black uppercase tracking-[0.07em] leading-tight truncate">
+                      VISTA
+                    </div>
+                    {look.panorama?.enabled && (
+                      <span
+                        className="w-2 h-2 rounded-full bg-[#2BB673] shrink-0"
+                        title="360° horizon active"
+                      />
+                    )}
                   </div>
-                  {look.panorama?.enabled && (
-                    <span
-                      className="w-2 h-2 rounded-full bg-[#2BB673] shrink-0"
-                      title="360° horizon active"
-                    />
-                  )}
+                  <div
+                    className={`text-[10px] font-bold leading-tight truncate mt-0.5 ${
+                      isPanoramaVistaOpen ? 'text-[#2B2E28]' : 'text-slate-600 dark:text-[#9AA39C]'
+                    }`}
+                  >
+                    360° Horizon Backdrop
+                  </div>
                 </div>
                 <ChevronRight
                   size={17}
@@ -371,43 +374,35 @@ export const StoryLeftLookTab: React.FC<StoryLeftLookTabProps> = ({
                   type="button"
                   onClick={() => setGroundReactOpen((v) => !v)}
                   aria-expanded={groundReactOpen}
-                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-left transition-all ${EMBOSSED_TAB_BASE} ${
+                  className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left transition-all ${EMBOSSED_TAB_BASE} ${
                     groundReactOpen ? EMBOSSED_TAB_YELLOW : EMBOSSED_TAB_DARK
                   }`}
                 >
-                  <span
-                    className="w-9 h-9 rounded-xl border border-[#BAC4BB] dark:border-[#2C352F] flex items-center justify-center shrink-0"
-                    style={
-                      groundReactOpen
-                        ? { backgroundColor: 'rgba(27,29,25,0.14)', color: '#1B1D19' }
-                        : { backgroundColor: '#7CC4FA24', color: '#7CC4FA' }
-                    }
-                  >
-                    <Snowflake size={20} strokeWidth={2.5} />
-                  </span>
-                  <div className="min-w-0 flex-1 flex items-center gap-2">
-                    <div className="text-[14px] font-display font-black uppercase tracking-[0.07em] leading-none truncate">
-                      GROUND REACT
+                  <DrawnSceneryCategoryIcon category="groundReact" size={34} className="shrink-0" />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <div className="text-[13.5px] font-display font-black uppercase tracking-[0.07em] leading-tight truncate">
+                        GROUND REACT
+                      </div>
+                      {deformableGround.enabled && (
+                        <span
+                          className="w-2 h-2 rounded-full bg-[#2BB673] shrink-0"
+                          title="Ground React active"
+                        />
+                      )}
                     </div>
-                    {deformableGround.enabled && (
-                      <span
-                        className="w-2 h-2 rounded-full bg-[#2BB673] shrink-0"
-                        title="Ground React active"
-                      />
-                    )}
+                    <div
+                      className={`text-[10px] font-bold leading-tight truncate mt-0.5 ${
+                        groundReactOpen ? 'text-[#2B2E28]' : 'text-slate-600 dark:text-[#9AA39C]'
+                      }`}
+                    >
+                      Snow &amp; Mud Footprints
+                    </div>
                   </div>
                   {groundReactOpen ? (
-                    <ChevronDown
-                      size={17}
-                      strokeWidth={2.5}
-                      className="shrink-0 text-[#1B1D19]"
-                    />
+                    <ChevronDown size={17} strokeWidth={2.5} className="shrink-0 text-[#1B1D19]" />
                   ) : (
-                    <ChevronRight
-                      size={17}
-                      strokeWidth={2.5}
-                      className="shrink-0 text-slate-500 dark:text-[#7E8981]"
-                    />
+                    <ChevronRight size={17} strokeWidth={2.5} className="shrink-0 text-slate-500 dark:text-[#7E8981]" />
                   )}
                 </button>
 

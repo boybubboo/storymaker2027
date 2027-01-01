@@ -1,5 +1,5 @@
-import React from 'react';
-import { Eraser, Mountain } from 'lucide-react';
+import React, { useState } from 'react';
+import { ChevronDown, ChevronRight, Eraser } from 'lucide-react';
 import type {
   GrassFieldConfig,
   TerrainBrush,
@@ -19,13 +19,20 @@ import {
 } from '../../../utils/terrain';
 import { FieldLabel } from '../../ui/MakerUI';
 import {
-  DrawnBrushTipShapeIcon,
   DrawnSculptBrushIcon,
   DrawnTextureBrushIcon,
   EMBOSSED_TAB_BASE,
   EMBOSSED_TAB_GREEN,
   EMBOSSED_TAB_YELLOW,
 } from '../DrawnWorldIcons';
+import {
+  DrawnBrushEdgeIcon,
+  DrawnColorBrushTipIcon,
+  DrawnSceneryCategoryIcon,
+  SceneryDomainHeader,
+  ScenerySectionHeader,
+} from '../SceneryDetailedIcons';
+import { SceneryBrushBar } from '../SceneryBrushBar';
 import { SkeuoHoverTip } from '../WorldBuilderGuide';
 import type { WorldInspectorPanelContext } from './worldInspectorShared';
 import { TerrainGeoloSection } from '../TerrainGeoloSection';
@@ -64,6 +71,8 @@ export const WorldTerrainDomainPanel: React.FC<WorldTerrainDomainPanelProps> = (
   } = ctx;
 
   const { currentLevel } = store;
+  const [edgeStyleOpen, setEdgeStyleOpen] = useState(false);
+  const [highlightToolsOpen, setHighlightToolsOpen] = useState(false);
   if (!currentLevel) return null;
 
   const grassCfg = resolveGrassConfig(currentLevel.grass);
@@ -446,15 +455,12 @@ export const WorldTerrainDomainPanel: React.FC<WorldTerrainDomainPanelProps> = (
       onFocusCapture={(e) => publishGuidanceFromControlEvent(e, controlHintBadge)}
       className={asideScrollClass}
     >
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2.5">
-          <Mountain size={20} strokeWidth={2.5} className="text-[#D99B26] dark:text-[#F3C454] shrink-0" />
-          <h2 className="text-base font-display font-black uppercase tracking-[0.06em] text-slate-900 dark:text-[#F7F3E9]">TERRAIN</h2>
-        </div>
-        <span className="text-[10px] font-bold uppercase tracking-wide text-[#26734D] dark:text-[#86EFAC]/80">
-          Direct Stage Tools
-        </span>
-      </div>
+      <SceneryDomainHeader
+        icon={<DrawnSceneryCategoryIcon category="mountains" size={34} />}
+        title="TERRAIN"
+        subtitle="Sculpt land, paint ground & place rocks"
+        accentColor="#F3C454"
+      />
 
       {/* FIVE EMBOSSED TABS: SCULPT | PAINT | ROCKS | CAVES | GEOLOGY */}
       <div className="grid grid-cols-5 gap-1 p-1.5 rounded-2xl bg-[#13261B] border-[3px] border-[#365B43]">
@@ -474,7 +480,7 @@ export const WorldTerrainDomainPanel: React.FC<WorldTerrainDomainPanelProps> = (
                 setBrush('raiseGround');
               }
             }}
-            className={`w-full py-2 px-0.5 rounded-xl text-[9px] font-display font-black uppercase tracking-tight transition-all whitespace-nowrap ${
+            className={`w-full py-2 px-0.5 rounded-xl text-[10px] font-display font-black uppercase tracking-tight transition-all whitespace-nowrap ${
               terrainModeTab === 'sculpt'
                 ? EMBOSSED_TAB_YELLOW
                 : 'bg-[#1D3526] text-[#DCE8DF] hover:text-white border-2 border-[#365B43]'
@@ -509,7 +515,7 @@ export const WorldTerrainDomainPanel: React.FC<WorldTerrainDomainPanelProps> = (
                 selectSingleTickedTexture('grass', true);
               }
             }}
-            className={`w-full py-2 px-0.5 rounded-xl text-[9px] font-display font-black uppercase tracking-tight transition-all whitespace-nowrap ${
+            className={`w-full py-2 px-0.5 rounded-xl text-[10px] font-display font-black uppercase tracking-tight transition-all whitespace-nowrap ${
               terrainModeTab === 'texture'
                 ? EMBOSSED_TAB_YELLOW
                 : 'bg-[#1D3526] text-[#DCE8DF] hover:text-white border-2 border-[#365B43]'
@@ -519,8 +525,8 @@ export const WorldTerrainDomainPanel: React.FC<WorldTerrainDomainPanelProps> = (
           </button>
         </SkeuoHoverTip>
         <SkeuoHoverTip
-          title="Rocks & Moss"
-          description="Scatter stylized woodland boulders and brush moss or lichen onto rock surfaces."
+          title="3D Rocks & Boulders"
+          description="Scatter stylized woodland boulders, crags, cobbles, and pebbles across your scene."
           placement="left"
         >
           <button
@@ -531,7 +537,7 @@ export const WorldTerrainDomainPanel: React.FC<WorldTerrainDomainPanelProps> = (
               setTool('terrain');
               setBrush('scatterRock');
             }}
-            className={`w-full py-2 px-0.5 rounded-xl text-[9px] font-display font-black uppercase tracking-tight transition-all whitespace-nowrap ${
+            className={`w-full py-2 px-0.5 rounded-xl text-[10px] font-display font-black uppercase tracking-tight transition-all whitespace-nowrap ${
               terrainModeTab === 'rocks'
                 ? EMBOSSED_TAB_YELLOW
                 : 'bg-[#1D3526] text-[#DCE8DF] hover:text-white border-2 border-[#365B43]'
@@ -553,7 +559,7 @@ export const WorldTerrainDomainPanel: React.FC<WorldTerrainDomainPanelProps> = (
               setTool('terrain');
               setBrush('carveCave');
             }}
-            className={`w-full py-2 px-0.5 rounded-xl text-[9px] font-display font-black uppercase tracking-tight transition-all whitespace-nowrap ${
+            className={`w-full py-2 px-0.5 rounded-xl text-[10px] font-display font-black uppercase tracking-tight transition-all whitespace-nowrap ${
               terrainModeTab === 'caves'
                 ? EMBOSSED_TAB_YELLOW
                 : 'bg-[#1D3526] text-[#DCE8DF] hover:text-white border-2 border-[#365B43]'
@@ -565,7 +571,7 @@ export const WorldTerrainDomainPanel: React.FC<WorldTerrainDomainPanelProps> = (
         <SkeuoHoverTip
           title="Geology (GeoloJS)"
           description="Place high-detail **3D rock formations**, **carved gorges**, **stream beds**, **river banks**, **slate cliffs**, **soil cuts**, and **river stones** right where your camera is looking."
-          tip="For flowing water in a carved stream, add water in **Lock → Water → Carve River**."
+          tip="For flowing water in a carved stream, add water in **Scenery → Water → Draw Spline**."
           placement="left"
         >
           <button
@@ -574,7 +580,7 @@ export const WorldTerrainDomainPanel: React.FC<WorldTerrainDomainPanelProps> = (
             onClick={() => {
               setTerrainModeTab('geology');
             }}
-            className={`w-full py-2 px-0.5 rounded-xl text-[9px] font-display font-black uppercase tracking-tight transition-all whitespace-nowrap ${
+            className={`w-full py-2 px-0.5 rounded-xl text-[10px] font-display font-black uppercase tracking-tight transition-all whitespace-nowrap ${
               terrainModeTab === 'geology'
                 ? EMBOSSED_TAB_YELLOW
                 : 'bg-[#1D3526] text-[#DCE8DF] hover:text-white border-2 border-[#365B43]'
@@ -585,15 +591,44 @@ export const WorldTerrainDomainPanel: React.FC<WorldTerrainDomainPanelProps> = (
         </SkeuoHoverTip>
       </div>
 
+      {/* Shared Sticky Brush Bar (always within reach while sculpting or painting) */}
+      {(terrainModeTab === 'sculpt' || terrainModeTab === 'texture') && (
+        <SceneryBrushBar
+          modeLabel={
+            terrainModeTab === 'sculpt'
+              ? sculptBrushes.find((b) => b.id === brush)?.label ?? 'Sculpt'
+              : brush === 'eraseTexture'
+              ? 'Erase Paint'
+              : textureBrushes.find((t) => t.id === brush)?.label ?? 'Paint'
+          }
+          accentColor={
+            terrainModeTab === 'sculpt'
+              ? '#F3C454'
+              : brush === 'eraseTexture'
+              ? '#EF4444'
+              : '#2BB673'
+          }
+          radius={brushRadius}
+          minRadius={2}
+          maxRadius={36}
+          stepRadius={0.5}
+          onChangeRadius={setBrushRadius}
+          strength={store.terrainBrushStrength}
+          minStrength={0.15}
+          maxStrength={1.5}
+          stepStrength={0.05}
+          onChangeStrength={(val) => store.setTerrainBrushStrength(val)}
+        />
+      )}
+
       {/* TAB 1: SCULPT LAND */}
       {terrainModeTab === 'sculpt' ? (
         <div className="p-3 rounded-2xl bg-[#D1E2CE] dark:bg-[#0F1C14] border-2 border-[#365B43] space-y-3">
-          <div className="flex items-center justify-between">
-            <FieldLabel text="7 Pure Sculpt Brushes" />
-            <span className="text-[10px] font-black uppercase text-[#26734D] dark:text-[#86EFAC]">
-              Shapes Geometry Only
-            </span>
-          </div>
+          <ScenerySectionHeader
+            title="Sculpt Brushes"
+            badge="Geometry Only"
+            accentColor="#F3C454"
+          />
 
           <div className="grid grid-cols-2 gap-2">
             {sculptBrushes.map((b) => {
@@ -638,12 +673,11 @@ export const WorldTerrainDomainPanel: React.FC<WorldTerrainDomainPanelProps> = (
           </div>
 
           <div className="pt-2 border-t-2 border-[#365B43]/50 space-y-2">
-            <div className="flex items-center justify-between">
-              <FieldLabel text="Brush Tip Shape" />
-              <span className="text-[10px] font-bold text-[#3C5C47] dark:text-[#9CB0A3]">
-                Changes hill profile
-              </span>
-            </div>
+            <ScenerySectionHeader
+              title="Hill Tip Shape"
+              badge="Profile"
+              accentColor="#2BB673"
+            />
             <div className="grid grid-cols-4 gap-1.5">
               {tipShapes.map((f) => {
                 const active = store.terrainBrushFalloff === f.id;
@@ -663,7 +697,7 @@ export const WorldTerrainDomainPanel: React.FC<WorldTerrainDomainPanelProps> = (
                           : 'bg-[#E6F0E4] dark:bg-[#182C20] border-[#365B43] text-slate-800 dark:text-[#DCE8DF] hover:border-[#F3C454]'
                       }`}
                     >
-                      <DrawnBrushTipShapeIcon shape={f.id} size={28} />
+                      <DrawnColorBrushTipIcon shape={f.id} size={36} />
                       <span className="text-[11px] font-black leading-none">{f.label}</span>
                       <span
                         className={`text-[9px] font-bold leading-none ${
@@ -744,17 +778,30 @@ export const WorldTerrainDomainPanel: React.FC<WorldTerrainDomainPanelProps> = (
         /* TAB 2: PAINT TEXTURE */
         <div className="space-y-3">
           <div className="p-3 rounded-2xl bg-[#D1E2CE] dark:bg-[#0F1C14] border-2 border-[#365B43] space-y-3">
-            <div className="space-y-1">
-              <div className="flex items-center justify-between">
-                <FieldLabel text="10 Paint Textures" />
-                <span className="text-[10px] font-black uppercase text-[#D97706] dark:text-[#FFB366]">
-                  Tick [✓] 1 Texture
-                </span>
-              </div>
-              <p className="text-[11px] font-bold text-[#3C5C47] dark:text-[#C8DCD0] leading-snug">
-                Select <strong className="text-[#EA580C] dark:text-[#FF8C24]">HIGHLIGHT TEXTURE</strong> in the altitude panel below to adjust.
-              </p>
-            </div>
+            <ScenerySectionHeader
+              title="Surface Materials"
+              badge="10 Materials"
+              accentColor="#2BB673"
+              rightSlot={
+                <button
+                  type="button"
+                  data-testid="texture-brush-eraseTexture"
+                  onClick={() => {
+                    setTool('terrain');
+                    setBrush('eraseTexture');
+                  }}
+                  title="Rub away painted materials to reveal base ground"
+                  className={`px-2 py-1 rounded-lg border-2 inline-flex items-center gap-1 text-[10px] font-display font-black uppercase tracking-wide transition-all ${
+                    activeTool === 'terrain' && brush === 'eraseTexture'
+                      ? 'bg-[#C95E5E] border-[#5E1B1B] text-white shadow-sm'
+                      : 'bg-[#E6F0E4] dark:bg-[#182C20] border-[#C95E5E]/70 text-[#8F2A2A] dark:text-[#FCA5A5] hover:bg-[#C95E5E]/15'
+                  }`}
+                >
+                  <Eraser size={11} />
+                  <span>Erase</span>
+                </button>
+              }
+            />
 
             <div className="grid grid-cols-2 gap-2">
               {textureBrushes.map((t) => {
@@ -859,360 +906,363 @@ export const WorldTerrainDomainPanel: React.FC<WorldTerrainDomainPanelProps> = (
               </label>
 
               <div className="pt-2 border-t border-[#365B43]/40 space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-black uppercase tracking-wide text-slate-800 dark:text-[#EFE9DB]">
-                    Brush Outer Edge Texture
+                <button
+                  type="button"
+                  onClick={() => setEdgeStyleOpen((v) => !v)}
+                  aria-expanded={edgeStyleOpen}
+                  className="w-full flex items-center justify-between gap-2 py-1 text-left"
+                >
+                  <span className="flex items-center gap-1.5 text-[11px] font-display font-black uppercase tracking-wide text-slate-900 dark:text-[#F6F2E7]">
+                    {edgeStyleOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                    <span>Stroke Edge Style</span>
                   </span>
-                  <span className="text-[10px] font-bold text-[#26734D] dark:text-[#86EFAC]">
-                    Shapes stroke border
+                  <span className="px-2 py-0.5 rounded-md bg-[#2BB673]/15 text-[10px] font-extrabold uppercase text-[#1D8A52] dark:text-[#86EFAC]">
+                    {brushEdgeOptions.find((o) => o.id === pal.brushEdgeStyle)?.label ?? 'AUTO'}
                   </span>
-                </div>
-                <div className="grid grid-cols-3 gap-1">
-                  {brushEdgeOptions.map((opt) => {
-                    const activeEdge = pal.brushEdgeStyle === opt.id;
-                    return (
+                </button>
+                {edgeStyleOpen && (
+                  <div className="space-y-2 pt-1">
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {brushEdgeOptions.map((opt) => {
+                        const activeEdge = pal.brushEdgeStyle === opt.id;
+                        return (
+                          <SkeuoHoverTip
+                            key={opt.id}
+                            title={`${opt.label} Brush Edge`}
+                            description={opt.tip}
+                            placement="left"
+                          >
+                            <button
+                              type="button"
+                              onClick={() =>
+                                patchTexturePalette(
+                                  `set brush edge style ${opt.id}`,
+                                  (cur) => ({ ...cur, brushEdgeStyle: opt.id }),
+                                  true
+                                )
+                              }
+                              className={`w-full py-1.5 px-1.5 rounded-xl border-2 flex flex-col items-center gap-1 text-[10px] font-black uppercase tracking-wide transition-all ${
+                                activeEdge
+                                  ? 'bg-[#F3C454] border-[#254230] text-[#171C18]'
+                                  : 'bg-[#E6F0E4] dark:bg-[#182C20] border-[#365B43] text-slate-800 dark:text-[#DCE8DF] hover:border-[#F3C454]'
+                              }`}
+                            >
+                              <DrawnBrushEdgeIcon styleId={opt.id} size={24} />
+                              <span>{opt.label}</span>
+                            </button>
+                          </SkeuoHoverTip>
+                        );
+                      })}
+                    </div>
+
+                    <label className="block space-y-0.5">
+                      <div className="flex justify-between text-[11px] font-extrabold text-slate-800 dark:text-[#EFE9DB]">
+                        <span>Edge Roughness</span>
+                        <span className="tabular-nums text-[#3C5C47] dark:text-[#F3C454]">
+                          {Math.round(pal.brushEdgeNoise * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={1}
+                        step={0.05}
+                        value={pal.brushEdgeNoise}
+                        onChange={(e) =>
+                          patchTexturePalette('adjust brush edge noise', (cur) => ({
+                            ...cur,
+                            brushEdgeNoise: Number(e.target.value),
+                          }))
+                        }
+                        className="w-full accent-[#2BB673]"
+                      />
+                    </label>
+
+                    <label className="block space-y-0.5">
+                      <div className="flex justify-between text-[11px] font-extrabold text-slate-800 dark:text-[#EFE9DB]">
+                        <span>Edge Feather</span>
+                        <span className="tabular-nums text-[#3C5C47] dark:text-[#F3C454]">
+                          {Math.round(pal.brushEdgeSpread * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0.1}
+                        max={1}
+                        step={0.05}
+                        value={pal.brushEdgeSpread}
+                        onChange={(e) =>
+                          patchTexturePalette('adjust brush edge spread', (cur) => ({
+                            ...cur,
+                            brushEdgeSpread: Number(e.target.value),
+                          }))
+                        }
+                        className="w-full accent-[#2BB673]"
+                      />
+                    </label>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Collapsible Advanced: Highlight & Adjust Texture Altitude */}
+          {(() => {
+            const isHighlightExpanded =
+              highlightToolsOpen ||
+              highlightedCellCount > 0 ||
+              (activeTool === 'terrain' && brush === 'selectTexture');
+            return (
+              <div className="rounded-2xl bg-[#D1E2CE] dark:bg-[#0F1C14] border-2 border-[#FF8C24]/80 overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setHighlightToolsOpen((v) => !v)}
+                  aria-expanded={isHighlightExpanded}
+                  className="w-full px-3 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-black/5 dark:hover:bg-white/5 transition-colors"
+                >
+                  <span className="flex items-center gap-1.5 min-w-0">
+                    {isHighlightExpanded ? (
+                      <ChevronDown size={14} className="text-[#FF8C24] shrink-0" />
+                    ) : (
+                      <ChevronRight size={14} className="text-[#FF8C24] shrink-0" />
+                    )}
+                    <span className="text-[11.5px] font-display font-black uppercase tracking-[0.06em] text-slate-900 dark:text-[#FFF4E6] truncate">
+                      Raise / Blend Painted Area
+                    </span>
+                  </span>
+                  <span className="px-2 py-0.5 rounded-lg bg-[#FF8C24]/20 border border-[#FF8C24]/60 text-[9.5px] font-black uppercase text-[#D97706] dark:text-[#FFB366] shrink-0">
+                    {highlightedCellCount > 0 ? `${highlightedCellCount} Active` : 'Advanced'}
+                  </span>
+                </button>
+
+                {isHighlightExpanded && (
+                  <div className="px-3 pb-3 pt-1 space-y-2.5 border-t border-[#FF8C24]/30">
+                    <div className="space-y-2">
                       <SkeuoHoverTip
-                        key={opt.id}
-                        title={`${opt.label} Brush Edge`}
-                        description={opt.tip}
+                        title="Highlight Texture Brush"
+                        description="1. Tick the **CHECKBOX** in the top-right corner of any texture above (like **SNOW**, **ROCKS**, or **GRASS**). 2. Pick **HIGHLIGHT TEXTURE** and brush over that area to highlight it in **SHADED ORANGE**. 3. Use the altitude and smoothing sliders below to adjust ONLY that highlighted area."
                         placement="left"
                       >
                         <button
                           type="button"
-                          onClick={() =>
-                            patchTexturePalette(
-                              `set brush edge style ${opt.id}`,
-                              (cur) => ({ ...cur, brushEdgeStyle: opt.id }),
-                              true
-                            )
-                          }
-                          className={`w-full py-1.5 px-1.5 rounded-xl border-2 text-[10px] font-black uppercase tracking-wide transition-all ${
-                            activeEdge
-                              ? 'bg-[#F3C454] border-[#254230] text-[#171C18]'
-                              : 'bg-[#E6F0E4] dark:bg-[#182C20] border-[#365B43] text-slate-800 dark:text-[#DCE8DF] hover:border-[#F3C454]'
+                          data-testid="texture-brush-selectTexture"
+                          onClick={() => {
+                            setTool('terrain');
+                            setBrush('selectTexture');
+                          }}
+                          className={`w-full p-2.5 rounded-2xl border-[3px] flex items-center gap-2.5 text-left transition-all active:translate-y-[1px] ${
+                            activeTool === 'terrain' && brush === 'selectTexture'
+                              ? 'bg-[#FF8C24] border-[#3B1D06] text-[#17110B] shadow-[inset_0_2px_0_rgba(255,255,255,0.75),0_4px_0_rgba(10,20,14,0.45)]'
+                              : 'bg-[#2A1C11] border-[#FF8C24] text-[#FFF4E6] hover:bg-[#382516] shadow-[inset_0_1px_0_rgba(255,255,255,0.2),0_3px_0_rgba(10,20,14,0.4)]'
                           }`}
                         >
-                          {opt.label}
+                          <DrawnTextureBrushIcon texture="selectTexture" size={40} className="shrink-0" />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="text-xs font-display font-black uppercase tracking-wide leading-tight">
+                                HIGHLIGHT TEXTURE
+                              </span>
+                              <span
+                                className={`px-1.5 py-0.5 rounded-md text-[9px] font-black uppercase ${
+                                  activeTool === 'terrain' && brush === 'selectTexture'
+                                    ? 'bg-[#3B1D06] text-[#FFD099]'
+                                    : 'bg-[#FF8C24]/25 text-[#FFB366]'
+                                }`}
+                              >
+                                Shaded Orange
+                              </span>
+                            </div>
+                            <div
+                              className={`text-[10px] font-extrabold leading-tight mt-0.5 ${
+                                activeTool === 'terrain' && brush === 'selectTexture'
+                                  ? 'text-[#3B1D06]'
+                                  : 'text-[#F5CBA7]'
+                              }`}
+                            >
+                              Brush over ticked texture ({Object.entries(pal.tickedTextures).filter(([, v]) => Boolean(v)).map(([k]) => k.toUpperCase()).join(', ') || activeSlot.toUpperCase()}) to highlight &amp; adjust
+                            </div>
+                          </div>
                         </button>
                       </SkeuoHoverTip>
-                    );
-                  })}
-                </div>
 
-                <label className="block space-y-0.5">
-                  <div className="flex justify-between text-[11px] font-extrabold text-slate-800 dark:text-[#EFE9DB]">
-                    <span>Edge Texture Noise (Smooth ↔ Tufted/Craggy)</span>
-                    <span className="tabular-nums text-[#3C5C47] dark:text-[#F3C454]">
-                      {Math.round(pal.brushEdgeNoise * 100)}%
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={1}
-                    step={0.05}
-                    value={pal.brushEdgeNoise}
-                    onChange={(e) =>
-                      patchTexturePalette('adjust brush edge noise', (cur) => ({
-                        ...cur,
-                        brushEdgeNoise: Number(e.target.value),
-                      }))
-                    }
-                    className="w-full accent-[#2BB673]"
-                  />
-                </label>
-
-                <label className="block space-y-0.5">
-                  <div className="flex justify-between text-[11px] font-extrabold text-slate-800 dark:text-[#EFE9DB]">
-                    <span>Edge Feather / Spread</span>
-                    <span className="tabular-nums text-[#3C5C47] dark:text-[#F3C454]">
-                      {Math.round(pal.brushEdgeSpread * 100)}%
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0.1}
-                    max={1}
-                    step={0.05}
-                    value={pal.brushEdgeSpread}
-                    onChange={(e) =>
-                      patchTexturePalette('adjust brush edge spread', (cur) => ({
-                        ...cur,
-                        brushEdgeSpread: Number(e.target.value),
-                      }))
-                    }
-                    className="w-full accent-[#2BB673]"
-                  />
-                </label>
-              </div>
-            </div>
-          </div>
-
-          <div className="p-3 rounded-2xl bg-[#D1E2CE] dark:bg-[#0F1C14] border-2 border-[#FF8C24] space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <FieldLabel text="Highlighted Texture Altitude & Blend" />
-              <span className="px-2 py-0.5 rounded-lg bg-[#FF8C24]/20 border border-[#FF8C24]/60 text-[10px] font-black uppercase text-[#D97706] dark:text-[#FFB366] shrink-0">
-                {highlightedCellCount > 0 ? `${highlightedCellCount} Highlighted` : 'No Highlight'}
-              </span>
-            </div>
-
-            <div className="space-y-2">
-              <SkeuoHoverTip
-                title="Highlight Texture Brush"
-                description="1. Tick the **CHECKBOX** in the top-right corner of any texture above (like **SNOW**, **ROCKS**, or **GRASS**). 2. Pick **HIGHLIGHT TEXTURE** and brush over that area to highlight it in **SHADED ORANGE**. 3. Use the altitude and smoothing sliders below to adjust ONLY that highlighted area."
-                placement="left"
-              >
-                <button
-                  type="button"
-                  data-testid="texture-brush-selectTexture"
-                  onClick={() => {
-                    setTool('terrain');
-                    setBrush('selectTexture');
-                  }}
-                  className={`w-full p-2.5 rounded-2xl border-[3px] flex items-center gap-2.5 text-left transition-all active:translate-y-[1px] ${
-                    activeTool === 'terrain' && brush === 'selectTexture'
-                      ? 'bg-[#FF8C24] border-[#3B1D06] text-[#17110B] shadow-[inset_0_2px_0_rgba(255,255,255,0.75),0_4px_0_rgba(10,20,14,0.45)]'
-                      : 'bg-[#2A1C11] border-[#FF8C24] text-[#FFF4E6] hover:bg-[#382516] shadow-[inset_0_1px_0_rgba(255,255,255,0.2),0_3px_0_rgba(10,20,14,0.4)]'
-                  }`}
-                >
-                  <DrawnTextureBrushIcon texture="selectTexture" size={40} className="shrink-0" />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="text-xs font-display font-black uppercase tracking-wide leading-tight">
-                        HIGHLIGHT TEXTURE
-                      </span>
-                      <span
-                        className={`px-1.5 py-0.5 rounded-md text-[9px] font-black uppercase ${
-                          activeTool === 'terrain' && brush === 'selectTexture'
-                            ? 'bg-[#3B1D06] text-[#FFD099]'
-                            : 'bg-[#FF8C24]/25 text-[#FFB366]'
-                        }`}
-                      >
-                        Shaded Orange
-                      </span>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          onClick={handleSelectAllTickedOnLand}
+                          className="py-1.5 px-2 rounded-xl border-2 border-[#FF8C24]/70 bg-[#2A1C11] hover:bg-[#3A2617] text-[#FFD099] text-[10px] font-black uppercase tracking-wide transition-colors"
+                          title="Highlight every painted cell matching your ticked texture in shaded orange"
+                        >
+                          Highlight All Ticked
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleClearOrangeHighlight}
+                          disabled={highlightedCellCount === 0}
+                          className={`py-1.5 px-2 rounded-xl border-2 text-[10px] font-black uppercase tracking-wide transition-colors ${
+                            highlightedCellCount > 0
+                              ? 'border-[#FF8C24] bg-[#FF8C24] hover:bg-[#F97316] text-[#17110B]'
+                              : 'border-[#365B43]/40 bg-[#E6F0E4]/40 dark:bg-[#182C20]/40 text-slate-400 dark:text-[#667A6E] cursor-not-allowed'
+                          }`}
+                          title="Clear the orange highlight overlay from the terrain"
+                        >
+                          Clear Orange{highlightedCellCount > 0 ? ` (${highlightedCellCount})` : ''}
+                        </button>
+                      </div>
                     </div>
-                    <div
-                      className={`text-[10px] font-extrabold leading-tight mt-0.5 ${
-                        activeTool === 'terrain' && brush === 'selectTexture'
-                          ? 'text-[#3B1D06]'
-                          : 'text-[#F5CBA7]'
-                      }`}
-                    >
-                      Brush over ticked texture ({Object.entries(pal.tickedTextures).filter(([, v]) => Boolean(v)).map(([k]) => k.toUpperCase()).join(', ') || activeSlot.toUpperCase()}) to highlight &amp; adjust
-                    </div>
+
+                    <label className="block space-y-0.5">
+                      <div className="flex justify-between text-[11px] font-extrabold text-slate-800 dark:text-[#EFE9DB]">
+                        <span>Highlighted Texture Altitude</span>
+                        <span className="tabular-nums text-[#D97706] dark:text-[#FFB366]">
+                          {pal.selectedElevationOffset > 0 ? '+' : ''}
+                          {pal.selectedElevationOffset.toFixed(2)}m
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={-elevationLimit}
+                        max={elevationLimit}
+                        step={0.1}
+                        value={Math.max(-elevationLimit, Math.min(elevationLimit, pal.selectedElevationOffset))}
+                        onChange={(e) =>
+                          handleElevationSliderChange({
+                            selectedElevationOffset: Number(e.target.value),
+                          })
+                        }
+                        onPointerUp={() =>
+                          handleElevationSliderChange(
+                            { selectedElevationOffset: pal.selectedElevationOffset },
+                            true
+                          )
+                        }
+                        className="w-full accent-[#FF8C24]"
+                      />
+                    </label>
+
+                    <label className="block space-y-0.5">
+                      <div className="flex justify-between text-[11px] font-extrabold text-slate-800 dark:text-[#EFE9DB]">
+                        <span>Texture Top Elevation</span>
+                        <span className="tabular-nums text-[#D97706] dark:text-[#FFB366]">
+                          {pal.selectedTopElevationOffset > 0 ? '+' : ''}
+                          {pal.selectedTopElevationOffset.toFixed(2)}m
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        data-testid="texture-top-elevation-slider"
+                        min={-elevationLimit}
+                        max={elevationLimit}
+                        step={0.1}
+                        value={Math.max(-elevationLimit, Math.min(elevationLimit, pal.selectedTopElevationOffset))}
+                        onChange={(e) =>
+                          handleElevationSliderChange({
+                            selectedTopElevationOffset: Number(e.target.value),
+                          })
+                        }
+                        onPointerUp={() =>
+                          handleElevationSliderChange(
+                            { selectedTopElevationOffset: pal.selectedTopElevationOffset },
+                            true
+                          )
+                        }
+                        className="w-full accent-[#FF8C24]"
+                      />
+                    </label>
+
+                    <label className="block space-y-0.5">
+                      <div className="flex justify-between text-[11px] font-extrabold text-slate-800 dark:text-[#EFE9DB]">
+                        <span>Texture Bottom Elevation</span>
+                        <span className="tabular-nums text-[#D97706] dark:text-[#FFB366]">
+                          {pal.selectedBottomElevationOffset > 0 ? '+' : ''}
+                          {pal.selectedBottomElevationOffset.toFixed(2)}m
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        data-testid="texture-bottom-elevation-slider"
+                        min={-elevationLimit}
+                        max={elevationLimit}
+                        step={0.1}
+                        value={Math.max(-elevationLimit, Math.min(elevationLimit, pal.selectedBottomElevationOffset))}
+                        onChange={(e) =>
+                          handleElevationSliderChange({
+                            selectedBottomElevationOffset: Number(e.target.value),
+                          })
+                        }
+                        onPointerUp={() =>
+                          handleElevationSliderChange(
+                            { selectedBottomElevationOffset: pal.selectedBottomElevationOffset },
+                            true
+                          )
+                        }
+                        className="w-full accent-[#FF8C24]"
+                      />
+                    </label>
+
+                    <label className="block space-y-0.5">
+                      <div className="flex justify-between text-[11px] font-extrabold text-slate-800 dark:text-[#EFE9DB]">
+                        <span>Shape Smoothing &amp; Edge Blend</span>
+                        <span className="tabular-nums text-[#3C5C47] dark:text-[#F3C454]">
+                          {pal.selectedEdgeBlend <= 0.04
+                            ? 'Original Shape'
+                            : pal.selectedEdgeBlend >= 0.76
+                            ? 'Smooth Curves'
+                            : `${Math.round(pal.selectedEdgeBlend * 100)}%`}
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={1}
+                        step={0.04}
+                        value={pal.selectedEdgeBlend}
+                        onChange={(e) =>
+                          handleElevationSliderChange({
+                            selectedEdgeBlend: Number(e.target.value),
+                          })
+                        }
+                        onPointerUp={() =>
+                          handleElevationSliderChange(
+                            { selectedEdgeBlend: pal.selectedEdgeBlend },
+                            true
+                          )
+                        }
+                        className="w-full accent-[#FF8C24]"
+                      />
+                    </label>
+
+                    <label className="block space-y-0.5">
+                      <div className="flex justify-between text-[11px] font-extrabold text-slate-800 dark:text-[#EFE9DB]">
+                        <span>Neighbor &amp; Environment Guard</span>
+                        <span className="tabular-nums text-[#3C5C47] dark:text-[#86EFAC]">
+                          {Math.round(pal.selectedEnvironmentGuard * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={1}
+                        step={0.05}
+                        value={pal.selectedEnvironmentGuard}
+                        onChange={(e) =>
+                          handleElevationSliderChange({
+                            selectedEnvironmentGuard: Number(e.target.value),
+                          })
+                        }
+                        onPointerUp={() =>
+                          handleElevationSliderChange(
+                            { selectedEnvironmentGuard: pal.selectedEnvironmentGuard },
+                            true
+                          )
+                        }
+                        className="w-full accent-[#2BB673]"
+                      />
+                    </label>
                   </div>
-                </button>
-              </SkeuoHoverTip>
-
-              <div className="grid grid-cols-2 gap-1.5">
-                <button
-                  type="button"
-                  onClick={handleSelectAllTickedOnLand}
-                  className="py-1.5 px-2 rounded-xl border-2 border-[#FF8C24]/70 bg-[#2A1C11] hover:bg-[#3A2617] text-[#FFD099] text-[10px] font-black uppercase tracking-wide transition-colors"
-                  title="Highlight every painted cell matching your ticked texture in shaded orange"
-                >
-                  Highlight All Ticked
-                </button>
-                <button
-                  type="button"
-                  onClick={handleClearOrangeHighlight}
-                  disabled={highlightedCellCount === 0}
-                  className={`py-1.5 px-2 rounded-xl border-2 text-[10px] font-black uppercase tracking-wide transition-colors ${
-                    highlightedCellCount > 0
-                      ? 'border-[#FF8C24] bg-[#FF8C24] hover:bg-[#F97316] text-[#17110B]'
-                      : 'border-[#365B43]/40 bg-[#E6F0E4]/40 dark:bg-[#182C20]/40 text-slate-400 dark:text-[#667A6E] cursor-not-allowed'
-                  }`}
-                  title="Clear the orange highlight overlay from the terrain"
-                >
-                  Clear Orange{highlightedCellCount > 0 ? ` (${highlightedCellCount})` : ''}
-                </button>
+                )}
               </div>
-
-              <SkeuoHoverTip
-                title="Erase Paint"
-                description="Click this, then drag over the terrain to rub away painted textures and reveal the natural base ground underneath."
-                tip="Adjust **Paint Brush Size** above to erase wide clearings or thin edges."
-                placement="left"
-              >
-                <button
-                  type="button"
-                  data-testid="texture-brush-eraseTexture"
-                  onClick={() => {
-                    setTool('terrain');
-                    setBrush('eraseTexture');
-                  }}
-                  className={`w-full py-2 px-3 rounded-xl border-2 flex items-center justify-center gap-2 text-[10px] font-display font-black uppercase tracking-wide transition-all ${
-                    activeTool === 'terrain' && brush === 'eraseTexture'
-                      ? 'bg-[#C95E5E] border-[#5E1B1B] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.45),0_3px_0_rgba(10,20,14,0.4)]'
-                      : 'bg-[#E6F0E4] dark:bg-[#182C20] border-[#C95E5E]/70 text-[#8F2A2A] dark:text-[#FCA5A5] hover:bg-[#C95E5E]/15'
-                  }`}
-                >
-                  <Eraser size={13} />
-                  Erase Paint
-                </button>
-              </SkeuoHoverTip>
-            </div>
-
-            <p className="text-[11px] font-bold text-[#3C5C47] dark:text-[#E5C8A8] leading-snug">
-              Raises, lowers, or smooths <strong className="text-slate-900 dark:text-white">ONLY</strong> the area highlighted in{' '}
-              <strong className="text-[#EA580C] dark:text-[#FF8C24]">ORANGE</strong> and blends its edges into neighboring textures.
-            </p>
-
-            <label className="block space-y-0.5">
-              <div className="flex justify-between text-[11px] font-extrabold text-slate-800 dark:text-[#EFE9DB]">
-                <span>Highlighted Texture Altitude</span>
-                <span className="tabular-nums text-[#D97706] dark:text-[#FFB366]">
-                  {pal.selectedElevationOffset > 0 ? '+' : ''}
-                  {pal.selectedElevationOffset.toFixed(2)}m
-                </span>
-              </div>
-              <input
-                type="range"
-                min={-elevationLimit}
-                max={elevationLimit}
-                step={0.1}
-                value={Math.max(-elevationLimit, Math.min(elevationLimit, pal.selectedElevationOffset))}
-                onChange={(e) =>
-                  handleElevationSliderChange({
-                    selectedElevationOffset: Number(e.target.value),
-                  })
-                }
-                onPointerUp={() =>
-                  handleElevationSliderChange(
-                    { selectedElevationOffset: pal.selectedElevationOffset },
-                    true
-                  )
-                }
-                className="w-full accent-[#FF8C24]"
-              />
-            </label>
-
-            <label className="block space-y-0.5">
-              <div className="flex justify-between text-[11px] font-extrabold text-slate-800 dark:text-[#EFE9DB]">
-                <span>Texture Top Elevation</span>
-                <span className="tabular-nums text-[#D97706] dark:text-[#FFB366]">
-                  {pal.selectedTopElevationOffset > 0 ? '+' : ''}
-                  {pal.selectedTopElevationOffset.toFixed(2)}m
-                </span>
-              </div>
-              <input
-                type="range"
-                data-testid="texture-top-elevation-slider"
-                min={-elevationLimit}
-                max={elevationLimit}
-                step={0.1}
-                value={Math.max(-elevationLimit, Math.min(elevationLimit, pal.selectedTopElevationOffset))}
-                onChange={(e) =>
-                  handleElevationSliderChange({
-                    selectedTopElevationOffset: Number(e.target.value),
-                  })
-                }
-                onPointerUp={() =>
-                  handleElevationSliderChange(
-                    { selectedTopElevationOffset: pal.selectedTopElevationOffset },
-                    true
-                  )
-                }
-                className="w-full accent-[#FF8C24]"
-              />
-            </label>
-
-            <label className="block space-y-0.5">
-              <div className="flex justify-between text-[11px] font-extrabold text-slate-800 dark:text-[#EFE9DB]">
-                <span>Texture Bottom Elevation</span>
-                <span className="tabular-nums text-[#D97706] dark:text-[#FFB366]">
-                  {pal.selectedBottomElevationOffset > 0 ? '+' : ''}
-                  {pal.selectedBottomElevationOffset.toFixed(2)}m
-                </span>
-              </div>
-              <input
-                type="range"
-                data-testid="texture-bottom-elevation-slider"
-                min={-elevationLimit}
-                max={elevationLimit}
-                step={0.1}
-                value={Math.max(-elevationLimit, Math.min(elevationLimit, pal.selectedBottomElevationOffset))}
-                onChange={(e) =>
-                  handleElevationSliderChange({
-                    selectedBottomElevationOffset: Number(e.target.value),
-                  })
-                }
-                onPointerUp={() =>
-                  handleElevationSliderChange(
-                    { selectedBottomElevationOffset: pal.selectedBottomElevationOffset },
-                    true
-                  )
-                }
-                className="w-full accent-[#FF8C24]"
-              />
-            </label>
-
-            <label className="block space-y-0.5">
-              <div className="flex justify-between text-[11px] font-extrabold text-slate-800 dark:text-[#EFE9DB]">
-                <span>Shape Smoothing &amp; Edge Blend</span>
-                <span className="tabular-nums text-[#3C5C47] dark:text-[#F3C454]">
-                  {pal.selectedEdgeBlend <= 0.04
-                    ? 'Original Shape'
-                    : pal.selectedEdgeBlend >= 0.76
-                    ? 'Smooth Curves'
-                    : `${Math.round(pal.selectedEdgeBlend * 100)}%`}
-                </span>
-              </div>
-              <input
-                type="range"
-                min={0}
-                max={1}
-                step={0.04}
-                value={pal.selectedEdgeBlend}
-                onChange={(e) =>
-                  handleElevationSliderChange({
-                    selectedEdgeBlend: Number(e.target.value),
-                  })
-                }
-                onPointerUp={() =>
-                  handleElevationSliderChange(
-                    { selectedEdgeBlend: pal.selectedEdgeBlend },
-                    true
-                  )
-                }
-                className="w-full accent-[#FF8C24]"
-              />
-              <span className="block text-[10px] font-semibold text-[#3C5C47] dark:text-[#9CB0A3]">
-                Rounds blocky edges into smooth organic curves and softly blends the border.
-              </span>
-            </label>
-
-            <label className="block space-y-0.5">
-              <div className="flex justify-between text-[11px] font-extrabold text-slate-800 dark:text-[#EFE9DB]">
-                <span>Neighbor &amp; Environment Guard</span>
-                <span className="tabular-nums text-[#3C5C47] dark:text-[#86EFAC]">
-                  {Math.round(pal.selectedEnvironmentGuard * 100)}%
-                </span>
-              </div>
-              <input
-                type="range"
-                min={0}
-                max={1}
-                step={0.05}
-                value={pal.selectedEnvironmentGuard}
-                onChange={(e) =>
-                  handleElevationSliderChange({
-                    selectedEnvironmentGuard: Number(e.target.value),
-                  })
-                }
-                onPointerUp={() =>
-                  handleElevationSliderChange(
-                    { selectedEnvironmentGuard: pal.selectedEnvironmentGuard },
-                    true
-                  )
-                }
-                className="w-full accent-[#2BB673]"
-              />
-              <span className="block text-[10px] font-semibold text-[#3C5C47] dark:text-[#9CB0A3]">
-                Protects competing neighbor textures, steep cliffs &amp; water edges from distortion.
-              </span>
-            </label>
-          </div>
+            );
+          })()}
 
           <WorldTerrainMaterialControls
             activeSlot={activeSlot}

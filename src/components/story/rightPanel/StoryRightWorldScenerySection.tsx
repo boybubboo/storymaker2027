@@ -98,66 +98,7 @@ export const StoryRightWorldScenerySection: React.FC<StoryRightWorldScenerySecti
 
   return (
     <div className="flex flex-col min-h-0 -mx-2.5 -mt-2.5">
-      {/* Contextual Brush / Erase / Orbit Mode Strip */}
-      <div
-        className={`px-3 py-2 border-b flex items-center justify-between gap-2 transition-colors ${
-          isBrushArmed && eraseActive
-            ? 'border-[#F2545B]/45 bg-[#2B1719] text-[#FFE8EA]'
-            : 'border-[#BAC4BB] dark:border-[#2C352F] bg-[#D8E0D6] dark:bg-[#161A17]'
-        }`}
-      >
-        <div className="flex items-center gap-1.5 min-w-0">
-          {isBrushArmed && eraseActive ? (
-            <Eraser size={12} className="text-[#FF7880] shrink-0" />
-          ) : isBrushArmed ? (
-            <PaintBucket size={12} className="text-[#856A28] dark:text-[#DEC37E] shrink-0" />
-          ) : (
-            <Crosshair size={12} className="text-[#4F7D66] dark:text-[#7FA992] shrink-0" />
-          )}
-          <span
-            className={`text-[10px] font-bold truncate ${
-              isBrushArmed && eraseActive
-                ? 'text-[#FFB3B8]'
-                : 'text-slate-700 dark:text-[#C5CCC6]'
-            }`}
-          >
-            {isBrushArmed && eraseActive
-              ? eraseLock
-                ? 'Erase locked — drag to clear scenery'
-                : 'Erasing — release Alt to resume painting'
-              : isBrushArmed
-              ? 'Drag to paint · Hold Alt to erase · Right-drag orbits'
-              : 'Orbit & Select mode — pick any tool below'}
-          </span>
-        </div>
-        {isBrushArmed && (
-          <div className="flex items-center gap-1.5 shrink-0">
-            {onToggleEraseLock && (
-              <button
-                type="button"
-                onClick={onToggleEraseLock}
-                title="Toggle Erase mode (or hold Alt)"
-                className={`px-2 py-0.5 rounded-md text-[10px] font-bold border transition-colors ${
-                  eraseActive
-                    ? 'bg-[#F2545B] text-white border-[#FF858B]'
-                    : 'bg-[#E5ECE3] dark:bg-[#1F2621] text-slate-700 dark:text-[#C5CCC6] border-[#BAC4BB] dark:border-[#2C352F] hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                Erase
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={onDisarmBrush}
-              className={`px-2 py-0.5 rounded-md text-[10px] font-bold shrink-0 ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_YELLOW}`}
-            >
-              Done
-            </button>
-          </div>
-        )}
-      </div>
-
-      {/* Embedded World Domain Inspector (same full Terrain/Caves/Water/Grass/Roads/Flora/Buildings controls) */}
+      {/* Embedded World Domain Inspector (brush/erase/done controls live at the bottom of the viewport) */}
       <WorldDomainInspector
         store={store}
         embedded

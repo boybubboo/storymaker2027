@@ -46,6 +46,12 @@ import {
   snapshotGrassZoneStyle,
 } from '../../../utils/terrain';
 import { publishGuidanceFromControlEvent } from '../../../utils/storage/editorPrefs';
+import {
+  DrawnSceneryCategoryIcon,
+  DrawnGrassPresetThumb,
+  SceneryDomainHeader,
+  ScenerySectionHeader,
+} from '../SceneryDetailedIcons';
 import { SurfaceTextureControls } from '../SurfaceTextureControls';
 import type { WorldInspectorPanelContext } from './worldInspectorShared';
 
@@ -599,18 +605,20 @@ export const WorldGrassDomainPanel: React.FC<WorldInspectorPanelContext> = ({
       onFocusCapture={(e) => publishGuidanceFromControlEvent(e, controlHintBadge)}
       className={asideScrollClass}
     >
-      {/* Compact Header */}
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <Sprout size={20} strokeWidth={2.5} className="text-[#2BB673] shrink-0" />
-          <h2 className="text-base font-display font-black uppercase tracking-[0.06em] truncate">GRASS</h2>
-        </div>
-        <span className="text-[10.5px] font-extrabold tabular-nums text-emerald-600 dark:text-emerald-400 shrink-0">
-          {activeQuality === 'off'
-            ? 'Off'
-            : `${activeQualityMeta.label} · ${Math.round(grassCfg.viewDistance)}m`}
-        </span>
-      </div>
+      {/* Bold Domain Header */}
+      <SceneryDomainHeader
+        icon={<DrawnSceneryCategoryIcon category="grass" size={34} />}
+        title="GRASS"
+        subtitle="Meadows, blades & clover carpet"
+        accentColor="#2BB673"
+        rightSlot={
+          <span className="px-2 py-0.5 rounded-lg bg-[#2BB673]/18 text-[10px] font-black tabular-nums text-emerald-700 dark:text-emerald-300 shrink-0">
+            {activeQuality === 'off'
+              ? 'Off'
+              : `${activeQualityMeta.label} · ${Math.round(grassCfg.viewDistance)}m`}
+          </span>
+        }
+      />
 
       {/* Primary Brush Dock (Always 1-click accessible) */}
       <div className="space-y-1.5">
@@ -813,6 +821,11 @@ export const WorldGrassDomainPanel: React.FC<WorldInspectorPanelContext> = ({
             })}
           </div>
 
+          <ScenerySectionHeader
+            title="Meadow Presets"
+            badge={`${mainPresets.length} looks`}
+            accentColor="#2BB673"
+          />
           <div className="grid grid-cols-2 gap-1.5">
             {mainPresets.map((preset) => {
               const isSelected = activePresetId === preset.id;
@@ -822,25 +835,23 @@ export const WorldGrassDomainPanel: React.FC<WorldInspectorPanelContext> = ({
                   type="button"
                   onClick={() => selectGrassPreset(preset.id)}
                   title={preset.subtitle}
-                  className={`px-2 py-1.5 rounded-xl text-left border transition ${
+                  className={`p-1.5 rounded-xl text-left border-2 transition space-y-1 ${
                     isSelected
-                      ? 'bg-emerald-500/15 dark:bg-emerald-500/20 border-emerald-400 shadow-sm'
-                      : 'bg-white dark:bg-[#171A23] border-transparent hover:border-emerald-400/50'
+                      ? 'bg-emerald-500/18 dark:bg-emerald-500/22 border-emerald-400 shadow-sm'
+                      : 'bg-white dark:bg-[#171A23] border-slate-200/80 dark:border-white/10 hover:border-emerald-400/60'
                   }`}
                 >
-                  <div className="flex items-center gap-1.5">
-                    <span
-                      className="w-2.5 h-2.5 rounded-full shrink-0 border border-black/20"
-                      style={{
-                        background: `linear-gradient(135deg, ${preset.swatch} 50%, ${preset.accentSwatch} 50%)`,
-                      }}
-                    />
-                    <span className="text-[10.5px] font-extrabold leading-tight truncate">
+                  <DrawnGrassPresetThumb
+                    swatch={preset.swatch}
+                    accentSwatch={preset.accentSwatch}
+                  />
+                  <div className="px-0.5">
+                    <div className="text-[10.5px] font-display font-black leading-tight truncate">
                       {preset.label}
-                    </span>
-                  </div>
-                  <div className="text-[9px] text-slate-500 dark:text-slate-400 leading-tight mt-0.5 line-clamp-1">
-                    {preset.subtitle}
+                    </div>
+                    <div className="text-[9px] font-semibold text-slate-500 dark:text-slate-400 leading-tight mt-0.5 line-clamp-1">
+                      {preset.subtitle}
+                    </div>
                   </div>
                 </button>
               );

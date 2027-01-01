@@ -15,6 +15,12 @@ import {
 } from '../../../utils/terrain';
 import { publishGuidanceFromControlEvent } from '../../../utils/storage/editorPrefs';
 import { FieldLabel } from '../../ui/MakerUI';
+import {
+  DrawnCavePresetThumb,
+  DrawnSceneryCategoryIcon,
+  SceneryDomainHeader,
+  ScenerySectionHeader,
+} from '../SceneryDetailedIcons';
 import type { WorldInspectorPanelContext } from './worldInspectorShared';
 
 export interface WorldCavesDomainPanelProps extends WorldInspectorPanelContext {
@@ -105,26 +111,28 @@ export const WorldCavesDomainPanel: React.FC<WorldCavesDomainPanelProps> = ({
   const content = (
     <>
       {!embeddedBody && (
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <Mountain size={20} strokeWidth={2.5} className="text-[#D99B26] dark:text-[#F3C454] shrink-0" />
-            <h2 className="text-base font-display font-black uppercase tracking-[0.06em] text-slate-900 dark:text-[#F7F3E9]">CAVES &amp; GROTTOS</h2>
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              setTool('terrain');
-              setBrush('carveCave');
-            }}
-            className={`px-2.5 py-1 rounded-xl text-[11px] font-black border-2 transition-colors ${
-              activeTool === 'terrain' && brush === 'carveCave'
-                ? 'bg-[#F3C454] border-[#2F503B] text-[#171C18]'
-                : 'bg-[#E6F0E4] dark:bg-[#1B2F23] border-[#365B43] text-[#26734D] dark:text-[#F3C454]'
-            }`}
-          >
-            Carve Tunnel
-          </button>
-        </div>
+        <SceneryDomainHeader
+          icon={<DrawnSceneryCategoryIcon category="mountains" size={34} />}
+          title="CAVES"
+          subtitle="Tunnels, grottos & rock hollows"
+          accentColor="#D99B26"
+          rightSlot={
+            <button
+              type="button"
+              onClick={() => {
+                setTool('terrain');
+                setBrush('carveCave');
+              }}
+              className={`px-2.5 py-1 rounded-xl text-[10.5px] font-display font-black uppercase border-2 transition-colors ${
+                activeTool === 'terrain' && brush === 'carveCave'
+                  ? 'bg-[#F3C454] border-[#2F503B] text-[#171C18]'
+                  : 'bg-[#E6F0E4] dark:bg-[#1B2F23] border-[#365B43] text-[#26734D] dark:text-[#F3C454]'
+              }`}
+            >
+              Carve
+            </button>
+          }
+        />
       )}
 
       {/* Live X-Ray Mountain Cave Carver & Fast Sculpt Performance */}
@@ -1207,7 +1215,7 @@ export const WorldCavesDomainPanel: React.FC<WorldCavesDomainPanelProps> = ({
 
           {/* Multi-Surface Cave Presets */}
           <div className="space-y-1.5">
-            <FieldLabel text="Multi-Surface Cave Presets" />
+            <ScenerySectionHeader title="Cave Look Presets" accentColor="#D99B26" />
             <div className="grid grid-cols-2 gap-1.5">
               {surfacePresets.map((p) => {
                 const isActive = selectedCave.surfacePreset === p.id;
@@ -1222,13 +1230,14 @@ export const WorldCavesDomainPanel: React.FC<WorldCavesDomainPanelProps> = ({
                         true
                       )
                     }
-                    className={`px-2 py-1.5 rounded-xl text-[10px] font-extrabold text-left border-2 transition-colors ${
+                    className={`p-1.5 rounded-xl text-[10px] font-display font-black text-left border-2 transition-colors space-y-1 ${
                       isActive
                         ? 'bg-[#F3C454] border-[#2F503B] text-[#171C18]'
-                        : 'bg-[#E6F0E4] dark:bg-[#1B2F23] border-[#365B43] text-slate-800 dark:text-[#CBE0D2]'
+                        : 'bg-[#E6F0E4] dark:bg-[#1B2F23] border-[#365B43] text-slate-800 dark:text-[#CBE0D2] hover:border-[#F3C454]'
                     }`}
                   >
-                    {p.label}
+                    <DrawnCavePresetThumb presetId={p.id} />
+                    <div className="px-0.5 leading-tight">{p.label}</div>
                   </button>
                 );
               })}

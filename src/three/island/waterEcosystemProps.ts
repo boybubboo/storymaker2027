@@ -454,10 +454,23 @@ export function buildWaterEcosystemPropsGroup(
   };
 
   // Legacy terrains without explicit waterMakerConfig keep original classic rocks/pebbles/weeds behavior
+  type PropEntry = {
+    enabled: boolean;
+    density: number;
+    scale: number;
+    clumping: number;
+    depthOffset: number;
+  };
   const hasExplicitCfg = Boolean(terrain.waterMakerConfig);
-  const propMap = new Map<WaterEcosystemPropKind, { enabled: boolean; density: number }>();
+  const propMap = new Map<WaterEcosystemPropKind, PropEntry>();
   for (const slot of cfg.ecosystemProps) {
-    propMap.set(slot.kind, { enabled: slot.enabled, density: slot.density });
+    propMap.set(slot.kind, {
+      enabled: slot.enabled,
+      density: slot.density,
+      scale: Math.max(0.35, Math.min(2.2, slot.scale ?? 1.0)),
+      clumping: Math.max(0, Math.min(1, slot.clumping ?? 0.35)),
+      depthOffset: Math.max(-0.8, Math.min(0.8, slot.depthOffset ?? 0)),
+    });
   }
   const vegEnabled = cfg.vegetationEnabled !== false;
   const BOTANICAL_PROPS = new Set<WaterEcosystemPropKind>([
@@ -474,33 +487,36 @@ export function buildWaterEcosystemPropsGroup(
   ]);
   const getPropFromMap = (
     kind: WaterEcosystemPropKind,
-    customMap?: Map<WaterEcosystemPropKind, { enabled: boolean; density: number }>
-  ) => {
+    customMap?: Map<WaterEcosystemPropKind, PropEntry>
+  ): PropEntry => {
     if (!vegEnabled && BOTANICAL_PROPS.has(kind)) {
-      return { enabled: false, density: 0 };
+      return { enabled: false, density: 0, scale: 1, clumping: 0.35, depthOffset: 0 };
     }
     if (!hasExplicitCfg && !customMap) {
-      if (kind === 'largeRocks') return { enabled: true, density: 0.72 };
-      if (kind === 'pebbles') return { enabled: true, density: 0.85 };
-      if (kind === 'underwaterWeeds') return { enabled: vegEnabled, density: 0.72 };
-      return { enabled: false, density: 0 };
+      if (kind === 'largeRocks') return { enabled: true, density: 0.72, scale: 1, clumping: 0.35, depthOffset: 0 };
+      if (kind === 'pebbles') return { enabled: true, density: 0.85, scale: 1, clumping: 0.35, depthOffset: 0 };
+      if (kind === 'underwaterWeeds') return { enabled: vegEnabled, density: 0.72, scale: 1, clumping: 0.35, depthOffset: 0 };
+      return { enabled: false, density: 0, scale: 1, clumping: 0.35, depthOffset: 0 };
     }
     const found = (customMap ?? propMap).get(kind);
     return found && found.enabled && found.density > 0.02
       ? found
-      : { enabled: false, density: 0 };
+      : { enabled: false, density: 0, scale: 1, clumping: 0.35, depthOffset: 0 };
   };
 
   const waterBodies = terrain.waterBodies ?? [];
-  const bodyMaps = new Map<
-    string,
-    Map<WaterEcosystemPropKind, { enabled: boolean; density: number }>
-  >();
+  const bodyMaps = new Map<string, Map<WaterEcosystemPropKind, PropEntry>>();
   for (const wb of waterBodies) {
     if (wb.ecosystemProps && wb.ecosystemProps.length > 0) {
-      const m = new Map<WaterEcosystemPropKind, { enabled: boolean; density: number }>();
+      const m = new Map<WaterEcosystemPropKind, PropEntry>();
       for (const slot of wb.ecosystemProps) {
-        m.set(slot.kind, { enabled: slot.enabled, density: slot.density });
+        m.set(slot.kind, {
+          enabled: slot.enabled,
+          density: slot.density,
+          scale: Math.max(0.35, Math.min(2.2, slot.scale ?? 1.0)),
+          clumping: Math.max(0, Math.min(1, slot.clumping ?? 0.35)),
+          depthOffset: Math.max(-0.8, Math.min(0.8, slot.depthOffset ?? 0)),
+        });
       }
       bodyMaps.set(wb.id, m);
     }
@@ -547,7 +563,7 @@ export function buildWaterEcosystemPropsGroup(
     flowDx: number;
     flowDz: number;
     bankStyle: WaterBankStyle;
-    bodyProps?: Map<WaterEcosystemPropKind, { enabled: boolean; density: number }>;
+    bodyProps?: Map<WaterEcosystemPropKind, PropEntry>;
   }[] = [];
 
   const defaultBankStyle: WaterBankStyle = cfg.bankStyle ?? 'wildDirt';
@@ -571,7 +587,7 @@ export function buildWaterEcosystemPropsGroup(
     width: number,
     waterY: number,
     isOcean = false,
-    bodyProps?: Map<WaterEcosystemPropKind, { enabled: boolean; density: number }>,
+    bodyProps?: Map<WaterEcosystemPropKind, PropEntry>,
     bankStyle: WaterBankStyle = defaultBankStyle
   ) => {
     const curve = new THREE.CatmullRomCurve3(pts.map(([px, pz]) => new THREE.Vector3(px, 0, pz)));
@@ -1191,6 +1207,44 @@ export function buildWaterEcosystemPropsGroup(
       }
     }
   }
+
+  // Apply per-element Size (scale), Clump (spatial tightening), and Depth Offset overrides live
+  const applyElementOverrides = (list: BasicXform[], kind: WaterEcosystemPropKind) => {
+    const p = getPropFromMap(kind);
+    if (!p.enabled || list.length === 0) return;
+    const sc = p.scale;
+    const dy = p.depthOffset;
+    const clump = p.clumping;
+    if (Math.abs(sc - 1.0) > 0.005 || Math.abs(dy) > 0.005) {
+      for (const item of list) {
+        item.sx *= sc;
+        item.sy *= sc;
+        item.sz *= sc;
+        item.y += dy;
+      }
+    }
+    if (Math.abs(clump - 0.35) > 0.04 && list.length >= 3) {
+      const pull = (clump - 0.35) * 0.45;
+      for (let i = 1; i < list.length; i++) {
+        const anchor = list[i - (i % 3 === 0 ? 0 : 1)];
+        list[i].x += (anchor.x - list[i].x) * Math.max(-0.35, Math.min(0.65, pull));
+        list[i].z += (anchor.z - list[i].z) * Math.max(-0.35, Math.min(0.65, pull));
+      }
+    }
+  };
+  applyElementOverrides(lilyPadOnly, 'lilypads');
+  applyElementOverrides(lilyPadBloom, 'lilypads');
+  applyElementOverrides(duckweedList, 'duckweed');
+  applyElementOverrides(dragonflyList, 'dragonflies');
+  applyElementOverrides(reedList, 'reeds');
+  applyElementOverrides(cattailList, 'cattails');
+  applyElementOverrides(rockList, 'largeRocks');
+  applyElementOverrides(fernList, 'ferns');
+  applyElementOverrides(pebbleList, 'pebbles');
+  applyElementOverrides(underWeedList, 'underwaterWeeds');
+  applyElementOverrides(coralList, 'coral');
+  applyElementOverrides(seaweedList, 'seaweed');
+  applyElementOverrides(shellList, 'shells');
 
   const group = new THREE.Group();
   group.name = 'WaterEcosystemGroup';

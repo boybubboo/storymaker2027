@@ -11,15 +11,19 @@ import type {
   TerrainBrush,
   ViewportTool,
 } from '../../../types/maker';
-import { FieldLabel } from '../../ui/MakerUI';
 import { EMBOSSED_TAB_YELLOW } from '../DrawnWorldIcons';
+import {
+  DrawnRockPatternIcon,
+  DrawnRockShapeIcon,
+  DrawnRockTierIcon,
+  ScenerySectionHeader,
+} from '../SceneryDetailedIcons';
 import {
   PINPOINT_MODE_MAX_RADIUS_M,
   brushRadiusToSliderPos,
   formatBrushRadiusLabel,
   sliderPosToBrushRadius,
 } from '../../../three/world/sceneryStrokePreview';
-import { WorldMossLichenSection } from './WorldMossLichenSection';
 
 interface WorldTerrainRocksTabProps {
   activeTool: ViewportTool;
@@ -46,9 +50,6 @@ export const WorldTerrainRocksTab: React.FC<WorldTerrainRocksTabProps> = ({
   floraCfg,
   patchFloraSettings,
   rockCount,
-  mossLichenStrokeCount,
-  onUndoMossLichenStroke,
-  onClearMossLichenStrokes,
 }) => {
   const rockCfg = floraCfg.rocks;
   const rockBrushActive = activeTool === 'terrain' && brush === 'scatterRock';
@@ -57,12 +58,11 @@ export const WorldTerrainRocksTab: React.FC<WorldTerrainRocksTabProps> = ({
   return (
     <div className="space-y-3">
       <div className="p-3 rounded-2xl bg-[#D1E2CE] dark:bg-[#0F1C14] border-2 border-[#365B43] space-y-2.5">
-        <div className="flex items-center justify-between gap-2">
-          <FieldLabel text="3D Rock Brush" />
-          <span className="text-[10px] font-bold tabular-nums text-[#3C5C47] dark:text-[#9CB0A3]">
-            {rockCount} placed
-          </span>
-        </div>
+        <ScenerySectionHeader
+          title="3D Rock Brush"
+          badge={`${rockCount} placed`}
+          accentColor="#F3C454"
+        />
         <div className="grid grid-cols-2 gap-1.5">
           <button
             type="button"
@@ -152,12 +152,11 @@ export const WorldTerrainRocksTab: React.FC<WorldTerrainRocksTabProps> = ({
       </div>
 
       <div className="p-3 rounded-2xl bg-[#D1E2CE] dark:bg-[#0F1C14] border-2 border-[#365B43] space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <FieldLabel text="Rock Tiers to Paint" />
-          <span className="text-[10px] font-bold text-[#3C5C47] dark:text-[#9CB0A3]">
-            Tick any mix
-          </span>
-        </div>
+        <ScenerySectionHeader
+          title="Rock Sizes to Paint"
+          badge="Tick any mix"
+          accentColor="#2BB673"
+        />
 
         <div className="space-y-1.5">
           {ROCK_CLASS_META.map((tier) => {
@@ -165,7 +164,7 @@ export const WorldTerrainRocksTab: React.FC<WorldTerrainRocksTabProps> = ({
             return (
               <label
                 key={tier.id}
-                className={`flex items-start gap-2 p-2 rounded-xl border-2 cursor-pointer transition-colors ${
+                className={`flex items-center gap-2.5 p-2 rounded-xl border-2 cursor-pointer transition-colors ${
                   enabled
                     ? 'bg-[#E6F0E4] dark:bg-[#1B2F23] border-[#2BB673]'
                     : 'bg-[#E6F0E4]/50 dark:bg-[#1B2F23]/40 border-[#365B43]/60 opacity-70'
@@ -186,12 +185,13 @@ export const WorldTerrainRocksTab: React.FC<WorldTerrainRocksTabProps> = ({
                       },
                     }))
                   }
-                  className="mt-0.5 w-3.5 h-3.5 accent-[#2BB673] shrink-0"
+                  className="w-3.5 h-3.5 accent-[#2BB673] shrink-0"
                 />
+                <DrawnRockTierIcon tier={tier.id} size={34} />
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-1">
                     <span className="text-xs font-extrabold leading-tight">{tier.label}</span>
-                    <span className="text-[10px] font-bold text-[#1D8A52] dark:text-[#6EE7B7] shrink-0">
+                    <span className="text-[9.5px] font-bold text-[#1D8A52] dark:text-[#6EE7B7] shrink-0">
                       {tier.interactionLabel}
                     </span>
                   </div>
@@ -348,8 +348,70 @@ export const WorldTerrainRocksTab: React.FC<WorldTerrainRocksTabProps> = ({
         )}
 
         <div className="space-y-2.5 pt-2 border-t border-[#365B43]/60">
-          <FieldLabel text="Color, Pattern & Shape" />
-          <div className="grid grid-cols-2 gap-1.5">
+          <ScenerySectionHeader
+            title="Rock Shape & Surface"
+            accentColor="#F3C454"
+          />
+
+          <div className="space-y-1.5">
+            <span className="text-[11px] font-extrabold text-slate-800 dark:text-[#EFE9DB]">Shape Style</span>
+            <div className="grid grid-cols-3 gap-1.5">
+              {ROCK_SHAPE_OPTIONS.map((s) => {
+                const active = rockCfg.shape === s.id;
+                return (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() =>
+                      patchFloraSettings((cur) => ({
+                        ...cur,
+                        rocks: { ...cur.rocks, shape: s.id as RockShapeKind },
+                      }))
+                    }
+                    className={`p-1.5 rounded-xl border-2 flex flex-col items-center gap-1 text-center transition-all ${
+                      active
+                        ? 'bg-[#F3C454] border-[#254230] text-[#171C18]'
+                        : 'bg-[#E6F0E4] dark:bg-[#1B2F23] border-[#365B43] text-slate-900 dark:text-[#EFE9DB] hover:border-[#F3C454]'
+                    }`}
+                  >
+                    <DrawnRockShapeIcon shape={s.id} size={28} />
+                    <span className="text-[9.5px] font-black leading-tight">{s.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <span className="text-[11px] font-extrabold text-slate-800 dark:text-[#EFE9DB]">Surface Pattern</span>
+            <div className="grid grid-cols-3 gap-1.5">
+              {ROCK_PATTERN_OPTIONS.map((p) => {
+                const active = rockCfg.pattern === p.id;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() =>
+                      patchFloraSettings((cur) => ({
+                        ...cur,
+                        rocks: { ...cur.rocks, pattern: p.id as RockPatternKind },
+                      }))
+                    }
+                    className={`p-1.5 rounded-xl border-2 flex flex-col items-center gap-1 text-center transition-all ${
+                      active
+                        ? 'bg-[#F3C454] border-[#254230] text-[#171C18]'
+                        : 'bg-[#E6F0E4] dark:bg-[#1B2F23] border-[#365B43] text-slate-900 dark:text-[#EFE9DB] hover:border-[#F3C454]'
+                    }`}
+                  >
+                    <DrawnRockPatternIcon pattern={p.id} size={28} />
+                    <span className="text-[9.5px] font-black leading-tight">{p.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-1.5 pt-1">
             {(
               [
                 { id: 'single', label: 'Single Color' },
@@ -430,26 +492,6 @@ export const WorldTerrainRocksTab: React.FC<WorldTerrainRocksTabProps> = ({
             />
           </label>
 
-          <div className="space-y-1">
-            <span className="text-[11px] font-semibold">Rock Pattern</span>
-            <select
-              value={rockCfg.pattern}
-              onChange={(e) =>
-                patchFloraSettings((cur) => ({
-                  ...cur,
-                  rocks: { ...cur.rocks, pattern: e.target.value as RockPatternKind },
-                }))
-              }
-              className="w-full px-2.5 py-1.5 rounded-xl bg-[#E6F0E4] dark:bg-[#1B2F23] border-2 border-[#365B43] text-slate-900 dark:text-[#EFE9DB] text-xs font-bold focus:outline-none focus:border-[#F3C454]"
-            >
-              {ROCK_PATTERN_OPTIONS.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.label}
-                </option>
-              ))}
-            </select>
-          </div>
-
           <label className="block space-y-0.5">
             <div className="flex justify-between text-[11px] font-semibold">
               <span>Pattern Noise</span>
@@ -470,26 +512,6 @@ export const WorldTerrainRocksTab: React.FC<WorldTerrainRocksTabProps> = ({
               className="w-full accent-[#2BB673]"
             />
           </label>
-
-          <div className="space-y-1">
-            <span className="text-[11px] font-semibold">Shape Style</span>
-            <select
-              value={rockCfg.shape}
-              onChange={(e) =>
-                patchFloraSettings((cur) => ({
-                  ...cur,
-                  rocks: { ...cur.rocks, shape: e.target.value as RockShapeKind },
-                }))
-              }
-              className="w-full px-2.5 py-1.5 rounded-xl bg-[#E6F0E4] dark:bg-[#1B2F23] border-2 border-[#365B43] text-slate-900 dark:text-[#EFE9DB] text-xs font-bold focus:outline-none focus:border-[#F3C454]"
-            >
-              {ROCK_SHAPE_OPTIONS.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.label}
-                </option>
-              ))}
-            </select>
-          </div>
 
           <label className="block space-y-0.5">
             <div className="flex justify-between text-[11px] font-semibold">
@@ -514,17 +536,9 @@ export const WorldTerrainRocksTab: React.FC<WorldTerrainRocksTabProps> = ({
         </div>
       </div>
 
-      <WorldMossLichenSection
-        activeTool={activeTool}
-        brush={brush}
-        setTool={setTool}
-        setBrush={setBrush}
-        floraCfg={floraCfg}
-        patchFloraSettings={patchFloraSettings}
-        strokeCount={mossLichenStrokeCount}
-        onUndoLastStroke={onUndoMossLichenStroke}
-        onClearAllStrokes={onClearMossLichenStrokes}
-      />
+      <p className="px-2 text-[10.5px] font-semibold text-[#3C5C47] dark:text-[#9CB0A3]">
+        Tip: Want to brush moss or lichen onto your rocks? Open <strong>Scenery → Flora → Moss</strong>.
+      </p>
     </div>
   );
 };
