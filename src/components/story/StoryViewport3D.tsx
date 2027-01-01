@@ -151,6 +151,7 @@ import { getEntitySpawnGroundY, levelBoardToWorld } from '../../utils/terrain';
 import { buildSitBlendPuppetPose } from './storyStoryboardCompiler';
 import { resolveSharedPropAnchor } from './storyPropAnchor';
 import { getWalkGaitPresetById, normalizeWalkGait } from './storyWalkGait';
+import { resolveCloudShaderIndex } from './cloudCatalog';
 import {
   resolvePlantedWorldY,
   resolveReturnedStoryCameraPose,
@@ -8920,6 +8921,13 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
                   uCloudShadowColor?: { value: THREE.Color };
                   uCloudShadowOverride?: { value: number };
                   uCloudShadowDepth?: { value: number };
+                  uCloudType?: { value: number };
+                  uCloudShapeMorph?: { value: number };
+                  uCloudContrast?: { value: number };
+                  uCloudBacklight?: { value: number };
+                  uCloudPowder?: { value: number };
+                  uCloudSunRays?: { value: number };
+                  uCloudHazeBlend?: { value: number };
                   uStormFactor?: { value: number };
                   uLightningFlash?: { value: number };
                 }
@@ -9085,6 +9093,9 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
                 0,
                 1
               );
+              if (skyU.uCloudType) {
+                skyU.uCloudType.value = resolveCloudShaderIndex(look.cloudType);
+              }
               if (skyU.uCloudDensity) skyU.uCloudDensity.value = effCloudDensity;
               if (skyU.uCloudOpacity) {
                 skyU.uCloudOpacity.value = THREE.MathUtils.clamp(
@@ -9157,6 +9168,24 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
                   0,
                   1.5
                 );
+              }
+              if (skyU.uCloudShapeMorph) {
+                skyU.uCloudShapeMorph.value = THREE.MathUtils.clamp(look.cloudShapeMorph ?? 0.5, 0, 1);
+              }
+              if (skyU.uCloudContrast) {
+                skyU.uCloudContrast.value = THREE.MathUtils.clamp(look.cloudContrast ?? 1.0, 0.4, 2.0);
+              }
+              if (skyU.uCloudBacklight) {
+                skyU.uCloudBacklight.value = THREE.MathUtils.clamp(look.cloudBacklight ?? 0.65, 0, 1.8);
+              }
+              if (skyU.uCloudPowder) {
+                skyU.uCloudPowder.value = THREE.MathUtils.clamp(look.cloudPowder ?? 0.55, 0, 1.5);
+              }
+              if (skyU.uCloudSunRays) {
+                skyU.uCloudSunRays.value = THREE.MathUtils.clamp(look.cloudSunRays ?? 0.0, 0, 1.5);
+              }
+              if (skyU.uCloudHazeBlend) {
+                skyU.uCloudHazeBlend.value = THREE.MathUtils.clamp(look.cloudHazeBlend ?? 0.45, 0, 1);
               }
             }
           }
@@ -9254,6 +9283,13 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
                   uCloudShadowColor?: { value: THREE.Color };
                   uCloudShadowOverride?: { value: number };
                   uCloudShadowDepth?: { value: number };
+                  uCloudType?: { value: number };
+                  uCloudShapeMorph?: { value: number };
+                  uCloudContrast?: { value: number };
+                  uCloudBacklight?: { value: number };
+                  uCloudPowder?: { value: number };
+                  uCloudSunRays?: { value: number };
+                  uCloudHazeBlend?: { value: number };
                   uStormFactor?: { value: number };
                   uLightningFlash?: { value: number };
                 }
@@ -9320,6 +9356,9 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
               if (skyU.uMoonGlow) {
                 skyU.uMoonGlow.value = THREE.MathUtils.lerp(0.7, 1.4, uwSky?.moonPhase ?? 0.75);
               }
+              if (skyU.uCloudType) {
+                skyU.uCloudType.value = resolveCloudShaderIndex(look.cloudType);
+              }
               if (skyU.uCloudDensity) {
                 skyU.uCloudDensity.value = THREE.MathUtils.clamp(
                   look.cloudDensity ?? moodDef.defaultCloudDensity,
@@ -9365,6 +9404,24 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
               }
               if (skyU.uCloudShadowDepth) {
                 skyU.uCloudShadowDepth.value = THREE.MathUtils.clamp(look.cloudShadowDepth ?? 0.55, 0, 1.5);
+              }
+              if (skyU.uCloudShapeMorph) {
+                skyU.uCloudShapeMorph.value = THREE.MathUtils.clamp(look.cloudShapeMorph ?? 0.5, 0, 1);
+              }
+              if (skyU.uCloudContrast) {
+                skyU.uCloudContrast.value = THREE.MathUtils.clamp(look.cloudContrast ?? 1.0, 0.4, 2.0);
+              }
+              if (skyU.uCloudBacklight) {
+                skyU.uCloudBacklight.value = THREE.MathUtils.clamp(look.cloudBacklight ?? 0.65, 0, 1.8);
+              }
+              if (skyU.uCloudPowder) {
+                skyU.uCloudPowder.value = THREE.MathUtils.clamp(look.cloudPowder ?? 0.55, 0, 1.5);
+              }
+              if (skyU.uCloudSunRays) {
+                skyU.uCloudSunRays.value = THREE.MathUtils.clamp(look.cloudSunRays ?? 0.0, 0, 1.5);
+              }
+              if (skyU.uCloudHazeBlend) {
+                skyU.uCloudHazeBlend.value = THREE.MathUtils.clamp(look.cloudHazeBlend ?? 0.45, 0, 1);
               }
               if (skyU.uStormFactor) skyU.uStormFactor.value = stormVal;
               if (!stormActive && skyU.uLightningFlash) skyU.uLightningFlash.value = 0;

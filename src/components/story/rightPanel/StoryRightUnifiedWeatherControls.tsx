@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   ChevronDown,
   ChevronRight,
+  Cloud,
   CloudFog,
   CloudHail,
   CloudRain,
@@ -10,6 +11,7 @@ import {
   Moon,
   Palette,
   Plus,
+  SlidersHorizontal,
   Snowflake,
   Sparkles,
   Sun,
@@ -25,6 +27,13 @@ import {
   type UnifiedWeatherConfig,
   type WeatherSeasonId,
 } from '../../../types/weatherDirector';
+import {
+  CLOUD_CATEGORIES,
+  STORY_CLOUD_CATALOG,
+  CloudTypeThumbnail,
+  resolveActiveCloudTypeId,
+  type CloudCategoryId,
+} from '../cloudCatalog';
 import { SliderNumericPair } from './StoryRightShared';
 
 type ActiveFxPanelId = 'rain' | 'snow' | 'hail' | 'fog' | 'wind' | 'lightning' | 'tornado';
@@ -49,6 +58,25 @@ const MIST_SWATCHES = [
   { hex: '#7C8B99', label: 'Storm Gray' },
 ];
 
+const CLOUD_SHAPE_LABELS: Record<string, string> = {
+  cumulus: 'Shape (Soft → Sculpted)',
+  pixar: 'Shape (Plush → Sculpted)',
+  cirrus: 'Shape (Wisps → Plumes)',
+  cirrocumulus: 'Shape (Grain → Ripples)',
+  cirrostratus: 'Shape (Veil → Fibers + Halo)',
+  altocumulus: 'Shape (Patches → Bands)',
+  altostratus: 'Shape (Flat → Ribbed)',
+  nimbostratus: 'Shape (Sheet → Breaks + Virga)',
+  stratus: 'Shape (Thin → Layered Scud)',
+  stratocumulus: 'Shape (Soft → Rolling Swells)',
+  cumulonimbus: 'Shape (Tower → Wide Anvil)',
+  contrails: 'Shape (Crisp → Diffused)',
+  lenticular: 'Shape (Single → Stacked)',
+  mammatus: 'Shape (Shallow → Deep Pouches)',
+  asperitas: 'Shape (Swell → Sharp Ridges)',
+  volutus: 'Shape (Slim → Thick Roller)',
+};
+
 function formatHourClock(h: number): string {
   const wrapped = ((h % 24) + 24) % 24;
   const hh = Math.floor(wrapped);
@@ -58,16 +86,37 @@ function formatHourClock(h: number): string {
 
 export interface StoryRightUnifiedWeatherControlsProps {
   weather: UnifiedWeatherConfig;
+  look?: StoryLookSettings;
   onChangeWeather: (patch: Partial<UnifiedWeatherConfig>) => void;
   onUpdateLook: (patch: Partial<StoryLookSettings>) => void;
 }
 
 export const StoryRightUnifiedWeatherControls: React.FC<
   StoryRightUnifiedWeatherControlsProps
-> = ({ weather, onChangeWeather, onUpdateLook }) => {
+> = ({ weather, look, onChangeWeather, onUpdateLook }) => {
   const [selectedFx, setSelectedFx] = useState<ActiveFxPanelId>('rain');
+  const [cloudCategory, setCloudCategory] = useState<CloudCategoryId>('all');
+  const [cloudTuneOpen, setCloudTuneOpen] = useState(false);
   const [celestialOpen, setCelestialOpen] = useState(false);
   const [skyLayersOpen, setSkyLayersOpen] = useState(false);
+
+  const activeCloudId = resolveActiveCloudTypeId(look ?? {});
+  const cloudsVisible = (look?.cloudDensity ?? 0.5) > 0.01;
+  const activeCloudDef = useMemo(
+    () => STORY_CLOUD_CATALOG.find((c) => c.id === activeCloudId) ?? STORY_CLOUD_CATALOG[0],
+    [activeCloudId]
+  );
+  const activeCategoryMeta = useMemo(
+    () => CLOUD_CATEGORIES.find((c) => c.id === cloudCategory) ?? CLOUD_CATEGORIES[0],
+    [cloudCategory]
+  );
+  const filteredClouds = useMemo(
+    () =>
+      cloudCategory === 'all'
+        ? STORY_CLOUD_CATALOG
+        : STORY_CLOUD_CATALOG.filter((c) => c.category === cloudCategory),
+    [cloudCategory]
+  );
 
   const seasonPresets = useMemo(
     () => WEATHER_SEASON_PRESETS.filter((p) => p.season === weather.season),
@@ -163,6 +212,7 @@ export const StoryRightUnifiedWeatherControls: React.FC<
       skyZenithColor: '',
       cloudTopColor: '',
       cloudShadowColor: '',
+      cloudType: 'cumulus',
       cloudDensity: sunnyPreset?.cloudPatch?.cloudDensity ?? 0.12,
       stormClouds: false,
       stormIntensity: 0,
@@ -345,11 +395,383 @@ export const StoryRightUnifiedWeatherControls: React.FC<
         </div>
       </div>
 
-      {/* 2. MICRO: WEATHER FX SELECTOR + EXPANDED SUB-CONTROLS */}
+      {/* 2. CLOUDS: PIXAR + 15 METEOROLOGICAL FORMATIONS */}
+      <div className="p-2.5 rounded-xl bg-[#D1E2CE]/70 dark:bg-[#0F1C14] border border-[#365B43] space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[10.5px] font-black uppercase tracking-wider text-slate-800 dark:text-[#E5ECE6] inline-flex items-center gap-1.5">
+            <Cloud size={12} className="text-[#7DD3FC]" />
+            <span>2 · Clouds</span>
+          </span>
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="text-[9.5px] font-bold text-slate-600 dark:text-[#BFD4C5] truncate max-w-[110px]">
+              {cloudsVisible ? activeCloudDef.label : 'Clear sky'}
+            </span>
+            {cloudsVisible && (
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateLook({
+                    cloudDensity: 0,
+                    stormClouds: false,
+                    stormIntensity: 0,
+                  })
+                }
+                title="Clear all clouds from the sky"
+                className="px-1.5 py-0.5 rounded-md border border-[#365B43] bg-[#E6F0E4] dark:bg-[#15251B] text-[9px] font-black text-slate-700 dark:text-[#DEC37E] hover:border-[#DEC37E] transition-colors shrink-0"
+              >
+                Clear
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Altitude / Style Category Filter Pills */}
+        <div className="grid grid-cols-6 gap-1">
+          {CLOUD_CATEGORIES.map((cat) => {
+            const active = cloudCategory === cat.id;
+            return (
+              <button
+                key={cat.id}
+                type="button"
+                title={`${cat.label}: ${cat.altitudeInfo}`}
+                onClick={() => setCloudCategory(cat.id)}
+                className={`py-1 px-0.5 rounded-md border text-[9px] font-black transition-all truncate ${
+                  active
+                    ? 'bg-[#DEC37E] border-[#856A28] text-[#171C18]'
+                    : 'bg-[#E6F0E4] dark:bg-[#15251B] border-[#365B43]/70 text-slate-700 dark:text-[#9CB0A3] hover:border-[#DEC37E]/70'
+                }`}
+              >
+                {cat.shortLabel}
+              </button>
+            );
+          })}
+        </div>
+
+        <p className="text-[9.5px] font-bold text-slate-600 dark:text-[#9CB0A3] leading-tight">
+          {activeCategoryMeta.altitudeInfo}
+        </p>
+
+        {/* Visual Cloud Formation Grid */}
+        <div className="grid grid-cols-3 gap-1.5 max-h-[252px] overflow-y-auto pr-0.5">
+          {filteredClouds.map((cloud) => {
+            const isSelected = cloudsVisible && activeCloudId === cloud.id;
+            return (
+              <button
+                key={cloud.id}
+                type="button"
+                title={`${cloud.label} — ${cloud.subtitle} (${cloud.altitudeTag})`}
+                onClick={() => onUpdateLook({ skyDomeEnabled: true, ...cloud.patch })}
+                className={`p-1 rounded-lg border-2 text-left flex flex-col gap-1 transition-all group ${
+                  isSelected
+                    ? 'bg-[#DEC37E]/25 border-[#DEC37E] shadow-[0_0_8px_rgba(222,195,126,0.28)]'
+                    : 'bg-[#E6F0E4]/85 dark:bg-[#132018] border-[#365B43]/75 hover:border-[#DEC37E]/70'
+                }`}
+              >
+                <div className="w-full h-8 rounded border border-black/25 overflow-hidden bg-[#0F172A] shrink-0">
+                  <CloudTypeThumbnail id={cloud.id} />
+                </div>
+                <div className="min-w-0 leading-tight px-0.5">
+                  <div className="text-[9.5px] font-black text-slate-900 dark:text-[#F3F5FA] truncate">
+                    {cloud.label}
+                  </div>
+                  <div className="text-[8px] font-bold text-slate-600 dark:text-[#9CB0A3] truncate">
+                    {cloud.altitudeTag}
+                  </div>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Quick Cover & Altitude Tuning + Collapsible Shape & Lighting Sculpting */}
+        {look && (
+          <div className="pt-1.5 border-t border-[#365B43]/50 space-y-2">
+            <div className="grid grid-cols-2 gap-2">
+              <SliderNumericPair
+                label="Cover"
+                value={Math.round((look.cloudDensity ?? 0.5) * 100)}
+                min={0}
+                max={100}
+                step={2}
+                unit="%"
+                onChange={(v) => onUpdateLook({ skyDomeEnabled: true, cloudDensity: v / 100 })}
+              />
+              <SliderNumericPair
+                label="Altitude"
+                value={Math.round(look.cloudHeight ?? 0)}
+                min={-15}
+                max={45}
+                step={1}
+                onChange={(v) => onUpdateLook({ skyDomeEnabled: true, cloudHeight: v })}
+              />
+            </div>
+
+            <div className="rounded-lg bg-[#E6F0E4]/80 dark:bg-[#132018] border border-[#365B43]/75 overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setCloudTuneOpen((o) => !o)}
+                className="w-full px-2 py-1.5 flex items-center justify-between text-[9.5px] font-black uppercase tracking-wider text-slate-800 dark:text-[#DCE8DC] hover:bg-black/5 dark:hover:bg-white/5 transition-colors"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <SlidersHorizontal size={11} className="text-[#DEC37E]" />
+                  <span>Shape &amp; Lighting</span>
+                </span>
+                <span className="inline-flex items-center gap-1 text-[9px] font-bold text-slate-600 dark:text-[#9CB0A3] normal-case tracking-normal">
+                  <span>{(look.cloudSunRays ?? 0) > 0.05 ? 'Rays On' : 'Tune'}</span>
+                  {cloudTuneOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                </span>
+              </button>
+
+              {cloudTuneOpen && (
+                <div className="px-2 pb-2 pt-1.5 space-y-2 border-t border-[#365B43]/50">
+                  {/* One-click cinematic lighting look + Reset */}
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateLook({
+                          skyDomeEnabled: true,
+                          cloudContrast: 1.38,
+                          cloudBacklight: 1.28,
+                          cloudPowder: 0.92,
+                          cloudSunRays: 0.85,
+                          cloudHazeBlend: 0.65,
+                          cloudShadowDepth: Math.max(look.cloudShadowDepth ?? 0.65, 0.92),
+                          cloudTopLight: Math.max(look.cloudTopLight ?? 1.1, 1.26),
+                        })
+                      }
+                      title="Apply golden-ray backlighting, deeper cool-slate undersides, powder lift, and horizon haze to the current cloud type"
+                      className={`flex-1 py-1 px-2 rounded-md border text-[9.5px] font-black inline-flex items-center justify-center gap-1 transition-all ${
+                        (look.cloudSunRays ?? 0) >= 0.6 && (look.cloudBacklight ?? 0) >= 1.1
+                          ? 'bg-[#DEC37E] border-[#856A28] text-[#171C18]'
+                          : 'bg-[#D1E2CE] dark:bg-[#192B20] border-[#365B43] text-slate-800 dark:text-[#DEC37E] hover:border-[#DEC37E]'
+                      }`}
+                    >
+                      <Sun size={10} />
+                      <span>Sunbeam Look</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateLook({
+                          skyDomeEnabled: true,
+                          ...activeCloudDef.patch,
+                          cloudShapeMorph: 0.5,
+                          cloudContrast: 1.0,
+                          cloudBacklight: 0.65,
+                          cloudPowder: 0.55,
+                          cloudSunRays: 0.0,
+                          cloudHazeBlend: 0.45,
+                        })
+                      }
+                      title="Restore curated defaults for this cloud type"
+                      className="px-2 py-1 rounded-md border border-[#365B43] bg-[#D1E2CE]/60 dark:bg-[#0F1C14] text-[9px] font-black text-slate-700 dark:text-[#9CB0A3] hover:text-white hover:border-[#DEC37E]/70"
+                    >
+                      Reset
+                    </button>
+                  </div>
+
+                  {/* Formation Shaping */}
+                  <div className="space-y-1.5">
+                    <div className="text-[8.5px] font-black uppercase tracking-wider text-emerald-900 dark:text-[#DEC37E]">
+                      Shape &amp; Edges
+                    </div>
+                    <SliderNumericPair
+                      label={CLOUD_SHAPE_LABELS[activeCloudId] ?? 'Shape'}
+                      value={Math.round((look.cloudShapeMorph ?? 0.5) * 100)}
+                      min={0}
+                      max={100}
+                      step={2}
+                      unit="%"
+                      onChange={(v) =>
+                        onUpdateLook({ skyDomeEnabled: true, cloudShapeMorph: v / 100 })
+                      }
+                    />
+                    <SliderNumericPair
+                      label="Edge Strength"
+                      value={Math.round((look.cloudEdgeDetail ?? 0.65) * 100)}
+                      min={0}
+                      max={100}
+                      step={2}
+                      unit="%"
+                      onChange={(v) =>
+                        onUpdateLook({ skyDomeEnabled: true, cloudEdgeDetail: v / 100 })
+                      }
+                    />
+                    <div className="grid grid-cols-2 gap-2">
+                      <SliderNumericPair
+                        label="Softness"
+                        value={Math.round((look.cloudSoftness ?? 0.62) * 100)}
+                        min={5}
+                        max={100}
+                        step={2}
+                        unit="%"
+                        onChange={(v) =>
+                          onUpdateLook({ skyDomeEnabled: true, cloudSoftness: v / 100 })
+                        }
+                      />
+                      <SliderNumericPair
+                        label="Scale"
+                        value={Number((look.cloudScale ?? 1.0).toFixed(2))}
+                        min={0.5}
+                        max={2.0}
+                        step={0.05}
+                        unit="×"
+                        onChange={(v) => onUpdateLook({ skyDomeEnabled: true, cloudScale: v })}
+                      />
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <SliderNumericPair
+                        label="Opacity"
+                        value={Math.round((look.cloudOpacity ?? 0.88) * 100)}
+                        min={10}
+                        max={100}
+                        step={2}
+                        unit="%"
+                        onChange={(v) =>
+                          onUpdateLook({ skyDomeEnabled: true, cloudOpacity: v / 100 })
+                        }
+                      />
+                      <SliderNumericPair
+                        label="Drift"
+                        value={Number((look.cloudSpeed ?? 0.85).toFixed(2))}
+                        min={0}
+                        max={2.5}
+                        step={0.05}
+                        onChange={(v) => onUpdateLook({ skyDomeEnabled: true, cloudSpeed: v })}
+                      />
+                    </div>
+                  </div>
+
+                  {/* Atmospheric Lighting & Scattering */}
+                  <div className="pt-1.5 border-t border-[#365B43]/45 space-y-1.5">
+                    <div className="text-[8.5px] font-black uppercase tracking-wider text-emerald-900 dark:text-[#DEC37E]">
+                      Light, Contrast &amp; Scattering
+                    </div>
+                    <SliderNumericPair
+                      label="Contrast"
+                      value={Math.round((look.cloudContrast ?? 1.0) * 100)}
+                      min={40}
+                      max={200}
+                      step={4}
+                      unit="%"
+                      onChange={(v) =>
+                        onUpdateLook({ skyDomeEnabled: true, cloudContrast: v / 100 })
+                      }
+                    />
+                    <SliderNumericPair
+                      label="Backlighting (Silver Lining)"
+                      value={Math.round((look.cloudBacklight ?? 0.65) * 100)}
+                      min={0}
+                      max={180}
+                      step={4}
+                      unit="%"
+                      onChange={(v) =>
+                        onUpdateLook({ skyDomeEnabled: true, cloudBacklight: v / 100 })
+                      }
+                    />
+                    <SliderNumericPair
+                      label="Powder Bounce (Multi-Scatter)"
+                      value={Math.round((look.cloudPowder ?? 0.55) * 100)}
+                      min={0}
+                      max={150}
+                      step={4}
+                      unit="%"
+                      onChange={(v) =>
+                        onUpdateLook({ skyDomeEnabled: true, cloudPowder: v / 100 })
+                      }
+                    />
+                    <SliderNumericPair
+                      label="Sun Rays (Crepuscular Beams)"
+                      value={Math.round((look.cloudSunRays ?? 0.0) * 100)}
+                      min={0}
+                      max={150}
+                      step={5}
+                      unit="%"
+                      onChange={(v) =>
+                        onUpdateLook({ skyDomeEnabled: true, cloudSunRays: v / 100 })
+                      }
+                    />
+                    <SliderNumericPair
+                      label="Horizon Haze"
+                      value={Math.round((look.cloudHazeBlend ?? 0.45) * 100)}
+                      min={0}
+                      max={100}
+                      step={2}
+                      unit="%"
+                      onChange={(v) =>
+                        onUpdateLook({ skyDomeEnabled: true, cloudHazeBlend: v / 100 })
+                      }
+                    />
+                    <div className="grid grid-cols-2 gap-2">
+                      <SliderNumericPair
+                        label="Top Light"
+                        value={Math.round((look.cloudTopLight ?? 1.05) * 100)}
+                        min={35}
+                        max={185}
+                        step={5}
+                        unit="%"
+                        onChange={(v) =>
+                          onUpdateLook({ skyDomeEnabled: true, cloudTopLight: v / 100 })
+                        }
+                      />
+                      <SliderNumericPair
+                        label="Shadow Depth"
+                        value={Math.round((look.cloudShadowDepth ?? 0.55) * 100)}
+                        min={0}
+                        max={140}
+                        step={4}
+                        unit="%"
+                        onChange={(v) =>
+                          onUpdateLook({ skyDomeEnabled: true, cloudShadowDepth: v / 100 })
+                        }
+                      />
+                    </div>
+
+                    {/* Sunlit Top & Shadow Base Tints */}
+                    <div className="grid grid-cols-2 gap-2 pt-0.5">
+                      <label className="flex items-center justify-between gap-1.5 px-2 py-1 rounded-md bg-[#D1E2CE]/60 dark:bg-[#0F1C14] border border-[#365B43]/70 cursor-pointer">
+                        <span className="text-[9px] font-bold text-slate-700 dark:text-[#CBE0D2]">
+                          Lit Tint
+                        </span>
+                        <input
+                          type="color"
+                          aria-label="Cloud sunlit tint"
+                          value={look.cloudTopColor || '#FFFDF7'}
+                          onChange={(e) =>
+                            onUpdateLook({ skyDomeEnabled: true, cloudTopColor: e.target.value })
+                          }
+                          className="w-5 h-4 rounded cursor-pointer border border-white/30 bg-transparent p-0"
+                        />
+                      </label>
+                      <label className="flex items-center justify-between gap-1.5 px-2 py-1 rounded-md bg-[#D1E2CE]/60 dark:bg-[#0F1C14] border border-[#365B43]/70 cursor-pointer">
+                        <span className="text-[9px] font-bold text-slate-700 dark:text-[#CBE0D2]">
+                          Shadow Tint
+                        </span>
+                        <input
+                          type="color"
+                          aria-label="Cloud shadow tint"
+                          value={look.cloudShadowColor || '#6B7C96'}
+                          onChange={(e) =>
+                            onUpdateLook({ skyDomeEnabled: true, cloudShadowColor: e.target.value })
+                          }
+                          className="w-5 h-4 rounded cursor-pointer border border-white/30 bg-transparent p-0"
+                        />
+                      </label>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* 3. MICRO: WEATHER FX SELECTOR + EXPANDED SUB-CONTROLS */}
       <div className="p-2.5 rounded-xl bg-[#D1E2CE]/70 dark:bg-[#0F1C14] border border-[#365B43] space-y-2.5">
         <div className="flex items-center justify-between gap-2">
           <span className="text-[10.5px] font-black uppercase tracking-wider text-slate-800 dark:text-[#E5ECE6]">
-            2 · Weather FX
+            3 · Weather FX
           </span>
           {hasAnyActiveFx ? (
             <button

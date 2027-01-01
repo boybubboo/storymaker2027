@@ -1656,6 +1656,45 @@ const skyFbmCloudTsl = Fn(([pIn]: [any]) => {
   return v;
 });
 
+// @takram/three-clouds / Guerrilla-style clamped linear remap for cloud shape & detail erosion
+const skyRemapTsl = (v: any, lo1: any, hi1: any, lo2: any, hi2: any) => {
+  const denom = max(float(0.0001), float(hi1).sub(lo1));
+  return clamp(
+    float(lo2).add(float(v).sub(lo1).mul(float(hi2).sub(lo2)).div(denom)),
+    float(0.0),
+    float(1.0)
+  );
+};
+
+// Smooth 3x3 jittered Worley/Voronoi F1 dome field (organic non-grid pouches & cauliflower billows)
+const skyWorleyBillowTsl = Fn(([pIn]: [any]) => {
+  const ip = floor(pIn);
+  const fp = fract(pIn);
+  const minD2 = float(8.0).toVar();
+  for (let oy = -1; oy <= 1; oy++) {
+    for (let ox = -1; ox <= 1; ox++) {
+      const off = vec2(ox, oy);
+      const cell = ip.add(off);
+      const jx = skyHash21Tsl(cell.add(vec2(19.3, 41.7)));
+      const jy = skyHash21Tsl(cell.add(vec2(73.1, 13.9)));
+      const sz = mix(float(0.76), float(1.32), skyHash21Tsl(cell.add(vec2(53.7, 97.3))));
+      const pt = off.add(vec2(0.12, 0.12)).add(vec2(jx, jy).mul(0.76));
+      const d = fp.sub(pt).mul(sz);
+      minD2.assign(min(minD2, dot(d, d)));
+    }
+  }
+  return clamp(float(1.0).sub(sqrt(minD2).mul(0.92)), float(0.0), float(1.0));
+});
+
+// Double-domain-warped FBM eliminates repeating grid/sine patterns across large sky decks
+const skyWarpedFbmTsl = Fn(([pIn]: [any]) => {
+  const p = vec2(pIn);
+  const qx = skyFbmCloudTsl(p.add(vec2(0.0, 0.0))).sub(0.5);
+  const qy = skyFbmCloudTsl(p.add(vec2(5.2, 1.3))).sub(0.5);
+  const warped = p.add(vec2(qx, qy).mul(1.65));
+  return skyFbmCloudTsl(warped.add(vec2(1.7, 9.2)));
+});
+
 const skyCellPuffTsl = Fn(([pIn]: [any]) => {
   const ip = floor(pIn);
   const fp = fract(pIn);
@@ -1750,6 +1789,7 @@ export function ensureSkyDome(scene: THREE.Scene, radiusScale = 1.0) {
     const uAuroraSpread = uniform(0.75);
     const uAuroraColorA = uniform(new THREE.Color('#34D399'));
     const uAuroraColorB = uniform(new THREE.Color('#8B5CF6'));
+    const uCloudType = uniform(0.0);
     const uCloudDensity = uniform(0.58);
     const uCloudOpacity = uniform(0.88);
     const uCloudSoftness = uniform(0.68);
@@ -1762,6 +1802,12 @@ export function ensureSkyDome(scene: THREE.Scene, radiusScale = 1.0) {
     const uCloudShadowColor = uniform(new THREE.Color('#7C92B0'));
     const uCloudShadowOverride = uniform(0.0);
     const uCloudShadowDepth = uniform(0.55);
+    const uCloudShapeMorph = uniform(0.5);
+    const uCloudContrast = uniform(1.0);
+    const uCloudBacklight = uniform(0.65);
+    const uCloudPowder = uniform(0.55);
+    const uCloudSunRays = uniform(0.0);
+    const uCloudHazeBlend = uniform(0.45);
     const uStormFactor = uniform(0.0);
     const uLightningFlash = uniform(0.0);
     const uTime = uniform(0);
@@ -2111,10 +2157,460 @@ export function ensureSkyDome(scene: THREE.Scene, radiusScale = 1.0) {
           const litCloud = mix(bodyCloud, uSunColor.mul(1.28), clamp(silverRim, 0.0, 0.88));
           const distWash = float(1.0).sub(horizonFade).mul(mix(0.56, 0.08, contrastT));
           const distBlend = mix(litCloud, uHorizon, distWash);
-          col.assign(mix(col, distBlend, clamp(alpha, 0.0, 0.96)));
 
-          // Layered moving clouds: Secondary mid-altitude stratocumulus & cirrus fade smoothly when user requests crisp separated cloud masses
-          const strataMask = float(1.0).sub(sepAmt);
+          const shapeMorph = clamp(uCloudShapeMorph, 0.0, 1.0);
+          const skyBaseCol = col.toVar();
+          const cMixTrack = float(0.0).toVar();
+
+          // Standard Cumulus (0) & Pixar Puffy (1)
+          If(uCloudType.lessThan(1.5), () => {
+            const cumAlpha = clamp(alpha.mul(mix(float(0.86), float(1.16), shapeMorph)), 0.0, 0.96);
+            cMixTrack.assign(max(cMixTrack, cumAlpha));
+            col.assign(mix(col, distBlend, cumAlpha));
+          });
+
+          // Specialized Meteorological Cloud Morphologies (2..15)
+          // High-level ice formations
+          If(uCloudType.greaterThan(1.5).and(uCloudType.lessThan(4.5)), () => {
+            const hiUV = vec2(dir.x, dir.z).div(dir.y.add(mix(float(0.24), float(0.42), uCloudHeightNorm))).mul(uvScale);
+            const hiFade = smoothstep(0.015, 0.22, dir.y).mul(uCloudOpacity);
+            const iceCol = mix(uCloudColor, uSunColor, 0.16).mul(clamp(uCloudTopLight, 0.45, 1.8));
+            const iceShadow = mix(uCloudShadowColor, uMidSky, 0.42);
+            const covBoost = float(0.35).add(uCloudDensity.mul(0.85));
+
+            // 2: Cirrus (wispy feathery mare's-tail streaks — shapeMorph pushes fine wisps → bold sweeping plumes)
+            If(uCloudType.lessThan(2.5), () => {
+              const sUV = vec2(
+                hiUV.x.mul(mix(float(0.38), float(0.62), shapeMorph)).add(hiUV.y.mul(0.95)),
+                hiUV.y.mul(mix(float(4.2), float(2.4), shapeMorph)).sub(hiUV.x.mul(1.45))
+              ).add(vec2(drift.x.mul(0.9), drift.y.mul(0.3)));
+              const curl = skyValueNoiseTsl(sUV.mul(0.85)).sub(0.5).mul(mix(float(0.75), float(1.55), shapeMorph));
+              const f1 = skyFbmCloudTsl(sUV.add(vec2(curl, curl.mul(-0.35))));
+              const f2 = skyValueNoiseTsl(sUV.mul(vec2(1.8, 5.2)).add(vec2(2.1, 4.3)));
+              const wisp = smoothstep(mix(0.68, 0.34, uCloudDensity), mix(0.92, 0.68, uCloudDensity), f1.mul(0.66).add(f2.mul(0.34)));
+              const cA = clamp(wisp.mul(hiFade).mul(0.9), 0.0, 0.92);
+              cMixTrack.assign(max(cMixTrack, cA));
+              col.assign(mix(col, mix(iceShadow, iceCol, clamp(wisp.mul(1.35), 0.0, 1.0)), cA));
+            });
+
+            // 3: Cirrocumulus (small tightly packed mackerel-sky ripples — shapeMorph scales grain vs wider ripples)
+            If(uCloudType.greaterThan(2.5).and(uCloudType.lessThan(3.5)), () => {
+              const rUV = hiUV.mul(mix(float(3.6), float(2.0), shapeMorph)).add(drift.mul(0.9));
+              const wave = sin(rUV.x.mul(4.8).add(skyValueNoiseTsl(rUV.mul(0.7)).mul(3.2))).mul(0.5).add(0.5);
+              const grain = skyValueNoiseTsl(rUV.mul(vec2(3.6, 5.8)).add(vec2(1.7, 3.1)));
+              const macro = smoothstep(0.28, 0.72, skyFbmCloudTsl(hiUV.mul(0.85).add(drift.mul(0.4))));
+              const cells = smoothstep(mix(0.62, 0.28, uCloudDensity), 0.84, wave.mul(mix(float(0.28), float(0.62), shapeMorph)).add(grain.mul(mix(float(0.72), float(0.38), shapeMorph)))).mul(macro);
+              const cA = clamp(cells.mul(hiFade).mul(0.88), 0.0, 0.9);
+              cMixTrack.assign(max(cMixTrack, cA));
+              col.assign(mix(col, mix(iceShadow, iceCol, smoothstep(0.18, 0.82, cells)), cA));
+            });
+
+            // 4: Cirrostratus (fibrous high-altitude ice veil — shapeMorph boosts visible filaments & 22° halo intensity)
+            If(uCloudType.greaterThan(3.5), () => {
+              const csBase = vec2(
+                hiUV.x.mul(0.72).add(hiUV.y.mul(0.32)),
+                hiUV.y.mul(mix(float(1.5), float(2.9), shapeMorph)).sub(hiUV.x.mul(0.55))
+              ).add(vec2(drift.x.mul(0.42), drift.y.mul(0.18)));
+              const csWarp = skyFbmCloudTsl(hiUV.mul(0.68).add(drift.mul(0.28))).sub(0.5).mul(mix(float(0.85), float(1.85), shapeMorph));
+              const fiberMain = skyFbmCloudTsl(csBase.add(vec2(csWarp, csWarp.mul(-0.42))));
+              const fiberFine = skyFbmCloudTsl(
+                vec2(csBase.x.mul(0.85), csBase.y.mul(2.6)).add(vec2(3.4, 7.1)).add(vec2(csWarp.mul(0.65), 0.0))
+              );
+              const macroPatch = smoothstep(0.14, 0.78, skyFbmCloudTsl(hiUV.mul(0.48).add(drift.mul(0.2))));
+              const veilShape = clamp(
+                fiberMain.mul(0.56).add(fiberFine.mul(0.44)).mul(mix(float(0.55), float(1.18), macroPatch)),
+                0.0,
+                1.0
+              );
+              const veilEroded = skyRemapTsl(
+                veilShape,
+                mix(float(0.44), float(0.16), uCloudDensity),
+                float(0.86),
+                float(0.0),
+                float(1.0)
+              );
+              const veilSheet = smoothstep(0.08, 0.76, macroPatch).mul(mix(float(0.18), float(0.34), uCloudDensity));
+              const combined = clamp(veilSheet.add(veilEroded.mul(mix(float(0.55), float(1.05), shapeMorph))), 0.0, 1.0);
+              const cA = clamp(combined.mul(hiFade).mul(covBoost).mul(0.68), 0.0, 0.78);
+              cMixTrack.assign(max(cMixTrack, cA));
+              const csShadeCol = mix(
+                mix(iceShadow, uMidSky, 0.25),
+                mix(iceCol.mul(1.12), vec3(1.0, 0.99, 0.96), 0.35),
+                smoothstep(0.18, 0.88, veilEroded)
+              );
+              col.assign(mix(col, csShadeCol, cA));
+
+              // Luminous 22° optical ice halo (cos(22°) ≈ 0.9272) with warm inner rim & cool outer fringe
+              const haloDiff = sunDot.sub(0.9272);
+              const haloStr = mix(float(0.45), float(1.45), shapeMorph);
+              const halo22 = exp(haloDiff.mul(haloDiff).negate().div(0.00055)).mul(uSunVisible);
+              const haloInner = exp(sunDot.sub(0.934).mul(sunDot.sub(0.934)).negate().div(0.00032)).mul(uSunVisible);
+              const haloOuter = exp(sunDot.sub(0.918).mul(sunDot.sub(0.918)).negate().div(0.00072)).mul(uSunVisible);
+              const haloTint = mix(uSunColor, vec3(1.0, 0.94, 0.84), 0.55).mul(halo22.mul(0.72))
+                .add(vec3(1.0, 0.72, 0.52).mul(haloInner.mul(0.28)))
+                .add(vec3(0.62, 0.82, 1.0).mul(haloOuter.mul(0.24)));
+              const horizAlign = float(1.0).sub(smoothstep(0.0, 0.14, abs(dir.y.sub(sunDirN.y))));
+              const sundog = halo22.mul(horizAlign).mul(0.55);
+              col.addAssign(haloTint.add(uSunColor.mul(sundog)).mul(hiFade).mul(haloStr).mul(float(0.65).add(macroPatch.mul(0.45))));
+            });
+          });
+
+          // Mid-level formations (5: Altocumulus, 6: Altostratus, 7: Nimbostratus)
+          If(uCloudType.greaterThan(4.5).and(uCloudType.lessThan(7.5)), () => {
+            const mUV = vec2(dir.x, dir.z).div(dir.y.add(mix(float(0.18), float(0.34), uCloudHeightNorm))).mul(uvScale);
+            const mFade = smoothstep(0.012, 0.2, dir.y).mul(uCloudOpacity);
+            const mTop = uCloudColor.mul(clamp(uCloudTopLight, 0.4, 1.8));
+            const mBot = mix(uCloudShadowColor, uMidSky, 0.28);
+            const sunStepM = vec2(sunDirN.x, sunDirN.z).mul(0.18);
+
+            // 5: Altocumulus (patchy banded cellular puffs — shapeMorph shifts patches → banded streets)
+            If(uCloudType.lessThan(5.5), () => {
+              const aUV = mUV.mul(1.85).add(drift.mul(0.85));
+              const band = sin(aUV.y.mul(2.8).add(skyValueNoiseTsl(aUV.mul(0.65)).mul(2.4))).mul(0.5).add(0.5);
+              const puff = skyFbmCloudTsl(aUV.mul(1.55).add(vec2(2.4, 5.1)));
+              const bandMix = mix(float(0.12), float(0.58), shapeMorph);
+              const field = puff.mul(float(1.0).sub(bandMix)).add(band.mul(bandMix));
+              const th = mix(0.72, 0.34, uCloudDensity);
+              const mask = smoothstep(th, th.add(mix(0.1, 0.3, uCloudSoftness)), field);
+              const cA = clamp(mask.mul(mFade).mul(0.92), 0.0, 0.94);
+              cMixTrack.assign(max(cMixTrack, cA));
+              const cCol = mix(mBot, mTop, smoothstep(th, 0.88, field));
+              col.assign(mix(col, cCol, cA));
+            });
+
+            // 6: Altostratus (structured translucent mid-level fiber deck — shapeMorph boosts layered mid-rib texture)
+            If(uCloudType.greaterThan(5.5).and(uCloudType.lessThan(6.5)), () => {
+              const asUV = vec2(mUV.x.mul(0.85), mUV.y.mul(1.48)).add(drift.mul(0.46));
+              const deckMain = skyWarpedFbmTsl(asUV.mul(0.88));
+              const deckLit = skyWarpedFbmTsl(asUV.mul(0.88).add(sunStepM.mul(0.9)));
+              const ribs = skyFbmCloudTsl(vec2(asUV.x.mul(1.3), asUV.y.mul(3.2)).add(vec2(2.3, 6.1)));
+              const ribMix = mix(float(0.18), float(0.62), shapeMorph);
+              const sheetField = deckMain.mul(float(1.0).sub(ribMix)).add(ribs.mul(ribMix));
+              const slope = clamp(deckMain.sub(deckLit).mul(mix(float(2.2), float(4.6), shapeMorph)).add(0.52), 0.0, 1.0);
+              const covFloor = mix(float(0.12), float(0.42), uCloudDensity);
+              const sheetShape = clamp(covFloor.add(skyRemapTsl(sheetField, 0.22, 0.82, 0.0, 1.0).mul(0.82)), 0.0, 1.0);
+              const thickShade = smoothstep(0.28, 0.85, sheetField);
+              const darkMid = mix(mBot.mul(0.72), vec3(0.38, 0.45, 0.56), 0.42);
+              const brightMid = mix(mTop.mul(1.06), uSunColor.mul(0.95), 0.22);
+              const sheetCol = mix(darkMid, brightMid, clamp(slope.mul(0.68).add(float(1.0).sub(thickShade).mul(0.38)), 0.0, 1.0));
+              const corona = pow(max(0.0, sunDot), 7.5).mul(mix(float(0.42), float(0.18), thickShade)).mul(uSunVisible);
+              const cA = clamp(sheetShape.mul(mFade).mul(float(0.42).add(uCloudDensity.mul(0.54))), 0.0, 0.92);
+              cMixTrack.assign(max(cMixTrack, cA));
+              col.assign(mix(col, sheetCol.add(uSunColor.mul(corona)), cA));
+            });
+
+            // 7: Nimbostratus (moody high-contrast rain/snow deck — shapeMorph shifts heavy sheet → dramatic pockets & virga)
+            If(uCloudType.greaterThan(6.5), () => {
+              const nsUV = mUV.mul(1.05).add(drift.mul(0.62));
+              const macroDeck = skyWarpedFbmTsl(nsUV.mul(0.95));
+              const pockets = skyWorleyBillowTsl(nsUV.mul(1.65).add(vec2(macroDeck.mul(1.1), macroDeck.mul(-0.85))));
+              const detailNs = skyFbmCloudTsl(nsUV.mul(2.8).sub(drift.mul(0.9)));
+              const pocketMix = mix(float(0.12), float(0.42), shapeMorph);
+              const deckDensity = clamp(macroDeck.mul(float(0.78).sub(pocketMix)).add(pockets.mul(pocketMix)).add(detailNs.mul(0.22)), 0.0, 1.0);
+              const deckLit = skyWarpedFbmTsl(nsUV.mul(0.95).add(sunStepM.mul(1.15)));
+              const lightRelief = clamp(deckDensity.sub(deckLit).mul(mix(float(2.6), float(5.0), shapeMorph)).add(0.44), 0.0, 1.0);
+              const beerNs = exp(deckDensity.mul(-2.65));
+              const breakThrough = pow(clamp(float(1.0).sub(deckDensity).mul(1.25), 0.0, 1.0), 2.4);
+              const deepCharcoal = vec3(0.06, 0.09, 0.14);
+              const stormySlate = mix(mBot.mul(0.46), vec3(0.16, 0.21, 0.30), 0.55);
+              const silverBreak = mix(vec3(0.68, 0.76, 0.86), mix(mTop, uSunColor, 0.24), 0.52);
+              const rainCol = mix(
+                mix(deepCharcoal, stormySlate, clamp(lightRelief.mul(0.82), 0.0, 1.0)),
+                silverBreak,
+                clamp(breakThrough.mul(0.88).add(beerNs.mul(0.32)), 0.0, 1.0)
+              ).toVar();
+              const virgaCoord = vec2(dir.x.mul(16.0).add(dir.y.mul(5.5)).add(drift.x.mul(2.2)), dir.z.mul(16.0));
+              const virgaNoise = skyFbmCloudTsl(virgaCoord);
+              const virgaMask = float(1.0).sub(smoothstep(0.02, 0.32, dir.y)).mul(smoothstep(0.36, 0.78, virgaNoise)).mul(mix(float(0.22), float(0.72), shapeMorph));
+              rainCol.assign(mix(rainCol, vec3(0.14, 0.19, 0.26), virgaMask));
+              const covNs = smoothstep(0.12, 0.58, deckDensity).mul(0.34).add(0.66);
+              const cA = clamp(covNs.mul(mFade).mul(float(0.68).add(uCloudDensity.mul(0.32))), 0.0, 0.98);
+              cMixTrack.assign(max(cMixTrack, cA));
+              col.assign(mix(col, rainCol, cA));
+            });
+          });
+
+          // Low-level & vertical formations (8: Stratus, 9: Stratocumulus, 10: Cumulonimbus)
+          If(uCloudType.greaterThan(7.5).and(uCloudType.lessThan(10.5)), () => {
+            const lUV = vec2(dir.x, dir.z).div(dir.y.add(mix(float(0.09), float(0.22), uCloudHeightNorm))).mul(uvScale);
+            const lFade = smoothstep(0.005, 0.16, dir.y).mul(uCloudOpacity);
+            const lTop = uCloudColor.mul(clamp(uCloudTopLight, 0.4, 1.8));
+            const lBot = mix(uCloudShadowColor, vec3(0.22, 0.27, 0.34), 0.32);
+            const sunStepL = vec2(sunDirN.x, sunDirN.z).mul(0.2);
+
+            // 8: Stratus (distinct multi-layered flat horizontal blanket strata — shapeMorph separates shelves & scud depth)
+            If(uCloudType.lessThan(8.5), () => {
+              const uvUpper = vec2(dir.x, dir.z).div(dir.y.add(mix(float(0.18), float(0.32), shapeMorph))).mul(uvScale.mul(0.95)).add(drift.mul(0.32));
+              const nUpper = skyWarpedFbmTsl(vec2(uvUpper.x.mul(0.75), uvUpper.y.mul(1.55)));
+              const upperBand = skyRemapTsl(nUpper, mix(float(0.46), float(0.2), uCloudDensity), 0.84, 0.0, 1.0);
+              const upperLit = skyRemapTsl(dir.y, 0.04, 0.48, 0.28, 1.0);
+              const upperCol = mix(mix(lBot.mul(0.78), vec3(0.36, 0.43, 0.52), 0.45), lTop.mul(1.04), clamp(upperLit.mul(0.65).add(nUpper.mul(0.45)), 0.0, 1.0));
+              const upA = clamp(upperBand.mul(smoothstep(0.015, 0.18, dir.y)).mul(uCloudOpacity).mul(0.86), 0.0, 0.88);
+              cMixTrack.assign(max(cMixTrack, upA));
+              col.assign(mix(col, upperCol, upA));
+
+              const uvShelf = vec2(dir.x, dir.z).div(dir.y.add(0.11)).mul(uvScale.mul(1.15)).add(vec2(drift.x.mul(0.55).add(3.1), drift.y.mul(0.25)));
+              const nShelf = skyWarpedFbmTsl(vec2(uvShelf.x.mul(0.62), uvShelf.y.mul(1.85)));
+              const nShelfErode = skyFbmCloudTsl(uvShelf.mul(2.4));
+              const shelfRaw = clamp(nShelf.mul(0.78).add(nShelfErode.mul(0.22)), 0.0, 1.0);
+              const shelfMask = skyRemapTsl(shelfRaw, mix(float(0.52), float(0.26), uCloudDensity), 0.78, 0.0, 1.0);
+              const shelfLit = skyWarpedFbmTsl(vec2(uvShelf.x.mul(0.62), uvShelf.y.mul(1.85)).add(sunStepL.mul(0.8)));
+              const shelfSlope = clamp(nShelf.sub(shelfLit).mul(mix(float(2.4), float(4.8), shapeMorph)).add(0.48), 0.0, 1.0);
+              const shelfBaseDark = mix(vec3(0.24, 0.29, 0.37), lBot.mul(0.66), 0.52);
+              const shelfRimTop = mix(lTop.mul(0.98), vec3(0.96, 0.94, 0.9), 0.25);
+              const shelfCol = mix(shelfBaseDark, shelfRimTop, clamp(shelfSlope.mul(0.72).add(smoothstep(0.08, 0.32, dir.y).mul(0.28)), 0.0, 1.0));
+              const shelfFade = smoothstep(0.008, 0.14, dir.y).mul(float(1.0).sub(smoothstep(0.42, 0.85, dir.y).mul(0.55)));
+              const shA = clamp(shelfMask.mul(shelfFade).mul(uCloudOpacity).mul(0.92), 0.0, 0.94);
+              cMixTrack.assign(max(cMixTrack, shA));
+              col.assign(mix(col, shelfCol, shA));
+
+              const uvScud = vec2(dir.x, dir.z).div(dir.y.add(0.045)).mul(uvScale.mul(1.65)).add(vec2(drift.x.mul(0.85).add(7.4), drift.y.mul(0.4)));
+              const nScud = skyFbmCloudTsl(vec2(uvScud.x.mul(0.9), uvScud.y.mul(2.1)));
+              const scudMask = smoothstep(0.52, 0.82, nScud).mul(smoothstep(0.004, 0.06, dir.y)).mul(float(1.0).sub(smoothstep(0.1, 0.26, dir.y)));
+              const scudCol = mix(uHorizon, shelfBaseDark.mul(1.18), 0.58);
+              const scA = clamp(scudMask.mul(uCloudOpacity).mul(mix(float(0.32), float(0.82), shapeMorph)), 0.0, 0.72);
+              cMixTrack.assign(max(cMixTrack, scA));
+              col.assign(mix(col, scudCol, scA));
+            });
+
+            // 9: Stratocumulus (broad lumpy rolling low layers — shapeMorph pushes soft sheets → deep rolling swells)
+            If(uCloudType.greaterThan(8.5).and(uCloudType.lessThan(9.5)), () => {
+              const scUV = lUV.mul(1.15).add(drift.mul(0.78));
+              const rolls = sin(scUV.x.mul(2.1).add(skyFbmCloudTsl(scUV.mul(0.8)).mul(3.4))).mul(0.5).add(0.5);
+              const lumps = skyFbmCloudTsl(scUV.mul(1.35).add(vec2(3.1, 1.4)));
+              const rollMix = mix(float(0.2), float(0.68), shapeMorph);
+              const field = rolls.mul(rollMix).add(lumps.mul(float(1.0).sub(rollMix)));
+              const th = mix(0.62, 0.18, uCloudDensity);
+              const mask = smoothstep(th, th.add(0.28), field);
+              const rollCol = mix(lBot, lTop, smoothstep(th, 0.86, field));
+              const cA = clamp(mask.mul(lFade).mul(0.95), 0.0, 0.96);
+              cMixTrack.assign(max(cMixTrack, cA));
+              col.assign(mix(col, rollCol, cA));
+            });
+
+            // 10: Cumulonimbus (organic boiling supercell — shapeMorph morphs towering turret → massive sheared anvil)
+            If(uCloudType.greaterThan(9.5), () => {
+              const warpLo = vec2(
+                skyFbmCloudTsl(lUV.mul(0.72).add(drift.mul(0.45))).sub(0.5),
+                skyFbmCloudTsl(lUV.mul(0.72).add(vec2(4.7, 2.9)).add(drift.mul(0.42))).sub(0.5)
+              );
+              const wUV = lUV.add(warpLo.mul(mix(float(0.68), float(1.18), shapeMorph)));
+
+              const turretBig = skyWorleyBillowTsl(wUV.mul(0.52).add(drift.mul(0.32)));
+              const turretMid = skyWorleyBillowTsl(wUV.mul(1.18).add(vec2(3.3, 6.7)).add(drift.mul(0.46)));
+              const fbmMass = skyWarpedFbmTsl(wUV.mul(0.85).add(drift.mul(0.5)));
+              const detailErode = skyFbmCloudTsl(wUV.mul(3.1).sub(drift.mul(0.75)));
+
+              const anvilShearUV = vec2(
+                wUV.x.mul(0.52).sub(dir.y.mul(mix(float(0.45), float(1.35), shapeMorph))),
+                wUV.y.mul(1.18)
+              ).add(vec2(drift.x.mul(0.35), 0.0));
+              const anvilFibers = skyFbmCloudTsl(anvilShearUV.mul(1.35));
+              const anvilEnv = smoothstep(0.16, 0.62, dir.y).mul(smoothstep(0.28, 0.78, anvilFibers.mul(0.72).add(fbmMass.mul(0.36))));
+
+              const towerShape = clamp(
+                turretBig.mul(0.56).add(turretMid.mul(0.32)).add(fbmMass.mul(0.38)),
+                0.0,
+                1.0
+              );
+              const combinedShape = clamp(max(towerShape, anvilEnv.mul(mix(float(0.42), float(1.18), shapeMorph))), 0.0, 1.0);
+              const erosionWeight = mix(float(0.18), float(0.42), uCloudEdgeDetail);
+              const eroded = skyRemapTsl(combinedShape, detailErode.mul(erosionWeight), float(0.96), float(0.0), float(1.0));
+              const th = mix(0.56, 0.2, uCloudDensity);
+              const mask = smoothstep(th, th.add(mix(0.08, 0.26, uCloudSoftness)), eroded);
+
+              const wUVSun = wUV.add(sunStepL.mul(1.15));
+              const litTurret = skyWorleyBillowTsl(wUVSun.mul(0.52).add(drift.mul(0.32)))
+                .mul(0.56)
+                .add(skyWorleyBillowTsl(wUVSun.mul(1.18).add(vec2(3.3, 6.7)).add(drift.mul(0.46))).mul(0.32))
+                .add(skyWarpedFbmTsl(wUVSun.mul(0.85).add(drift.mul(0.5))).mul(0.38));
+              const selfShade = clamp(combinedShape.sub(litTurret).mul(4.2).add(0.48), 0.0, 1.0);
+              const powderCb = float(1.0).sub(exp(eroded.mul(-3.2)));
+              const heightShade = smoothstep(0.08, 0.52, dir.y);
+              const darkBase = vec3(0.06, 0.09, 0.16);
+              const midSlate = mix(vec3(0.18, 0.24, 0.35), lBot.mul(0.75), 0.45);
+              const sunlitCrest = mix(lTop.mul(1.22), uSunColor.mul(1.05), 0.18);
+
+              const baseLit = mix(darkBase, midSlate, clamp(eroded.mul(0.75).add(heightShade.mul(0.45)), 0.0, 1.0));
+              const litFactor = clamp(selfShade.mul(0.74).add(heightShade.mul(0.34)).mul(float(0.55).add(powderCb.mul(0.55))), 0.0, 1.0);
+              const cbCol = mix(baseLit, sunlitCrest, smoothstep(0.28, 0.88, litFactor)).toVar();
+
+              const rimCb = mask.mul(float(1.0).sub(smoothstep(0.35, 0.82, eroded))).mul(heightShade).mul(0.52);
+              cbCol.addAssign(mix(lTop, uSunColor, 0.35).mul(rimCb));
+
+              const rainShaft = float(1.0).sub(smoothstep(0.02, 0.22, dir.y)).mul(smoothstep(0.38, 0.78, fbmMass)).mul(0.42);
+              cbCol.assign(mix(cbCol, vec3(0.08, 0.12, 0.18), rainShaft));
+
+              If(uLightningFlash.greaterThan(0.01), () => {
+                cbCol.addAssign(vec3(0.78, 0.88, 1.0).mul(smoothstep(0.4, 0.82, eroded)).mul(uLightningFlash).mul(1.9));
+              });
+              const cA = clamp(mask.mul(lFade).mul(0.98), 0.0, 0.98);
+              cMixTrack.assign(max(cMixTrack, cA));
+              col.assign(mix(col, cbCol, cA));
+            });
+          });
+
+          // Special & Unusual formations (11: Contrails, 12: Lenticular, 13: Mammatus, 14: Asperitas, 15: Volutus)
+          If(uCloudType.greaterThan(10.5), () => {
+            const spUV = vec2(dir.x, dir.z).div(dir.y.add(mix(float(0.16), float(0.32), uCloudHeightNorm))).mul(uvScale);
+            const spFade = smoothstep(0.012, 0.18, dir.y).mul(uCloudOpacity);
+            const spTop = uCloudColor.mul(clamp(uCloudTopLight, 0.4, 1.85));
+            const spBot = mix(uCloudShadowColor, vec3(0.2, 0.25, 0.34), 0.28);
+            const sunStepS = vec2(sunDirN.x, sunDirN.z).mul(0.16);
+
+            // 11: Contrails (natural aging jet trails — shapeMorph shifts crisp narrow → wide diffused haze)
+            If(uCloudType.lessThan(11.5), () => {
+              const tShift = uTime.mul(0.014);
+              const wNoiseLow = skyFbmCloudTsl(spUV.mul(1.55).add(vec2(tShift, 0.4))).sub(0.5);
+              const wNoiseHi = skyFbmCloudTsl(spUV.mul(4.8).sub(vec2(tShift.mul(1.4), 1.9))).sub(0.5);
+              const spreadMul = mix(float(0.62), float(1.75), shapeMorph);
+
+              const a1 = spUV.x.mul(0.62).add(spUV.y.mul(0.78)).add(0.95);
+              const age1 = clamp(a1.div(3.4), 0.0, 1.0);
+              const meander1 = sin(a1.mul(1.35)).mul(0.025).add(wNoiseLow.mul(mix(float(0.02), float(0.22), age1)).mul(spreadMul));
+              const d1 = abs(spUV.x.mul(0.78).sub(spUV.y.mul(0.62)).add(0.42).add(meander1));
+              const w1 = mix(float(0.008), float(0.095), pow(age1, 1.15)).mul(mix(float(0.78), float(1.45), uCloudSoftness)).mul(spreadMul);
+              const headFade1 = smoothstep(-0.08, 0.28, a1);
+              const tailFade1 = float(1.0).sub(smoothstep(0.48, 1.0, age1));
+              const breakUp1 = smoothstep(mix(float(0.0), float(-0.34), age1), mix(float(0.05), float(0.26), age1), wNoiseHi.add(0.14));
+              const trail1 = float(1.0).sub(smoothstep(w1.mul(0.18), w1.mul(2.15), d1))
+                .mul(headFade1).mul(tailFade1).mul(mix(float(1.0), breakUp1, age1.mul(0.85)));
+
+              const a2 = spUV.x.mul(0.62).add(spUV.y.mul(0.78)).add(0.72);
+              const age2 = clamp(a2.div(3.1), 0.0, 1.0);
+              const meander2 = cos(a2.mul(1.1)).mul(0.03).add(wNoiseLow.mul(mix(float(0.03), float(0.26), age2)).mul(spreadMul));
+              const d2 = abs(spUV.x.mul(0.78).sub(spUV.y.mul(0.62)).add(0.69).add(meander2));
+              const w2 = mix(float(0.011), float(0.115), pow(age2, 1.1)).mul(mix(float(0.8), float(1.5), uCloudSoftness)).mul(spreadMul);
+              const headFade2 = smoothstep(-0.05, 0.32, a2);
+              const tailFade2 = float(1.0).sub(smoothstep(0.42, 0.96, age2));
+              const trail2 = float(1.0).sub(smoothstep(w2.mul(0.16), w2.mul(2.25), d2))
+                .mul(headFade2).mul(tailFade2).mul(mix(float(0.86), float(0.32), age2)).mul(mix(float(1.0), breakUp1, age2));
+
+              const a3 = spUV.x.mul(-0.92).add(spUV.y.mul(0.38)).add(1.35);
+              const age3 = clamp(a3.div(3.6), 0.0, 1.0);
+              const d3 = abs(spUV.x.mul(0.38).add(spUV.y.mul(0.92)).sub(0.82).add(wNoiseLow.mul(mix(float(0.04), float(0.28), age3)).mul(spreadMul)));
+              const w3 = mix(float(0.016), float(0.13), age3).mul(mix(float(0.85), float(1.55), uCloudSoftness)).mul(spreadMul);
+              const trail3 = float(1.0).sub(smoothstep(w3.mul(0.14), w3.mul(2.4), d3))
+                .mul(smoothstep(0.0, 0.38, a3)).mul(float(1.0).sub(smoothstep(0.38, 0.95, age3))).mul(0.56);
+
+              const trails = clamp(max(max(trail1, trail2), trail3), 0.0, 1.0);
+              const coreFresh = clamp(max(trail1.mul(float(1.0).sub(age1)), trail2.mul(float(1.0).sub(age2))), 0.0, 1.0);
+              const trCol = mix(mix(spBot, spTop, 0.72), spTop.mul(1.12), smoothstep(0.12, 0.85, coreFresh));
+              const lenFade = smoothstep(0.03, 0.22, dir.y);
+              const cA = clamp(trails.mul(lenFade).mul(uCloudOpacity).mul(float(0.58).add(uCloudDensity.mul(0.48))), 0.0, 0.92);
+              cMixTrack.assign(max(cMixTrack, cA));
+              col.assign(mix(col, trCol, cA));
+            });
+
+            // 12: Lenticular (organic wind-feathered wave clouds — shapeMorph pushes sleek wisps → stacked layered waves)
+            If(uCloudType.greaterThan(11.5).and(uCloudType.lessThan(12.5)), () => {
+              const lcBase = spUV.mul(0.86).add(vec2(drift.x.mul(0.16), 0.0));
+              const lwX = skyFbmCloudTsl(lcBase.mul(1.15).add(vec2(1.2, 3.8))).sub(0.5);
+              const lwY = skyFbmCloudTsl(lcBase.mul(1.35).add(vec2(6.1, 2.4))).sub(0.5);
+              const edgeErode = skyFbmCloudTsl(lcBase.mul(2.85).add(vec2(drift.x.mul(0.4), 5.2)));
+              const lcW = lcBase.add(vec2(lwX.mul(mix(float(0.35), float(0.85), shapeMorph)), lwY.mul(mix(float(0.18), float(0.42), shapeMorph))));
+
+              const p1 = length(vec2(lcW.x.sub(0.18).mul(0.52), lcW.y.sub(0.48).mul(2.15)));
+              const p2 = length(vec2(lcW.x.add(1.15).mul(0.58), lcW.y.sub(0.76).mul(2.35)));
+              const p3 = length(vec2(lcW.x.sub(1.38).mul(0.54), lcW.y.sub(1.02).mul(2.25)));
+              const env1 = skyRemapTsl(float(1.0).sub(p1), 0.05, 0.92, 0.0, 1.0);
+              const env2 = skyRemapTsl(float(1.0).sub(p2), 0.06, 0.88, 0.0, 1.0).mul(mix(float(0.42), float(0.95), shapeMorph));
+              const env3 = skyRemapTsl(float(1.0).sub(p3), 0.08, 0.86, 0.0, 1.0).mul(mix(float(0.28), float(0.92), shapeMorph));
+
+              const sheetA = skyRemapTsl(max(max(env1, env2), env3), edgeErode.mul(mix(float(0.18), float(0.46), uCloudEdgeDetail)), 0.88, 0.0, 1.0);
+              const foldOffset = skyFbmCloudTsl(vec2(lcW.x.mul(1.6), lcW.y.mul(4.2)).add(vec2(2.1, 8.3)));
+              const softCore = pow(sheetA, mix(float(1.45), float(0.95), uCloudSoftness)).mul(mix(float(0.76), float(1.16), foldOffset));
+              const softFade = smoothstep(0.03, mix(float(0.72), float(0.42), uCloudEdgeDetail), softCore);
+
+              const sunUpper = clamp(lcW.y.mul(0.55).add(lwY.mul(0.6)).add(0.48).add(foldOffset.sub(0.5).mul(0.32)), 0.0, 1.0);
+              const lensCol = mix(mix(spBot, vec3(0.44, 0.50, 0.64), 0.32), mix(spTop.mul(1.08), uSunColor, 0.16), smoothstep(0.18, 0.88, sunUpper));
+              const cA = clamp(softFade.mul(spFade).mul(float(0.46).add(uCloudDensity.mul(0.52))), 0.0, 0.9);
+              cMixTrack.assign(max(cMixTrack, cA));
+              col.assign(mix(col, lensCol, cA));
+            });
+
+            // 13: Mammatus (irregular domain-warped overlapping Worley pouches — shapeMorph controls shallow → deep drooping lobes)
+            If(uCloudType.greaterThan(12.5).and(uCloudType.lessThan(13.5)), () => {
+              const mFlowX = skyFbmCloudTsl(spUV.mul(0.78).add(drift.mul(0.38))).sub(0.5);
+              const mFlowY = skyFbmCloudTsl(spUV.mul(0.78).add(vec2(5.4, 2.7)).add(drift.mul(0.34))).sub(0.5);
+              const mmW = spUV.add(vec2(mFlowX, mFlowY).mul(1.18)).add(drift.mul(0.42));
+
+              const pScaleA = skyWorleyBillowTsl(mmW.mul(1.75));
+              const rotB = vec2(
+                mmW.x.mul(0.64).sub(mmW.y.mul(0.77)),
+                mmW.x.mul(0.77).add(mmW.y.mul(0.64))
+              );
+              const pScaleB = skyWorleyBillowTsl(rotB.mul(2.85).add(vec2(4.1, 7.3)));
+              const pouchSoft = skyFbmCloudTsl(mmW.mul(3.4));
+              const pouches = clamp(
+                max(pScaleA.mul(0.95), pScaleB.mul(0.76)).mul(mix(float(0.74), float(1.14), pouchSoft)),
+                0.0,
+                1.0
+              );
+
+              const litPouch = skyWorleyBillowTsl(mmW.add(sunStepS.mul(0.75)).mul(1.75));
+              const lobeLight = clamp(pouches.sub(litPouch).mul(mix(float(1.6), float(4.2), shapeMorph)).add(0.46), 0.0, 1.0);
+              const bulbous = pow(pouches, mix(float(1.25), float(0.48), shapeMorph));
+
+              const anvilPatch = skyWarpedFbmTsl(spUV.mul(0.62).add(drift.mul(0.28)));
+              const clusterEnv = skyRemapTsl(anvilPatch, mix(float(0.42), float(0.14), uCloudDensity), 0.82, 0.0, 1.0);
+
+              const deepGap = vec3(0.08, 0.11, 0.19);
+              const shadowedBase = mix(deepGap, spBot.mul(0.68), 0.62);
+              const warmBottom = mix(spTop, uSunColor, 0.36);
+              const mmCol = mix(
+                shadowedBase,
+                warmBottom,
+                smoothstep(0.14, 0.9, bulbous.mul(0.62).add(lobeLight.mul(0.46)))
+              );
+              const cA = clamp(mix(float(0.32), float(1.0), clusterEnv).mul(spFade).mul(float(0.62).add(uCloudDensity.mul(0.38))), 0.0, 0.96);
+              cMixTrack.assign(max(cMixTrack, cA));
+              col.assign(mix(col, mmCol, cA));
+            });
+
+            // 14: Asperitas (chaotic ocean-surface cloud underside — shapeMorph drives soft swells → sharp churning ridges)
+            If(uCloudType.greaterThan(13.5).and(uCloudType.lessThan(14.5)), () => {
+              const asBase = spUV.mul(1.18).add(drift.mul(0.76));
+              const qx = skyFbmCloudTsl(asBase.mul(0.92)).sub(0.5);
+              const qy = skyFbmCloudTsl(asBase.mul(0.92).add(vec2(5.2, 1.3))).sub(0.5);
+              const asW = asBase.add(vec2(qx, qy).mul(mix(float(1.25), float(2.55), shapeMorph)));
+              const hMain = skyWarpedFbmTsl(asW.mul(1.12));
+              const hDetail = skyFbmCloudTsl(asW.mul(2.75).add(vec2(qx.mul(2.0), qy.mul(-1.8))));
+              const hCloud = clamp(hMain.mul(0.72).add(hDetail.mul(0.28)), 0.0, 1.0);
+              const billow = pow(hCloud, mix(float(0.95), float(1.85), shapeMorph));
+
+              const hSun = skyWarpedFbmTsl(asW.add(sunStepS.mul(1.25)).mul(1.12));
+              const crestLight = clamp(hMain.sub(hSun).mul(mix(float(3.2), float(7.2), shapeMorph)).add(0.45), 0.0, 1.0);
+              const deepTrough = vec3(0.06, 0.09, 0.16);
+              const stormTeal = vec3(0.22, 0.30, 0.40);
+              const eerieCrest = mix(spTop.mul(1.08), uSunColor.mul(0.92), 0.22);
+
+              const lowLayer = mix(deepTrough, mix(stormTeal, spBot.mul(0.85), 0.55), smoothstep(0.16, 0.72, billow));
+              const asCol = mix(lowLayer, eerieCrest, smoothstep(0.32, 0.9, crestLight.mul(0.68).add(billow.mul(0.38))));
+              const cA = clamp(spFade.mul(smoothstep(0.08, 0.42, hCloud).mul(0.35).add(0.65)).mul(float(0.62).add(uCloudDensity.mul(0.38))), 0.0, 0.97);
+              cMixTrack.assign(max(cMixTrack, cA));
+              col.assign(mix(col, asCol, cA));
+            });
+
+            // 15: Volutus (sweeping horizontal tubular roll cloud — shapeMorph controls slim arc → thick billowing roller)
+            If(uCloudType.greaterThan(14.5), () => {
+              const arcY = spUV.y.sub(sin(spUV.x.mul(0.32)).mul(0.42)).sub(0.55);
+              const tubeNoise = skyFbmCloudTsl(vec2(spUV.x.mul(0.75).add(drift.x.mul(0.5)), arcY.mul(1.6).sub(uTime.mul(0.06))));
+              const bandDist = abs(arcY.add(tubeNoise.sub(0.5).mul(mix(float(0.14), float(0.42), shapeMorph))));
+              const tubeHalf = mix(0.22, 0.48, uCloudDensity).mul(mix(float(0.65), float(1.42), shapeMorph));
+              const tubeProfile = clamp(float(1.0).sub(bandDist.div(max(0.08, tubeHalf))), 0.0, 1.0);
+              const rollCyl = sqrt(max(0.0, tubeProfile));
+              const topRollShade = clamp(arcY.negate().div(max(0.08, tubeHalf)).mul(0.55).add(0.58).add(tubeNoise.sub(0.5).mul(0.35)), 0.0, 1.0);
+              const vCol = mix(spBot.mul(0.72), spTop.mul(1.1), topRollShade);
+              const endFade = smoothstep(0.015, 0.14, dir.y);
+              const cA = clamp(smoothstep(0.04, 0.42, rollCyl).mul(endFade).mul(uCloudOpacity).mul(0.96), 0.0, 0.96);
+              cMixTrack.assign(max(cMixTrack, cA));
+              col.assign(mix(col, vCol, cA));
+            });
+          });
+
+          // Layered moving clouds: Secondary mid-altitude stratocumulus & cirrus only apply to standard Cumulus (0) & Pixar (1)
+          const strataMask = float(1.0).sub(sepAmt).mul(select(uCloudType.lessThan(1.5), float(1.0), float(0.0)));
           If(dir.y.greaterThan(0.03).and(uStormFactor.lessThan(0.92)).and(strataMask.greaterThan(0.02)), () => {
             const midDeckUV = vec2(dir.x, dir.z)
               .div(dir.y.add(heightProj.mul(1.42)))
@@ -2128,13 +2624,9 @@ export function ensureSkyDome(scene: THREE.Scene, radiusScale = 1.0) {
               mix(uCloudColor.mul(1.04), uSunColor, 0.18),
               smoothstep(0.32, 0.78, midNoise)
             );
-            col.assign(
-              mix(
-                col,
-                midDeckCol,
-                clamp(midMask.mul(midFade).mul(uCloudOpacity).mul(0.54).mul(strataMask), 0.0, 0.78)
-              )
-            );
+            const midA = clamp(midMask.mul(midFade).mul(uCloudOpacity).mul(0.54).mul(strataMask), 0.0, 0.78);
+            cMixTrack.assign(max(cMixTrack, midA));
+            col.assign(mix(col, midDeckCol, midA));
           });
 
           // High-altitude feathery cirrus wisps above cumulus & stratocumulus layers
@@ -2145,9 +2637,109 @@ export function ensureSkyDome(scene: THREE.Scene, radiusScale = 1.0) {
             const cStreak = smoothstep(0.52, 0.86, cNoise);
             const cFade = smoothstep(0.08, 0.34, dir.y).mul(float(1.0).sub(uStormFactor));
             const cirrusCol = mix(uCloudColor, uSunColor, 0.25);
-            col.assign(
-              mix(col, cirrusCol, cStreak.mul(cFade).mul(uCloudOpacity).mul(0.34).mul(strataMask))
+            const cirA = cStreak.mul(cFade).mul(uCloudOpacity).mul(0.34).mul(strataMask);
+            cMixTrack.assign(max(cMixTrack, cirA));
+            col.assign(mix(col, cirrusCol, cirA));
+          });
+
+          // ===== UNIVERSAL TAKRAM-INSPIRED PHYSICAL LIGHTING, CONTRAST, POWDER, BACKLIGHT, EDGE & HAZE PASS =====
+          If(cMixTrack.greaterThan(0.015), () => {
+            const invA = float(1.0).div(max(float(0.08), cMixTrack));
+            const rawCloudRGB = clamp(
+              col.sub(skyBaseCol.mul(float(1.0).sub(cMixTrack))).mul(invA),
+              vec3(0.0),
+              vec3(2.2)
             );
+            const finalRGB = rawCloudRGB.toVar();
+
+            // 1. Hue-preserving Chiaroscuro Contrast (separates cool slate undersides from warm sunlit faces)
+            const cloudLum = dot(finalRGB, vec3(0.299, 0.587, 0.114));
+            const cContrast = clamp(uCloudContrast, 0.4, 2.0);
+            const contrastedLum = clamp(cloudLum.sub(0.46).mul(cContrast).add(0.46), 0.04, 1.65);
+            const contrastGain = clamp(contrastedLum.div(max(float(0.03), cloudLum)), 0.18, 2.15);
+            finalRGB.assign(max(vec3(0.0), finalRGB.mul(contrastGain)));
+
+            // 2. Multi-Scatter Powder Effect (trapped internal light bounce lifts thick cloud bellies softly)
+            const powderAmt = clamp(uCloudPowder, 0.0, 1.5);
+            const powderMask = float(1.0)
+              .sub(exp(cMixTrack.mul(-2.35)))
+              .mul(float(1.0).sub(smoothstep(0.62, 1.0, cloudLum)));
+            const bounceTint = mix(uMidSky.mul(0.86), mix(uCloudColor, uSunColor, 0.28), 0.58);
+            finalRGB.addAssign(
+              bounceTint.mul(powderMask).mul(powderAmt).mul(0.24).mul(float(1.0).sub(uStormFactor.mul(0.38)))
+            );
+
+            // 3. Silver-Lining Forward-Scatter Backlighting (dual-lobe HG concentrated on thin sun-facing rims)
+            const rimBand = clamp(cMixTrack.mul(float(1.0).sub(cMixTrack)).mul(4.0), 0.0, 1.0);
+            const thinEdge = float(1.0).sub(smoothstep(0.42, 0.96, cMixTrack));
+            const forwardScat = clamp(hgPhase.mul(0.48), 0.0, 1.6);
+            const backLightStr = clamp(uCloudBacklight, 0.0, 1.8)
+              .mul(rimBand.mul(0.72).add(thinEdge.mul(0.3)))
+              .mul(float(0.16).add(forwardScat.mul(0.88)))
+              .mul(uSunVisible);
+            const rimGlowCol = mix(uSunColor, vec3(1.0, 0.95, 0.84), 0.48);
+            finalRGB.addAssign(rimGlowCol.mul(backLightStr).mul(0.56));
+
+            // 4. Aerial Perspective Horizon Haze Blend (golden/cool fade at low sky angles)
+            const distHazeMask = float(1.0)
+              .sub(smoothstep(0.006, 0.28, dir.y))
+              .mul(clamp(uCloudHazeBlend, 0.0, 1.0));
+            const sunHazeTint = mix(
+              uHorizon,
+              mix(uSunColor, vec3(1.0, 0.92, 0.82), 0.35),
+              pow(max(0.0, sunDot), 3.0).mul(0.58)
+            );
+            finalRGB.assign(mix(finalRGB, sunHazeTint, distHazeMask.mul(0.8)));
+
+            // 5. Universal Edge Crispness sculpting (soft mist → crisp sculptural cloud rims)
+            const edgeCtrl = clamp(uCloudEdgeDetail, 0.0, 1.0);
+            const edgeShift = mix(float(0.0), float(0.14), edgeCtrl);
+            const shapedAlpha = clamp(
+              mix(
+                cMixTrack,
+                smoothstep(edgeShift, float(1.0).sub(edgeShift.mul(0.55)), cMixTrack),
+                float(0.52)
+              ),
+              0.0,
+              0.99
+            );
+            col.assign(mix(skyBaseCol, finalRGB, shapedAlpha));
+          });
+
+          // ===== VOLUMETRIC CREPUSCULAR SUN RAYS (Golden beams streaming through cloud gaps) =====
+          If(uCloudSunRays.greaterThan(0.01).and(uSunVisible.greaterThan(0.01)).and(dir.y.greaterThan(0.002)), () => {
+            const rayVec = sunDirN.sub(dir);
+            const sunCone = pow(max(0.0, sunDot), 1.85);
+            const occAcc = float(0.0).toVar();
+            for (let s = 1; s <= 5; s++) {
+              const t = float(s * 0.14);
+              const sDir = normalize(dir.add(rayVec.mul(t)));
+              const sUV = vec2(sDir.x, sDir.z)
+                .div(max(0.08, sDir.y.add(0.14)))
+                .mul(uvScale.mul(0.95))
+                .add(drift.mul(0.6));
+              const sOcc = smoothstep(0.32, 0.72, skyFbmCloudTsl(sUV));
+              occAcc.addAssign(float(1.0).sub(sOcc).mul(float(1.0).sub(t)));
+            }
+            const rayGap = clamp(occAcc.div(2.4), 0.0, 1.0);
+            const rayDir2 = normalize(vec2(dir.x.sub(sunDirN.x), dir.y.sub(sunDirN.y)).add(vec2(0.0001)));
+            const raySpokes = smoothstep(
+              0.2,
+              0.84,
+              skyValueNoiseTsl(rayDir2.mul(7.5).add(vec2(uTime.mul(0.008), 1.4)))
+            );
+            const lowAir = float(1.0).sub(smoothstep(0.04, 0.68, dir.y));
+            const cloudShadowAtten = float(1.0).sub(cMixTrack.mul(0.55));
+            const beamStrength = clamp(uCloudSunRays, 0.0, 1.5)
+              .mul(sunCone)
+              .mul(mix(float(0.35), float(1.0), rayGap))
+              .mul(mix(float(0.45), float(1.15), raySpokes))
+              .mul(mix(float(0.28), float(1.0), lowAir))
+              .mul(cloudShadowAtten)
+              .mul(uSunVisible)
+              .mul(0.42);
+            const rayCol = mix(uSunColor, vec3(1.0, 0.94, 0.8), 0.42);
+            col.addAssign(rayCol.mul(beamStrength));
           });
         }
       );
@@ -2187,6 +2779,7 @@ export function ensureSkyDome(scene: THREE.Scene, radiusScale = 1.0) {
       uAuroraSpread,
       uAuroraColorA,
       uAuroraColorB,
+      uCloudType,
       uCloudDensity,
       uCloudOpacity,
       uCloudSoftness,
@@ -2199,6 +2792,12 @@ export function ensureSkyDome(scene: THREE.Scene, radiusScale = 1.0) {
       uCloudShadowColor,
       uCloudShadowOverride,
       uCloudShadowDepth,
+      uCloudShapeMorph,
+      uCloudContrast,
+      uCloudBacklight,
+      uCloudPowder,
+      uCloudSunRays,
+      uCloudHazeBlend,
       uStormFactor,
       uLightningFlash,
       uTime,

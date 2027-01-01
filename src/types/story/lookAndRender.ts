@@ -409,6 +409,24 @@ export function createDefaultStoryPanoramaVista(
   };
 }
 
+export type StoryCloudTypeId =
+  | 'cumulus'
+  | 'pixar'
+  | 'cirrus'
+  | 'cirrocumulus'
+  | 'cirrostratus'
+  | 'altocumulus'
+  | 'altostratus'
+  | 'nimbostratus'
+  | 'stratus'
+  | 'stratocumulus'
+  | 'cumulonimbus'
+  | 'contrails'
+  | 'lenticular'
+  | 'mammatus'
+  | 'asperitas'
+  | 'volutus';
+
 export interface StoryLookSettings {
   presetId: string;
   backdropId: string;
@@ -427,6 +445,7 @@ export interface StoryLookSettings {
   skyHorizonBand?: number;
   skyHorizonContrast?: number;
   skyVignette?: number;
+  cloudType?: StoryCloudTypeId;
   cloudDensity?: number;
   cloudOpacity?: number;
   cloudSoftness?: number;
@@ -439,6 +458,12 @@ export interface StoryLookSettings {
   cloudSpeed?: number;
   cloudScale?: number;
   cloudHeight?: number;
+  cloudShapeMorph?: number; // 0..1 formation-specific structure/morph character
+  cloudContrast?: number; // 0.4..2.0 tonal separation between lit tops & shadowed undersides
+  cloudBacklight?: number; // 0..1.8 silver-lining forward scattering (dual-lobe HG)
+  cloudPowder?: number; // 0..1.5 multi-scattering internal light bounce inside thick masses
+  cloudSunRays?: number; // 0..1.5 crepuscular god rays piercing cloud gaps
+  cloudHazeBlend?: number; // 0..1.0 aerial perspective horizon haze blend
   stormClouds?: boolean;
   stormIntensity?: number;
   weatherKind?: StoryWeatherKind;
