@@ -1457,9 +1457,9 @@ function createGrassNodeMaterial(opts: {
 
     const stripPrimary = mix(uPrimaryCol, vGroundTint, vHasPreset);
     const stripSecondary = mix(uSecondaryCol, vPresetTipTint, vHasPreset);
-    const customRoot = mix(stripPrimary.mul(0.58), stripSecondary.mul(0.58), dualBlend.mul(0.35));
-    const customMid = mix(stripPrimary, stripSecondary, dualBlend.mul(0.55));
-    const customTip = mix(stripPrimary.mul(1.16), stripSecondary.mul(1.22), float(0.45).add(dualBlend.mul(0.55)));
+    const customRoot = mix(stripPrimary.mul(0.62), stripSecondary.mul(0.55), dualBlend.mul(0.25));
+    const customMid = mix(stripPrimary, stripSecondary, dualBlend.mul(0.45));
+    const customTip = mix(stripPrimary.mul(1.02), stripSecondary.mul(1.04), float(0.55).add(dualBlend.mul(0.45)));
     const useDualTone = max(uUseCustomDualTone, vHasPreset);
 
     const liveRoot = mix(uRootColor, customRoot, useDualTone);
@@ -1489,11 +1489,14 @@ function createGrassNodeMaterial(opts: {
       .add(float(1.0).sub(abs(vSide)).mul(0.08))
       .add(midRib.mul(0.09).mul(smoothstep(0.12, 0.85, vHeight)));
     const effClimateTint = mix(vClimateTint, vec3(1.02, 0.96, 0.86), vSwampDeadMask);
-    const effCrestCol = mix(uCrestColor.mul(1.08), vec3(0.88, 0.79, 0.54), vSwampDeadMask);
+    // Derive sunlit crest tint from the user's chosen tip color when custom colors are active
+    // so dark forest green stays genuinely dark green instead of washing out to neon lime.
+    const liveCrestBase = mix(uCrestColor.mul(1.04), stripSecondary.mul(1.06), useDualTone);
+    const effCrestCol = mix(liveCrestBase, vec3(0.88, 0.79, 0.54), vSwampDeadMask);
     const styledCol = mix(
       baseTip.mul(warmShift).mul(meadowVar).mul(effClimateTint),
       effCrestCol,
-      clamp(crestMask.mul(0.54), 0.0, 0.68)
+      clamp(crestMask.mul(0.34), 0.0, 0.42)
     ).mul(ridgeShade);
 
     // Keep 3D grass blades 100% independent of ground undertexture sparsity so sparse undertexture never darkens or thins 3D grass
@@ -1548,12 +1551,13 @@ function createGrassNodeMaterial(opts: {
     const thinBladeMask = smoothstep(0.08, 0.92, vHeight).mul(
       float(0.82).add(abs(vSide).mul(0.24))
     );
-    const sssTint = mix(uCrestColor, vec3(0.95, 0.92, 0.42), 0.35);
+    const sssBase = mix(uCrestColor, stripSecondary, useDualTone);
+    const sssTint = mix(sssBase, vec3(0.95, 0.92, 0.42), 0.18);
     const sssGlow = vec3(uSunColor.r, uSunColor.g, uSunColor.b)
       .mul(sssTint)
-      .mul(backScatter.mul(0.46).add(broadTrans))
+      .mul(backScatter.mul(0.42).add(broadTrans))
       .mul(thinBladeMask)
-      .mul(clamp(uTipGlow.mul(1.15), 0.35, 1.45))
+      .mul(clamp(uTipGlow.mul(0.95), 0.0, 1.25))
       .mul(sssDistScale)
       .mul(cloudShade)
       .mul(clamp(uSunIntensity.mul(0.55), 0.16, 1.05))

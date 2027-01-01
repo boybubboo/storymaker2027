@@ -17494,63 +17494,67 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
       )}
       {!isPreviewMode && viewportStats && (
         isPhoneViewport ? (
-          <div
-            aria-label="Viewport Info"
-            className="pointer-events-none absolute top-1.5 left-2 right-2 z-10 flex items-center justify-center gap-x-2 text-[10.5px] font-extrabold whitespace-nowrap tabular-nums [text-shadow:0_1px_2px_rgba(0,0,0,0.9),0_0_6px_rgba(0,0,0,0.55)]"
-          >
-            <span className="text-[#DEC37E] font-black max-w-[110px] truncate">
-              {selectedCharacterName || 'None'}
-            </span>
-            <span className="text-white/35" aria-hidden="true">·</span>
-            <span className="text-[#8EB6CD] font-black max-w-[100px] truncate">
-              {activeHudCameraLabel}
-            </span>
-            <span className="text-white/35" aria-hidden="true">·</span>
-            <span className="text-[#8BB59D] font-black">{currentHudSec.toFixed(2)}s</span>
-          </div>
-        ) : (
-          <div
-            aria-label="Viewport Info"
-            className="pointer-events-none absolute top-1.5 left-3 right-3 z-10 flex items-center justify-center flex-wrap gap-x-2 gap-y-0.5 text-[11px] font-extrabold whitespace-nowrap tabular-nums [text-shadow:0_1px_2px_rgba(0,0,0,0.9),0_0_6px_rgba(0,0,0,0.55)]"
-          >
-            <span>
-              <span className="text-[#B8C2BA] font-bold mr-1">Char:</span>
-              <span className="text-[#DEC37E] font-black max-w-[110px] inline-block align-bottom truncate">
+          <div className="pointer-events-none absolute top-1.5 inset-x-2 z-10 flex justify-center">
+            <div
+              aria-label="Viewport Info"
+              className="inline-flex items-center justify-center gap-x-2 px-2.5 py-0.5 rounded-lg bg-[#0E1210]/72 backdrop-blur-md border border-white/12 text-[10.5px] font-bold whitespace-nowrap tabular-nums"
+            >
+              <span className="text-[#F3D28B] font-black max-w-[110px] truncate">
                 {selectedCharacterName || 'None'}
               </span>
-            </span>
-            <span className="text-white/35" aria-hidden="true">|</span>
-            <span>
-              <span className="text-[#B8C2BA] font-bold mr-1">Cam:</span>
-              <span className="text-[#8EB6CD] font-black max-w-[115px] inline-block align-bottom truncate">
+              <span className="text-white/30" aria-hidden="true">·</span>
+              <span className="text-[#9FD0EB] font-black max-w-[100px] truncate">
                 {activeHudCameraLabel}
               </span>
-            </span>
-            <span className="text-white/35" aria-hidden="true">|</span>
-            <span>
-              <span className="text-[#B8C2BA] font-bold mr-1">Tris:</span>
-              <span className="text-[#ECEFEA] font-black">{formatHudTriCount(viewportStats.totalTriangles)}</span>
-            </span>
-            <span className="text-white/35" aria-hidden="true">|</span>
-            <span>
-              <span className="text-[#B8C2BA] font-bold mr-1">Sel:</span>
-              <span className="text-[#8BB59D] font-black">{formatHudTriCount(viewportStats.selectedTriangles)}</span>
-            </span>
-            <span className="text-white/35" aria-hidden="true">|</span>
-            <span>
-              <span className="text-[#B8C2BA] font-bold mr-1">VRAM:</span>
-              <span className="text-[#DEC37E] font-black">{viewportStats.vramMb.toFixed(1)} MB</span>
-            </span>
-            <span className="text-white/35" aria-hidden="true">|</span>
-            <span>
-              <span className="text-[#B8C2BA] font-bold mr-1">CPU:</span>
-              <span className="text-[#ECEFEA] font-black">{viewportStats.cpuPct}%</span>
-            </span>
-            <span className="text-white/35" aria-hidden="true">|</span>
-            <span title={`Playhead Time: ${currentHudSec.toFixed(2)}s / ${sceneState.duration.toFixed(1)}s @ ${hudFps}fps`}>
-              <span className="text-[#B8C2BA] font-bold mr-1">Time:</span>
-              <span className="text-[#8BB59D] font-black">{currentHudSec.toFixed(2)}s</span>
-            </span>
+              <span className="text-white/30" aria-hidden="true">·</span>
+              <span className="text-[#9AD4B4] font-black">{currentHudSec.toFixed(2)}s</span>
+            </div>
+          </div>
+        ) : (
+          <div className="pointer-events-none absolute top-1.5 inset-x-3 z-10 flex justify-center">
+            <div
+              aria-label="Viewport Info"
+              className="inline-flex items-center justify-center flex-wrap gap-x-2 gap-y-0.5 px-3 py-0.5 rounded-lg bg-[#0E1210]/72 backdrop-blur-md border border-white/12 text-[11px] font-bold whitespace-nowrap tabular-nums"
+            >
+              <span>
+                <span className="text-[#C8D2CA] font-semibold mr-1">Char:</span>
+                <span className="text-[#F3D28B] font-black max-w-[110px] inline-block align-bottom truncate">
+                  {selectedCharacterName || 'None'}
+                </span>
+              </span>
+              <span className="text-white/30" aria-hidden="true">|</span>
+              <span>
+                <span className="text-[#C8D2CA] font-semibold mr-1">Cam:</span>
+                <span className="text-[#9FD0EB] font-black max-w-[115px] inline-block align-bottom truncate">
+                  {activeHudCameraLabel}
+                </span>
+              </span>
+              <span className="text-white/30" aria-hidden="true">|</span>
+              <span>
+                <span className="text-[#C8D2CA] font-semibold mr-1">Tris:</span>
+                <span className="text-white font-black">{formatHudTriCount(viewportStats.totalTriangles)}</span>
+              </span>
+              <span className="text-white/30" aria-hidden="true">|</span>
+              <span>
+                <span className="text-[#C8D2CA] font-semibold mr-1">Sel:</span>
+                <span className="text-[#9AD4B4] font-black">{formatHudTriCount(viewportStats.selectedTriangles)}</span>
+              </span>
+              <span className="text-white/30" aria-hidden="true">|</span>
+              <span>
+                <span className="text-[#C8D2CA] font-semibold mr-1">VRAM:</span>
+                <span className="text-[#F3D28B] font-black">{viewportStats.vramMb.toFixed(1)} MB</span>
+              </span>
+              <span className="text-white/30" aria-hidden="true">|</span>
+              <span>
+                <span className="text-[#C8D2CA] font-semibold mr-1">CPU:</span>
+                <span className="text-white font-black">{viewportStats.cpuPct}%</span>
+              </span>
+              <span className="text-white/30" aria-hidden="true">|</span>
+              <span title={`Playhead Time: ${currentHudSec.toFixed(2)}s / ${sceneState.duration.toFixed(1)}s @ ${hudFps}fps`}>
+                <span className="text-[#C8D2CA] font-semibold mr-1">Time:</span>
+                <span className="text-[#9AD4B4] font-black">{currentHudSec.toFixed(2)}s</span>
+              </span>
+            </div>
           </div>
         )
       )}

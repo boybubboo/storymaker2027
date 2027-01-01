@@ -6483,22 +6483,29 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
                           </span>
                         </label>
                       )}
-                      {activeSceneryDomain === 'water' ? (
+                      {activeSceneryDomain === 'water' || activeSceneryDomain === 'grass' ? (
                         <>
                           <button
                             type="button"
                             onClick={() => {
                               setSceneryEraseLock(false);
                               setSceneryTool('terrain');
-                              if (sceneryBrush !== 'carveRiver' && sceneryBrush !== 'paintWaterLake') {
-                                setSceneryBrush('paintWaterLake');
+                              if (activeSceneryDomain === 'water') {
+                                if (sceneryBrush !== 'carveRiver' && sceneryBrush !== 'paintWaterLake') {
+                                  setSceneryBrush('paintWaterLake');
+                                }
+                              } else {
+                                setSceneryBrush('paintGrass');
                               }
                             }}
                             className={`px-2.5 py-1 rounded-lg border text-[10px] font-bold whitespace-nowrap transition-colors ${
                               sceneryTool === 'terrain' &&
                               !isErasingUi &&
-                              sceneryBrush !== 'selectWater'
-                                ? 'bg-[#0EA5E9] text-white border-[#0284C7]'
+                              sceneryBrush !== 'selectWater' &&
+                              sceneryBrush !== 'selectGrass'
+                                ? activeSceneryDomain === 'water'
+                                  ? 'bg-[#0EA5E9] text-white border-[#0284C7]'
+                                  : 'bg-[#2BB673] text-[#0D1A12] border-[#208A56]'
                                 : 'bg-[#D3DDD1] dark:bg-[#1E2420] border-[#BAC4BB] dark:border-[#2C352F] text-slate-700 dark:text-[#C5D1C8]'
                             }`}
                           >
@@ -6509,10 +6516,14 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
                             onClick={() => {
                               setSceneryEraseLock(false);
                               setSceneryTool('terrain');
-                              setSceneryBrush('eraseWater');
+                              setSceneryBrush(
+                                activeSceneryDomain === 'water' ? 'eraseWater' : 'paintGrassErase'
+                              );
                             }}
                             className={`px-2.5 py-1 rounded-lg border text-[10px] font-bold flex items-center gap-1 whitespace-nowrap transition-colors ${
-                              isErasingUi || sceneryBrush === 'eraseWater'
+                              isErasingUi ||
+                              sceneryBrush === 'eraseWater' ||
+                              sceneryBrush === 'paintGrassErase'
                                 ? 'bg-[#F2545B] text-white border-[#FF858B]'
                                 : 'bg-[#D3DDD1] dark:bg-[#1E2420] border-[#BAC4BB] dark:border-[#2C352F] text-slate-700 dark:text-[#C5D1C8]'
                             }`}
@@ -6525,10 +6536,12 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
                             onClick={() => {
                               setSceneryEraseLock(false);
                               setSceneryTool('terrain');
-                              setSceneryBrush('selectWater');
+                              setSceneryBrush(
+                                activeSceneryDomain === 'water' ? 'selectWater' : 'selectGrass'
+                              );
                             }}
                             className={`px-2.5 py-1 rounded-lg border text-[10px] font-bold whitespace-nowrap transition-colors ${
-                              sceneryBrush === 'selectWater'
+                              sceneryBrush === 'selectWater' || sceneryBrush === 'selectGrass'
                                 ? 'bg-[#F97316] text-white border-[#EA580C]'
                                 : 'bg-[#D3DDD1] dark:bg-[#1E2420] border-[#BAC4BB] dark:border-[#2C352F] text-slate-700 dark:text-[#C5D1C8]'
                             }`}

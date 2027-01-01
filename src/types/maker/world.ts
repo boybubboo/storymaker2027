@@ -2197,6 +2197,12 @@ export interface GrassFieldConfig {
   underlayerContrast?: number;
   /** Undertexture coverage density beneath 3D grass (0 = bare earth, 0.35 = patchy & sparse, 1 = dense full cover) */
   underlayerCoverage?: number;
+  /** Surface noise style painted onto grass blades ('none' | 'veins' | 'grunge' | 'grain') */
+  bladeNoiseStyle?: 'none' | 'veins' | 'grunge' | 'grain';
+  /** Surface noise fade/strength (0..1) */
+  bladeNoiseStrength?: number;
+  /** Matte (0) to Shiny dewy sheen (1) */
+  bladeSheen?: number;
   /** Active zone code (8..63) stamped by paintGrass for the current brush configuration */
   activeZoneCode?: number;
   /** Per-zone frozen style configs (8..63) so previously painted grass strips never get overwritten by unhighlighted slider changes */

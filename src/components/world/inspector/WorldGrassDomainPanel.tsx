@@ -47,11 +47,10 @@ import {
 } from '../../../utils/terrain';
 import { publishGuidanceFromControlEvent } from '../../../utils/storage/editorPrefs';
 import {
-  DrawnSceneryCategoryIcon,
   DrawnGrassPresetThumb,
-  SceneryDomainHeader,
   ScenerySectionHeader,
 } from '../SceneryDetailedIcons';
+import { GrassPatchPreview } from '../GrassPatchPreview';
 import { SurfaceTextureControls } from '../SurfaceTextureControls';
 import type { WorldInspectorPanelContext } from './worldInspectorShared';
 
@@ -605,141 +604,24 @@ export const WorldGrassDomainPanel: React.FC<WorldInspectorPanelContext> = ({
       onFocusCapture={(e) => publishGuidanceFromControlEvent(e, controlHintBadge)}
       className={asideScrollClass}
     >
-      {/* Bold Domain Header */}
-      <SceneryDomainHeader
-        icon={<DrawnSceneryCategoryIcon category="grass" size={34} />}
-        title="GRASS"
-        subtitle="Meadows, blades & clover carpet"
-        accentColor="#2BB673"
-        rightSlot={
-          <span className="px-2 py-0.5 rounded-lg bg-[#2BB673]/18 text-[10px] font-black tabular-nums text-emerald-700 dark:text-emerald-300 shrink-0">
-            {activeQuality === 'off'
-              ? 'Off'
-              : `${activeQualityMeta.label} · ${Math.round(grassCfg.viewDistance)}m`}
-          </span>
-        }
-      />
+      {/* Live Grass Patch Preview (reflects Undercoat + Blades + Flora + Noise + Matte/Shiny) */}
+      <GrassPatchPreview config={grassCfg} extraProps={grassExtras} />
 
-      {/* Primary Brush Dock (Always 1-click accessible) */}
-      <div className="space-y-1.5">
-        <div className="grid grid-cols-3 gap-1">
-          <button
-            type="button"
-            onClick={() => {
-              setTool('terrain');
-              setBrush('paintGrass');
-            }}
-            className={`py-2 px-1 rounded-xl text-[10px] font-extrabold border flex flex-col items-center justify-center gap-0.5 transition ${
-              activeTool === 'terrain' && brush === 'paintGrass'
-                ? 'bg-[#2BB673] border-[#2BB673] text-white shadow-sm'
-                : 'bg-slate-100 dark:bg-[#1F2430] border-transparent hover:border-[#2BB673]/50'
-            }`}
-            title="Brush lush 3D grass and meadow flora over hills and valleys"
-          >
-            <Paintbrush size={12} />
-            <span>Paint</span>
-          </button>
-          <button
-            type="button"
-            data-testid="grass-brush-selectGrass"
-            onClick={() => {
-              setTool('terrain');
-              setBrush('selectGrass');
-            }}
-            className={`py-2 px-1 rounded-xl text-[10px] font-extrabold border flex flex-col items-center justify-center gap-0.5 transition ${
-              activeTool === 'terrain' && brush === 'selectGrass'
-                ? 'bg-[#F97316] border-[#F97316] text-white shadow-sm'
-                : hasGrassHighlight
-                  ? 'bg-[#F97316]/15 border-[#F97316]/70 text-[#EA580C] dark:text-[#FDBA74]'
-                  : 'bg-slate-100 dark:bg-[#1F2430] border-transparent hover:border-[#F97316]/60'
-            }`}
-            title="Brush over painted grass to highlight in orange & adjust ONLY that patch"
-          >
-            <Highlighter size={12} />
-            <span>Isolate</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setTool('terrain');
-              setBrush('paintGrassErase');
-            }}
-            className={`py-2 px-1 rounded-xl text-[10px] font-extrabold border flex flex-col items-center justify-center gap-0.5 transition ${
-              activeTool === 'terrain' && brush === 'paintGrassErase'
-                ? 'bg-rose-600 border-rose-600 text-white shadow-sm'
-                : 'bg-slate-100 dark:bg-[#1F2430] border-transparent hover:border-rose-500/50'
-            }`}
-            title="Wipe away 3D grass and plants back to natural dirt"
-          >
-            <Eraser size={12} />
-            <span>Erase</span>
-          </button>
-        </div>
-
-        {/* Compact Inline Brush Size (1" pinpoint single-plant up to 24m meadow sweep) */}
-        <div className="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-[#1F2430] flex items-center gap-2">
-          <span className="text-[10px] font-extrabold text-slate-600 dark:text-slate-300 shrink-0">
-            Brush
+      {/* Orange Isolate Banner (ONLY visible when cells are actually isolated) */}
+      {hasGrassHighlight && (
+        <div className="px-2.5 py-1.5 rounded-xl border flex items-center justify-between gap-2 bg-amber-500/12 border-amber-500/60 text-amber-900 dark:text-amber-100">
+          <span className="text-[10px] font-bold truncate">
+            Editing {highlightedGrassCellCount} isolated cells live
           </span>
-          <input
-            type="range"
-            min={0}
-            max={100}
-            step={1}
-            value={brushRadiusToSliderPos(brushRadius, 24)}
-            onChange={(e) => setBrushRadius(sliderPosToBrushRadius(Number(e.target.value), 24))}
-            className="flex-1 accent-[#2BB673]"
-            title="Slide all the way left (1 inch) to place one single plant dead-center per click"
-          />
-          <span
-            className={`text-[10px] font-extrabold tabular-nums text-right shrink-0 min-w-[3.2rem] ${
-              brushRadius <= PINPOINT_MODE_MAX_RADIUS_M
-                ? 'text-amber-600 dark:text-amber-300'
-                : 'text-slate-500 dark:text-slate-400'
-            }`}
-          >
-            {formatBrushRadiusLabel(brushRadius, true)}
-          </span>
-        </div>
-      </div>
-
-      {/* Slim Contextual Live Target Strip */}
-      <div
-        className={`px-2.5 py-1.5 rounded-xl border flex items-center justify-between gap-2 transition-colors ${
-          hasGrassHighlight
-            ? 'bg-amber-500/12 border-amber-500/60 text-amber-900 dark:text-amber-100'
-            : activeTool === 'terrain' && brush === 'selectGrass'
-              ? 'bg-amber-500/8 border-amber-500/40 text-amber-900 dark:text-amber-200'
-              : 'bg-emerald-500/10 border-emerald-500/35 text-emerald-900 dark:text-emerald-100'
-        }`}
-      >
-        <span className="text-[10px] font-bold truncate">
-          {hasGrassHighlight
-            ? `Editing ${highlightedGrassCellCount} isolated cells live`
-            : activeTool === 'terrain' && brush === 'selectGrass'
-              ? 'Brush grass in scene to isolate in orange'
-              : 'Configuring next paint stroke'}
-        </span>
-        {hasGrassHighlight ? (
           <button
             type="button"
             onClick={handleClearGrassHighlight}
             className="px-2 py-0.5 rounded-md bg-amber-500 hover:bg-amber-600 text-slate-950 text-[9.5px] font-extrabold shrink-0 transition"
-            title="Clear orange highlight so edits apply to your next paint stroke"
           >
             Done
           </button>
-        ) : (
-          <button
-            type="button"
-            onClick={handleSelectAllGrass}
-            className="px-2 py-0.5 rounded-md bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-700 dark:text-emerald-200 text-[9.5px] font-extrabold shrink-0 transition"
-            title="Highlight all painted grass in orange to edit everything at once"
-          >
-            Select All
-          </button>
-        )}
-      </div>
+        </div>
+      )}
 
       {/* Logical 4-Tab Studio Switcher: Presets -> Blades -> Flora -> Ground */}
       <div
@@ -983,6 +865,56 @@ export const WorldGrassDomainPanel: React.FC<WorldInspectorPanelContext> = ({
                   step={0.1}
                   onChange={(v) => patchGrass({ windWaveStrength: v })}
                 />
+
+                {/* Surface Noise & Finish (Veins / Grunge / Grain + Matte <-> Shiny) */}
+                <div className="pt-2 border-t border-slate-200/70 dark:border-white/10 space-y-2">
+                  <span className="block text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                    Blade Noise &amp; Finish
+                  </span>
+                  <div className="grid grid-cols-4 gap-1">
+                    {(
+                      [
+                        { id: 'none', label: 'Clean' },
+                        { id: 'veins', label: 'Veins' },
+                        { id: 'grunge', label: 'Grunge' },
+                        { id: 'grain', label: 'Grain' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => patchGrass({ bladeNoiseStyle: opt.id }, true)}
+                        className={`py-1 rounded-lg text-[9.5px] font-bold border transition ${
+                          (grassCfg.bladeNoiseStyle ?? 'veins') === opt.id
+                            ? 'bg-[#2BB673] border-[#208A56] text-[#0D1A12]'
+                            : 'bg-white dark:bg-[#171A23] border-slate-200/80 dark:border-white/10'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                  <SliderRow
+                    label="Noise Fade / Strength"
+                    valueLabel={`${Math.round((grassCfg.bladeNoiseStrength ?? 0.35) * 100)}%`}
+                    value={grassCfg.bladeNoiseStrength ?? 0.35}
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    accentClass="accent-[#F3C454]"
+                    onChange={(v) => patchGrass({ bladeNoiseStrength: v })}
+                  />
+                  <SliderRow
+                    label="Matte ↔ Shiny"
+                    valueLabel={`${Math.round((grassCfg.bladeSheen ?? 0.22) * 100)}%`}
+                    value={grassCfg.bladeSheen ?? 0.22}
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    accentClass="accent-[#38BDF8]"
+                    onChange={(v) => patchGrass({ bladeSheen: v })}
+                  />
+                </div>
               </div>
             </>
           )}
