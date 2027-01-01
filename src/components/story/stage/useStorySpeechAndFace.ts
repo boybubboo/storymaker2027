@@ -224,6 +224,7 @@ export function useStorySpeechAndFace({
           const adjustedStartNorm = clampNum(startSec / nextDuration, 0, 0.98);
           const placedClip: StorySpeechTrackClip = {
             ...clip,
+            ...(prev.activeStoryWorldId ? { worldId: clip.worldId ?? prev.activeStoryWorldId } : {}),
             startTimeNorm: adjustedStartNorm,
           };
 

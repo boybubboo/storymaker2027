@@ -44,7 +44,7 @@ export const StoryMobileTopBar: React.FC<StoryMobileTopBarProps> = ({
   children,
 }) => {
   return (
-    <div className="shrink-0 z-20 bg-[#E7ECE5] dark:bg-[#0E110F] border-b border-[#BAC4BB] dark:border-[#2C352F] select-none">
+    <div className="shrink-0 z-20 bg-[#DDE6DC] dark:bg-[#1E2C23] border-b border-[#9CAE9E] dark:border-[#090C0A] shadow-[inset_3px_4px_10px_rgba(0,0,0,0.13),inset_-2px_-2px_6px_rgba(255,255,255,0.28)] dark:shadow-[inset_4px_5px_12px_rgba(0,0,0,0.62),inset_-1px_-1px_0_rgba(155,194,172,0.08)] select-none">
       <div className="h-11 pl-[max(0.5rem,env(safe-area-inset-left))] pr-[max(0.5rem,env(safe-area-inset-right))] flex items-center justify-between gap-1.5">
         <button
           type="button"
@@ -100,7 +100,7 @@ export const StoryMobileTopBar: React.FC<StoryMobileTopBarProps> = ({
       </div>
 
       {toolsOpen && (
-        <div className="border-t border-[#BAC4BB] dark:border-[#2C352F] bg-[#DCE3DA] dark:bg-[#111412]">
+        <div className="border-t border-[#9CAE9E] dark:border-[#090C0A] bg-[#DDE6DC] dark:bg-[#1E2C23]">
           <div className="overflow-x-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
             {children}
           </div>

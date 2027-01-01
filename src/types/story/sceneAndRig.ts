@@ -341,6 +341,17 @@ export interface StorySceneItem {
   kind: StorySceneItemKind;
   name: string;
   subtitle?: string;
+  /** For props/audio/fx/fauna: which StoryWorldLocation.id owns this item (undefined = primary world). Characters appear across all worlds. */
+  worldId?: string;
+  /** For characters shared across multiple worlds: saved transform per StoryWorldLocation.id */
+  perWorldPose?: Record<
+    string,
+    {
+      position: [number, number, number];
+      rotationDeg: [number, number, number];
+      scale: [number, number, number];
+    }
+  >;
   /** For woodland fauna groups/creatures */
   fauna?: StoryFaunaConfig;
   /** For characters instantiated via universalMotionAdapter */

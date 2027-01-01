@@ -21,9 +21,7 @@ import type { MakerStore } from '../../store/useMakerStore';
 import type { StageTab } from '../../types/maker';
 import { AudioStage } from '../stages/AudioStage';
 import { MotionStage } from '../stages/MotionStage';
-import { PublishModal } from '../stages/PublishStage';
 import { StoryStage } from '../stages/StoryStage';
-import { WorldStage } from '../stages/WorldStage';
 import { AtmosphereDrawer } from '../world/AtmosphereDrawer';
 import { CanopyEngineModal } from '../world/CanopyEngineModal';
 import { CharacterMakerModal } from '../world/CharacterMakerModal';
@@ -37,7 +35,6 @@ import { EntityAttributeModal } from '../logic/EntityAttributeModal';
 import { ExportProjectZipModal } from './ExportProjectZipModal';
 import { LoadSaveHubModal, type LoadSaveHubCategory } from './LoadSaveHubModal';
 import { SaveCharacterModal } from './SaveCharacterModal';
-import { IdeasModal } from './IdeasModal';
 import { CloudSyncControl } from './CloudSyncControl';
 import { QuickSaveControl } from './QuickSaveControl';
 import { ThemeToggle } from '../ui/MakerUI';
@@ -254,14 +251,14 @@ export const EditorShell: React.FC<{ store: MakerStore }> = ({ store }) => {
       {/* Studio Header: Brand + Bold-Bordered Stage Tabs + Actions */}
       <Profiler id="EditorShell.Header" onRender={onEditorProfilerRender}>
         {isPhone ? (
-          <header className="shrink-0 bg-[#E6EBE4] dark:bg-[#0E110F] border-b border-[#BAC4BB] dark:border-[#2C352F] pl-[max(0.5rem,env(safe-area-inset-left))] pr-[max(0.5rem,env(safe-area-inset-right))] pt-[max(0.25rem,env(safe-area-inset-top))] pb-1.5 z-30">
+          <header className="shrink-0 bg-[#DDE6DC] dark:bg-[#1E2C23] border-b border-[#9CAE9E] dark:border-[#090C0A] shadow-[inset_3px_4px_10px_rgba(0,0,0,0.13),inset_-2px_-2px_6px_rgba(255,255,255,0.28)] dark:shadow-[inset_4px_5px_12px_rgba(0,0,0,0.62),inset_-1px_-1px_0_rgba(155,194,172,0.08)] pl-[max(0.5rem,env(safe-area-inset-left))] pr-[max(0.5rem,env(safe-area-inset-right))] pt-[max(0.25rem,env(safe-area-inset-top))] pb-1.5 z-30">
             <div className="flex items-center justify-between gap-1.5">
               <button
                 type="button"
                 onClick={() => store.closeProject()}
                 title="Maker — Saved Projects"
                 aria-label="Maker — Saved Projects"
-                className="h-9 px-2.5 rounded-lg border border-[#BAC4BB] dark:border-[#2C352F] bg-[#F3F5F2] dark:bg-[#191E1B] text-slate-900 dark:text-[#DEC37E] font-black text-[11px] tracking-widest uppercase shrink-0"
+                className="h-9 px-2.5 rounded-lg border border-[#BAC4BB] dark:border-[#37423B] bg-[#F3F5F2] dark:bg-[#191E1B] shadow-[inset_0_1px_0_rgba(255,255,255,0.65),inset_0_-1.5px_0_rgba(0,0,0,0.12),0_1.5px_2px_rgba(0,0,0,0.14)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.1),inset_0_-1.5px_0_rgba(0,0,0,0.38),0_1.5px_2px_rgba(0,0,0,0.28)] text-slate-900 dark:text-[#DEC37E] font-black text-[11px] tracking-widest uppercase shrink-0"
               >
                 MAKER
               </button>
@@ -284,13 +281,6 @@ export const EditorShell: React.FC<{ store: MakerStore }> = ({ store }) => {
                 >
                   STORY
                 </button>
-                {store.selectedTab === 'world' && (
-                  <span
-                    className={`h-9 px-2 rounded-lg inline-flex items-center justify-center text-[10.5px] uppercase tracking-wider font-black ${SLIM_TAB_BASE} ${EMBOSSED_TAB_YELLOW}`}
-                  >
-                    World Map
-                  </span>
-                )}
                 {PRIMARY_STAGE_TABS.map((tab) => {
                   const active = store.selectedTab === tab.id;
                   const shortLabel = tab.id === 'character' ? 'Char' : tab.title;
@@ -425,8 +415,6 @@ export const EditorShell: React.FC<{ store: MakerStore }> = ({ store }) => {
                           const defaultCat: LoadSaveHubCategory =
                             store.selectedTab === 'story'
                               ? 'animation'
-                              : store.selectedTab === 'world'
-                              ? 'world'
                               : store.selectedTab === 'character'
                               ? 'character'
                               : 'project';
@@ -450,7 +438,7 @@ export const EditorShell: React.FC<{ store: MakerStore }> = ({ store }) => {
             )}
           </header>
         ) : (
-        <header className="shrink-0 bg-[#E6EBE4] dark:bg-[#0E110F] border-b border-[#BAC4BB] dark:border-[#2C352F] pl-[max(0.5rem,env(safe-area-inset-left))] pr-[max(0.5rem,env(safe-area-inset-right))] sm:px-3 pt-[max(0.25rem,env(safe-area-inset-top))] pb-1.5 sm:py-1.5 flex items-center justify-between gap-1.5 sm:gap-2 z-30 overflow-hidden">
+        <header className="shrink-0 bg-[#DDE6DC] dark:bg-[#1E2C23] border-b border-[#9CAE9E] dark:border-[#090C0A] shadow-[inset_3px_4px_10px_rgba(0,0,0,0.13),inset_-2px_-2px_6px_rgba(255,255,255,0.28)] dark:shadow-[inset_4px_5px_12px_rgba(0,0,0,0.62),inset_-1px_-1px_0_rgba(155,194,172,0.08)] pl-[max(0.5rem,env(safe-area-inset-left))] pr-[max(0.5rem,env(safe-area-inset-right))] sm:px-3 pt-[max(0.25rem,env(safe-area-inset-top))] pb-1.5 sm:py-1.5 flex items-center justify-between gap-1.5 sm:gap-2 z-30 overflow-hidden">
           {/* Left: Word-only MAKER Logo */}
           <div className="flex items-center gap-1.5 shrink-0 min-w-0">
             <button
@@ -458,7 +446,7 @@ export const EditorShell: React.FC<{ store: MakerStore }> = ({ store }) => {
               onClick={() => store.closeProject()}
               title="Maker — Saved Projects"
               aria-label="Maker — Saved Projects"
-              className="h-7 px-2.5 rounded-lg border border-[#BAC4BB] dark:border-[#2C352F] bg-[#F3F5F2] dark:bg-[#191E1B] hover:border-[#DEC37E]/70 text-slate-900 dark:text-[#DEC37E] font-black text-xs tracking-widest uppercase transition-colors shrink-0"
+              className="h-7 px-2.5 rounded-lg border border-[#BAC4BB] dark:border-[#37423B] bg-[#F3F5F2] dark:bg-[#191E1B] hover:border-[#DEC37E]/70 shadow-[inset_0_1px_0_rgba(255,255,255,0.65),inset_0_-1.5px_0_rgba(0,0,0,0.12),0_1.5px_2px_rgba(0,0,0,0.14)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.1),inset_0_-1.5px_0_rgba(0,0,0,0.38),0_1.5px_2px_rgba(0,0,0,0.28)] text-slate-900 dark:text-[#DEC37E] font-black text-xs tracking-widest uppercase transition-colors shrink-0"
             >
               MAKER
             </button>
@@ -484,14 +472,6 @@ export const EditorShell: React.FC<{ store: MakerStore }> = ({ store }) => {
                 >
                   STORY
                 </button>
-                {store.selectedTab === 'world' && (
-                  <span
-                    title="Full World Map Builder — click STORY to return to your scene"
-                    className={`h-7 px-2.5 rounded-lg inline-flex items-center justify-center text-[11px] uppercase tracking-wider font-bold ${SLIM_TAB_BASE} ${EMBOSSED_TAB_YELLOW}`}
-                  >
-                    World Map
-                  </span>
-                )}
                 {PRIMARY_STAGE_TABS.map((tab) => {
                   const active = store.selectedTab === tab.id;
                   return (
@@ -624,8 +604,6 @@ export const EditorShell: React.FC<{ store: MakerStore }> = ({ store }) => {
                   const defaultCat: LoadSaveHubCategory =
                     store.selectedTab === 'story'
                       ? 'defaultScene'
-                      : store.selectedTab === 'world'
-                      ? 'world'
                       : store.selectedTab === 'character'
                       ? 'character'
                       : 'project';
@@ -758,22 +736,6 @@ export const EditorShell: React.FC<{ store: MakerStore }> = ({ store }) => {
                 color: '#7FA992',
                 action: () => store.openTreeMaker(),
               },
-              {
-                label: 'Building Maker Kit',
-                desc: 'Modular walls, roofs & doors',
-                Icon: Box,
-                color: '#CF8B57',
-                action: () => {
-                  const targetLvlId = currentLevel?.id ?? store.selectedLevelID ?? 'level';
-                  store.setSelectedTab('world');
-                  if (store.worldEditorScope === 'worldMap') {
-                    store.enterWorldEditorScope(targetLvlId);
-                  }
-                  store.setWorldViewMode('3d');
-                  store.setActiveWorldDomain('buildings');
-                  store.setWorldTool('add');
-                },
-              },
             ].map((item) => {
               const Icon = item.Icon;
               return (
@@ -790,10 +752,8 @@ export const EditorShell: React.FC<{ store: MakerStore }> = ({ store }) => {
                     store.setShowingTextureStudio(false);
                     store.setShowingTerrainEditor(false);
                     store.setVertexPaintTarget(null);
-                    store.setShowingIdeas(false);
                     store.setShowingAssetVault(false);
                     store.setShowingPresets(false);
-                    store.setShowingPublish(false);
                     store.setAttributeModifierTarget(null);
                     store.setTreeMakerOpen(false);
                     store.setObjectMakerOpen(false);
@@ -827,22 +787,6 @@ export const EditorShell: React.FC<{ store: MakerStore }> = ({ store }) => {
             </div>
             {[
               {
-                label: 'FX Library (Bottom Dock)',
-                desc: 'Campfires, waterfalls & magic emitters',
-                Icon: Sparkles,
-                color: '#CF8B57',
-                action: () => {
-                  const targetLvlId = currentLevel?.id ?? store.selectedLevelID ?? 'level';
-                  store.setSelectedTab('world');
-                  if (store.worldEditorScope === 'worldMap') {
-                    store.enterWorldEditorScope(targetLvlId);
-                  }
-                  store.setWorldViewMode('3d');
-                  store.setActiveWorldDomain('particleFx');
-                  store.setShowingFxLibrary(true);
-                },
-              },
-              {
                 label: 'Post FX & Lighting',
                 desc: 'Bloom glow, vignette & tone mapping',
                 Icon: Film,
@@ -855,7 +799,6 @@ export const EditorShell: React.FC<{ store: MakerStore }> = ({ store }) => {
                 Icon: CloudSun,
                 color: '#78AFC9',
                 action: () => {
-                  store.setSelectedTab('world');
                   store.setShowingAtmosphereDrawer(true);
                 },
               },
@@ -904,10 +847,8 @@ export const EditorShell: React.FC<{ store: MakerStore }> = ({ store }) => {
                     store.setShowingTextureStudio(false);
                     store.setShowingTerrainEditor(false);
                     store.setVertexPaintTarget(null);
-                    store.setShowingIdeas(false);
                     store.setShowingAssetVault(false);
                     store.setShowingPresets(false);
-                    store.setShowingPublish(false);
                     store.setAttributeModifierTarget(null);
                     store.setTreeMakerOpen(false);
                     store.setObjectMakerOpen(false);
@@ -1014,7 +955,6 @@ export const EditorShell: React.FC<{ store: MakerStore }> = ({ store }) => {
       <Profiler id={`EditorShell.Stage.${store.selectedTab}`} onRender={onEditorProfilerRender}>
         <div className="flex-1 min-h-0 overflow-hidden">
           {store.selectedTab === 'story' && <StoryStage store={store} />}
-          {store.selectedTab === 'world' && <WorldStage store={store} />}
           {store.selectedTab === 'character' && (
             <CharacterMakerModal
               store={store}
@@ -1033,20 +973,12 @@ export const EditorShell: React.FC<{ store: MakerStore }> = ({ store }) => {
         {store.showingAtmosphereDrawer && <AtmosphereDrawer store={store} />}
         {store.attributeModifierTarget !== null && <EntityAttributeModal store={store} />}
 
-        {store.showingIdeas && (
-          <IdeasModal store={store} onClose={() => store.setShowingIdeas(false)} />
-        )}
-
         {store.showingAssetVault && (
           <AssetVaultModal store={store} onClose={() => store.setShowingAssetVault(false)} />
         )}
 
         {store.showingPresets && (
           <SavePresetsModal store={store} onClose={() => store.setShowingPresets(false)} />
-        )}
-
-        {store.showingPublish && (
-          <PublishModal store={store} onClose={() => store.setShowingPublish(false)} />
         )}
 
         {store.showingSkybox && (

@@ -19,6 +19,8 @@ export type StoryMaterialFinish =
 
 export interface StoryCameraItem {
   id: string;
+  /** Optional StoryWorldLocation.id this camera belongs to (undefined = primary world) */
+  worldId?: string;
   name: string;
   position: [number, number, number];
   target: [number, number, number];
@@ -40,6 +42,8 @@ export interface StoryCameraItem {
 
 export interface StoryLightItem {
   id: string;
+  /** Optional StoryWorldLocation.id this light belongs to (undefined = primary world) */
+  worldId?: string;
   name: string;
   kind: 'directional' | 'point';
   color: string;
@@ -448,6 +452,8 @@ export interface StoryLookSettings {
 
 export interface StorySceneKeyframe {
   id: string;
+  /** Optional StoryWorldLocation.id this keyframe belongs to (undefined = primary world) */
+  worldId?: string;
   time: number; // normalized 0..1 of scene duration
   kind?: 'transform' | 'pose' | 'face';
   holdPose?: boolean;
@@ -471,6 +477,8 @@ export type StoryCameraEase = 'smooth' | 'linear' | 'hold';
 
 export interface StoryCameraLookCue {
   id: string;
+  /** Optional StoryWorldLocation.id this cue belongs to (undefined = primary world) */
+  worldId?: string;
   time: number; // 0..1 normalized
   kind: 'camera' | 'look';
   label: string;
@@ -486,6 +494,8 @@ export interface StoryCameraLookCue {
 
 export interface StoryBeatMarker {
   id: string;
+  /** Optional StoryWorldLocation.id this beat marker belongs to (undefined = primary world) */
+  worldId?: string;
   time: number; // 0..1 normalized
   name: string;
   cameraId?: string | null;

@@ -181,6 +181,7 @@ export function useStoryMotionMixerActions({
       const isLoco = isLocomotionSlot(step.slot);
       const withSpan: StoryMotionChainStep = {
         ...step,
+        ...(sceneState.activeStoryWorldId ? { worldId: step.worldId ?? sceneState.activeStoryWorldId } : {}),
         startTime,
         durationNorm,
         speed: def?.speed ?? step.speed,

@@ -163,7 +163,7 @@ const SymbolButton: React.FC<{
 };
 
 const ThickDivider: React.FC = () => (
-  <div aria-hidden="true" className="w-px h-4 bg-black/[0.12] dark:bg-white/[0.1] mx-1.5 shrink-0" />
+  <div aria-hidden="true" className="w-px h-4 bg-black/[0.15] dark:bg-[#9BC2AC]/18 mx-1.5 shrink-0" />
 );
 
 const ViewLetterGlyph: React.FC<{ letter: StoryViewAngle | '3D' }> = ({ letter }) => (
@@ -334,8 +334,8 @@ export const StoryToolbar: React.FC<StoryToolbarProps> = ({
       aria-label="Story Studio Tools"
       className={
         isPhoneViewport
-          ? 'shrink-0 h-12 min-w-max px-2.5 bg-[#E7ECE5] dark:bg-[#0E110F] flex items-center justify-between gap-2 select-none z-20'
-          : 'shrink-0 h-11 px-3 bg-[#E7ECE5] dark:bg-[#0E110F] border-b border-[#BAC4BB] dark:border-[#2C352F] flex items-center justify-between gap-2 select-none z-20'
+          ? 'shrink-0 h-12 min-w-max px-2.5 bg-[#DDE6DC] dark:bg-[#1E2C23] flex items-center justify-between gap-2 select-none z-20'
+          : 'shrink-0 h-11 px-3 bg-[#DDE6DC] dark:bg-[#1E2C23] border-b border-[#9CAE9E] dark:border-[#090C0A] shadow-[inset_3px_4px_10px_rgba(0,0,0,0.13),inset_-2px_-2px_6px_rgba(255,255,255,0.28)] dark:shadow-[inset_4px_5px_12px_rgba(0,0,0,0.62),inset_-1px_-1px_0_rgba(155,194,172,0.08)] flex items-center justify-between gap-2 select-none z-20'
       }
     >
       <div
@@ -741,7 +741,7 @@ export const StoryToolbar: React.FC<StoryToolbarProps> = ({
       </div>
 
       {/* Right-aligned New Story +, Tips Toggle, Render Settings & Play Show Preview Buttons */}
-      <div className="shrink-0 flex items-center gap-2 pl-2 border-l border-black/[0.09] dark:border-white/[0.08]">
+      <div className="shrink-0 flex items-center gap-2 pl-2 border-l border-black/[0.12] dark:border-[#9BC2AC]/18">
         {onStartNewStory && (
           <button
             type="button"

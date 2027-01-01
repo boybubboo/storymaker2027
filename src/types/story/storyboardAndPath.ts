@@ -18,6 +18,7 @@ import {
   type StoryLookSettings,
 } from './lookAndRender';
 import type { StorySceneItem } from './sceneAndRig';
+import type { WorldMapData } from '../maker';
 
 export type StoryPinAnchorPart = 'butt' | 'hips' | 'feet';
 
@@ -347,6 +348,35 @@ export interface StoryStageSenseConfig {
   overrides?: Record<string, StoryStageSenseOverride>;
 }
 
+export interface StoryWorldLocation {
+  id: string;
+  name: string;
+  /** Dedicated GameLevel.id storing this world's 3D terrain, scatter, water, roads, and caves */
+  levelId: string;
+  /** World half-extent in meters (e.g. 160 = 320m across, 240 = 480m, 400 = 800m, 640 = 1280m) */
+  worldRadius: number;
+  /** 2D bird's-eye landmass mask used to paint & regenerate this world inside Story */
+  worldMap?: WorldMapData;
+  accentColor: string;
+  thumbnailDataUrl?: string;
+  createdAt: string;
+  updatedAt: string;
+  /** Per-world atmosphere/lighting/vista snapshot restored when cutting back to this world */
+  look?: StoryLookSettings;
+  studioCamera?: StoryStudioCameraPose;
+  worldImported?: boolean;
+  activeCameraId?: string;
+}
+
+export interface StoryWorldCut {
+  id: string;
+  worldId: string;
+  /** Normalized 0..1 position along the story timeline where this world setting takes over */
+  time: number;
+  label?: string;
+  transition?: 'cut' | 'dissolve';
+}
+
 export interface StorySceneState {
   cameras: StoryCameraItem[];
   lights: StoryLightItem[];
@@ -355,6 +385,14 @@ export interface StorySceneState {
   studioCamera?: StoryStudioCameraPose;
   items: StorySceneItem[];
   worldImported: boolean;
+  /** Multi-world settings/locations belonging to this story (e.g. Forest Glade, The Stream, Bear Cave) */
+  storyWorlds?: StoryWorldLocation[];
+  /** Currently active world setting ID in the Scene panel & 3D viewport */
+  activeStoryWorldId?: string;
+  /** Timeline cuts switching non-linearly between saved worlds during Play All movie playback */
+  worldCuts?: StoryWorldCut[];
+  /** Whether the timeline shows only the active world's tracks/clips or all worlds at once */
+  timelineWorldFilter?: 'activeWorld' | 'allWorlds';
   showGrid: boolean;
   showCameraIcons?: boolean;
   showLightIcons?: boolean;
@@ -382,6 +420,8 @@ export interface StorySceneState {
 
 export interface StoryLightShaft {
   id: string;
+  /** Optional saved StoryWorldLocation.id this shaft belongs to (undefined = primary world) */
+  worldId?: string;
   name: string;
   enabled: boolean;
   /** Prevent accidental 3D gizmo movement in viewport */
@@ -464,6 +504,7 @@ export function createDefaultStoryLightShaft(
 export type StoryTimelineTrackCategory = 'camLook' | 'audio' | 'character' | 'emotions' | 'prop';
 
 export interface StoryTimelineVisibleTracks {
+  hideEmpty?: boolean;
   camLook?: boolean;
   audio?: boolean;
   character?: boolean;
@@ -734,10 +775,7 @@ export function createDefaultStoryScene(): StorySceneState {
     timelineZoom: 1,
     smoothPathStrength: 0.35,
     timelineVisibleTracks: {
-      camLook: true,
-      audio: true,
-      character: true,
-      prop: true,
+      hideEmpty: true,
     },
     cameraLookCues: [],
     beats: [

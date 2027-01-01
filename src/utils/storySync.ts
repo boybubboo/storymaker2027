@@ -247,19 +247,6 @@ export function describeStorySyncAvailability(opts: {
     };
   }
 
-  if (selectedTab === 'world') {
-    const worldActive = isWorldLevelActiveInStory(scene, level, storyWorldBridge);
-    const landName = level?.name || 'Landscape';
-    return {
-      isActiveInStory: worldActive,
-      kind: 'world',
-      targetLabel: landName,
-      buttonTitle: worldActive
-        ? `Sync "${landName}" landscape & trees back to Story Mode`
-        : `"${landName}" isn't active in Story Mode yet — click to check or import`,
-    };
-  }
-
   if (selectedTab === 'character') {
     const heroAssetId = project?.heroCustomAssetId ?? null;
     const label = project?.heroName ?? 'Character';

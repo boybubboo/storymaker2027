@@ -323,10 +323,25 @@ export function migrateProject(proj: GameProject): GameProject {
       ? ensureWorldMapForProject({ ...proj, levels, worldMap: hydratedWorldMap })
       : hydratedWorldMap;
 
+  const hydratedStoryScene = proj.storyScene?.storyWorlds?.length
+    ? {
+        ...proj.storyScene,
+        storyWorlds: proj.storyScene.storyWorlds.map((w) =>
+          w.worldMap
+            ? {
+                ...w,
+                worldMap: hydrateWorldMapFromStorage(w.worldMap) ?? w.worldMap,
+              }
+            : w
+        ),
+      }
+    : proj.storyScene;
+
   return {
     ...proj,
     levels,
     hud,
+    ...(hydratedStoryScene ? { storyScene: hydratedStoryScene } : {}),
     ...(upgradedWorldMap ? { worldMap: upgradedWorldMap } : {}),
   };
 }

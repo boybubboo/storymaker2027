@@ -298,7 +298,7 @@ export const StoryCurveEditor: React.FC<StoryCurveEditorProps> = ({
   return (
     <div className="flex-1 min-h-0 flex flex-col bg-[#E7ECE5] dark:bg-[#0E110F] overflow-hidden">
       {/* Top Bar: Presets + Cleanup Tools + Channel Toggles + Fit View */}
-      <div className="shrink-0 px-3 py-1.5 bg-[#DCE3DA] dark:bg-[#141916] border-b border-[#BAC4BB] dark:border-[#2C352F] flex flex-wrap items-center justify-between gap-2">
+      <div className="shrink-0 px-3 py-1.5 bg-[#DDE6DC] dark:bg-[#1E2C23] border-b border-[#9CAE9E] dark:border-[#090C0A] shadow-[inset_3px_4px_10px_rgba(0,0,0,0.13),inset_-2px_-2px_6px_rgba(255,255,255,0.28)] dark:shadow-[inset_4px_5px_12px_rgba(0,0,0,0.62),inset_-1px_-1px_0_rgba(155,194,172,0.08)] flex flex-wrap items-center justify-between gap-2">
         {/* Left: One-Click Curve Presets & Cleanup Tools */}
         <div className="flex flex-wrap items-center gap-1.5">
           <div className="inline-flex items-center rounded-xl bg-[#E7ECE5] dark:bg-[#0E110F] border border-[#BAC4BB] dark:border-[#2C352F] p-0.5 gap-0.5">
@@ -443,15 +443,15 @@ export const StoryCurveEditor: React.FC<StoryCurveEditorProps> = ({
       {/* Main Split: Left Animated Bones/Channels Sidebar + Right Shared Ruler & Curve Canvas */}
       <div className="flex-1 min-h-0 flex overflow-hidden">
         {/* Left Sidebar: Animated Bones / Channels Only */}
-        <div className="w-42 sm:w-46 shrink-0 border-r-2 border-[#BAC4BB] dark:border-[#2C352F] bg-[#DCE3DA] dark:bg-[#141916] flex flex-col min-h-0">
-          <div className="h-7 px-2.5 border-b border-[#BAC4BB] dark:border-[#2C352F] flex items-center justify-between text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-[#9AA39C] shrink-0">
+        <div className="w-42 sm:w-46 shrink-0 border-r border-[#9CAE9E] dark:border-[#090C0A] bg-[#CFD9CE] dark:bg-[#0B0E0C] shadow-[2px_0_6px_rgba(0,0,0,0.08)] dark:shadow-[2px_0_8px_rgba(0,0,0,0.45)] flex flex-col min-h-0 z-10">
+          <div className="h-9 px-2.5 bg-gradient-to-b from-[#E6ECE4] to-[#D8E0D6] dark:from-[#1B221D] dark:to-[#131815] border-b border-[#9CAE9E] dark:border-[#090C0A] shadow-[inset_0_1px_0_rgba(255,255,255,0.65),0_2px_4px_rgba(0,0,0,0.09)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_2px_6px_rgba(0,0,0,0.45)] flex items-center justify-between text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-[#9CB0A1] shrink-0">
             <span>Channels</span>
             <span className="truncate max-w-[70px] text-right text-[#856A28] dark:text-[#DEC37E]">
               {activeLayer?.name ?? 'Base'}
             </span>
           </div>
 
-          <div className="flex-1 min-h-0 overflow-y-auto maker-scroll p-1.5 space-y-1">
+          <div className="flex-1 min-h-0 overflow-y-auto maker-scroll p-1.5 space-y-1.5">
             {animatedBones.length === 0 ? (
               <div className="p-2.5 rounded-xl border border-dashed border-[#BAC4BB] dark:border-[#2C352F] text-[11px] text-slate-600 dark:text-[#9AA39C] leading-relaxed">
                 No animated keys on this layer yet. Move a joint or transform with Auto-Key or + Key.
@@ -467,8 +467,8 @@ export const StoryCurveEditor: React.FC<StoryCurveEditorProps> = ({
                     title="Click to isolate · Shift/Ctrl-click to compare"
                     className={`w-full px-2.5 py-1.5 rounded-lg border text-left flex items-center justify-between gap-1.5 text-xs font-bold transition-colors ${
                       isSel
-                        ? 'bg-[#DEC37E]/20 border-[#DEC37E] text-slate-900 dark:text-[#EDE2C4]'
-                        : 'bg-[#F3F5F2]/80 dark:bg-[#161A17] border-[#BAC4BB] dark:border-[#2C352F] text-slate-700 dark:text-[#D5DCD6] hover:border-[#DEC37E]/60'
+                        ? 'bg-gradient-to-b from-[#ECE0BE] to-[#DFCFA2] dark:from-[#2B2619] dark:to-[#1F1B12] border-[#DEC37E] text-slate-900 dark:text-[#EDE2C4] shadow-[inset_0_1px_0_rgba(255,255,255,0.45),0_1px_3px_rgba(0,0,0,0.22)] dark:shadow-[inset_0_1px_0_rgba(255,244,210,0.16),0_2px_4px_rgba(0,0,0,0.45)]'
+                        : 'bg-gradient-to-b from-[#EEF2EC] to-[#DCE3DA] dark:from-[#1D241F] dark:to-[#141916] border-[#B6C3B7] dark:border-[#2C3730] text-slate-700 dark:text-[#D5DCD6] hover:border-[#DEC37E]/60 shadow-[inset_0_1px_0_rgba(255,255,255,0.7),0_1px_2px_rgba(0,0,0,0.08)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_1.5px_3px_rgba(0,0,0,0.4)]'
                     }`}
                   >
                     <span className="flex items-center gap-1.5 min-w-0 truncate">
@@ -488,70 +488,87 @@ export const StoryCurveEditor: React.FC<StoryCurveEditorProps> = ({
           </div>
         </div>
 
-        {/* Scrollable Zoomed Shared Ruler + Bezier Curve Canvas */}
-        <div
-          ref={scrollWrapRef}
-          className="flex-1 min-w-0 overflow-x-auto overflow-y-hidden maker-scroll relative bg-[#0E110F]"
-        >
+        {/* Scrollable Zoomed Shared Ruler + Bezier Curve Canvas wrapped in Inset-Well Bezel */}
+        <div className="flex-1 min-w-0 relative flex overflow-hidden">
           <div
-            style={{ width: `${zoom * 100}%` }}
-            className="h-full flex flex-col relative min-w-full"
+            aria-hidden="true"
+            className="pointer-events-none absolute top-9 left-0 right-0 bottom-0 z-20 shadow-[inset_4px_5px_11px_rgba(0,0,0,0.14),inset_-2px_-2px_6px_rgba(255,255,255,0.28)] dark:shadow-[inset_5px_6px_14px_rgba(0,0,0,0.6),inset_-1px_-1px_0_rgba(155,194,172,0.08)]"
+          />
+          <div
+            ref={scrollWrapRef}
+            className="flex-1 min-w-0 overflow-x-auto overflow-y-hidden maker-scroll relative bg-[#DDE6DC] dark:bg-[#1E2C23]"
           >
-            {/* Shared Time Ruler (Synced with TIMELINE) */}
             <div
-              onPointerDown={(e) => {
-                if (e.button !== 0) return;
-                e.currentTarget.setPointerCapture(e.pointerId);
-                dragRef.current = { mode: 'scrub' };
-                const rect = e.currentTarget.getBoundingClientRect();
-                onScrub(clampNum((e.clientX - rect.left) / Math.max(1, rect.width), 0, 1));
-              }}
-              onPointerMove={(e) => {
-                const d = dragRef.current;
-                if (!d || d.mode !== 'scrub' || e.buttons !== 1) return;
-                const rect = e.currentTarget.getBoundingClientRect();
-                onScrub(clampNum((e.clientX - rect.left) / Math.max(1, rect.width), 0, 1));
-              }}
-              onPointerUp={(e) => {
-                if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-                  e.currentTarget.releasePointerCapture(e.pointerId);
-                }
-                dragRef.current = null;
-              }}
-              className="h-7 shrink-0 bg-[#DCE3DA] dark:bg-[#141916] border-b border-[#BAC4BB] dark:border-[#2C352F] relative cursor-ew-resize select-none touch-none"
+              style={{ width: `${zoom * 100}%` }}
+              className="h-full flex flex-col relative min-w-full"
             >
-              {rulerTicks.map((t, i) => (
-                <div
-                  key={i}
-                  style={{ left: `${t.norm * 100}%` }}
-                  className="absolute top-0 bottom-0 pointer-events-none"
-                >
+              {/* Shared Time Ruler (Synced with TIMELINE) */}
+              <div
+                onPointerDown={(e) => {
+                  if (e.button !== 0) return;
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  dragRef.current = { mode: 'scrub' };
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  onScrub(clampNum((e.clientX - rect.left) / Math.max(1, rect.width), 0, 1));
+                }}
+                onPointerMove={(e) => {
+                  const d = dragRef.current;
+                  if (!d || d.mode !== 'scrub' || e.buttons !== 1) return;
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  onScrub(clampNum((e.clientX - rect.left) / Math.max(1, rect.width), 0, 1));
+                }}
+                onPointerUp={(e) => {
+                  if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                    e.currentTarget.releasePointerCapture(e.pointerId);
+                  }
+                  dragRef.current = null;
+                }}
+                className="h-9 shrink-0 bg-gradient-to-b from-[#E6ECE4] to-[#D8E0D6] dark:from-[#1B221D] dark:to-[#131815] border-b border-[#9CAE9E] dark:border-[#090C0A] shadow-[inset_0_1px_0_rgba(255,255,255,0.65),0_2px_5px_rgba(0,0,0,0.12)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_3px_7px_rgba(0,0,0,0.48)] relative cursor-ew-resize select-none touch-none z-20"
+              >
+                {rulerTicks.map((t, i) => (
                   <div
-                    className={`w-px ${
-                      t.major ? 'h-3 bg-[#7E8980] dark:bg-[#3A453D]' : 'h-2 bg-[#7E8980]/60 dark:bg-[#3A453D]/60'
-                    }`}
-                  />
-                  <span className="absolute top-3 left-1 text-[10px] font-mono tabular-nums text-slate-700 dark:text-[#9AA39C] whitespace-nowrap">
-                    {t.label}
-                  </span>
-                </div>
-              ))}
+                    key={i}
+                    style={{ left: `${t.norm * 100}%` }}
+                    className="absolute top-0 bottom-0 pointer-events-none"
+                  >
+                    <div
+                      className={`absolute bottom-0 w-px ${
+                        t.major ? 'h-2.5 bg-[#6E7D71] dark:bg-[#49594D]' : 'h-1.5 bg-[#6E7D71]/55 dark:bg-[#49594D]/55'
+                      }`}
+                    />
+                    <span
+                      className={`absolute bottom-1 text-[10px] font-mono tabular-nums text-slate-700 dark:text-[#9CB0A1] whitespace-nowrap leading-none ${
+                        t.norm >= 0.98 ? '-translate-x-full pr-1' : 'left-1'
+                      }`}
+                    >
+                      {t.label}
+                    </span>
+                  </div>
+                ))}
 
-              {beats.map((beat) => (
-                <button
-                  key={beat.id}
-                  type="button"
-                  style={{ left: `${beat.time * 100}%` }}
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onClick={() => onJumpToBeat(beat)}
-                  title={`Beat: ${beat.name}`}
-                  className="absolute top-0.5 -translate-x-1/2 px-1.5 py-0.5 rounded text-[10px] font-extrabold inline-flex items-center gap-0.5 bg-[#1B2A21] text-[#8BB59D] border border-[#5A8770] z-20"
-                >
-                  <Flag size={8} />
-                  <span className="max-w-[64px] truncate">{beat.name}</span>
-                </button>
-              ))}
-            </div>
+                {beats.map((beat) => {
+                  const alignClass =
+                    beat.time <= 0.03
+                      ? 'translate-x-1'
+                      : beat.time >= 0.97
+                      ? '-translate-x-[calc(100%+4px)]'
+                      : '-translate-x-1/2';
+                  return (
+                    <button
+                      key={beat.id}
+                      type="button"
+                      style={{ left: `${beat.time * 100}%` }}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={() => onJumpToBeat(beat)}
+                      title={`Beat: ${beat.name}`}
+                      className={`absolute top-1 ${alignClass} px-1.5 py-0.5 rounded-md text-[10px] font-black inline-flex items-center gap-0.5 bg-[#1D2D23] text-[#98C2AA] border border-[#5A8770] shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_1.5px_2px_rgba(0,0,0,0.35)] z-20 cursor-pointer`}
+                    >
+                      <Flag size={8} />
+                      <span className="max-w-[72px] truncate">{beat.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
 
             {/* Dark Curve Canvas */}
             <div
@@ -648,7 +665,7 @@ export const StoryCurveEditor: React.FC<StoryCurveEditorProps> = ({
                 }
                 dragRef.current = null;
               }}
-              className="flex-1 min-h-0 relative select-none touch-none overflow-hidden"
+              className="flex-1 min-h-0 relative select-none touch-none overflow-hidden shadow-[inset_0_2px_10px_rgba(0,0,0,0.06)] dark:shadow-[inset_0_2px_12px_rgba(0,0,0,0.34)]"
             >
               <svg
                 width={canvasSize.width}
@@ -666,13 +683,14 @@ export const StoryCurveEditor: React.FC<StoryCurveEditorProps> = ({
                         y1={y}
                         x2={canvasSize.width}
                         y2={y}
-                        stroke="#1E2420"
+                        stroke="#5A8770"
+                        strokeOpacity={0.2}
                         strokeWidth={1}
                       />
                       <text
                         x={6}
                         y={y - 3}
-                        fill="#7E8980"
+                        fill="#89A493"
                         fontSize={9}
                         fontFamily="monospace"
                       >
@@ -689,7 +707,8 @@ export const StoryCurveEditor: React.FC<StoryCurveEditorProps> = ({
                     y1={valToY(0)}
                     x2={canvasSize.width}
                     y2={valToY(0)}
-                    stroke="#323B35"
+                    stroke="#5A8770"
+                    strokeOpacity={0.42}
                     strokeWidth={1.2}
                     strokeDasharray="4 4"
                   />
@@ -703,7 +722,8 @@ export const StoryCurveEditor: React.FC<StoryCurveEditorProps> = ({
                     y1={0}
                     x2={t.norm * canvasSize.width}
                     y2={canvasSize.height}
-                    stroke={t.major ? '#1E2420' : '#151917'}
+                    stroke="#5A8770"
+                    strokeOpacity={t.major ? 0.22 : 0.09}
                     strokeWidth={1}
                   />
                 ))}
@@ -949,12 +969,48 @@ export const StoryCurveEditor: React.FC<StoryCurveEditorProps> = ({
               </svg>
             </div>
 
-            {/* Playhead Scrubber Needle Synced with TIMELINE */}
+            {/* Friendlier 3px Playhead Scrubber + Top-Down Arrow Cap Synced with TIMELINE */}
             <div
-              style={{ left: `${playhead * 100}%` }}
-              className="absolute top-0 bottom-0 w-0.5 bg-[#DEC37E] -translate-x-1/2 pointer-events-none z-30"
+              style={{
+                left: `clamp(1.5px, ${playhead * 100}%, calc(100% - 1.5px))`,
+              }}
+              className="absolute top-3 bottom-0 w-[3px] rounded-b-full bg-gradient-to-r from-[#F0DB9E] via-[#DEC37E] to-[#BFA258] -translate-x-1/2 shadow-[0_0_8px_rgba(222,195,126,0.45),0_0_0_0.5px_rgba(27,29,25,0.5)] pointer-events-none z-30"
+            />
+            <div
+              style={{
+                left: `clamp(8px, ${playhead * 100}%, calc(100% - 8px))`,
+              }}
+              className="absolute top-0 -translate-x-1/2 pointer-events-none z-30"
             >
-              <div className="w-3 h-3 rounded-full bg-[#DEC37E] border-2 border-[#1B1D19] -translate-x-[5px] -translate-y-0.5" />
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 16 16"
+                fill="none"
+                aria-hidden="true"
+                className="drop-shadow-[0_2px_3px_rgba(0,0,0,0.48)]"
+              >
+                <path
+                  d="M2.5 1H13.5C14.3284 1 15 1.67157 15 2.5V7.1C15 7.7 14.72 8.27 14.24 8.63L8.6 14.45C8.27 14.79 7.73 14.79 7.4 14.45L1.76 8.63C1.28 8.27 1 7.7 1 7.1V2.5C1 1.67157 1.67157 1 2.5 1Z"
+                  fill="#DEC37E"
+                  stroke="#1B1D19"
+                  strokeWidth="1.25"
+                />
+                <path
+                  d="M2.5 2.2H13.5"
+                  stroke="#F7E8BD"
+                  strokeWidth="1.2"
+                  strokeLinecap="round"
+                />
+                <path
+                  d="M5.5 5.6L8 8.3L10.5 5.6"
+                  stroke="#3E3214"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </div>
             </div>
           </div>
         </div>

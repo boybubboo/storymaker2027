@@ -18,6 +18,8 @@ export interface StoryVoiceTake {
 export interface StorySpeechTrackClip {
   id: string;
   characterId: string;
+  /** Optional StoryWorldLocation.id this speech clip belongs to (undefined = primary world) */
+  worldId?: string;
   name: string;
   source: StoryVoiceSourceKind;
   /** Audio clip stored in Audio Vault (present when audio is inserted) */

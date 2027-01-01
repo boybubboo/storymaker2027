@@ -89,7 +89,13 @@ export function useStoryLightShaftAndSpringBones({
       updateStoryScene(
         (prev) => ({
           ...prev,
-          lightShafts: [...(prev.lightShafts ?? []), newShaft],
+          lightShafts: [
+            ...(prev.lightShafts ?? []),
+            {
+              ...newShaft,
+              ...(prev.activeStoryWorldId ? { worldId: prev.activeStoryWorldId } : {}),
+            },
+          ],
         }),
         { label: 'Add Light Shaft' }
       );
@@ -118,7 +124,13 @@ export function useStoryLightShaftAndSpringBones({
     updateStoryScene(
       (prev) => ({
         ...prev,
-        lightShafts: [...(prev.lightShafts ?? []), newShaft],
+        lightShafts: [
+          ...(prev.lightShafts ?? []),
+          {
+            ...newShaft,
+            ...(prev.activeStoryWorldId ? { worldId: prev.activeStoryWorldId } : {}),
+          },
+        ],
       }),
       { label: 'Add Light Shaft' }
     );

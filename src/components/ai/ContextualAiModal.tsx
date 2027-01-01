@@ -1236,7 +1236,7 @@ export const ContextualAiPanel: React.FC<ContextualAiPanelProps> = ({
     else if (targetContext === 'creature') store.openMonsterMaker();
     else if (targetContext === 'story') store.setSelectedTab('story');
     else if (targetContext === 'motion') store.openMotionStudio(undefined, 'rig');
-    else if (targetContext === 'world') store.setSelectedTab('world');
+    else if (targetContext === 'world') store.setSelectedTab('story');
     else if (targetContext === 'audio') store.setSelectedTab('audio');
   };
 

@@ -143,7 +143,6 @@ export const WorldEntityBuildingPanel: React.FC<WorldInspectorPanelContext> = ({
     ? store.customAssets.find((a) => a.id === currentProject.heroCustomAssetId) ?? null
     : null;
   const heroBp =
-    store.playFromPoint ??
     currentLevel.startPoint ??
     (envType === 'sideScroller' ? { x: 0.1, y: 0.5 } : { x: 0.14, y: 0.8 });
   const [heroWorldX, heroWorldZ] = levelBoardToWorld(currentLevel, heroBp);

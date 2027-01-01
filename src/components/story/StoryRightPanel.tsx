@@ -1397,7 +1397,7 @@ export const StoryRightPanel: React.FC<StoryRightPanelProps> = ({
       }
     >
       {/* Contextual Inspector Header */}
-      <div className="px-3.5 py-3 border-b border-[#BAC4BB] dark:border-[#2C352F] bg-[#E7ECE5] dark:bg-[#0E110F] flex items-center justify-between gap-2.5 shrink-0">
+      <div className="relative z-20 px-3.5 py-3 border-b border-[#BAC4BB] dark:border-[#2C352F] bg-[#E7ECE5] dark:bg-[#0E110F] shadow-[0_2px_6px_rgba(0,0,0,0.08)] dark:shadow-[0_3px_8px_rgba(0,0,0,0.45)] flex items-center justify-between gap-2.5 shrink-0">
         <div className="flex items-center gap-3 min-w-0 flex-1">
           <span className="w-9 h-9 rounded-xl bg-[#DEC37E]/20 border border-[#DEC37E]/50 flex items-center justify-center text-[#856A28] dark:text-[#DEC37E] shrink-0">
             <SlidersHorizontal size={20} strokeWidth={2.6} />
@@ -1420,7 +1420,7 @@ export const StoryRightPanel: React.FC<StoryRightPanelProps> = ({
 
       {/* Contextual Sub-tool Breadcrumbs & Designer Jump Links */}
       {hasJumpLinks && (
-        <div className="px-3 py-1.5 border-b border-[#BAC4BB]/80 dark:border-[#2C352F]/80 bg-[#E0E5DC]/80 dark:bg-[#121614] flex items-center gap-2 overflow-x-auto maker-scroll shrink-0">
+        <div className="relative z-20 px-3 py-1.5 border-b border-[#BAC4BB]/80 dark:border-[#2C352F]/80 bg-[#E0E5DC]/95 dark:bg-[#121614] shadow-[0_2px_5px_rgba(0,0,0,0.07)] dark:shadow-[0_2px_6px_rgba(0,0,0,0.38)] flex items-center gap-2 overflow-x-auto maker-scroll shrink-0">
           <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400 shrink-0">
             Tools:
           </span>
@@ -1433,7 +1433,7 @@ export const StoryRightPanel: React.FC<StoryRightPanelProps> = ({
         <div
           role="tablist"
           aria-label="Character Modify Mode"
-          className="p-2 border-b border-[#BAC4BB] dark:border-[#2C352F] bg-[#E7ECE5]/70 dark:bg-[#0E110F] grid grid-cols-3 gap-1.5 shrink-0"
+          className="relative z-20 p-2 border-b border-[#BAC4BB] dark:border-[#2C352F] bg-[#E7ECE5]/95 dark:bg-[#0E110F] shadow-[0_2px_6px_rgba(0,0,0,0.08)] dark:shadow-[0_3px_8px_rgba(0,0,0,0.45)] grid grid-cols-3 gap-1.5 shrink-0"
         >
           {(
             [
@@ -1462,17 +1462,23 @@ export const StoryRightPanel: React.FC<StoryRightPanelProps> = ({
         </div>
       )}
 
-      <div
-        className={
-          !faceStudioActive &&
-          (resolvedContext?.kind === 'motionPreset' ||
-            resolvedContext?.kind === 'actionDesigner' ||
-            resolvedContext?.kind === 'gestureDesigner' ||
-            (resolvedContext?.kind === 'asset' && resolvedContext.asset.kind === 'animation'))
-            ? 'flex-1 min-h-0 flex flex-col overflow-hidden'
-            : 'flex-1 min-h-0 overflow-y-auto maker-scroll p-3 space-y-3'
-        }
-      >
+      {/* Inset Forest-Green Bed behind the Dark Inspector Cards */}
+      <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden bg-[#DDE6DC] dark:bg-[#1E2C23]">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 z-20 shadow-[inset_4px_5px_12px_rgba(0,0,0,0.14),inset_-2px_-2px_6px_rgba(255,255,255,0.28)] dark:shadow-[inset_5px_6px_14px_rgba(0,0,0,0.62),inset_-1px_-1px_0_rgba(155,194,172,0.08)]"
+        />
+        <div
+          className={
+            !faceStudioActive &&
+            (resolvedContext?.kind === 'motionPreset' ||
+              resolvedContext?.kind === 'actionDesigner' ||
+              resolvedContext?.kind === 'gestureDesigner' ||
+              (resolvedContext?.kind === 'asset' && resolvedContext.asset.kind === 'animation'))
+              ? 'story-right-inset-well flex-1 min-h-0 flex flex-col overflow-hidden relative z-10'
+              : 'story-right-inset-well flex-1 min-h-0 overflow-y-auto maker-scroll p-3 space-y-3 relative z-10'
+          }
+        >
         {faceStudioActive && activeCharacter ? (
           <StoryRightFaceStudio
             sceneItem={activeCharacter}
@@ -2290,6 +2296,7 @@ export const StoryRightPanel: React.FC<StoryRightPanelProps> = ({
               onDirectAction={onDirectStageSenseAction}
             />
           )}
+        </div>
       </div>
 
       {mixerTarget && onCloseMixer && onBakeMixedMotion && onChangeStoryMixPreview && (

@@ -250,6 +250,8 @@ export interface StoryMotionClipControls {
 
 export interface StoryMotionChainStep {
   id: string;
+  /** Optional StoryWorldLocation.id this motion step belongs to (undefined = primary world) */
+  worldId?: string;
   presetId: string;
   label: string;
   slot: CustomClipSlot;

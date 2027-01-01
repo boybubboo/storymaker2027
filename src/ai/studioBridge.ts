@@ -350,7 +350,6 @@ export function subscribeOpenContextualAiModal(
 
 export function resolveContextFromStage(selectedTab: StageTab): AiStudioContextId {
   if (selectedTab === 'story') return 'story';
-  if (selectedTab === 'world') return 'world';
   if (selectedTab === 'character') return 'character';
   if (selectedTab === 'audio') return 'audio';
   return 'story';

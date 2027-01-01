@@ -291,9 +291,6 @@ export const TerrainEditorModal: React.FC<{
     }
     store.setTerrainBrush(brush);
     store.setWorldTool('terrain');
-    if (store.selectedTab !== 'world') {
-      store.setSelectedTab('world');
-    }
   };
 
   return (

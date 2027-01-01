@@ -22,8 +22,11 @@ import {
   Link2,
   Loader2,
   Lock,
+  Map as MapIcon,
   Mountain,
+  Plus,
   RotateCcw,
+  Scissors,
   Search,
   Sparkles,
   Sun,
@@ -42,7 +45,9 @@ import type {
   StorySavedSetPreset,
   StorySceneItem,
   StorySceneState,
+  StoryWorldLocation,
 } from '../../../types/maker';
+import { doesBelongToWorld, getActiveWorldId, getPrimaryWorldId } from '../storyWorldLocations';
 import {
   getHeroSetPiecesFromLevel,
   toggleHiddenScatterId,
@@ -116,6 +121,13 @@ export interface StoryLeftSceneTabProps {
   onDeleteStorySet?: (setId: string) => void;
   onResetAnimationKeepSet?: () => void;
   onToggleSoloLight?: (lightId: string) => void;
+  storyWorlds?: StoryWorldLocation[];
+  activeStoryWorldId?: string;
+  onSwitchStoryWorld?: (worldId: string) => void;
+  onOpenWorldCreator?: (mode: 'editActive' | 'createNew') => void;
+  onDeleteStoryWorld?: (worldId: string) => void;
+  onAddWorldCutAtPlayhead?: (transition?: 'cut' | 'dissolve') => void;
+  onResetNigelHome?: () => void;
 }
 
 export const StoryLeftSceneTab: React.FC<StoryLeftSceneTabProps> = ({
@@ -151,7 +163,15 @@ export const StoryLeftSceneTab: React.FC<StoryLeftSceneTabProps> = ({
   onDeleteStorySet,
   onResetAnimationKeepSet,
   onToggleSoloLight,
+  storyWorlds = [],
+  activeStoryWorldId,
+  onSwitchStoryWorld,
+  onOpenWorldCreator,
+  onDeleteStoryWorld,
+  onAddWorldCutAtPlayhead,
+  onResetNigelHome,
 }) => {
+  const [cutTransitionMode, setCutTransitionMode] = useState<'cut' | 'dissolve'>('cut');
   const [sceneFilter, setSceneFilter] = useState<SceneFilterKind>('all');
   const [sceneSearch, setSceneSearch] = useState('');
   const [downloadingCharId, setDownloadingCharId] = useState<string | null>(null);
@@ -162,6 +182,12 @@ export const StoryLeftSceneTab: React.FC<StoryLeftSceneTabProps> = ({
   const [newSetName, setNewSetName] = useState('');
   const livingCtrl = useLivingSceneControls();
   const livingSnap = useLivingSceneSnapshot();
+
+  const primaryWorldId = getPrimaryWorldId(sceneState) ?? storyWorlds[0]?.id;
+  const resolvedActiveWorldId =
+    activeStoryWorldId ?? getActiveWorldId(sceneState) ?? storyWorlds[0]?.id;
+  const activeWorldObj =
+    storyWorlds.find((w) => w.id === resolvedActiveWorldId) ?? storyWorlds[0] ?? null;
 
   const sceneQ = sceneSearch.trim().toLowerCase();
   const heroSetPieces = useMemo(
@@ -181,13 +207,14 @@ export const StoryLeftSceneTab: React.FC<StoryLeftSceneTabProps> = ({
     () =>
       sceneState.items.filter((i) => {
         if (i.kind !== 'fx') return false;
+        if (!doesBelongToWorld(i.worldId, resolvedActiveWorldId, primaryWorldId)) return false;
         const isWildlifeFx = (i.fxLayers ?? []).some(
           (l) => getStoryFxControlGroup(l.config.preset) === 'wildlife'
         );
         if (!isWildlifeFx) return false;
         return !sceneQ || i.name.toLowerCase().includes(sceneQ);
       }),
-    [sceneState.items, sceneQ]
+    [sceneState.items, sceneQ, resolvedActiveWorldId, primaryWorldId]
   );
   const showWindRow =
     !sceneQ || 'wind breeze gusts atmosphere storm calm'.includes(sceneQ);
@@ -213,9 +240,10 @@ export const StoryLeftSceneTab: React.FC<StoryLeftSceneTabProps> = ({
       sceneState.items.filter(
         (i) =>
           i.kind === 'object' &&
+          doesBelongToWorld(i.worldId, resolvedActiveWorldId, primaryWorldId) &&
           (!sceneQ || i.name.toLowerCase().includes(sceneQ))
       ),
-    [sceneState.items, sceneQ]
+    [sceneState.items, sceneQ, resolvedActiveWorldId, primaryWorldId]
   );
 
   const unattachedProps = useMemo(
@@ -228,9 +256,10 @@ export const StoryLeftSceneTab: React.FC<StoryLeftSceneTabProps> = ({
       sceneState.items.filter(
         (i) =>
           i.kind === 'fx' &&
+          doesBelongToWorld(i.worldId, resolvedActiveWorldId, primaryWorldId) &&
           (!sceneQ || i.name.toLowerCase().includes(sceneQ))
       ),
-    [sceneState.items, sceneQ]
+    [sceneState.items, sceneQ, resolvedActiveWorldId, primaryWorldId]
   );
 
   const unattachedFxItems = useMemo(
@@ -243,38 +272,51 @@ export const StoryLeftSceneTab: React.FC<StoryLeftSceneTabProps> = ({
       sceneState.items.filter(
         (i) =>
           i.kind === 'fauna' &&
+          doesBelongToWorld(i.worldId, resolvedActiveWorldId, primaryWorldId) &&
           (!sceneQ || i.name.toLowerCase().includes(sceneQ))
       ),
-    [sceneState.items, sceneQ]
+    [sceneState.items, sceneQ, resolvedActiveWorldId, primaryWorldId]
   );
 
   const attachableTargets = useMemo(
-    () => sceneState.items.filter((i) => i.kind === 'character' || i.kind === 'object'),
-    [sceneState.items]
+    () =>
+      sceneState.items.filter(
+        (i) =>
+          i.kind === 'character' ||
+          (i.kind === 'object' &&
+            doesBelongToWorld(i.worldId, resolvedActiveWorldId, primaryWorldId))
+      ),
+    [sceneState.items, resolvedActiveWorldId, primaryWorldId]
   );
 
   const lights = useMemo(
     () =>
       (sceneState.lights ?? []).filter(
-        (l) => !sceneQ || l.name.toLowerCase().includes(sceneQ)
+        (l) =>
+          doesBelongToWorld(l.worldId, resolvedActiveWorldId, primaryWorldId) &&
+          (!sceneQ || l.name.toLowerCase().includes(sceneQ))
       ),
-    [sceneState.lights, sceneQ]
+    [sceneState.lights, sceneQ, resolvedActiveWorldId, primaryWorldId]
   );
 
   const lightShafts = useMemo(
     () =>
       (sceneState.lightShafts ?? []).filter(
-        (s) => !sceneQ || s.name.toLowerCase().includes(sceneQ)
+        (s) =>
+          doesBelongToWorld(s.worldId, resolvedActiveWorldId, primaryWorldId) &&
+          (!sceneQ || s.name.toLowerCase().includes(sceneQ))
       ),
-    [sceneState.lightShafts, sceneQ]
+    [sceneState.lightShafts, sceneQ, resolvedActiveWorldId, primaryWorldId]
   );
 
   const cameras = useMemo(
     () =>
       sceneState.cameras.filter(
-        (c) => !sceneQ || c.name.toLowerCase().includes(sceneQ)
+        (c) =>
+          doesBelongToWorld(c.worldId, resolvedActiveWorldId, primaryWorldId) &&
+          (!sceneQ || c.name.toLowerCase().includes(sceneQ))
       ),
-    [sceneState.cameras, sceneQ]
+    [sceneState.cameras, sceneQ, resolvedActiveWorldId, primaryWorldId]
   );
 
   const cameraShotStatus = useMemo(() => {
@@ -514,6 +556,120 @@ export const StoryLeftSceneTab: React.FC<StoryLeftSceneTabProps> = ({
 
   return (
     <div className="space-y-3.5">
+      {/* World / Setting Switcher Card */}
+      {storyWorlds.length > 0 && (
+        <div className="p-2.5 rounded-xl border bg-[#EBF0E9] dark:bg-[#161A17] border-[#BAC4BB] dark:border-[#2C352F] shadow-[inset_0_1px_0_rgba(255,255,255,0.5),0_2px_4px_rgba(0,0,0,0.1)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_3px_6px_rgba(0,0,0,0.38)] space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span
+                className="w-2.5 h-2.5 rounded-full shrink-0 border border-black/20"
+                style={{ backgroundColor: activeWorldObj?.accentColor ?? '#5A8770' }}
+              />
+              <span className="text-[10px] font-black uppercase tracking-[0.07em] text-slate-600 dark:text-[#9AA89F] truncate">
+                Setting / World
+              </span>
+            </div>
+            {storyWorlds.length > 1 && (
+              <span className="text-[9.5px] font-bold tabular-nums text-[#3D6A54] dark:text-[#96C7AC]">
+                {storyWorlds.length} saved
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <select
+              value={resolvedActiveWorldId ?? ''}
+              onChange={(e) => {
+                if (e.target.value && onSwitchStoryWorld) {
+                  onSwitchStoryWorld(e.target.value);
+                }
+              }}
+              aria-label="Active Story World Setting"
+              className="flex-1 min-w-0 h-8 px-2 rounded-lg text-xs font-bold bg-[#F7F9F6] dark:bg-[#0F1311] text-slate-900 dark:text-[#ECEFEA] border border-[#BAC4BB] dark:border-[#323C35] focus:outline-none focus:border-[#DEC37E]"
+            >
+              {storyWorlds.map((w) => (
+                <option key={w.id} value={w.id}>
+                  {w.name} ({w.worldRadius * 2}m)
+                </option>
+              ))}
+            </select>
+
+            {onOpenWorldCreator && (
+              <button
+                type="button"
+                onClick={() => onOpenWorldCreator('editActive')}
+                title="Open Bird's-Eye 2D Map of this setting"
+                className={`h-8 px-2 rounded-lg text-[10.5px] inline-flex items-center gap-1 shrink-0 ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_DARK}`}
+              >
+                <MapIcon size={13} />
+                <span>2D</span>
+              </button>
+            )}
+
+            {onOpenWorldCreator && (
+              <button
+                type="button"
+                onClick={() => onOpenWorldCreator('createNew')}
+                title="Paint & add a new world setting to this Story"
+                className={`h-8 px-2 rounded-lg text-[10.5px] inline-flex items-center gap-1 shrink-0 ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_GREEN}`}
+              >
+                <Plus size={13} strokeWidth={2.5} />
+                <span>New</span>
+              </button>
+            )}
+          </div>
+
+          <div className="flex items-center justify-between gap-1.5 pt-0.5 flex-wrap">
+            {onResetNigelHome && (
+              <button
+                type="button"
+                onClick={onResetNigelHome}
+                title="Ground and snap Nigel directly to his home spot beside his mossy glade log"
+                className={`h-7 px-2 rounded-lg text-[10px] inline-flex items-center gap-1 ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_YELLOW}`}
+              >
+                <Sparkles size={11} strokeWidth={2.4} />
+                <span>Nigel Home</span>
+              </button>
+            )}
+            {storyWorlds.length > 1 && onAddWorldCutAtPlayhead && (
+              <div className="flex-1 flex items-center gap-1 min-w-[150px]">
+                <button
+                  type="button"
+                  onClick={() => onAddWorldCutAtPlayhead(cutTransitionMode)}
+                  title={`Mark a ${cutTransitionMode === 'dissolve' ? 'dissolve' : 'cut'} to this world at the timeline playhead`}
+                  className={`flex-1 h-7 px-2 rounded-lg text-[10px] inline-flex items-center justify-center gap-1.5 ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_DARKER}`}
+                >
+                  <Scissors size={11} />
+                  <span>{cutTransitionMode === 'dissolve' ? 'Dissolve @ Playhead' : 'Cut @ Playhead'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCutTransitionMode((m) => (m === 'cut' ? 'dissolve' : 'cut'))}
+                  title={cutTransitionMode === 'cut' ? 'Mode: Instant Cut (click for Soft Dissolve)' : 'Mode: Soft Dissolve (click for Instant Cut)'}
+                  className={`h-7 px-1.5 rounded-lg text-[9px] font-black uppercase tracking-wider shrink-0 transition-colors ${
+                    cutTransitionMode === 'dissolve'
+                      ? 'bg-[#DEC37E]/25 text-[#DEC37E] border border-[#DEC37E]/40'
+                      : 'bg-black/10 dark:bg-white/10 text-slate-600 dark:text-[#BAC4BE] border border-[#BAC4BB] dark:border-[#2C352F]'
+                  }`}
+                >
+                  {cutTransitionMode === 'dissolve' ? 'Fade' : 'Cut'}
+                </button>
+              </div>
+            )}
+            {storyWorlds.length > 1 && onDeleteStoryWorld && activeWorldObj && (
+              <button
+                type="button"
+                onClick={() => onDeleteStoryWorld(activeWorldObj.id)}
+                title={`Remove "${activeWorldObj.name}" from this Story`}
+                className="h-7 px-2 rounded-lg text-[10px] font-bold text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 border border-transparent hover:border-rose-500/30 inline-flex items-center justify-center"
+              >
+                <Trash2 size={12} />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Search & Filter */}
       <div className="space-y-2">
         <div className="relative">

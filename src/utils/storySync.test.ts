@@ -284,8 +284,8 @@ test('describeStorySyncAvailability marks character and world availability accur
     true
   );
 
-  const worldInactive = describeStorySyncAvailability({
-    selectedTab: 'world',
+  const charInactive = describeStorySyncAvailability({
+    selectedTab: 'character',
     project: null,
     level,
     scene,
@@ -295,10 +295,10 @@ test('describeStorySyncAvailability marks character and world availability accur
     selectedEntityID: null,
     storyWorldBridge: null,
   });
-  assert.equal(worldInactive.isActiveInStory, false);
+  assert.equal(charInactive.isActiveInStory, false);
 
   const makerActive = describeStorySyncAvailability({
-    selectedTab: 'world',
+    selectedTab: 'story',
     project: null,
     level,
     scene,

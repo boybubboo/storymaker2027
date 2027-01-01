@@ -234,7 +234,6 @@ export const LoadSaveHubModal: React.FC<LoadSaveHubModalProps> = ({
   const defaultCategory: LoadSaveHubCategory = useMemo(() => {
     if (initialCategory) return initialCategory;
     if (store.selectedTab === 'story') return 'animation';
-    if (store.selectedTab === 'world') return 'world';
     return 'project';
   }, [initialCategory, store.selectedTab]);
 

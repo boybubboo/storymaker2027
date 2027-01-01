@@ -31,6 +31,12 @@ import {
 } from 'lucide-react';
 import type { CustomClipSlot, SavedPosePreset, StoryWalkGaitSettings } from '../../types/maker';
 import { StoryViewportPoseControls } from './StoryViewportPoseControls';
+import {
+  doesBelongToWorld,
+  doesSceneItemAppearInWorld,
+  getActiveWorldId,
+  getPrimaryWorldId,
+} from './storyWorldLocations';
 import * as THREE from 'three';
 import type { WebGPURenderer } from 'three/webgpu';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -9393,17 +9399,26 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
           ? 512
           : 1024;
 
+        const activeStoryWorldId = getActiveWorldId(cur.sceneState);
+        const primaryStoryWorldId = getPrimaryWorldId(cur.sceneState);
+
         // Sync Lights
         for (const lDef of cur.sceneState.lights) {
           const lEntry = refs.lightGroups.get(lDef.id);
           if (!lEntry) continue;
+          const belongsToWorld = doesBelongToWorld(
+            lDef.worldId,
+            activeStoryWorldId,
+            primaryStoryWorldId
+          );
           const isSoloed = Boolean(soloLightId && soloLightId === lDef.id);
-          const effectiveVisible = lDef.visible || isSoloed;
+          const effectiveVisible = belongsToWorld && (lDef.visible || isSoloed);
           const isLinked = Boolean(lDef.assignedItemId && refs.itemGroups.has(lDef.assignedItemId));
           const isIsolated = Boolean(effectiveVisible && lDef.isolateToTarget && isLinked);
           const mutedBySolo = Boolean(soloLightId && soloLightId !== lDef.id);
           lEntry.group.visible = effectiveVisible;
           lEntry.fixtureVisuals.visible =
+            effectiveVisible &&
             !cur.isPreviewMode &&
             cur.sceneState.showLightIcons !== false &&
             cur.selectedIds.includes(lDef.id);
@@ -9422,13 +9437,14 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
               .lerp(_storyCloudCol.set('#5C7CC2'), wAtmo.nightFactor * 0.8);
           }
           lEntry.light.intensity =
-            isIsolated || mutedBySolo
+            !belongsToWorld || isIsolated || mutedBySolo
               ? 0
               : (lDef.kind === 'point' ? lDef.intensity * 3.2 : lDef.intensity) *
                   contrastScale *
                   weatherLightScale +
                 (lDef.kind === 'directional' ? wFlash * 2.4 : 0);
-          lEntry.light.castShadow = isIsolated || mutedBySolo ? false : lDef.castShadow;
+          lEntry.light.castShadow =
+            !belongsToWorld || isIsolated || mutedBySolo ? false : lDef.castShadow;
           if (lEntry.light instanceof THREE.PointLight) {
             const ptDist = Math.max(1, lDef.falloffDistance ?? 18);
             lEntry.light.distance = ptDist;
@@ -9566,8 +9582,11 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
               : rawItem;
           const entry = refs.itemGroups.get(item.id);
           if (!entry) continue;
-          entry.group.visible = item.visible;
-          if (!item.visible) continue;
+          const visibleInActiveWorld =
+            item.visible &&
+            doesSceneItemAppearInWorld(item, activeStoryWorldId, primaryStoryWorldId);
+          entry.group.visible = visibleInActiveWorld;
+          if (!visibleInActiveWorld) continue;
           if (
             activeDesignerCfg &&
             activeDesignerCfg.soloStage &&
@@ -14545,7 +14564,8 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
               cur.sceneState.activeCameraId !== camItem.id &&
               cur.sceneState.showCameraIcons === true &&
               cur.selectedIds.includes(camItem.id) &&
-              camItem.visible !== false;
+              camItem.visible !== false &&
+              doesBelongToWorld(camItem.worldId, activeStoryWorldId, primaryStoryWorldId);
             if (!refs.gizmoDragging || cur.selectedIds[0] !== camItem.id) {
               camGrp.position.copy(liveCamPosVec);
             }
@@ -15866,13 +15886,15 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
         }
         // Custom shaped volumetric light shafts (sun-linked OR drawn Target -> Source line)
         if (refs.customShaftRig && !refs.isSoftwareGl) {
+          const activeWorldShafts = (cur.sceneState.lightShafts ?? []).filter((s) =>
+            doesBelongToWorld(s.worldId, activeStoryWorldId, primaryStoryWorldId)
+          );
           const selShaftId =
-            cur.selectedIds[0] &&
-            (cur.sceneState.lightShafts ?? []).some((s) => s.id === cur.selectedIds[0])
+            cur.selectedIds[0] && activeWorldShafts.some((s) => s.id === cur.selectedIds[0])
               ? cur.selectedIds[0]
               : null;
           refs.customShaftRig.update(
-            cur.sceneState.lightShafts,
+            activeWorldShafts,
             refs.itemGroups,
             camera,
             _storySunDir,

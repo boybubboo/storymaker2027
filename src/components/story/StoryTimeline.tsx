@@ -1,16 +1,22 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Box,
+  BoxSelect,
   Camera,
+  Check,
+  ChevronDown,
   ChevronFirst,
   ChevronLast,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Circle,
   ClipboardPaste,
   Copy,
   Eye,
   EyeOff,
+  Film,
+  Filter,
   Flag,
   Gauge,
   GripHorizontal,
@@ -40,6 +46,7 @@ import {
   User,
   Volume2,
   VolumeX,
+  X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -56,6 +63,7 @@ import type {
   StorySceneState,
   StoryTimelineTrackCategory,
   StoryTimelineVisibleTracks,
+  StoryWorldLocation,
 } from '../../types/maker';
 import { uid } from '../../utils/terrain';
 import {
@@ -120,6 +128,11 @@ import {
   sliderPctToTimelineZoom,
   timelineZoomToSliderPct,
 } from './storyTimelineZoom';
+import {
+  doesBelongToWorld,
+  getActiveWorldId,
+  getPrimaryWorldId,
+} from './storyWorldLocations';
 
 export type TimelineSelectionTarget = TimelineSelectableTarget | null;
 
@@ -142,6 +155,7 @@ interface StoryTimelineProps {
   onCycleSeamLoopSpeed?: () => void;
   onClearSeamLoop?: () => void;
   isPlaying: boolean;
+  isPlayingAllMovie?: boolean;
   playhead: number; // 0..1
   isRecording: boolean;
   recordCountdown: number | null;
@@ -155,6 +169,7 @@ interface StoryTimelineProps {
   onUndo: () => void;
   onRedo: () => void;
   onTogglePlay: () => void;
+  onTogglePlayAllMovie?: () => void;
   onStop: () => void;
   onScrub: (timeNorm: number) => void;
   onToggleLoop: () => void;
@@ -223,6 +238,14 @@ interface StoryTimelineProps {
     phonemeId: string,
     centerTimeNorm: number
   ) => void;
+  storyWorlds?: StoryWorldLocation[];
+  activeStoryWorldId?: string;
+  onSwitchStoryWorld?: (worldId: string) => void;
+  onChangeTimelineWorldFilter?: (mode: 'activeWorld' | 'allWorlds') => void;
+  onAddWorldCutAtPlayhead?: (worldId?: string) => void;
+  onToggleWorldCutTransition?: (cutId: string) => void;
+  onMoveWorldCut?: (cutId: string, nextTimeNorm: number) => void;
+  onDeleteWorldCut?: (cutId: string) => void;
   isPhoneViewport?: boolean;
 }
 
@@ -247,7 +270,16 @@ export const StoryTimeline: React.FC<StoryTimelineProps> = ({
   onUpdateSpeechClipWords,
   onGenerateSpeechClipReactions,
   onSelectTimelinePhoneme,
+  storyWorlds = [],
+  activeStoryWorldId,
+  onSwitchStoryWorld,
+  onChangeTimelineWorldFilter,
+  onAddWorldCutAtPlayhead,
+  onToggleWorldCutTransition,
+  onMoveWorldCut,
+  onDeleteWorldCut,
   isPlaying,
+  isPlayingAllMovie = false,
   playhead,
   isRecording,
   recordCountdown,
@@ -261,6 +293,7 @@ export const StoryTimeline: React.FC<StoryTimelineProps> = ({
   onUndo,
   onRedo,
   onTogglePlay,
+  onTogglePlayAllMovie,
   onStop,
   onScrub,
   onToggleLoop,
@@ -302,6 +335,14 @@ export const StoryTimeline: React.FC<StoryTimelineProps> = ({
   const [heightPx, setHeightPx] = useState(238);
   const [multiSelection, setMultiSelection] = useState<TimelineSelectableTarget[]>([]);
   const [clipboard, setClipboard] = useState<StoryTimelineClipboard | null>(null);
+  const [marqueeMode, setMarqueeMode] = useState(false);
+  const [openToolbarMenu, setOpenToolbarMenu] = useState<{
+    kind: 'filter' | 'edit' | 'stretch';
+    rect: { top: number; bottom: number; left: number; right: number };
+  } | null>(null);
+  const filterMenuBtnRef = useRef<HTMLButtonElement | null>(null);
+  const editMenuBtnRef = useRef<HTMLButtonElement | null>(null);
+  const stretchMenuBtnRef = useRef<HTMLButtonElement | null>(null);
   const [marquee, setMarquee] = useState<{
     startX: number;
     startY: number;
@@ -472,6 +513,12 @@ export const StoryTimeline: React.FC<StoryTimelineProps> = ({
         startX: number;
         moved: boolean;
       }
+    | {
+        mode: 'worldCut';
+        cutId: string;
+        startX: number;
+        moved: boolean;
+      }
     | null
   >(null);
 
@@ -481,19 +528,47 @@ export const StoryTimeline: React.FC<StoryTimelineProps> = ({
   const totalFrames = Math.max(1, Math.round(durationSec * fps));
   const frameStepNorm = 1 / totalFrames;
 
+  const primaryWorldId = getPrimaryWorldId(sceneState) ?? storyWorlds[0]?.id;
+  const resolvedActiveWorldId =
+    activeStoryWorldId ?? getActiveWorldId(sceneState) ?? storyWorlds[0]?.id;
+  const worldFilterMode = sceneState.timelineWorldFilter ?? 'activeWorld';
+  const effectiveShowAllWorlds =
+    isPlayingAllMovie || storyWorlds.length <= 1 || worldFilterMode === 'allWorlds';
+  const activeWorldMeta = useMemo(
+    () => storyWorlds.find((w) => w.id === resolvedActiveWorldId) ?? storyWorlds[0] ?? null,
+    [storyWorlds, resolvedActiveWorldId]
+  );
+
+  const worldCuts = useMemo(() => {
+    const validIds = new Set(storyWorlds.map((w) => w.id));
+    return (sceneState.worldCuts ?? []).filter((c) => validIds.has(c.worldId));
+  }, [sceneState.worldCuts, storyWorlds]);
+
   const characterItems = useMemo(
     () => sceneState.items.filter((i) => i.kind === 'character'),
     [sceneState.items]
   );
 
   const propItems = useMemo(
-    () => sceneState.items.filter((i) => i.kind === 'object'),
-    [sceneState.items]
+    () =>
+      sceneState.items.filter(
+        (i) =>
+          i.kind === 'object' &&
+          (effectiveShowAllWorlds ||
+            doesBelongToWorld(i.worldId, resolvedActiveWorldId, primaryWorldId))
+      ),
+    [sceneState.items, effectiveShowAllWorlds, resolvedActiveWorldId, primaryWorldId]
   );
 
   const audioItems = useMemo(
-    () => sceneState.items.filter((i) => i.kind === 'audio'),
-    [sceneState.items]
+    () =>
+      sceneState.items.filter(
+        (i) =>
+          i.kind === 'audio' &&
+          (effectiveShowAllWorlds ||
+            doesBelongToWorld(i.worldId, resolvedActiveWorldId, primaryWorldId))
+      ),
+    [sceneState.items, effectiveShowAllWorlds, resolvedActiveWorldId, primaryWorldId]
   );
 
   const allSpeechClips = useMemo(() => {
@@ -501,11 +576,17 @@ export const StoryTimeline: React.FC<StoryTimelineProps> = ({
     for (const item of sceneState.items) {
       if (item.kind !== 'character' || !item.speechClips?.length) continue;
       for (const clip of item.speechClips) {
+        if (
+          !effectiveShowAllWorlds &&
+          !doesBelongToWorld(clip.worldId, resolvedActiveWorldId, primaryWorldId)
+        ) {
+          continue;
+        }
         out.push({ charId: item.id, charName: item.name, clip });
       }
     }
     return out;
-  }, [sceneState.items]);
+  }, [sceneState.items, effectiveShowAllWorlds, resolvedActiveWorldId, primaryWorldId]);
 
   const allAudioClipIdsForWaveforms = useMemo(() => {
     const ids: string[] = [];
@@ -536,7 +617,13 @@ export const StoryTimeline: React.FC<StoryTimelineProps> = ({
   const propTargetItem = useMemo(() => {
     const sel = selectedIds
       .map((id) => sceneState.items.find((i) => i.id === id))
-      .find((i) => i && i.kind === 'object');
+      .find(
+        (i) =>
+          i &&
+          i.kind === 'object' &&
+          (effectiveShowAllWorlds ||
+            doesBelongToWorld(i.worldId, resolvedActiveWorldId, primaryWorldId))
+      );
     return (
       sel ??
       propItems.find(
@@ -545,26 +632,73 @@ export const StoryTimeline: React.FC<StoryTimelineProps> = ({
       propItems[0] ??
       null
     );
-  }, [selectedIds, propItems]);
+  }, [selectedIds, sceneState.items, propItems, effectiveShowAllWorlds, resolvedActiveWorldId, primaryWorldId]);
 
   const motionTargetItem = useMemo(() => {
     const sel = selectedIds
       .map((id) => sceneState.items.find((i) => i.id === id))
-      .find((i) => i && i.kind !== 'audio');
-    return sel ?? characterTargetItem ?? propTargetItem ?? sceneState.items.find((i) => i.kind !== 'audio') ?? null;
-  }, [selectedIds, sceneState.items, characterTargetItem, propTargetItem]);
+      .find(
+        (i) =>
+          i &&
+          i.kind !== 'audio' &&
+          (i.kind === 'character' ||
+            effectiveShowAllWorlds ||
+            doesBelongToWorld(i.worldId, resolvedActiveWorldId, primaryWorldId))
+      );
+    return sel ?? characterTargetItem ?? propTargetItem ?? null;
+  }, [selectedIds, sceneState.items, characterTargetItem, propTargetItem, effectiveShowAllWorlds, resolvedActiveWorldId, primaryWorldId]);
 
-  const motionSpans = useMemo(
-    () => resolveMotionChainSpans(characterTargetItem?.motionChain ?? motionTargetItem?.motionChain ?? []),
-    [characterTargetItem?.motionChain, motionTargetItem?.motionChain]
-  );
+  const motionSpans = useMemo(() => {
+    const rawChain = characterTargetItem?.motionChain ?? motionTargetItem?.motionChain ?? [];
+    const filteredChain = effectiveShowAllWorlds
+      ? rawChain
+      : rawChain.filter((step) =>
+          doesBelongToWorld(step.worldId, resolvedActiveWorldId, primaryWorldId)
+        );
+    return resolveMotionChainSpans(filteredChain);
+  }, [
+    characterTargetItem?.motionChain,
+    motionTargetItem?.motionChain,
+    effectiveShowAllWorlds,
+    resolvedActiveWorldId,
+    primaryWorldId,
+  ]);
 
-  const cues: StoryCameraLookCue[] = sceneState.cameraLookCues ?? [];
+  const cues: StoryCameraLookCue[] = useMemo(() => {
+    const allCues = sceneState.cameraLookCues ?? [];
+    if (effectiveShowAllWorlds) return allCues;
+    return allCues.filter((c) =>
+      doesBelongToWorld(c.worldId, resolvedActiveWorldId, primaryWorldId)
+    );
+  }, [sceneState.cameraLookCues, effectiveShowAllWorlds, resolvedActiveWorldId, primaryWorldId]);
+
+  const visibleCameras = useMemo(() => {
+    if (effectiveShowAllWorlds) return sceneState.cameras;
+    return sceneState.cameras.filter(
+      (c) =>
+        c.id === sceneState.activeCameraId ||
+        doesBelongToWorld(c.worldId, resolvedActiveWorldId, primaryWorldId)
+    );
+  }, [
+    sceneState.cameras,
+    sceneState.activeCameraId,
+    effectiveShowAllWorlds,
+    resolvedActiveWorldId,
+    primaryWorldId,
+  ]);
+
   const cameraTimeline = useMemo(
     () => buildCameraTimelineSpans(cues, sceneState.cameras),
     [cues, sceneState.cameras]
   );
-  const beats: StoryBeatMarker[] = sceneState.beats ?? [];
+
+  const beats: StoryBeatMarker[] = useMemo(() => {
+    const allBeats = sceneState.beats ?? [];
+    if (effectiveShowAllWorlds) return allBeats;
+    return allBeats.filter((b) =>
+      doesBelongToWorld(b.worldId, resolvedActiveWorldId, primaryWorldId)
+    );
+  }, [sceneState.beats, effectiveShowAllWorlds, resolvedActiveWorldId, primaryWorldId]);
 
   const activeLayer = useMemo(
     () =>
@@ -576,15 +710,71 @@ export const StoryTimeline: React.FC<StoryTimelineProps> = ({
     [characterTargetItem, motionTargetItem]
   );
 
-  const activeLayerKeyframes = activeLayer?.keyframes ?? characterTargetItem?.keyframes ?? [];
+  const activeLayerKeyframes = useMemo(() => {
+    const raw = activeLayer?.keyframes ?? characterTargetItem?.keyframes ?? [];
+    if (effectiveShowAllWorlds) return raw;
+    return raw.filter((k) =>
+      doesBelongToWorld(k.worldId, resolvedActiveWorldId, primaryWorldId)
+    );
+  }, [
+    activeLayer?.keyframes,
+    characterTargetItem?.keyframes,
+    effectiveShowAllWorlds,
+    resolvedActiveWorldId,
+    primaryWorldId,
+  ]);
 
   const propActiveLayer = useMemo(
     () => (propTargetItem ? getActiveTargetLayer(propTargetItem) : null),
     [propTargetItem]
   );
-  const propKeyframes = propActiveLayer?.keyframes ?? propTargetItem?.keyframes ?? [];
+  const propKeyframes = useMemo(() => {
+    const raw = propActiveLayer?.keyframes ?? propTargetItem?.keyframes ?? [];
+    if (effectiveShowAllWorlds) return raw;
+    return raw.filter((k) =>
+      doesBelongToWorld(k.worldId, resolvedActiveWorldId, primaryWorldId)
+    );
+  }, [
+    propActiveLayer?.keyframes,
+    propTargetItem?.keyframes,
+    effectiveShowAllWorlds,
+    resolvedActiveWorldId,
+    primaryWorldId,
+  ]);
+
+  const emotionKeyframes = useMemo(
+    () =>
+      [...activeLayerKeyframes]
+        .filter((k) => k.kind === 'face' || Boolean(k.expressionId) || Boolean(k.faceParams))
+        .sort((a, b) => a.time - b.time),
+    [activeLayerKeyframes]
+  );
+
+  const hasTrackContent = useMemo<Record<StoryTimelineTrackCategory, boolean>>(
+    () => ({
+      camLook: cues.length > 0 || sceneState.activeCameraId !== 'studio',
+      audio:
+        audioItems.length > 0 ||
+        allSpeechClips.length > 0 ||
+        Boolean(activeCharacter?.dialogueText),
+      character: characterItems.length > 0,
+      emotions: emotionKeyframes.length > 0,
+      prop: propItems.length > 0,
+    }),
+    [
+      cues.length,
+      sceneState.activeCameraId,
+      audioItems.length,
+      allSpeechClips.length,
+      activeCharacter?.dialogueText,
+      characterItems.length,
+      emotionKeyframes.length,
+      propItems.length,
+    ]
+  );
 
   const [localVisibleTracks, setLocalVisibleTracks] = useState<StoryTimelineVisibleTracks>(() => ({
+    hideEmpty: sceneState.timelineVisibleTracks?.hideEmpty ?? true,
     camLook: sceneState.timelineVisibleTracks?.camLook ?? true,
     audio: sceneState.timelineVisibleTracks?.audio ?? true,
     character: sceneState.timelineVisibleTracks?.character ?? true,
@@ -592,16 +782,36 @@ export const StoryTimeline: React.FC<StoryTimelineProps> = ({
     prop: sceneState.timelineVisibleTracks?.prop ?? true,
   }));
 
-  const visibleTracks: StoryTimelineVisibleTracks = useMemo(
-    () => ({
+  const isHideEmptyActive =
+    sceneState.timelineVisibleTracks?.hideEmpty ?? localVisibleTracks.hideEmpty ?? true;
+
+  const visibleTracks: StoryTimelineVisibleTracks = useMemo(() => {
+    if (isHideEmptyActive) {
+      const anyNonEmpty =
+        hasTrackContent.camLook ||
+        hasTrackContent.audio ||
+        hasTrackContent.character ||
+        hasTrackContent.emotions ||
+        hasTrackContent.prop;
+      return {
+        hideEmpty: true,
+        camLook: hasTrackContent.camLook,
+        audio: hasTrackContent.audio,
+        character: anyNonEmpty ? hasTrackContent.character : true,
+        emotions: hasTrackContent.emotions,
+        prop: hasTrackContent.prop,
+      };
+    }
+    return {
+      hideEmpty: false,
       camLook: sceneState.timelineVisibleTracks?.camLook ?? localVisibleTracks.camLook ?? true,
       audio: sceneState.timelineVisibleTracks?.audio ?? localVisibleTracks.audio ?? true,
-      character: sceneState.timelineVisibleTracks?.character ?? localVisibleTracks.character ?? true,
+      character:
+        sceneState.timelineVisibleTracks?.character ?? localVisibleTracks.character ?? true,
       emotions: sceneState.timelineVisibleTracks?.emotions ?? localVisibleTracks.emotions ?? true,
       prop: sceneState.timelineVisibleTracks?.prop ?? localVisibleTracks.prop ?? true,
-    }),
-    [sceneState.timelineVisibleTracks, localVisibleTracks]
-  );
+    };
+  }, [isHideEmptyActive, hasTrackContent, sceneState.timelineVisibleTracks, localVisibleTracks]);
 
   const updateVisibleTracks = useCallback(
     (next: StoryTimelineVisibleTracks) => {
@@ -615,6 +825,7 @@ export const StoryTimeline: React.FC<StoryTimelineProps> = ({
     (cat: StoryTimelineTrackCategory) => {
       updateVisibleTracks({
         ...visibleTracks,
+        hideEmpty: false,
         [cat]: visibleTracks[cat] === false ? true : false,
       });
     },
@@ -624,9 +835,11 @@ export const StoryTimeline: React.FC<StoryTimelineProps> = ({
   const handleSoloTrackCategory = useCallback(
     (cat: StoryTimelineTrackCategory) => {
       updateVisibleTracks({
+        hideEmpty: false,
         camLook: cat === 'camLook',
         audio: cat === 'audio',
         character: cat === 'character',
+        emotions: cat === 'emotions',
         prop: cat === 'prop',
       });
     },
@@ -635,6 +848,7 @@ export const StoryTimeline: React.FC<StoryTimelineProps> = ({
 
   const handleShowAllTracks = useCallback(() => {
     updateVisibleTracks({
+      hideEmpty: false,
       camLook: true,
       audio: true,
       character: true,
@@ -644,39 +858,22 @@ export const StoryTimeline: React.FC<StoryTimelineProps> = ({
   }, [updateVisibleTracks]);
 
   const handleHideEmptyTracks = useCallback(() => {
-    const hasEmotions = activeLayerKeyframes.some(
-      (k) => k.kind === 'face' || Boolean(k.expressionId) || Boolean(k.faceParams)
-    );
+    const anyNonEmpty =
+      hasTrackContent.camLook ||
+      hasTrackContent.audio ||
+      hasTrackContent.character ||
+      hasTrackContent.emotions ||
+      hasTrackContent.prop;
     const next: StoryTimelineVisibleTracks = {
-      camLook: cues.length > 0 || (sceneState.cameras?.length ?? 0) > 0,
-      audio: audioItems.length > 0 || allSpeechClips.length > 0 || Boolean(activeCharacter?.dialogueText),
-      character: characterItems.length > 0,
-      emotions: hasEmotions,
-      prop: propItems.length > 0,
+      hideEmpty: true,
+      camLook: hasTrackContent.camLook,
+      audio: hasTrackContent.audio,
+      character: anyNonEmpty ? hasTrackContent.character : true,
+      emotions: hasTrackContent.emotions,
+      prop: hasTrackContent.prop,
     };
-    if (!next.camLook && !next.audio && !next.character && !next.emotions && !next.prop) {
-      next.character = true;
-    }
     updateVisibleTracks(next);
-  }, [
-    activeLayerKeyframes,
-    cues.length,
-    sceneState.cameras,
-    audioItems.length,
-    allSpeechClips.length,
-    activeCharacter?.dialogueText,
-    characterItems.length,
-    propItems.length,
-    updateVisibleTracks,
-  ]);
-
-  const emotionKeyframes = useMemo(
-    () =>
-      [...activeLayerKeyframes]
-        .filter((k) => k.kind === 'face' || Boolean(k.expressionId) || Boolean(k.faceParams))
-        .sort((a, b) => a.time - b.time),
-    [activeLayerKeyframes]
-  );
+  }, [hasTrackContent, updateVisibleTracks]);
 
   const characterCount = characterItems.length;
   const emotionCount = emotionKeyframes.length;
@@ -1156,7 +1353,16 @@ export const StoryTimeline: React.FC<StoryTimelineProps> = ({
       }
 
       if (ev.key === 'Escape') {
-        if (multiSelection.length > 0 || contextMenu || phonemeInsertMenu || phonemeChipMenu) {
+        if (
+          openToolbarMenu ||
+          marqueeMode ||
+          multiSelection.length > 0 ||
+          contextMenu ||
+          phonemeInsertMenu ||
+          phonemeChipMenu
+        ) {
+          setOpenToolbarMenu(null);
+          setMarqueeMode(false);
           setMultiSelection([]);
           setContextMenu(null);
           setPhonemeInsertMenu(null);
@@ -1261,7 +1467,24 @@ export const StoryTimeline: React.FC<StoryTimelineProps> = ({
     multiSelection.length,
     seamLoopWindow,
     onClearSeamLoop,
+    openToolbarMenu,
+    marqueeMode,
   ]);
+
+  const toggleToolbarMenu = useCallback(
+    (kind: 'filter' | 'edit' | 'stretch', btnEl: HTMLButtonElement | null) => {
+      setOpenToolbarMenu((prev) => {
+        if (prev?.kind === kind) return null;
+        if (!btnEl) return null;
+        const r = btnEl.getBoundingClientRect();
+        return {
+          kind,
+          rect: { top: r.top, bottom: r.bottom, left: r.left, right: r.right },
+        };
+      });
+    },
+    []
+  );
 
   const computeMarqueeHits = useCallback(
     (left: number, top: number, right: number, bottom: number): TimelineSelectableTarget[] => {
@@ -1413,646 +1636,559 @@ export const StoryTimeline: React.FC<StoryTimelineProps> = ({
         </div>
       )}
 
-      {/* Top Transport & Controls Bar */}
-      <div
-        className={
-          isPhoneViewport
-            ? 'shrink-0 px-2.5 py-2 bg-[#E7ECE5]/90 dark:bg-[#0E110F] border-b border-[#BAC4BB] dark:border-[#2C352F] flex flex-nowrap items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden'
-            : 'shrink-0 px-3 py-2 bg-[#E7ECE5]/90 dark:bg-[#0E110F] border-b border-[#BAC4BB] dark:border-[#2C352F] flex flex-wrap items-center justify-between gap-2'
-        }
-      >
-        {/* Left: TIMELINE | CURVES Switcher + Transport + Step Frames + Record */}
-        <div
-          className={
-            isPhoneViewport
-              ? 'flex flex-nowrap items-center gap-1.5 shrink-0'
-              : 'flex flex-wrap items-center gap-1.5'
-          }
-        >
-          <div className="inline-flex items-center gap-0.5 rounded-xl bg-[#DCE3DA] dark:bg-[#141916] border border-[#BAC4BB] dark:border-[#2C352F] p-0.5 mr-0.5">
-            <button
-              type="button"
-              onClick={() => setBottomTab('timeline')}
-              {...hoverBind('tlTimelineTab')}
-              className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold uppercase tracking-wide whitespace-nowrap ${
-                bottomTab === 'timeline'
-                  ? `${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_YELLOW}`
-                  : 'text-slate-600 dark:text-[#9AA39C] hover:text-slate-900 dark:hover:text-[#ECEFEA]'
-              }`}
-            >
-              Timeline
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setBottomTab('curves');
-                setHeightPx((h) => Math.max(h, 260));
-              }}
-              {...hoverBind('tlCurvesTab')}
-              className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold uppercase tracking-wide whitespace-nowrap ${
-                bottomTab === 'curves'
-                  ? `${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_YELLOW}`
-                  : 'text-slate-600 dark:text-[#9AA39C] hover:text-slate-900 dark:hover:text-[#ECEFEA]'
-              }`}
-            >
-              Curves
-            </button>
-          </div>
-          <button
-            type="button"
-            onClick={onTogglePlay}
-            {...hoverBind('tlPlay')}
-            className={`px-3 py-1.5 rounded-lg text-xs inline-flex items-center gap-1.5 ${EMBOSSED_TAB_BASE} ${
-              isPlaying ? EMBOSSED_TAB_YELLOW : EMBOSSED_TAB_GREEN
-            }`}
-          >
-            {isPlaying ? <Pause size={12} /> : <Play size={12} />}
-            <span>{isPlaying ? 'Pause' : 'Play'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onStop}
-            {...hoverBind('tlStop')}
-            title={showTips ? undefined : 'Stop & Return to Start'}
-            className={`px-2.5 py-1.5 rounded-lg text-xs inline-flex items-center gap-1 ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_DARK}`}
-          >
-            <Square size={11} />
-          </button>
-
-          <button
-            type="button"
-            onClick={onToggleLoop}
-            {...hoverBind('tlLoop')}
-            title={showTips ? undefined : 'Loop Playback'}
-            className={`px-2.5 py-1.5 rounded-lg text-xs inline-flex items-center gap-1 ${EMBOSSED_TAB_BASE} ${
-              sceneState.loop
-                ? EMBOSSED_TAB_GREEN
-                : EMBOSSED_TAB_DARKER
-            }`}
-          >
-            <Repeat size={11} />
-          </button>
-
-          <div className="w-px h-5 bg-[#BAC4BB] dark:bg-[#2C352F] mx-0.5" />
-
-          {/* Step Frame & Key Jump */}
-          <button
-            type="button"
-            onClick={stepPrevKey}
-            {...hoverBind('tlPrevKey')}
-            title={showTips ? undefined : 'Previous Keyframe'}
-            className={`px-2 py-1.5 rounded-lg text-xs ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_DARKER}`}
-          >
-            <ChevronFirst size={13} />
-          </button>
-          <button
-            type="button"
-            onClick={() => onScrub(stepTimelineFrame(playhead, durationSec, fps, -1))}
-            {...hoverBind('tlStepBack')}
-            title={showTips ? undefined : 'Step -1 Frame (←, Shift+← for 10)'}
-            className={`px-2 py-1.5 rounded-lg text-xs inline-flex items-center ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_DARKER}`}
-          >
-            <ChevronLeft size={13} />
-          </button>
-          <button
-            type="button"
-            onClick={() => onScrub(stepTimelineFrame(playhead, durationSec, fps, 1))}
-            {...hoverBind('tlStepFwd')}
-            title={showTips ? undefined : 'Step +1 Frame (→, Shift+→ for 10)'}
-            className={`px-2 py-1.5 rounded-lg text-xs inline-flex items-center ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_DARKER}`}
-          >
-            <ChevronRight size={13} />
-          </button>
-          <button
-            type="button"
-            onClick={stepNextKey}
-            {...hoverBind('tlNextKey')}
-            title={showTips ? undefined : 'Next Keyframe'}
-            className={`px-2 py-1.5 rounded-lg text-xs ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_DARKER}`}
-          >
-            <ChevronLast size={13} />
-          </button>
-
-          <div className="w-px h-5 bg-[#BAC4BB] dark:bg-[#2C352F] mx-0.5" />
-
-          {/* Undo / Redo */}
-          <span className="inline-flex" {...hoverBind('tlUndo')}>
-            <button
-              type="button"
-              disabled={!canUndo}
-              onClick={onUndo}
-              title={showTips ? undefined : undoLabel ? `Undo: ${undoLabel} (Ctrl+Z)` : 'Undo (Ctrl+Z)'}
-              aria-label="Undo"
-              className={`p-1.5 rounded-lg disabled:opacity-35 ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_DARKER}`}
-            >
-              <Undo2 size={12} />
-            </button>
-          </span>
-          <span className="inline-flex" {...hoverBind('tlRedo')}>
-            <button
-              type="button"
-              disabled={!canRedo}
-              onClick={onRedo}
-              title={showTips ? undefined : redoLabel ? `Redo: ${redoLabel} (Ctrl+Y)` : 'Redo (Ctrl+Y)'}
-              aria-label="Redo"
-              className={`p-1.5 rounded-lg disabled:opacity-35 ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_DARKER}`}
-            >
-              <Redo2 size={12} />
-            </button>
-          </span>
-
-          <div className="w-px h-5 bg-[#BAC4BB] dark:bg-[#2C352F] mx-0.5" />
-
-          {/* Auto-Key + Keyframe Pin */}
-          <button
-            type="button"
-            onClick={onToggleAutoKey}
-            {...hoverBind('tlAutoKey')}
-            title={
-              showTips
-                ? undefined
-                : 'Auto-Key: moving characters, joints, or expressions drops a keyframe automatically'
-            }
-            className={`px-2.5 py-1.5 rounded-lg text-[11px] inline-flex items-center gap-1 ${EMBOSSED_TAB_BASE} ${
-              sceneState.autoKey ? EMBOSSED_TAB_YELLOW : EMBOSSED_TAB_DARKER
-            }`}
-          >
-            <KeyRound size={12} />
-            <span>Auto-Key</span>
-          </button>
-
-          <span className="inline-flex" {...hoverBind('tlAddKey')}>
-            <button
-              type="button"
-              disabled={!motionTargetItem}
-              onClick={onAddKeyframeForSelected}
-              title={showTips ? undefined : 'Pin Keyframe at Playhead'}
-              className={`px-2.5 py-1.5 rounded-lg text-[11px] disabled:opacity-40 text-[#856A28] dark:text-[#DEC37E] ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_DARKER}`}
-            >
-              + Key
-            </button>
-          </span>
-
-          {/* Live Puppet Record + Countdown + Smooth Path */}
-          <button
-            type="button"
-            onClick={onToggleRecord}
-            {...hoverBind('tlRecordMove')}
-            className={`px-2.5 py-1.5 rounded-lg text-[11px] inline-flex items-center gap-1 ${EMBOSSED_TAB_BASE} ${
-              isRecording || recordCountdown !== null
-                ? 'bg-[#B8455A] text-white border-[#862F3F] shadow-[inset_0_1px_0_rgba(255,255,255,0.28),inset_0_-1.5px_0_rgba(64,14,24,0.4),0_1.5px_2px_rgba(0,0,0,0.25)]'
-                : 'bg-[#F5E6EA] dark:bg-[#24181B] text-[#9A3348] dark:text-[#E598A8] border-[#D7B2BC] dark:border-[#62333E] shadow-[inset_0_1px_0_rgba(255,255,255,0.35),inset_0_-1px_0_rgba(0,0,0,0.16),0_1px_2px_rgba(0,0,0,0.15)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),inset_0_-1px_0_rgba(0,0,0,0.35),0_1px_2px_rgba(0,0,0,0.25)] hover:border-[#C0687C]'
-            }`}
-          >
-            <Circle size={10} fill="currentColor" />
-            <span>
-              {recordCountdown !== null
-                ? `Rec in ${recordCountdown}`
-                : isRecording
-                ? 'Stop Rec'
-                : 'Record Move'}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onToggleUseCountdown}
-            {...hoverBind('tlCountdown')}
-            title={showTips ? undefined : 'Toggle 3-2-1 countdown before recording'}
-            className={`px-2 py-1.5 rounded-lg text-[11px] ${EMBOSSED_TAB_BASE} ${
-              useCountdown
-                ? 'bg-[#F2DFE4] dark:bg-[#331E23] border-[#C0687C] text-[#9A3348] dark:text-[#E598A8]'
-                : EMBOSSED_TAB_DARKER
-            }`}
-          >
-            3-2-1
-          </button>
-
-          <span className="inline-flex" {...hoverBind('tlSmooth')}>
-            <button
-              type="button"
-              disabled={!motionTargetItem || activeLayerKeyframes.length < 3}
-              onClick={onSmoothRecordedPath}
-              title={showTips ? undefined : 'Smooth jitter on recorded keyframes'}
-              className={`px-2.5 py-1.5 rounded-lg text-[11px] inline-flex items-center gap-1 disabled:opacity-35 ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_DARKER}`}
-            >
-              <Sparkles size={11} className="text-[#856A28] dark:text-[#DEC37E]" />
-              <span>Smooth</span>
-            </button>
-          </span>
-        </div>
-
-        {/* Center/Right: Track Tabs + Clip Stretch Mode + Clip Actions + FPS + Duration + Timecode + Zoom */}
-        <div className="flex flex-wrap items-center gap-1.5">
-          {/* Track Visibility Filter Tabs (CAM/LOOK · AUDIO/SPEECH · CHARACTER · PROP) */}
-          <div
-            role="group"
-            aria-label="Timeline track visibility tabs"
-            className="inline-flex items-center gap-0.5 p-0.5 rounded-xl bg-[#DCE3DA] dark:bg-[#141916] border border-[#BAC4BB] dark:border-[#2C352F]"
-          >
-            {/* All Tracks Button */}
-            <button
-              type="button"
-              onClick={handleShowAllTracks}
-              {...hoverBind('tlTrackAll')}
-              title={showTips ? undefined : 'Show all timeline rows'}
-              className={`px-2 py-1 rounded-lg text-[11px] font-extrabold uppercase tracking-tight transition-colors ${
-                allTracksVisible
-                  ? 'bg-[#5A8770] text-[#F4F7F4]'
-                  : 'text-slate-600 dark:text-[#9AA39C] hover:text-slate-900 dark:hover:text-[#ECEFEA]'
-              }`}
-            >
-              All
-            </button>
-
-            <div className="w-px h-4 bg-[#BAC4BB] dark:bg-[#2C352F] mx-0.5 shrink-0" />
-
-            {/* Major Object Tabs */}
-            {trackCategories.map((cat) => {
-              const isVisible = visibleTracks[cat.key] !== false;
-              const Icon = cat.icon;
-              return (
-                <button
-                  key={cat.key}
-                  type="button"
-                  {...hoverBind('tlTrackFilter')}
-                  onClick={(e) => {
-                    if (e.altKey) {
-                      handleSoloTrackCategory(cat.key);
-                    } else {
-                      handleToggleTrackCategory(cat.key);
-                    }
-                  }}
-                  title={
-                    showTips
-                      ? undefined
-                      : isVisible
-                      ? `Hide ${cat.label} row (Alt+click to solo)`
-                      : `Show ${cat.label} row (Alt+click to solo)`
-                  }
-                  className={`px-2 py-1 rounded-lg text-[10px] font-extrabold uppercase tracking-tight inline-flex items-center gap-1 transition-all border shrink-0 ${
-                    isVisible
-                      ? `${cat.activeBg} ${cat.activeBorder} ${cat.activeText} shadow-sm`
-                      : 'bg-transparent border-transparent text-slate-500 dark:text-[#6B756D] opacity-60 hover:opacity-90'
-                  }`}
-                >
-                  <Icon size={10} className="shrink-0" />
-                  <span className={isVisible ? '' : 'line-through'}>{cat.label}</span>
-                  <span
-                    className={`px-1 py-0 rounded text-[10px] font-mono font-bold ${
-                      isVisible
-                        ? 'bg-black/15 dark:bg-black/30 text-current'
-                        : 'bg-black/10 dark:bg-black/20 text-slate-500 dark:text-[#6B756D]'
-                    }`}
-                  >
-                    {cat.count}
-                  </span>
-                  {isVisible ? (
-                    <Eye size={10} className="opacity-80 shrink-0" />
-                  ) : (
-                    <EyeOff size={10} className="opacity-50 shrink-0" />
-                  )}
-                </button>
-              );
-            })}
-
-            <div className="w-px h-4 bg-[#BAC4BB] dark:bg-[#2C352F] mx-0.5 shrink-0" />
-
-            <button
-              type="button"
-              onClick={handleHideEmptyTracks}
-              {...hoverBind('tlHideEmpty')}
-              title={
-                showTips
-                  ? undefined
-                  : 'Hide all rows with 0 items (e.g. empty audio or prop tracks)'
-              }
-              className="px-1.5 py-1 rounded-lg text-[10px] font-bold uppercase tracking-tight text-slate-600 dark:text-[#9AA39C] hover:text-[#856A28] dark:hover:text-[#DEC37E] transition-colors"
-            >
-              Hide Empty
-            </button>
-          </div>
-          {/* Motion-Clip Edge Stretch Mode Switcher: Speed | Loop | Size */}
-          <div
-            role="group"
-            aria-label="Motion clip stretch mode"
-            title={showTips ? undefined : 'Choose what dragging a motion clip edge does'}
-            className="inline-flex items-center gap-0.5 p-0.5 rounded-xl bg-[#DCE3DA] dark:bg-[#141916] border border-[#BAC4BB] dark:border-[#2C352F]"
-          >
-            <button
-              type="button"
-              onClick={() => setStretchMode('speed')}
-              {...hoverBind('tlStretchSpeed')}
-              aria-pressed={stretchMode === 'speed'}
-              title={
-                showTips
-                  ? undefined
-                  : 'Speed: shorten or lengthen clip to speed up or slow down playback'
-              }
-              className={`px-2 py-1 rounded-lg text-[10px] font-extrabold uppercase tracking-tight inline-flex items-center gap-1 transition-colors ${
-                stretchMode === 'speed'
-                  ? 'bg-[#DEC37E] text-[#1B1D19]'
-                  : 'text-slate-600 dark:text-[#9AA39C] hover:text-slate-900 dark:hover:text-[#ECEFEA]'
-              }`}
-            >
-              <Gauge size={10} />
-              <span>Speed</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setStretchMode('loop')}
-              {...hoverBind('tlStretchLoop')}
-              aria-pressed={stretchMode === 'loop'}
-              title={
-                showTips
-                  ? undefined
-                  : 'Loop: stretch clip edge to repeat/loop the motion for as long as you drag'
-              }
-              className={`px-2 py-1 rounded-lg text-[10px] font-extrabold uppercase tracking-tight inline-flex items-center gap-1 transition-colors ${
-                stretchMode === 'loop'
-                  ? 'bg-[#5A8770] text-[#F4F7F4]'
-                  : 'text-slate-600 dark:text-[#9AA39C] hover:text-slate-900 dark:hover:text-[#ECEFEA]'
-              }`}
-            >
-              <Repeat size={10} />
-              <span>Loop</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setStretchMode('size')}
-              {...hoverBind('tlStretchSize')}
-              aria-pressed={stretchMode === 'size'}
-              title={
-                showTips
-                  ? undefined
-                  : 'Size: trim or reveal more of a shortened clip at normal speed without looping'
-              }
-              className={`px-2 py-1 rounded-lg text-[10px] font-extrabold uppercase tracking-tight inline-flex items-center gap-1 transition-colors ${
-                stretchMode === 'size'
-                  ? 'bg-[#6398B5] text-[#0E1820]'
-                  : 'text-slate-600 dark:text-[#9AA39C] hover:text-slate-900 dark:hover:text-[#ECEFEA]'
-              }`}
-            >
-              <MoveHorizontal size={10} />
-              <span>Size</span>
-            </button>
-          </div>
-
-          {/* Cut / Copy / Paste Bar */}
-          <div
-            role="group"
-            aria-label="Timeline clipboard"
-            className="inline-flex items-center gap-0.5 p-0.5 rounded-xl bg-[#DCE3DA] dark:bg-[#141916] border border-[#BAC4BB] dark:border-[#2C352F]"
-          >
-            <span className="inline-flex" {...hoverBind('tlCut')}>
+      {/* Top Transport & Controls Bar — Inset Forest-Green Bed behind the button rows */}
+      <div className="shrink-0 px-2.5 py-1.5 bg-[#DDE6DC] dark:bg-[#1E2C23] border-b border-[#9CAE9E] dark:border-[#090C0A] shadow-[inset_3px_4px_10px_rgba(0,0,0,0.13),inset_-2px_-2px_6px_rgba(255,255,255,0.28)] dark:shadow-[inset_4px_5px_12px_rgba(0,0,0,0.62),inset_-1px_-1px_0_rgba(155,194,172,0.08)] flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
+        {/* Row 1: TIMELINE | CURVES Switcher + Transport + Step Frames + Undo/Redo + Auto-Key + Live Record */}
+        <div className="flex flex-nowrap items-center gap-1 overflow-x-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden max-w-full">
+          <div className="flex flex-nowrap items-center gap-1 shrink-0">
+            <div className="inline-flex items-center gap-0.5 rounded-xl bg-[#DCE3DA] dark:bg-[#141916] border border-[#BAC4BB] dark:border-[#2C352F] shadow-[0_1.5px_3px_rgba(0,0,0,0.12)] dark:shadow-[0_2px_5px_rgba(0,0,0,0.45)] p-0.5 mr-0.5">
               <button
                 type="button"
-                disabled={effectiveSelection.length === 0}
-                onClick={() => handleActionCut()}
-                title={showTips ? undefined : 'Cut selected clips (Ctrl+X)'}
-                className="px-2 py-1 rounded-lg text-[10px] font-extrabold uppercase tracking-tight text-slate-700 dark:text-[#D5DCD6] hover:text-[#856A28] dark:hover:text-[#DEC37E] disabled:opacity-35 inline-flex items-center gap-1"
-              >
-                <Scissors size={10} />
-                <span>Cut</span>
-              </button>
-            </span>
-            <span className="inline-flex" {...hoverBind('tlCopy')}>
-              <button
-                type="button"
-                disabled={effectiveSelection.length === 0}
-                onClick={() => handleActionCopy()}
-                title={showTips ? undefined : 'Copy selected clips (Ctrl+C)'}
-                className="px-2 py-1 rounded-lg text-[10px] font-extrabold uppercase tracking-tight text-slate-700 dark:text-[#D5DCD6] hover:text-[#856A28] dark:hover:text-[#DEC37E] disabled:opacity-35 inline-flex items-center gap-1"
-              >
-                <Copy size={10} />
-                <span>Copy</span>
-              </button>
-            </span>
-            <span className="inline-flex" {...hoverBind('tlPaste')}>
-              <button
-                type="button"
-                disabled={clipboardCount === 0}
-                onClick={() => handleActionPaste()}
-                title={showTips ? undefined : 'Paste copied clips at Playhead (Ctrl+V)'}
-                className={`px-2 py-1 rounded-lg text-[10px] font-extrabold uppercase tracking-tight disabled:opacity-35 inline-flex items-center gap-1 ${
-                  clipboardCount > 0
-                    ? 'bg-[#5A8770]/25 text-[#2D4F3E] dark:text-[#8BB59D] hover:bg-[#5A8770]/40'
-                    : 'text-slate-700 dark:text-[#D5DCD6]'
+                onClick={() => setBottomTab('timeline')}
+                {...hoverBind('tlTimelineTab')}
+                className={`px-2 py-0.5 rounded-lg text-[11px] font-extrabold uppercase tracking-wide whitespace-nowrap ${
+                  bottomTab === 'timeline'
+                    ? `${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_YELLOW}`
+                    : 'text-slate-600 dark:text-[#9AA39C] hover:text-slate-900 dark:hover:text-[#ECEFEA]'
                 }`}
               >
-                <ClipboardPaste size={10} />
-                <span>{clipboardCount > 1 ? `Paste (${clipboardCount})` : 'Paste'}</span>
+                Timeline
               </button>
-            </span>
-          </div>
-
-          {/* Dedicated Split at Playhead Button */}
-          <span className="inline-flex" {...hoverBind('tlSplitClip')}>
-            <button
-              type="button"
-              disabled={!playheadSplitTarget}
-              onClick={() => handleActionSplit()}
-              title={
-                showTips
-                  ? undefined
-                  : playheadSplitTarget
-                  ? `Split ${playheadSplitTarget.labels.join(' + ')} at Playhead (${(
-                      playhead * durationSec
-                    ).toFixed(2)}s) [S]`
-                  : 'Move playhead inside a motion clip to Split (S)'
-              }
-              className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-extrabold uppercase tracking-tight inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 ${
-                playheadSplitTarget
-                  ? `${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_YELLOW}`
-                  : 'bg-[#E7ECE5] dark:bg-[#141916] border-[#BAC4BB] dark:border-[#2C352F] text-slate-400 dark:text-[#6B756D] opacity-55 cursor-not-allowed'
-              }`}
-            >
-              <SplitSquareHorizontal size={11} />
-              <span>
-                {playheadSplitTarget && playheadSplitTarget.stepIds.length > 1
-                  ? `Split (${playheadSplitTarget.stepIds.length})`
-                  : 'Split'}
-              </span>
-            </button>
-          </span>
-
-          {/* Selected Clip/Key Action Bar */}
-          {effectiveSelection.length > 0 && (
-            <div className="flex items-center gap-1 px-2 py-1 rounded-xl bg-[#DCE3DA] dark:bg-[#141916] border border-[#BAC4BB] dark:border-[#2C352F]">
-              {effectiveSelection.length > 1 && (
-                <span className="px-1.5 py-0.5 rounded-md bg-[#DEC37E]/25 text-[10px] font-extrabold text-[#856A28] dark:text-[#DEC37E]">
-                  {effectiveSelection.length} sel
-                </span>
-              )}
-              {effectiveSelection.length === 1 &&
-                selectedClipOrKey &&
-                (selectedClipOrKey.kind === 'motionClip' ||
-                  selectedClipOrKey.kind === 'keyframe') && (
-                <button
-                  type="button"
-                  onClick={() => handleActionHoldPose()}
-                  {...hoverBind('tlHoldPose')}
-                  title={showTips ? undefined : 'Hold Pose across span'}
-                  className={`px-2 py-0.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 ${
-                    selectedMotionStep?.holdPose || selectedKf?.holdPose
-                      ? 'bg-[#DEC37E] text-[#1B1D19]'
-                      : 'text-slate-700 dark:text-[#D5DCD6] hover:text-[#856A28] dark:hover:text-[#DEC37E]'
-                  }`}
-                >
-                  <Pin size={11} />
-                  <span>Hold</span>
-                </button>
-              )}
-              {effectiveSelection.length === 1 &&
-                selectedClipOrKey &&
-                (selectedClipOrKey.kind === 'motionClip' ||
-                  selectedClipOrKey.kind === 'audioClip') && (
-                <button
-                  type="button"
-                  onClick={() => handleActionLoop()}
-                  {...hoverBind('tlLoopClip')}
-                  title={showTips ? undefined : 'Loop Clip'}
-                  className={`px-2 py-0.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 ${
-                    selectedMotionStep?.loop || selectedAudioClip?.loop
-                      ? 'bg-[#5A8770] text-[#F4F7F4]'
-                      : 'text-slate-700 dark:text-[#D5DCD6] hover:text-[#5A8770] dark:hover:text-[#8BB59D]'
-                  }`}
-                >
-                  <Repeat size={11} />
-                  <span>Loop</span>
-                </button>
-              )}
-              {effectiveSelection.length === 1 &&
-                selectedClipOrKey &&
-                (selectedClipOrKey.kind === 'motionClip' ||
-                  selectedClipOrKey.kind === 'keyframe' ||
-                  selectedClipOrKey.kind === 'audioClip') && (
-                <button
-                  type="button"
-                  onClick={() => handleActionDuplicate()}
-                  {...hoverBind('tlDuplicateClip')}
-                  title={showTips ? undefined : 'Duplicate'}
-                  className="px-1.5 py-0.5 rounded-lg text-[11px] font-bold text-slate-700 dark:text-[#D5DCD6] hover:text-[#856A28] dark:hover:text-[#DEC37E]"
-                >
-                  <Copy size={11} />
-                </button>
-              )}
               <button
                 type="button"
-                onClick={() => handleActionDelete()}
-                {...hoverBind('tlDeleteClip')}
+                onClick={() => {
+                  setBottomTab('curves');
+                  setHeightPx((h) => Math.max(h, 260));
+                }}
+                {...hoverBind('tlCurvesTab')}
+                className={`px-2 py-0.5 rounded-lg text-[11px] font-extrabold uppercase tracking-wide whitespace-nowrap ${
+                  bottomTab === 'curves'
+                    ? `${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_YELLOW}`
+                    : 'text-slate-600 dark:text-[#9AA39C] hover:text-slate-900 dark:hover:text-[#ECEFEA]'
+                }`}
+              >
+                Curves
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={onTogglePlay}
+              {...hoverBind('tlPlay')}
+              className={`px-2.5 py-1 rounded-lg text-[11px] inline-flex items-center gap-1 ${EMBOSSED_TAB_BASE} ${
+                isPlaying && !isPlayingAllMovie ? EMBOSSED_TAB_YELLOW : EMBOSSED_TAB_GREEN
+              }`}
+            >
+              {isPlaying && !isPlayingAllMovie ? <Pause size={11} /> : <Play size={11} />}
+              <span>{isPlaying && !isPlayingAllMovie ? 'Pause' : 'Play'}</span>
+            </button>
+
+            {storyWorlds.length > 1 && onTogglePlayAllMovie && (
+              <button
+                type="button"
+                onClick={onTogglePlayAllMovie}
                 title={
                   showTips
                     ? undefined
-                    : effectiveSelection.length > 1
-                    ? `Delete ${effectiveSelection.length} Selected (Del)`
-                    : 'Delete Selected (Del)'
+                    : isPlaying && isPlayingAllMovie
+                    ? 'Pause full multi-setting movie playback'
+                    : 'Play full movie across all saved settings & cuts'
                 }
-                className="px-1.5 py-0.5 rounded-lg text-[11px] font-bold text-[#9A3C42] dark:text-[#D9888D] hover:bg-[#B4535A]/15"
+                className={`px-2.5 py-1 rounded-lg text-[11px] inline-flex items-center gap-1 whitespace-nowrap ${EMBOSSED_TAB_BASE} ${
+                  isPlaying && isPlayingAllMovie ? EMBOSSED_TAB_YELLOW : EMBOSSED_TAB_GREEN
+                }`}
               >
-                <Trash2 size={11} />
+                {isPlaying && isPlayingAllMovie ? <Pause size={11} /> : <Film size={11} />}
+                <span>{isPlaying && isPlayingAllMovie ? 'Pause All' : 'Play All'}</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={onStop}
+              {...hoverBind('tlStop')}
+              title={showTips ? undefined : 'Stop & Return to Start'}
+              className={`px-2 py-1 rounded-lg text-[11px] inline-flex items-center gap-1 ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_DARK}`}
+            >
+              <Square size={11} />
+            </button>
+
+            <button
+              type="button"
+              onClick={onToggleLoop}
+              {...hoverBind('tlLoop')}
+              title={showTips ? undefined : 'Loop Playback'}
+              className={`px-2 py-1 rounded-lg text-[11px] inline-flex items-center gap-1 ${EMBOSSED_TAB_BASE} ${
+                sceneState.loop
+                  ? EMBOSSED_TAB_GREEN
+                  : EMBOSSED_TAB_DARKER
+              }`}
+            >
+              <Repeat size={11} />
+            </button>
+
+            <div className="w-px h-4 bg-[#BAC4BB] dark:bg-[#2C352F] mx-0.5 shrink-0" />
+
+            {/* Step Frame & Key Jump */}
+            <button
+              type="button"
+              onClick={stepPrevKey}
+              {...hoverBind('tlPrevKey')}
+              title={showTips ? undefined : 'Previous Keyframe'}
+              className={`px-1.5 py-1 rounded-lg text-xs ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_DARKER}`}
+            >
+              <ChevronFirst size={12} />
+            </button>
+            <button
+              type="button"
+              onClick={() => onScrub(stepTimelineFrame(playhead, durationSec, fps, -1))}
+              {...hoverBind('tlStepBack')}
+              title={showTips ? undefined : 'Step -1 Frame (←, Shift+← for 10)'}
+              className={`px-1.5 py-1 rounded-lg text-xs inline-flex items-center ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_DARKER}`}
+            >
+              <ChevronLeft size={12} />
+            </button>
+            <button
+              type="button"
+              onClick={() => onScrub(stepTimelineFrame(playhead, durationSec, fps, 1))}
+              {...hoverBind('tlStepFwd')}
+              title={showTips ? undefined : 'Step +1 Frame (→, Shift+→ for 10)'}
+              className={`px-1.5 py-1 rounded-lg text-xs inline-flex items-center ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_DARKER}`}
+            >
+              <ChevronRight size={12} />
+            </button>
+            <button
+              type="button"
+              onClick={stepNextKey}
+              {...hoverBind('tlNextKey')}
+              title={showTips ? undefined : 'Next Keyframe'}
+              className={`px-1.5 py-1 rounded-lg text-xs ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_DARKER}`}
+            >
+              <ChevronLast size={12} />
+            </button>
+
+            <div className="w-px h-4 bg-[#BAC4BB] dark:bg-[#2C352F] mx-0.5 shrink-0" />
+
+            {/* Undo / Redo */}
+            <span className="inline-flex" {...hoverBind('tlUndo')}>
+              <button
+                type="button"
+                disabled={!canUndo}
+                onClick={onUndo}
+                title={showTips ? undefined : undoLabel ? `Undo: ${undoLabel} (Ctrl+Z)` : 'Undo (Ctrl+Z)'}
+                aria-label="Undo"
+                className={`p-1 rounded-lg disabled:opacity-35 ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_DARKER}`}
+              >
+                <Undo2 size={12} />
+              </button>
+            </span>
+            <span className="inline-flex" {...hoverBind('tlRedo')}>
+              <button
+                type="button"
+                disabled={!canRedo}
+                onClick={onRedo}
+                title={showTips ? undefined : redoLabel ? `Redo: ${redoLabel} (Ctrl+Y)` : 'Redo (Ctrl+Y)'}
+                aria-label="Redo"
+                className={`p-1 rounded-lg disabled:opacity-35 ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_DARKER}`}
+              >
+                <Redo2 size={12} />
+              </button>
+            </span>
+
+            <div className="w-px h-4 bg-[#BAC4BB] dark:bg-[#2C352F] mx-0.5 shrink-0" />
+
+            {/* Auto-Key + Keyframe Pin */}
+            <button
+              type="button"
+              onClick={onToggleAutoKey}
+              {...hoverBind('tlAutoKey')}
+              title={
+                showTips
+                  ? undefined
+                  : 'Auto-Key: moving characters, joints, or expressions drops a keyframe automatically'
+              }
+              className={`px-2 py-1 rounded-lg text-[11px] inline-flex items-center gap-1 whitespace-nowrap ${EMBOSSED_TAB_BASE} ${
+                sceneState.autoKey ? EMBOSSED_TAB_YELLOW : EMBOSSED_TAB_DARKER
+              }`}
+            >
+              <KeyRound size={11} />
+              <span>Auto-Key</span>
+            </button>
+
+            <span className="inline-flex" {...hoverBind('tlAddKey')}>
+              <button
+                type="button"
+                disabled={!motionTargetItem}
+                onClick={onAddKeyframeForSelected}
+                title={showTips ? undefined : 'Pin Keyframe at Playhead'}
+                className={`px-2 py-1 rounded-lg text-[11px] disabled:opacity-40 text-[#856A28] dark:text-[#DEC37E] whitespace-nowrap ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_DARKER}`}
+              >
+                + Key
+              </button>
+            </span>
+
+            {/* Live Puppet Record + Countdown + Smooth Path */}
+            <button
+              type="button"
+              onClick={onToggleRecord}
+              {...hoverBind('tlRecordMove')}
+              className={`px-2 py-1 rounded-lg text-[11px] inline-flex items-center gap-1 whitespace-nowrap ${EMBOSSED_TAB_BASE} ${
+                isRecording || recordCountdown !== null
+                  ? 'bg-[#B8455A] text-white border-[#862F3F] shadow-[inset_0_1px_0_rgba(255,255,255,0.28),inset_0_-1.5px_0_rgba(64,14,24,0.4),0_1.5px_2px_rgba(0,0,0,0.25)]'
+                  : 'bg-[#F5E6EA] dark:bg-[#24181B] text-[#9A3348] dark:text-[#E598A8] border-[#D7B2BC] dark:border-[#62333E] shadow-[inset_0_1px_0_rgba(255,255,255,0.35),inset_0_-1px_0_rgba(0,0,0,0.16),0_1px_2px_rgba(0,0,0,0.15)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),inset_0_-1px_0_rgba(0,0,0,0.35),0_1px_2px_rgba(0,0,0,0.25)] hover:border-[#C0687C]'
+              }`}
+            >
+              <Circle size={9} fill="currentColor" />
+              <span>
+                {recordCountdown !== null
+                  ? `Rec in ${recordCountdown}`
+                  : isRecording
+                  ? 'Stop Rec'
+                  : 'Record Move'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onToggleUseCountdown}
+              {...hoverBind('tlCountdown')}
+              title={showTips ? undefined : 'Toggle 3-2-1 countdown before recording'}
+              className={`px-2 py-1 rounded-lg text-[11px] whitespace-nowrap ${EMBOSSED_TAB_BASE} ${
+                useCountdown
+                  ? 'bg-[#F2DFE4] dark:bg-[#331E23] border-[#C0687C] text-[#9A3348] dark:text-[#E598A8]'
+                  : EMBOSSED_TAB_DARKER
+              }`}
+            >
+              3-2-1
+            </button>
+
+            <span className="inline-flex" {...hoverBind('tlSmooth')}>
+              <button
+                type="button"
+                disabled={!motionTargetItem || activeLayerKeyframes.length < 3}
+                onClick={onSmoothRecordedPath}
+                title={showTips ? undefined : 'Smooth jitter on recorded keyframes'}
+                className={`px-2 py-1 rounded-lg text-[11px] inline-flex items-center gap-1 disabled:opacity-35 whitespace-nowrap ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_DARKER}`}
+              >
+                <Sparkles size={11} className="text-[#856A28] dark:text-[#DEC37E]" />
+                <span>Smooth</span>
+              </button>
+            </span>
+          </div>
+        </div>
+
+        {/* Row 2: Filter · Edit · Stretch · Split · Beat/FPS/Dur/TC · Magnify Zoom & Fit */}
+        <div className="flex flex-nowrap items-center justify-between gap-1.5 flex-1 min-w-0 overflow-x-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
+          <div className="flex flex-nowrap items-center gap-1.5 shrink-0">
+            {/* Filter Dropdown Trigger (Character, Emotions, Prop, Audio, Cam, Hide Empty) */}
+            <button
+              ref={filterMenuBtnRef}
+              type="button"
+              aria-expanded={openToolbarMenu?.kind === 'filter'}
+              aria-haspopup="menu"
+              onClick={() => toggleToolbarMenu('filter', filterMenuBtnRef.current)}
+              {...hoverBind('tlTrackFilter')}
+              title={showTips ? undefined : 'Filter visible timeline track categories'}
+              className={`px-2.5 py-1 rounded-lg text-[11px] inline-flex items-center gap-1.5 whitespace-nowrap ${EMBOSSED_TAB_BASE} ${
+                openToolbarMenu?.kind === 'filter' || !allTracksVisible || isHideEmptyActive
+                  ? EMBOSSED_TAB_GREEN
+                  : EMBOSSED_TAB_DARKER
+              }`}
+            >
+              <Filter size={11} className="shrink-0" />
+              <span>Filter</span>
+              <span className="px-1 rounded text-[10px] font-mono tabular-nums bg-black/15 dark:bg-black/30">
+                {visibleTrackCount}/5
+              </span>
+              {openToolbarMenu?.kind === 'filter' ? (
+                <ChevronUp size={11} className="shrink-0 opacity-85" />
+              ) : (
+                <ChevronDown size={11} className="shrink-0 opacity-85" />
+              )}
+            </button>
+
+            {/* Edit Dropdown Trigger (Cut, Copy, Paste, Marquee Selection) */}
+            <button
+              ref={editMenuBtnRef}
+              type="button"
+              aria-expanded={openToolbarMenu?.kind === 'edit'}
+              aria-haspopup="menu"
+              onClick={() => toggleToolbarMenu('edit', editMenuBtnRef.current)}
+              {...hoverBind('tlCut')}
+              title={showTips ? undefined : 'Cut, Copy, Paste, and Marquee Selection'}
+              className={`px-2.5 py-1 rounded-lg text-[11px] inline-flex items-center gap-1.5 whitespace-nowrap ${EMBOSSED_TAB_BASE} ${
+                marqueeMode
+                  ? EMBOSSED_TAB_YELLOW
+                  : openToolbarMenu?.kind === 'edit'
+                  ? EMBOSSED_TAB_GREEN
+                  : EMBOSSED_TAB_DARKER
+              }`}
+            >
+              {marqueeMode ? (
+                <BoxSelect size={11} className="shrink-0" />
+              ) : (
+                <Scissors size={11} className="shrink-0" />
+              )}
+              <span>Edit</span>
+              {marqueeMode ? (
+                <span className="px-1 rounded text-[9px] font-black uppercase bg-black/15">
+                  Box
+                </span>
+              ) : clipboardCount > 0 ? (
+                <span className="px-1 rounded text-[10px] font-mono tabular-nums bg-[#5A8770]/30 text-[#2D4F3E] dark:text-[#9BC2AC]">
+                  {clipboardCount}
+                </span>
+              ) : null}
+              {openToolbarMenu?.kind === 'edit' ? (
+                <ChevronUp size={11} className="shrink-0 opacity-85" />
+              ) : (
+                <ChevronDown size={11} className="shrink-0 opacity-85" />
+              )}
+            </button>
+
+            {/* Contextual Stretch Mode Dropdown (shown when motion clips exist or one is selected) */}
+            {(motionSpans.length > 0 || selectedClipOrKey?.kind === 'motionClip') && (
+              <button
+                ref={stretchMenuBtnRef}
+                type="button"
+                aria-expanded={openToolbarMenu?.kind === 'stretch'}
+                aria-haspopup="menu"
+                onClick={() => toggleToolbarMenu('stretch', stretchMenuBtnRef.current)}
+                {...hoverBind(
+                  stretchMode === 'speed'
+                    ? 'tlStretchSpeed'
+                    : stretchMode === 'loop'
+                    ? 'tlStretchLoop'
+                    : 'tlStretchSize'
+                )}
+                title={showTips ? undefined : `Clip edge drag mode: ${stretchMode.toUpperCase()}`}
+                className={`px-2 py-1 rounded-lg text-[11px] inline-flex items-center gap-1 whitespace-nowrap shrink-0 ${EMBOSSED_TAB_BASE} ${
+                  stretchMode === 'speed'
+                    ? 'bg-[#DEC37E]/25 border-[#9B854B]/70 text-[#735A1F] dark:text-[#DEC37E]'
+                    : stretchMode === 'loop'
+                    ? EMBOSSED_TAB_GREEN
+                    : 'bg-[#6398B5]/22 border-[#6398B5]/75 text-[#224457] dark:text-[#98C2D8]'
+                }`}
+              >
+                {stretchMode === 'speed' ? (
+                  <Gauge size={11} className="shrink-0" />
+                ) : stretchMode === 'loop' ? (
+                  <Repeat size={11} className="shrink-0" />
+                ) : (
+                  <MoveHorizontal size={11} className="shrink-0" />
+                )}
+                <span className="capitalize">{stretchMode}</span>
+                {openToolbarMenu?.kind === 'stretch' ? (
+                  <ChevronUp size={10} className="shrink-0 opacity-80" />
+                ) : (
+                  <ChevronDown size={10} className="shrink-0 opacity-80" />
+                )}
+              </button>
+            )}
+
+            {/* Contextual Split at Playhead Button (appears when playhead is inside a motion clip) */}
+            {playheadSplitTarget && (
+              <span className="inline-flex shrink-0" {...hoverBind('tlSplitClip')}>
+                <button
+                  type="button"
+                  onClick={() => handleActionSplit()}
+                  title={
+                    showTips
+                      ? undefined
+                      : `Split ${playheadSplitTarget.labels.join(' + ')} at Playhead (${(
+                          playhead * durationSec
+                        ).toFixed(2)}s) [S]`
+                  }
+                  className={`px-2 py-1 rounded-lg border text-[11px] font-extrabold uppercase tracking-tight inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_YELLOW}`}
+                >
+                  <SplitSquareHorizontal size={11} />
+                  <span>
+                    {playheadSplitTarget.stepIds.length > 1
+                      ? `Split (${playheadSplitTarget.stepIds.length})`
+                      : 'Split'}
+                  </span>
+                </button>
+              </span>
+            )}
+
+            {/* Selected Clip/Key Action Bar */}
+            {effectiveSelection.length > 0 && (
+              <div className="flex items-center gap-1 px-1.5 py-0.5 rounded-xl bg-[#DCE3DA] dark:bg-[#141916] border border-[#BAC4BB] dark:border-[#2C352F] shadow-[0_1.5px_3px_rgba(0,0,0,0.12)] dark:shadow-[0_2px_5px_rgba(0,0,0,0.45)] shrink-0">
+                {effectiveSelection.length > 1 && (
+                  <span className="px-1.5 py-0.5 rounded-md bg-[#DEC37E]/25 text-[10px] font-extrabold text-[#856A28] dark:text-[#DEC37E]">
+                    {effectiveSelection.length} sel
+                  </span>
+                )}
+                {effectiveSelection.length === 1 &&
+                  selectedClipOrKey &&
+                  (selectedClipOrKey.kind === 'motionClip' ||
+                    selectedClipOrKey.kind === 'keyframe') && (
+                  <button
+                    type="button"
+                    onClick={() => handleActionHoldPose()}
+                    {...hoverBind('tlHoldPose')}
+                    title={showTips ? undefined : 'Hold Pose across span'}
+                    className={`px-1.5 py-0.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 ${
+                      selectedMotionStep?.holdPose || selectedKf?.holdPose
+                        ? 'bg-[#DEC37E] text-[#1B1D19]'
+                        : 'text-slate-700 dark:text-[#D5DCD6] hover:text-[#856A28] dark:hover:text-[#DEC37E]'
+                    }`}
+                  >
+                    <Pin size={10} />
+                    <span>Hold</span>
+                  </button>
+                )}
+                {effectiveSelection.length === 1 &&
+                  selectedClipOrKey &&
+                  (selectedClipOrKey.kind === 'motionClip' ||
+                    selectedClipOrKey.kind === 'audioClip') && (
+                  <button
+                    type="button"
+                    onClick={() => handleActionLoop()}
+                    {...hoverBind('tlLoopClip')}
+                    title={showTips ? undefined : 'Loop Clip'}
+                    className={`px-1.5 py-0.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 ${
+                      selectedMotionStep?.loop || selectedAudioClip?.loop
+                        ? 'bg-[#5A8770] text-[#F4F7F4]'
+                        : 'text-slate-700 dark:text-[#D5DCD6] hover:text-[#5A8770] dark:hover:text-[#8BB59D]'
+                    }`}
+                  >
+                    <Repeat size={10} />
+                    <span>Loop</span>
+                  </button>
+                )}
+                {effectiveSelection.length === 1 &&
+                  selectedClipOrKey &&
+                  (selectedClipOrKey.kind === 'motionClip' ||
+                    selectedClipOrKey.kind === 'keyframe' ||
+                    selectedClipOrKey.kind === 'audioClip') && (
+                  <button
+                    type="button"
+                    onClick={() => handleActionDuplicate()}
+                    {...hoverBind('tlDuplicateClip')}
+                    title={showTips ? undefined : 'Duplicate'}
+                    className="px-1 py-0.5 rounded-lg text-[11px] font-bold text-slate-700 dark:text-[#D5DCD6] hover:text-[#856A28] dark:hover:text-[#DEC37E]"
+                  >
+                    <Copy size={11} />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => handleActionDelete()}
+                  {...hoverBind('tlDeleteClip')}
+                  title={
+                    showTips
+                      ? undefined
+                      : effectiveSelection.length > 1
+                      ? `Delete ${effectiveSelection.length} Selected (Del)`
+                      : 'Delete Selected (Del)'
+                  }
+                  className="px-1 py-0.5 rounded-lg text-[11px] font-bold text-[#9A3C42] dark:text-[#D9888D] hover:bg-[#B4535A]/15"
+                >
+                  <Trash2 size={11} />
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="flex flex-nowrap items-center gap-1.5 shrink-0">
+            {/* Story Beat button */}
+            <button
+              type="button"
+              onClick={onAddBeatAtPlayhead}
+              {...hoverBind('tlAddBeat')}
+              title={showTips ? undefined : 'Add Story Beat Marker at Playhead'}
+              className={`px-2 py-1 rounded-lg text-[11px] inline-flex items-center gap-1 text-[#3D6A52] dark:text-[#8BB59D] whitespace-nowrap ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_DARKER}`}
+            >
+              <Flag size={10} />
+              <span>+ Beat</span>
+            </button>
+
+            {/* FPS Selector */}
+            <select
+              aria-label="Timeline FPS"
+              value={fps}
+              onChange={(e) => onChangeFps(Number(e.target.value) as StoryFps)}
+              {...hoverBind('tlFps')}
+              className="px-1.5 py-1 rounded-lg bg-[#F3F5F2] dark:bg-[#161A17] border border-[#BAC4BB] dark:border-[#2C352F] shadow-[0_1.5px_3px_rgba(0,0,0,0.1)] dark:shadow-[0_2px_4px_rgba(0,0,0,0.4)] text-[11px] font-extrabold text-slate-900 dark:text-[#DEC37E] focus:outline-none"
+            >
+              <option value={24}>24 FPS</option>
+              <option value={30}>30 FPS</option>
+              <option value={60}>60 FPS</option>
+            </select>
+
+            {/* Duration Input */}
+            <label
+              className="inline-flex items-center gap-1 text-[11px] font-bold"
+              {...hoverBind('tlDuration')}
+            >
+              <input
+                type="number"
+                min={1}
+                max={60}
+                step={0.5}
+                value={durationSec}
+                onChange={(e) => onChangeDuration(clampNum(Number(e.target.value) || 8, 1, 60))}
+                className="w-11 px-1 py-0.5 rounded-lg bg-[#F3F5F2] dark:bg-[#161A17] border border-[#BAC4BB] dark:border-[#2C352F] shadow-[0_1.5px_3px_rgba(0,0,0,0.1)] dark:shadow-[0_2px_4px_rgba(0,0,0,0.4)] font-mono tabular-nums text-center text-[11px] font-bold text-slate-900 dark:text-[#ECEFEA]"
+              />
+              <span className="text-slate-600 dark:text-[#9CB0A1]">s</span>
+            </label>
+
+            {/* Timecode Readout */}
+            <span className="font-mono text-xs font-extrabold tabular-nums text-slate-900 dark:text-[#DEC37E] px-0.5 whitespace-nowrap">
+              {formatFrameTimecode(playhead, durationSec, fps)}
+            </span>
+
+            {/* Horizontal Magnify Slider (1x–32x) + Step Buttons + Fit All */}
+            <div className="flex items-center gap-1 shrink-0" {...hoverBind('tlZoom')}>
+              <button
+                type="button"
+                aria-label="Zoom out timeline"
+                disabled={zoom <= MIN_TIMELINE_ZOOM + 0.01}
+                onClick={() => applyPlayheadAnchoredZoom(zoom / 1.5)}
+                title={showTips ? undefined : 'Zoom Out (-)'}
+                className={`p-1 rounded-lg disabled:opacity-40 ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_DARKER}`}
+              >
+                <ZoomOut size={11} />
+              </button>
+              <input
+                type="range"
+                aria-label="Timeline horizontal zoom"
+                min={0}
+                max={100}
+                step={0.5}
+                value={timelineZoomToSliderPct(zoom)}
+                onChange={(e) =>
+                  applyPlayheadAnchoredZoom(sliderPctToTimelineZoom(Number(e.target.value)))
+                }
+                className="w-16 sm:w-20 accent-[#DEC37E] cursor-pointer"
+              />
+              <button
+                type="button"
+                aria-label="Zoom in timeline"
+                disabled={zoom >= MAX_TIMELINE_ZOOM - 0.01}
+                onClick={() => applyPlayheadAnchoredZoom(zoom * 1.5)}
+                title={showTips ? undefined : 'Zoom In (+)'}
+                className={`p-1 rounded-lg disabled:opacity-40 ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_DARKER}`}
+              >
+                <ZoomIn size={11} />
+              </button>
+              <span className="font-mono text-[11px] font-extrabold tabular-nums text-slate-900 dark:text-[#DEC37E] min-w-[30px] text-center">
+                {zoom >= 10 ? `${zoom.toFixed(0)}x` : `${zoom.toFixed(1)}x`}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  onChangeZoom(1);
+                  if (scrollWrapRef.current) scrollWrapRef.current.scrollLeft = 0;
+                }}
+                {...hoverBind('tlFit')}
+                title={showTips ? undefined : 'Fit All'}
+                className={`px-2 py-1 rounded-lg text-[11px] inline-flex items-center gap-1 whitespace-nowrap ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_DARKER}`}
+              >
+                <Maximize2 size={10} />
+                <span>Fit</span>
               </button>
             </div>
-          )}
-
-          {/* Story Beat button */}
-          <button
-            type="button"
-            onClick={onAddBeatAtPlayhead}
-            {...hoverBind('tlAddBeat')}
-            title={showTips ? undefined : 'Add Story Beat Marker at Playhead'}
-            className={`px-2.5 py-1.5 rounded-lg text-[11px] inline-flex items-center gap-1 text-[#3D6A52] dark:text-[#8BB59D] ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_DARKER}`}
-          >
-            <Flag size={11} />
-            <span>+ Beat</span>
-          </button>
-
-          {/* FPS Selector */}
-          <select
-            aria-label="Timeline FPS"
-            value={fps}
-            onChange={(e) => onChangeFps(Number(e.target.value) as StoryFps)}
-            {...hoverBind('tlFps')}
-            className="px-2 py-1.5 rounded-lg bg-[#F3F5F2] dark:bg-[#161A17] border border-[#BAC4BB] dark:border-[#2C352F] text-[11px] font-extrabold text-slate-900 dark:text-[#DEC37E] focus:outline-none"
-          >
-            <option value={24}>24 FPS</option>
-            <option value={30}>30 FPS</option>
-            <option value={60}>60 FPS</option>
-          </select>
-
-          {/* Duration Input */}
-          <label
-            className="inline-flex items-center gap-1 text-[11px] font-bold"
-            {...hoverBind('tlDuration')}
-          >
-            <input
-              type="number"
-              min={1}
-              max={60}
-              step={0.5}
-              value={durationSec}
-              onChange={(e) => onChangeDuration(clampNum(Number(e.target.value) || 8, 1, 60))}
-              className="w-12 px-1.5 py-1 rounded-lg bg-[#F3F5F2] dark:bg-[#161A17] border border-[#BAC4BB] dark:border-[#2C352F] font-mono tabular-nums text-center text-[11px] font-bold text-slate-900 dark:text-[#ECEFEA]"
-            />
-            <span className="text-slate-600 dark:text-[#9AA39C]">s</span>
-          </label>
-
-          {/* Timecode Readout */}
-          <span className="font-mono text-xs font-extrabold tabular-nums text-slate-900 dark:text-[#DEC37E] px-1">
-            {formatFrameTimecode(playhead, durationSec, fps)}
-          </span>
-
-          {/* Horizontal Zoom (1x–32x) + Step Buttons + Fit All */}
-          <div className="flex items-center gap-1" {...hoverBind('tlZoom')}>
-            <button
-              type="button"
-              aria-label="Zoom out timeline"
-              disabled={zoom <= MIN_TIMELINE_ZOOM + 0.01}
-              onClick={() => applyPlayheadAnchoredZoom(zoom / 1.5)}
-              title={showTips ? undefined : 'Zoom Out (-)'}
-              className={`p-1 rounded-lg disabled:opacity-40 ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_DARKER}`}
-            >
-              <ZoomOut size={12} />
-            </button>
-            <input
-              type="range"
-              aria-label="Timeline horizontal zoom"
-              min={0}
-              max={100}
-              step={0.5}
-              value={timelineZoomToSliderPct(zoom)}
-              onChange={(e) =>
-                applyPlayheadAnchoredZoom(sliderPctToTimelineZoom(Number(e.target.value)))
-              }
-              className="w-20 accent-[#DEC37E] cursor-pointer"
-            />
-            <button
-              type="button"
-              aria-label="Zoom in timeline"
-              disabled={zoom >= MAX_TIMELINE_ZOOM - 0.01}
-              onClick={() => applyPlayheadAnchoredZoom(zoom * 1.5)}
-              title={showTips ? undefined : 'Zoom In (+)'}
-              className={`p-1 rounded-lg disabled:opacity-40 ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_DARKER}`}
-            >
-              <ZoomIn size={12} />
-            </button>
-            <span className="font-mono text-[11px] font-extrabold tabular-nums text-slate-900 dark:text-[#DEC37E] min-w-[32px] text-center">
-              {zoom >= 10 ? `${zoom.toFixed(0)}x` : `${zoom.toFixed(1)}x`}
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                onChangeZoom(1);
-                if (scrollWrapRef.current) scrollWrapRef.current.scrollLeft = 0;
-              }}
-              {...hoverBind('tlFit')}
-              title={showTips ? undefined : 'Fit All'}
-              className={`px-2 py-1 rounded-lg text-[11px] inline-flex items-center gap-1 ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_DARKER}`}
-            >
-              <Maximize2 size={10} />
-              <span>Fit</span>
-            </button>
           </div>
         </div>
       </div>
@@ -2079,252 +2215,280 @@ export const StoryTimeline: React.FC<StoryTimelineProps> = ({
           onUpdateLayerKeyframes={onUpdateLayerKeyframes}
         />
       ) : (
-      <div className="flex-1 min-h-0 flex bg-[#E7ECE5] dark:bg-[#0E110F] overflow-hidden">
-        {/* Sticky Left Track Labels Column */}
-        <div className="w-42 sm:w-46 shrink-0 border-r-2 border-[#BAC4BB] dark:border-[#2C352F] bg-[#DCE3DA] dark:bg-[#141916] flex flex-col">
-            {/* Ruler Header Spacer */}
-            <div className="h-7 px-2.5 border-b border-[#BAC4BB] dark:border-[#2C352F] flex items-center justify-between text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-[#9AA39C]">
-              <span>Time Ruler</span>
-              <span>{zoom >= 10 ? `${zoom.toFixed(0)}x` : `${zoom.toFixed(1)}x`}</span>
+      <div className="flex-1 min-h-0 flex bg-[#CFD9CE] dark:bg-[#0B0E0C] overflow-hidden">
+        {/* Sticky Left Track Labels Column — Tactile Beveled Category Cards */}
+        <div className="w-44 sm:w-48 shrink-0 border-r border-[#AEBBB0] dark:border-[#1E2620] bg-[#CFD9CE] dark:bg-[#0B0E0C] flex flex-col">
+            {/* Ruler Header Spacer (Raised Bevel Rail matching Time Ruler) */}
+            <div className="h-9 shrink-0 px-2.5 bg-gradient-to-b from-[#E6ECE4] to-[#D8E0D6] dark:from-[#1B221D] dark:to-[#131815] border-b border-[#9CAE9E] dark:border-[#090C0A] shadow-[inset_0_1px_0_rgba(255,255,255,0.65),0_2px_4px_rgba(0,0,0,0.1)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_2px_6px_rgba(0,0,0,0.42)] flex items-center justify-between gap-1 text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-[#9AA39C] z-20">
+              {storyWorlds.length > 1 ? (
+                <span className="inline-flex items-center gap-1.5 min-w-0">
+                  <span
+                    className="w-2 h-2 rounded-full shrink-0 border border-black/30"
+                    style={{
+                      backgroundColor: effectiveShowAllWorlds
+                        ? '#DEC37E'
+                        : activeWorldMeta?.accentColor ?? '#5A8770',
+                    }}
+                  />
+                  <span className="truncate text-[10px] text-slate-800 dark:text-[#DCE6DF]">
+                    {effectiveShowAllWorlds
+                      ? 'All Worlds'
+                      : activeWorldMeta?.name ?? 'Setting'}
+                  </span>
+                </span>
+              ) : (
+                <span>Time Ruler</span>
+              )}
+              <span className="font-mono tabular-nums shrink-0">{zoom >= 10 ? `${zoom.toFixed(0)}x` : `${zoom.toFixed(1)}x`}</span>
             </div>
 
             {/* 1. Audio & Speech Label */}
             {visibleTracks.audio !== false && (
               <div
                 className={`flex-1 ${
-                  allSpeechClips.length > 0 ? 'min-h-[92px]' : 'min-h-[38px]'
-                } px-2.5 border-b border-[#BAC4BB] dark:border-[#2C352F] flex items-center justify-between gap-1`}
+                  allSpeechClips.length > 0 ? 'min-h-[92px]' : 'min-h-[40px]'
+                } p-1 flex`}
               >
-                <div className="flex items-center gap-1.5 min-w-0 flex-1">
-                  <Music size={13} className="text-[#856A28] dark:text-[#DEC37E] shrink-0" />
-                  <div className="min-w-0 flex-1">
-                    <div className="text-xs font-extrabold truncate text-slate-900 dark:text-[#EDE0B8]">
-                      Audio &amp; Speech
-                    </div>
-                    <div className="text-[10px] font-semibold text-slate-600 dark:text-[#9AA39C] truncate">
-                      {audioItems.length} audio
-                      {allSpeechClips.length > 0
-                        ? ` · ${allSpeechClips.length} speech`
-                        : activeCharacter?.dialogueText
-                        ? ' · Voice'
-                        : ''}
+                <div className="flex-1 rounded-lg px-2.5 border bg-gradient-to-b from-[#EEF2EC] to-[#DCE3DA] dark:from-[#1D241F] dark:to-[#141916] border-[#B6C3B7] dark:border-[#2C3730] shadow-[inset_0_1px_0_rgba(255,255,255,0.75),inset_0_-1.5px_0_rgba(0,0,0,0.08),0_1.5px_3px_rgba(0,0,0,0.1)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.09),inset_0_-1.5px_0_rgba(0,0,0,0.48),0_2px_4px_rgba(0,0,0,0.38)] flex items-center justify-between gap-1 min-w-0">
+                  <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                    <Music size={13} className="text-[#856A28] dark:text-[#DEC37E] shrink-0" />
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs font-extrabold truncate text-slate-900 dark:text-[#EDE0B8]">
+                        Audio &amp; Speech
+                      </div>
+                      <div className="text-[10px] font-semibold text-slate-600 dark:text-[#9AA39C] truncate">
+                        {audioItems.length} audio
+                        {allSpeechClips.length > 0
+                          ? ` · ${allSpeechClips.length} speech`
+                          : activeCharacter?.dialogueText
+                          ? ' · Voice'
+                          : ''}
+                      </div>
                     </div>
                   </div>
-                </div>
-                {onToggleAudioScrub && (
+                  {onToggleAudioScrub && (
+                    <button
+                      type="button"
+                      onClick={onToggleAudioScrub}
+                      title={
+                        audioScrubEnabled
+                          ? 'Audio Scrubbing ON — Hear syllables while scrubbing playhead (click to mute)'
+                          : 'Audio Scrubbing OFF — Click to hear audio grains while scrubbing'
+                      }
+                      className={`p-1 rounded-lg border transition-colors shrink-0 ${
+                        audioScrubEnabled
+                          ? 'bg-[#DEC37E]/25 border-[#DEC37E]/75 text-[#856A28] dark:text-[#DEC37E]'
+                          : 'bg-[#E7ECE5] dark:bg-[#0E110F] border-[#BAC4BB] dark:border-[#2C352F] text-slate-500 dark:text-[#6B756D] hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                    >
+                      {audioScrubEnabled ? <Volume2 size={12} /> : <VolumeX size={12} />}
+                    </button>
+                  )}
                   <button
                     type="button"
-                    onClick={onToggleAudioScrub}
-                    title={
-                      audioScrubEnabled
-                        ? 'Audio Scrubbing ON — Hear syllables while scrubbing playhead (click to mute)'
-                        : 'Audio Scrubbing OFF — Click to hear audio grains while scrubbing'
-                    }
-                    className={`p-1 rounded-lg border transition-colors shrink-0 ${
-                      audioScrubEnabled
-                        ? 'bg-[#DEC37E]/25 border-[#DEC37E]/75 text-[#856A28] dark:text-[#DEC37E]'
-                        : 'bg-[#E7ECE5] dark:bg-[#0E110F] border-[#BAC4BB] dark:border-[#2C352F] text-slate-500 dark:text-[#6B756D] hover:text-slate-900 dark:hover:text-white'
-                    }`}
+                    onClick={() => handleToggleTrackCategory('audio')}
+                    title="Hide Audio & Speech row"
+                    className="p-1 rounded text-slate-500 dark:text-[#9AA39C] hover:text-slate-900 dark:hover:text-white hover:bg-black/10 dark:hover:bg-black/30 shrink-0"
                   >
-                    {audioScrubEnabled ? <Volume2 size={12} /> : <VolumeX size={12} />}
+                    <Eye size={12} />
                   </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => handleToggleTrackCategory('audio')}
-                  title="Hide Audio & Speech row"
-                  className="p-1 rounded text-slate-500 dark:text-[#9AA39C] hover:text-slate-900 dark:hover:text-white hover:bg-black/10 dark:hover:bg-black/30 shrink-0"
-                >
-                  <Eye size={12} />
-                </button>
+                </div>
               </div>
             )}
 
             {/* 2. Character Motion & Pose Label */}
             {visibleTracks.character !== false && (
-              <div className="flex-1 min-h-[54px] px-2.5 border-b border-[#BAC4BB] dark:border-[#2C352F] flex items-center justify-between gap-1.5">
-                <div className="flex items-center gap-1.5 min-w-0 flex-1">
-                  <User size={13} className="text-[#4F7963] dark:text-[#8BB59D] shrink-0" />
-                  <div className="min-w-0 flex-1">
-                    <div className="text-xs font-extrabold truncate text-slate-900 dark:text-[#9BC2AC]">
-                      {characterTargetItem?.name ?? 'Character Motion'}
-                    </div>
-                    <div className="text-[10px] font-semibold text-slate-600 dark:text-[#9AA39C] truncate">
-                      {activeLayer && !activeLayer.isBase ? `${activeLayer.name} · ` : ''}
-                      {motionSpans.length} clips · {activeLayerKeyframes.length} keys
+              <div className="flex-1 min-h-[54px] p-1 flex">
+                <div className="flex-1 rounded-lg px-2.5 border bg-gradient-to-b from-[#EEF2EC] to-[#DCE3DA] dark:from-[#1D241F] dark:to-[#141916] border-[#B6C3B7] dark:border-[#2C3730] shadow-[inset_0_1px_0_rgba(255,255,255,0.75),inset_0_-1.5px_0_rgba(0,0,0,0.08),0_1.5px_3px_rgba(0,0,0,0.1)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.09),inset_0_-1.5px_0_rgba(0,0,0,0.48),0_2px_4px_rgba(0,0,0,0.38)] flex items-center justify-between gap-1.5 min-w-0">
+                  <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                    <User size={13} className="text-[#4F7963] dark:text-[#8BB59D] shrink-0" />
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs font-extrabold truncate text-slate-900 dark:text-[#9BC2AC]">
+                        {characterTargetItem?.name ?? 'Character Motion'}
+                      </div>
+                      <div className="text-[10px] font-semibold text-slate-600 dark:text-[#9AA39C] truncate">
+                        {activeLayer && !activeLayer.isBase ? `${activeLayer.name} · ` : ''}
+                        {motionSpans.length} clips · {activeLayerKeyframes.length} keys
+                      </div>
                     </div>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => handleToggleTrackCategory('character')}
+                    title="Hide Character row"
+                    className="p-1 rounded text-slate-500 dark:text-[#9AA39C] hover:text-slate-900 dark:hover:text-white hover:bg-black/10 dark:hover:bg-black/30 shrink-0"
+                  >
+                    <Eye size={12} />
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => handleToggleTrackCategory('character')}
-                  title="Hide Character row"
-                  className="p-1 rounded text-slate-500 dark:text-[#9AA39C] hover:text-slate-900 dark:hover:text-white hover:bg-black/10 dark:hover:bg-black/30 shrink-0"
-                >
-                  <Eye size={12} />
-                </button>
               </div>
             )}
 
             {/* 2B. Emotions & Facial Expressions Label */}
             {visibleTracks.emotions !== false && (
-              <div className="flex-1 min-h-[38px] px-2.5 border-b border-[#BAC4BB] dark:border-[#2C352F] flex items-center justify-between gap-1.5">
-                <div className="flex items-center gap-1.5 min-w-0 flex-1">
-                  <Smile size={13} className="text-[#B07D8E] shrink-0" />
-                  <div className="min-w-0 flex-1">
-                    <div className="text-xs font-extrabold truncate text-slate-900 dark:text-[#D9B1BE]">
-                      Emotions
-                    </div>
-                    <div className="text-[10px] font-semibold text-slate-600 dark:text-[#9AA39C] truncate">
-                      {emotionKeyframes.length} emotion key{emotionKeyframes.length === 1 ? '' : 's'}
+              <div className="flex-1 min-h-[40px] p-1 flex">
+                <div className="flex-1 rounded-lg px-2.5 border bg-gradient-to-b from-[#EEF2EC] to-[#DCE3DA] dark:from-[#1D241F] dark:to-[#141916] border-[#B6C3B7] dark:border-[#2C3730] shadow-[inset_0_1px_0_rgba(255,255,255,0.75),inset_0_-1.5px_0_rgba(0,0,0,0.08),0_1.5px_3px_rgba(0,0,0,0.1)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.09),inset_0_-1.5px_0_rgba(0,0,0,0.48),0_2px_4px_rgba(0,0,0,0.38)] flex items-center justify-between gap-1.5 min-w-0">
+                  <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                    <Smile size={13} className="text-[#B07D8E] shrink-0" />
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs font-extrabold truncate text-slate-900 dark:text-[#D9B1BE]">
+                        Emotions
+                      </div>
+                      <div className="text-[10px] font-semibold text-slate-600 dark:text-[#9AA39C] truncate">
+                        {emotionKeyframes.length} emotion key{emotionKeyframes.length === 1 ? '' : 's'}
+                      </div>
                     </div>
                   </div>
-                </div>
-                {characterTargetItem && (
+                  {characterTargetItem && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const t = clampNum(Math.round(playhead * 1000) / 1000, 0, 1);
+                        const expId = characterTargetItem.expressionId ?? 'neutral';
+                        const nearIdx = activeLayerKeyframes.findIndex(
+                          (k) =>
+                            (k.kind === 'face' || Boolean(k.expressionId) || Boolean(k.faceParams)) &&
+                            Math.abs(k.time - t) < 0.02
+                        );
+                        const nextKf: StorySceneKeyframe = {
+                          id: nearIdx >= 0 ? activeLayerKeyframes[nearIdx].id : `kf_${uid()}`,
+                          time: t,
+                          kind: 'face',
+                          curvePreset: 'smooth',
+                          position: [0, 0, 0],
+                          rotationDeg: [0, 0, 0],
+                          scale: [1, 1, 1],
+                          expressionId: expId,
+                          faceParams: characterTargetItem.faceParams,
+                          faceHeadPose: characterTargetItem.faceHeadPose,
+                        };
+                        const nextKfs =
+                          nearIdx >= 0
+                            ? activeLayerKeyframes.map((k, idx) => (idx === nearIdx ? nextKf : k))
+                            : [...activeLayerKeyframes, nextKf].sort((a, b) => a.time - b.time);
+                        onUpdateLayerKeyframes(characterTargetItem.id, activeLayer?.id ?? 'layer_base', nextKfs);
+                      }}
+                      title="Add Emotion Key at current playhead"
+                      className="px-2 py-0.5 rounded-lg bg-[#B07D8E]/20 border border-[#B07D8E]/70 text-[#6E3F50] dark:text-[#D9B1BE] hover:border-[#DEC37E] text-[10px] font-extrabold shrink-0"
+                    >
+                      + Key
+                    </button>
+                  )}
                   <button
                     type="button"
-                    onClick={() => {
-                      const t = clampNum(Math.round(playhead * 1000) / 1000, 0, 1);
-                      const expId = characterTargetItem.expressionId ?? 'neutral';
-                      const nearIdx = activeLayerKeyframes.findIndex(
-                        (k) =>
-                          (k.kind === 'face' || Boolean(k.expressionId) || Boolean(k.faceParams)) &&
-                          Math.abs(k.time - t) < 0.02
-                      );
-                      const nextKf: StorySceneKeyframe = {
-                        id: nearIdx >= 0 ? activeLayerKeyframes[nearIdx].id : `kf_${uid()}`,
-                        time: t,
-                        kind: 'face',
-                        curvePreset: 'smooth',
-                        position: [0, 0, 0],
-                        rotationDeg: [0, 0, 0],
-                        scale: [1, 1, 1],
-                        expressionId: expId,
-                        faceParams: characterTargetItem.faceParams,
-                        faceHeadPose: characterTargetItem.faceHeadPose,
-                      };
-                      const nextKfs =
-                        nearIdx >= 0
-                          ? activeLayerKeyframes.map((k, idx) => (idx === nearIdx ? nextKf : k))
-                          : [...activeLayerKeyframes, nextKf].sort((a, b) => a.time - b.time);
-                      onUpdateLayerKeyframes(characterTargetItem.id, activeLayer?.id ?? 'layer_base', nextKfs);
-                    }}
-                    title="Add Emotion Key at current playhead"
-                    className="px-2 py-0.5 rounded-lg bg-[#B07D8E]/20 border border-[#B07D8E]/70 text-[#6E3F50] dark:text-[#D9B1BE] hover:border-[#DEC37E] text-[10px] font-extrabold shrink-0"
+                    onClick={() => handleToggleTrackCategory('emotions')}
+                    title="Hide Emotions row"
+                    className="p-1 rounded text-slate-500 dark:text-[#9AA39C] hover:text-slate-900 dark:hover:text-white hover:bg-black/10 dark:hover:bg-black/30 shrink-0"
                   >
-                    + Key
+                    <Eye size={12} />
                   </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => handleToggleTrackCategory('emotions')}
-                  title="Hide Emotions row"
-                  className="p-1 rounded text-slate-500 dark:text-[#9AA39C] hover:text-slate-900 dark:hover:text-white hover:bg-black/10 dark:hover:bg-black/30 shrink-0"
-                >
-                  <Eye size={12} />
-                </button>
+                </div>
               </div>
             )}
 
             {/* 3. Prop / Object Keyframes Label */}
             {visibleTracks.prop !== false && (
-              <div className="flex-1 min-h-[46px] px-2.5 border-b border-[#BAC4BB] dark:border-[#2C352F] flex items-center justify-between gap-1.5">
-                <div className="flex items-center gap-1.5 min-w-0 flex-1">
-                  <Package size={13} className="text-[#7E82A8] shrink-0" />
-                  <div className="min-w-0 flex-1">
-                    <div className="text-xs font-extrabold truncate text-slate-900 dark:text-[#B5B9D6]">
-                      {propTargetItem?.name ?? (propItems.length > 0 ? 'Props & Objects' : 'Props (Empty)')}
-                    </div>
-                    <div className="text-[10px] font-semibold text-slate-600 dark:text-[#9AA39C] truncate">
-                      {propItems.length} prop{propItems.length === 1 ? '' : 's'} · {propKeyframes.length} keys
+              <div className="flex-1 min-h-[46px] p-1 flex">
+                <div className="flex-1 rounded-lg px-2.5 border bg-gradient-to-b from-[#EEF2EC] to-[#DCE3DA] dark:from-[#1D241F] dark:to-[#141916] border-[#B6C3B7] dark:border-[#2C3730] shadow-[inset_0_1px_0_rgba(255,255,255,0.75),inset_0_-1.5px_0_rgba(0,0,0,0.08),0_1.5px_3px_rgba(0,0,0,0.1)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.09),inset_0_-1.5px_0_rgba(0,0,0,0.48),0_2px_4px_rgba(0,0,0,0.38)] flex items-center justify-between gap-1.5 min-w-0">
+                  <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                    <Package size={13} className="text-[#7E82A8] shrink-0" />
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs font-extrabold truncate text-slate-900 dark:text-[#B5B9D6]">
+                        {propTargetItem?.name ?? (propItems.length > 0 ? 'Props & Objects' : 'Props (Empty)')}
+                      </div>
+                      <div className="text-[10px] font-semibold text-slate-600 dark:text-[#9AA39C] truncate">
+                        {propItems.length} prop{propItems.length === 1 ? '' : 's'} · {propKeyframes.length} keys
+                      </div>
                     </div>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => handleToggleTrackCategory('prop')}
+                    title="Hide Prop row"
+                    className="p-1 rounded text-slate-500 dark:text-[#9AA39C] hover:text-slate-900 dark:hover:text-white hover:bg-black/10 dark:hover:bg-black/30 shrink-0"
+                  >
+                    <Eye size={12} />
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => handleToggleTrackCategory('prop')}
-                  title="Hide Prop row"
-                  className="p-1 rounded text-slate-500 dark:text-[#9AA39C] hover:text-slate-900 dark:hover:text-white hover:bg-black/10 dark:hover:bg-black/30 shrink-0"
-                >
-                  <Eye size={12} />
-                </button>
               </div>
             )}
 
             {/* 4. Camera & Look Label + Live Camera Dropdown */}
             {visibleTracks.camLook !== false && (
-              <div className="flex-1 min-h-[54px] px-2.5 py-1.5 flex flex-col justify-center gap-1 border-t border-[#BAC4BB]/50 dark:border-[#2C352F]/50">
-                <div className="flex items-center justify-between gap-1">
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <Camera size={13} className="text-[#6398B5] shrink-0" />
-                    <span className="text-xs font-extrabold truncate text-slate-900 dark:text-[#98C2D8]">
-                      Cam &amp; Look
-                    </span>
+              <div className="flex-1 min-h-[54px] p-1 flex">
+                <div className="flex-1 rounded-lg px-2.5 py-1 border bg-gradient-to-b from-[#EEF2EC] to-[#DCE3DA] dark:from-[#1D241F] dark:to-[#141916] border-[#B6C3B7] dark:border-[#2C3730] shadow-[inset_0_1px_0_rgba(255,255,255,0.75),inset_0_-1.5px_0_rgba(0,0,0,0.08),0_1.5px_3px_rgba(0,0,0,0.1)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.09),inset_0_-1.5px_0_rgba(0,0,0,0.48),0_2px_4px_rgba(0,0,0,0.38)] flex flex-col justify-center gap-1 min-w-0">
+                  <div className="flex items-center justify-between gap-1">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <Camera size={13} className="text-[#6398B5] shrink-0" />
+                      <span className="text-xs font-extrabold truncate text-slate-900 dark:text-[#98C2D8]">
+                        Cam &amp; Look
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-0.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => onAddCameraLookCue('camera')}
+                        {...hoverBind('tlCameraKey')}
+                        title={
+                          showTips
+                            ? undefined
+                            : cameraPoseDirty
+                            ? 'Save moved camera view as key at playhead'
+                            : 'Key active camera view at playhead'
+                        }
+                        className={`relative p-1 rounded-lg border transition-colors ${
+                          cameraPoseDirty
+                            ? 'bg-[#DEC37E]/25 border-[#DEC37E] text-[#856A28] dark:text-[#DEC37E]'
+                            : 'bg-[#E7ECE5] dark:bg-[#0E110F] border-[#BAC4BB] dark:border-[#2C352F] text-[#315D75] dark:text-[#98C2D8] hover:border-[#6398B5]'
+                        }`}
+                      >
+                        <Camera size={11} />
+                        {cameraPoseDirty && (
+                          <span
+                            aria-hidden="true"
+                            className="absolute -top-0.5 -right-0.5 w-1.5 h-1.5 rounded-full bg-[#DEC37E]"
+                          />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onAddCameraLookCue('look')}
+                        {...hoverBind('tlLookCue')}
+                        title={showTips ? undefined : 'Add Look/Mood Cue at Playhead'}
+                        className="p-1 rounded-lg bg-[#E7ECE5] dark:bg-[#0E110F] border border-[#BAC4BB] dark:border-[#2C352F] text-[#856A28] dark:text-[#DEC37E] hover:border-[#DEC37E]"
+                      >
+                        <Sun size={11} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleToggleTrackCategory('camLook')}
+                        title="Hide Cam & Look row"
+                        className="p-1 rounded text-slate-500 dark:text-[#9AA39C] hover:text-slate-900 dark:hover:text-white hover:bg-black/10 dark:hover:bg-black/30"
+                      >
+                        <Eye size={12} />
+                      </button>
+                    </div>
                   </div>
-                  <div className="flex items-center gap-0.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => onAddCameraLookCue('camera')}
-                      {...hoverBind('tlCameraKey')}
-                      title={
-                        showTips
-                          ? undefined
-                          : cameraPoseDirty
-                          ? 'Save moved camera view as key at playhead'
-                          : 'Key active camera view at playhead'
-                      }
-                      className={`relative p-1 rounded-lg border transition-colors ${
-                        cameraPoseDirty
-                          ? 'bg-[#DEC37E]/25 border-[#DEC37E] text-[#856A28] dark:text-[#DEC37E]'
-                          : 'bg-[#E7ECE5] dark:bg-[#0E110F] border-[#BAC4BB] dark:border-[#2C352F] text-[#315D75] dark:text-[#98C2D8] hover:border-[#6398B5]'
-                      }`}
-                    >
-                      <Camera size={11} />
-                      {cameraPoseDirty && (
-                        <span
-                          aria-hidden="true"
-                          className="absolute -top-0.5 -right-0.5 w-1.5 h-1.5 rounded-full bg-[#DEC37E]"
-                        />
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onAddCameraLookCue('look')}
-                      {...hoverBind('tlLookCue')}
-                      title={showTips ? undefined : 'Add Look/Mood Cue at Playhead'}
-                      className="p-1 rounded-lg bg-[#E7ECE5] dark:bg-[#0E110F] border border-[#BAC4BB] dark:border-[#2C352F] text-[#856A28] dark:text-[#DEC37E] hover:border-[#DEC37E]"
-                    >
-                      <Sun size={11} />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleToggleTrackCategory('camLook')}
-                      title="Hide Cam & Look row"
-                      className="p-1 rounded text-slate-500 dark:text-[#9AA39C] hover:text-slate-900 dark:hover:text-white hover:bg-black/10 dark:hover:bg-black/30"
-                    >
-                      <Eye size={12} />
-                    </button>
-                  </div>
+                  <select
+                    aria-label="Active Live Camera"
+                    value={sceneState.activeCameraId}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onChange={(e) => onSelectActiveCamera?.(e.target.value)}
+                    {...hoverBind('tlCameraSelect')}
+                    className={`relative z-20 w-full h-6 px-1.5 rounded-lg border text-[10px] font-bold truncate focus:outline-none cursor-pointer transition-colors ${
+                      sceneState.activeCameraId !== 'studio'
+                        ? 'bg-[#6398B5]/20 border-[#6398B5]/80 text-[#224457] dark:text-[#CBE4F2]'
+                        : 'bg-[#F3F5F2] dark:bg-[#0E110F] border-[#BAC4BB] dark:border-[#2C352F] text-slate-700 dark:text-[#D5DCD6]'
+                    }`}
+                  >
+                    <option value="studio">Studio Orbit (Free)</option>
+                    {visibleCameras.map((cam) => (
+                      <option key={cam.id} value={cam.id}>
+                        ● {cam.name}
+                      </option>
+                    ))}
+                  </select>
                 </div>
-                <select
-                  aria-label="Active Live Camera"
-                  value={sceneState.activeCameraId}
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onChange={(e) => onSelectActiveCamera?.(e.target.value)}
-                  {...hoverBind('tlCameraSelect')}
-                  className={`relative z-20 w-full h-6 px-1.5 rounded-lg border text-[10px] font-bold truncate focus:outline-none cursor-pointer transition-colors ${
-                    sceneState.activeCameraId !== 'studio'
-                      ? 'bg-[#6398B5]/20 border-[#6398B5]/80 text-[#224457] dark:text-[#CBE4F2]'
-                      : 'bg-[#F3F5F2] dark:bg-[#0E110F] border-[#BAC4BB] dark:border-[#2C352F] text-slate-700 dark:text-[#D5DCD6]'
-                  }`}
-                >
-                  <option value="studio">Studio Orbit (Free)</option>
-                  {sceneState.cameras.map((cam) => (
-                    <option key={cam.id} value={cam.id}>
-                      ● {cam.name}
-                    </option>
-                  ))}
-                </select>
               </div>
             )}
 
@@ -2337,15 +2501,20 @@ export const StoryTimeline: React.FC<StoryTimelineProps> = ({
             )}
           </div>
 
-        {/* Scrollable Zoomed Track Canvas */}
-        <div
-          ref={scrollWrapRef}
-          className="flex-1 min-w-0 overflow-x-auto overflow-y-hidden maker-scroll relative"
-        >
+        {/* Scrollable Zoomed Track Canvas wrapped in a fixed Inset-Well Bezel */}
+        <div className="flex-1 min-w-0 relative flex overflow-hidden">
           <div
-            style={{ width: `${zoom * 100}%` }}
-            className="h-full flex flex-col relative min-w-full"
+            aria-hidden="true"
+            className="pointer-events-none absolute top-9 left-0 right-0 bottom-0 z-20 shadow-[inset_4px_5px_11px_rgba(0,0,0,0.14),inset_-2px_-2px_6px_rgba(255,255,255,0.28)] dark:shadow-[inset_5px_6px_14px_rgba(0,0,0,0.6),inset_-1px_-1px_0_rgba(155,194,172,0.08)]"
+          />
+          <div
+            ref={scrollWrapRef}
+            className="flex-1 min-w-0 overflow-x-auto overflow-y-hidden maker-scroll relative"
           >
+            <div
+              style={{ width: `${zoom * 100}%` }}
+              className="h-full flex flex-col relative min-w-full"
+            >
             {/* TIME RULER + STORY BEATS */}
             <div
               onPointerDown={(e) => {
@@ -2367,6 +2536,14 @@ export const StoryTimeline: React.FC<StoryTimelineProps> = ({
                       getNormFromTrackEl(e.currentTarget, e.clientX)
                     );
                   }
+                } else if (act.mode === 'worldCut') {
+                  if (Math.abs(e.clientX - act.startX) >= 3) act.moved = true;
+                  if (act.moved) {
+                    onMoveWorldCut?.(
+                      act.cutId,
+                      getNormFromTrackEl(e.currentTarget, e.clientX)
+                    );
+                  }
                 }
               }}
               onPointerUp={(e) => {
@@ -2382,10 +2559,16 @@ export const StoryTimeline: React.FC<StoryTimelineProps> = ({
                     setMultiSelection([beatTarget]);
                     onSelectTimelineTarget(beatTarget);
                   }
+                } else if (act?.mode === 'worldCut' && !act.moved) {
+                  const cut = worldCuts.find((x) => x.id === act.cutId);
+                  if (cut) {
+                    onScrub(cut.time);
+                    onSwitchStoryWorld?.(cut.worldId);
+                  }
                 }
                 dragActionRef.current = null;
               }}
-              className="h-7 shrink-0 bg-[#DCE3DA] dark:bg-[#141916] border-b border-[#BAC4BB] dark:border-[#2C352F] relative cursor-ew-resize select-none touch-none"
+              className="h-9 shrink-0 bg-gradient-to-b from-[#E6ECE4] to-[#D8E0D6] dark:from-[#1B221D] dark:to-[#131815] border-b border-[#9CAE9E] dark:border-[#090C0A] shadow-[inset_0_1px_0_rgba(255,255,255,0.65),0_2px_5px_rgba(0,0,0,0.12)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_3px_7px_rgba(0,0,0,0.48)] relative cursor-ew-resize select-none touch-none z-20"
             >
               {rulerTicks.map((t, i) => (
                 <div
@@ -2394,12 +2577,16 @@ export const StoryTimeline: React.FC<StoryTimelineProps> = ({
                   className="absolute top-0 bottom-0 pointer-events-none"
                 >
                   <div
-                    className={`w-px ${
-                      t.major ? 'h-3 bg-[#7E8980] dark:bg-[#3A453D]' : 'h-2 bg-[#7E8980]/60 dark:bg-[#3A453D]/60'
+                    className={`absolute bottom-0 w-px ${
+                      t.major ? 'h-2.5 bg-[#6E7D71] dark:bg-[#49594D]' : 'h-1.5 bg-[#6E7D71]/55 dark:bg-[#49594D]/55'
                     }`}
                   />
                   {t.major && i < rulerTicks.length && (
-                    <span className="absolute top-3 left-1 text-[10px] font-mono tabular-nums text-slate-700 dark:text-[#9AA39C] whitespace-nowrap">
+                    <span
+                      className={`absolute bottom-1 text-[10px] font-mono tabular-nums text-slate-700 dark:text-[#9CB0A1] whitespace-nowrap leading-none ${
+                        t.norm >= 0.98 ? '-translate-x-full pr-1' : 'left-1'
+                      }`}
+                    >
                       {t.label}
                     </span>
                   )}
@@ -2446,10 +2633,16 @@ export const StoryTimeline: React.FC<StoryTimelineProps> = ({
                 </div>
               )}
 
-              {/* Story Beat Markers on Ruler */}
+              {/* Story Beat Markers on Ruler (anchored inside edges so "Opening" at t=0 is never clipped) */}
               {beats.map((beat) => {
                 const isSel =
                   modifyContext?.kind === 'beat' && modifyContext.beatId === beat.id;
+                const alignClass =
+                  beat.time <= 0.03
+                    ? 'translate-x-1'
+                    : beat.time >= 0.97
+                    ? '-translate-x-[calc(100%+4px)]'
+                    : '-translate-x-1/2';
                 return (
                   <div
                     key={beat.id}
@@ -2467,10 +2660,10 @@ export const StoryTimeline: React.FC<StoryTimelineProps> = ({
                       };
                     }}
                     title={`Beat: ${beat.name} — Click to jump, drag to move`}
-                    className={`absolute top-0.5 -translate-x-1/2 px-1.5 py-0.5 rounded text-[10px] font-black inline-flex items-center gap-0.5 cursor-pointer z-20 ${EMBOSSED_TAB_BASE} ${
+                    className={`absolute top-1 ${alignClass} px-1.5 py-0.5 rounded-md text-[10px] font-black inline-flex items-center gap-0.5 cursor-pointer z-20 ${EMBOSSED_TAB_BASE} ${
                       isSel
                         ? EMBOSSED_TAB_YELLOW
-                        : 'bg-[#1B2A21] text-[#8BB59D] border-[#5A8770]'
+                        : 'bg-[#1D2D23] text-[#98C2AA] border-[#5A8770] shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_1.5px_2px_rgba(0,0,0,0.35)]'
                     }`}
                   >
                     <Flag size={8} />
@@ -2478,11 +2671,117 @@ export const StoryTimeline: React.FC<StoryTimelineProps> = ({
                   </div>
                 );
               })}
+
+              {/* Non-Linear Setting / World Cut Markers on Ruler */}
+              {storyWorlds.length > 1 &&
+                worldCuts.map((cut) => {
+                  const cutWorld = storyWorlds.find((w) => w.id === cut.worldId);
+                  const isActiveWorldCut = cut.worldId === resolvedActiveWorldId;
+                  const alignClass =
+                    cut.time <= 0.03
+                      ? 'translate-x-1'
+                      : cut.time >= 0.97
+                      ? '-translate-x-[calc(100%+4px)]'
+                      : '-translate-x-1/2';
+                  return (
+                    <div
+                      key={cut.id}
+                      style={{ left: `${cut.time * 100}%` }}
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        (e.currentTarget.parentElement as HTMLElement)?.setPointerCapture(
+                          e.pointerId
+                        );
+                        dragActionRef.current = {
+                          mode: 'worldCut',
+                          cutId: cut.id,
+                          startX: e.clientX,
+                          moved: false,
+                        };
+                      }}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        onDeleteWorldCut?.(cut.id);
+                      }}
+                      title={`${cut.transition === 'dissolve' ? 'Dissolve' : 'Cut'} to "${cutWorld?.name ?? 'Setting'}" @ ${(cut.time * durationSec).toFixed(2)}s — Click badge to toggle Cut/Fade, click label to switch setting, drag to retime, right-click to remove`}
+                      className={`group/cut absolute bottom-0.5 ${alignClass} px-1.5 py-0.5 rounded-md text-[9px] font-black inline-flex items-center gap-1 cursor-pointer z-20 ${EMBOSSED_TAB_BASE} ${
+                        isActiveWorldCut
+                          ? 'bg-[#203328] text-[#EDE2C4] border-[#DEC37E]/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_1.5px_2px_rgba(0,0,0,0.4)]'
+                          : 'bg-[#171D19] text-[#DCE6DF] border-[#5A8770]/75 shadow-[inset_0_1px_0_rgba(255,255,255,0.1),0_1.5px_2px_rgba(0,0,0,0.35)]'
+                      }`}
+                    >
+                      <span
+                        className="w-1.5 h-1.5 rounded-full shrink-0"
+                        style={{ backgroundColor: cutWorld?.accentColor ?? '#5A8770' }}
+                      />
+                      {onToggleWorldCutTransition && (
+                        <button
+                          type="button"
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onToggleWorldCutTransition(cut.id);
+                          }}
+                          title={
+                            cut.transition === 'dissolve'
+                              ? 'Transition: Dissolve (Click to switch to instant Cut)'
+                              : 'Transition: Cut (Click to switch to soft Dissolve)'
+                          }
+                          className={`px-1 py-0.5 rounded text-[8px] font-black uppercase tracking-wider transition-colors ${
+                            cut.transition === 'dissolve'
+                              ? 'bg-[#DEC37E]/30 text-[#DEC37E] hover:bg-[#DEC37E]/45 border border-[#DEC37E]/50'
+                              : 'bg-white/10 text-slate-300 hover:bg-white/20 border border-white/20'
+                          }`}
+                        >
+                          {cut.transition === 'dissolve' ? 'Fade' : 'Cut'}
+                        </button>
+                      )}
+                      <span className="max-w-[78px] truncate">
+                        {cutWorld?.name ?? 'Setting'}
+                      </span>
+                      {onDeleteWorldCut && (
+                        <button
+                          type="button"
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onDeleteWorldCut(cut.id);
+                          }}
+                          title="Remove Setting Cut"
+                          className="opacity-0 group-hover/cut:opacity-100 text-[#D9888D] hover:text-white leading-none pl-0.5"
+                        >
+                          ×
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
             </div>
 
             {/* MARQUEE-SELECTABLE TRACKS WRAPPER (AUDIO + MOTION + CAM/LOOK) */}
             <div
               ref={tracksCanvasRef}
+              onPointerDownCapture={(e) => {
+                if (!marqueeMode || e.button !== 0 || dragActionRef.current) return;
+                const container = tracksCanvasRef.current;
+                if (!container) return;
+                e.stopPropagation();
+                const rect = container.getBoundingClientRect();
+                const x = clampNum(e.clientX - rect.left, 0, rect.width);
+                const y = clampNum(e.clientY - rect.top, 0, rect.height);
+                const additive = e.shiftKey || e.ctrlKey || e.metaKey;
+                container.setPointerCapture(e.pointerId);
+                setMarquee({
+                  startX: x,
+                  startY: y,
+                  curX: x,
+                  curY: y,
+                  additive,
+                  baseSelection: additive ? effectiveSelection : [],
+                  clickedSpeechTarget: null,
+                });
+              }}
               onPointerDown={(e) => {
                 if (e.button !== 0 || dragActionRef.current) return;
                 const container = tracksCanvasRef.current;
@@ -2560,8 +2859,24 @@ export const StoryTimeline: React.FC<StoryTimelineProps> = ({
                 }
                 setMarquee(null);
               }}
-              className="flex-1 flex flex-col relative min-h-0"
+              className={`flex-1 flex flex-col relative min-h-0 bg-[#DDE6DC] dark:bg-[#1E2C23] shadow-[inset_0_2px_10px_rgba(0,0,0,0.06)] dark:shadow-[inset_0_2px_12px_rgba(0,0,0,0.34)] ${
+                marqueeMode ? 'cursor-crosshair' : ''
+              }`}
             >
+            {/* Subtle Vertical Ruler Grid Lines inside the Faded Forest-Green Interior */}
+            <div aria-hidden="true" className="absolute inset-0 pointer-events-none z-0 overflow-hidden">
+              {rulerTicks.map((t, i) => (
+                <div
+                  key={i}
+                  style={{ left: `${t.norm * 100}%` }}
+                  className={`absolute top-0 bottom-0 w-px ${
+                    t.major
+                      ? 'bg-[#5A8770]/20 dark:bg-[#9BC2AC]/[0.09]'
+                      : 'bg-[#5A8770]/10 dark:bg-[#9BC2AC]/[0.035]'
+                  }`}
+                />
+              ))}
+            </div>
             {/* TRACK 1: AUDIO & SPEECH */}
             {visibleTracks.audio !== false && (
             <div
@@ -2655,8 +2970,8 @@ export const StoryTimeline: React.FC<StoryTimelineProps> = ({
                 setActiveSnapGuide((prev) => (prev ? null : prev));
               }}
               className={`flex-1 ${
-                allSpeechClips.length > 0 ? 'min-h-[92px]' : 'min-h-[38px]'
-              } bg-[#F3F5F2] dark:bg-[#0E110F] border-b border-[#BAC4BB] dark:border-[#2C352F] relative select-none touch-none`}
+                allSpeechClips.length > 0 ? 'min-h-[92px]' : 'min-h-[40px]'
+              } bg-[#E2EBE1]/85 dark:bg-[#1E2C23]/90 border-b border-[#AEC0B0] dark:border-[#141F18] shadow-[inset_0_1px_0_rgba(255,255,255,0.45),inset_0_-1px_0_rgba(0,0,0,0.04)] dark:shadow-[inset_0_1px_0_rgba(155,194,172,0.06),inset_0_-1px_0_rgba(0,0,0,0.28)] relative select-none touch-none`}
             >
               {/* Multi-Clip Voice Audio (with Real Waveform) + Draggable Word & Phoneme/Viseme Breakdown */}
               {allSpeechClips.map(({ charId, charName, clip }) => {
@@ -3388,7 +3703,7 @@ export const StoryTimeline: React.FC<StoryTimelineProps> = ({
                 }
                 dragActionRef.current = null;
               }}
-              className="flex-1 min-h-[54px] bg-[#E7ECE5]/60 dark:bg-[#111412] border-b border-[#BAC4BB] dark:border-[#2C352F] relative select-none touch-none"
+              className="flex-1 min-h-[54px] bg-[#D7E2D6]/85 dark:bg-[#233329]/90 border-b border-[#AEC0B0] dark:border-[#141F18] shadow-[inset_0_1px_0_rgba(255,255,255,0.42),inset_0_-1px_0_rgba(0,0,0,0.04)] dark:shadow-[inset_0_1px_0_rgba(155,194,172,0.07),inset_0_-1px_0_rgba(0,0,0,0.28)] relative select-none touch-none"
             >
               {/* Chained Motion Clips */}
               {motionTargetItem &&
@@ -3549,18 +3864,18 @@ export const StoryTimeline: React.FC<StoryTimelineProps> = ({
                         }) — Drag body to move or overlap · Drag corner dots for blend in/out · ${edgeActionHint}`}
                         className={`group absolute ${laneClass} rounded-lg border flex ${
                           hasMaskedOverlays ? 'items-center' : 'items-start pt-1'
-                        } gap-1 px-2 cursor-grab active:cursor-grabbing overflow-hidden ${
+                        } gap-1 px-2 cursor-grab active:cursor-grabbing overflow-hidden shadow-[inset_0_1px_0_rgba(255,255,255,0.22),inset_0_-1.5px_0_rgba(0,0,0,0.26),0_1.5px_3px_rgba(0,0,0,0.24)] ${
                           step.holdPose
                             ? isSel
-                              ? 'bg-[#7E82A8]/35 border-[#DEC37E] shadow-[0_0_0_1px_rgba(222,195,126,0.4)]'
-                              : 'bg-[#7E82A8]/22 border-[#7E82A8]'
+                              ? 'bg-[#7E82A8]/45 border-[#DEC37E] shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_0_0_1px_rgba(222,195,126,0.45),0_2px_4px_rgba(0,0,0,0.28)]'
+                              : 'bg-[#7E82A8]/30 border-[#8C90B8]'
                             : isOverlayMask
                             ? isSel
-                              ? 'bg-[#6398B5]/35 border-[#DEC37E] shadow-[0_0_0_1px_rgba(222,195,126,0.4)]'
-                              : 'bg-[#6398B5]/22 border-[#6398B5]'
+                              ? 'bg-[#6398B5]/45 border-[#DEC37E] shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_0_0_1px_rgba(222,195,126,0.45),0_2px_4px_rgba(0,0,0,0.28)]'
+                              : 'bg-[#6398B5]/30 border-[#73A7C4]'
                             : isSel
-                            ? 'bg-[#5A8770]/35 border-[#DEC37E] shadow-[0_0_0_1px_rgba(222,195,126,0.4)]'
-                            : 'bg-[#5A8770]/22 border-[#5A8770]'
+                            ? 'bg-[#5A8770]/55 border-[#DEC37E] shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_0_0_1px_rgba(222,195,126,0.48),0_2px_4px_rgba(0,0,0,0.28)]'
+                            : 'bg-[#5A8770]/38 hover:bg-[#5A8770]/48 border-[#79AA8F]'
                         }`}
                       >
                         {/* Diagonal Smooth Blend-In / Overlap X-Crossfade Zone */}
@@ -3797,7 +4112,13 @@ export const StoryTimeline: React.FC<StoryTimelineProps> = ({
               {motionTargetItem &&
                 onToggleSeamLoop &&
                 (() => {
-                  const baseSpans = resolveMotionChainSpans(motionTargetItem.motionChain ?? [])
+                  const baseSpans = resolveMotionChainSpans(
+                    (motionTargetItem.motionChain ?? []).filter(
+                      (step) =>
+                        effectiveShowAllWorlds ||
+                        doesBelongToWorld(step.worldId, resolvedActiveWorldId, primaryWorldId)
+                    )
+                  )
                     .filter(
                       (s) =>
                         !s.step.bodyMask ||
@@ -3949,7 +4270,7 @@ export const StoryTimeline: React.FC<StoryTimelineProps> = ({
 
             {/* TRACK 2B: EMOTIONS & FACIAL EXPRESSIONS (Labeled Keys + Seamless Blend Spans) */}
             {visibleTracks.emotions !== false && (
-              <div className="flex-1 min-h-[38px] bg-[#F3F5F2] dark:bg-[#0E110F] border-b border-[#BAC4BB] dark:border-[#2C352F] relative">
+              <div className="flex-1 min-h-[40px] bg-[#E2EBE1]/85 dark:bg-[#1E2C23]/90 border-b border-[#AEC0B0] dark:border-[#141F18] shadow-[inset_0_1px_0_rgba(255,255,255,0.45),inset_0_-1px_0_rgba(0,0,0,0.04)] dark:shadow-[inset_0_1px_0_rgba(155,194,172,0.06),inset_0_-1px_0_rgba(0,0,0,0.28)] relative">
                 {/* Seamless Blend Spans between consecutive emotion keys */}
                 {emotionKeyframes.map((kf, idx) => {
                   const nextKf = emotionKeyframes[idx + 1];
@@ -4082,10 +4403,10 @@ export const StoryTimeline: React.FC<StoryTimelineProps> = ({
                   }
                   dragActionRef.current = null;
                 }}
-                className="flex-1 min-h-[46px] bg-[#E7ECE5]/60 dark:bg-[#111412] border-b border-[#BAC4BB] dark:border-[#2C352F] relative select-none touch-none"
+                className="flex-1 min-h-[46px] bg-[#D7E2D6]/85 dark:bg-[#233329]/90 border-b border-[#AEC0B0] dark:border-[#141F18] shadow-[inset_0_1px_0_rgba(255,255,255,0.42),inset_0_-1px_0_rgba(0,0,0,0.04)] dark:shadow-[inset_0_1px_0_rgba(155,194,172,0.07),inset_0_-1px_0_rgba(0,0,0,0.28)] relative select-none touch-none"
               >
                 {propItems.length === 0 ? (
-                  <div className="absolute inset-0 flex items-center justify-center text-[11px] font-bold text-slate-500 dark:text-[#6B756D] pointer-events-none select-none">
+                  <div className="absolute inset-0 flex items-center justify-center text-[11px] font-bold text-slate-600 dark:text-[#98B0A0] pointer-events-none select-none">
                     No props in scene · Drag props from Assets or Scene tab
                   </div>
                 ) : (
@@ -4093,7 +4414,7 @@ export const StoryTimeline: React.FC<StoryTimelineProps> = ({
                     {propKeyframes.length === 0 &&
                       (!propTargetItem?.attachmentKeys ||
                         propTargetItem.attachmentKeys.length === 0) && (
-                        <div className="absolute inset-0 flex items-center justify-between px-3 text-[11px] font-bold text-slate-500 dark:text-[#6B756D] pointer-events-none select-none">
+                        <div className="absolute inset-0 flex items-center justify-between px-3 text-[11px] font-bold text-slate-600 dark:text-[#98B0A0] pointer-events-none select-none">
                           <span>{propTargetItem?.name ?? 'Prop'}</span>
                           <span className="italic">
                             No keyframes · Click &quot;+ Key&quot; or Attach in Modify panel
@@ -4284,7 +4605,7 @@ export const StoryTimeline: React.FC<StoryTimelineProps> = ({
                 }
                 dragActionRef.current = null;
               }}
-              className="flex-1 min-h-[54px] bg-[#F3F5F2] dark:bg-[#0E110F] relative select-none touch-none border-t border-[#BAC4BB]/50 dark:border-[#2C352F]/50"
+              className="flex-1 min-h-[54px] bg-[#E2EBE1]/85 dark:bg-[#1E2C23]/90 relative select-none touch-none shadow-[inset_0_1px_0_rgba(255,255,255,0.45)] dark:shadow-[inset_0_1px_0_rgba(155,194,172,0.06)]"
             >
               {/* Connected Moving / Static camera shot spans between consecutive keys on the same camera */}
               {cameraTimeline.spans.map((span) => {
@@ -4431,17 +4752,53 @@ export const StoryTimeline: React.FC<StoryTimelineProps> = ({
               )}
             </div>
 
-            {/* Full-Height Playhead Needle */}
+            {/* Full-Height Friendlier 3px Playhead Line + Top-Down Arrow Cap in Time Ruler */}
             <div
-              style={{ left: `${playhead * 100}%` }}
-              className="absolute top-0 bottom-0 w-0.5 bg-[#DEC37E] -translate-x-1/2 pointer-events-none z-30"
+              style={{
+                left: `clamp(1.5px, ${playhead * 100}%, calc(100% - 1.5px))`,
+              }}
+              className="absolute top-3 bottom-0 w-[3px] rounded-b-full bg-gradient-to-r from-[#F0DB9E] via-[#DEC37E] to-[#BFA258] -translate-x-1/2 shadow-[0_0_8px_rgba(222,195,126,0.45),0_0_0_0.5px_rgba(27,29,25,0.5)] pointer-events-none z-30"
+            />
+            <div
+              style={{
+                left: `clamp(8px, ${playhead * 100}%, calc(100% - 8px))`,
+              }}
+              className="absolute top-0 -translate-x-1/2 pointer-events-none z-30"
             >
-              <div
-                className={`w-3 h-3 rounded-full bg-[#DEC37E] border border-[#1B1D19] -translate-x-[5px] -translate-y-0.5 ${
-                  playheadSplitTarget ? 'ring-2 ring-[#DEC37E]/45' : ''
-                }`}
-              />
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 16 16"
+                fill="none"
+                aria-hidden="true"
+                className={
+                  playheadSplitTarget
+                    ? 'drop-shadow-[0_0_6px_rgba(222,195,126,0.85)]'
+                    : 'drop-shadow-[0_2px_3px_rgba(0,0,0,0.48)]'
+                }
+              >
+                <path
+                  d="M2.5 1H13.5C14.3284 1 15 1.67157 15 2.5V7.1C15 7.7 14.72 8.27 14.24 8.63L8.6 14.45C8.27 14.79 7.73 14.79 7.4 14.45L1.76 8.63C1.28 8.27 1 7.7 1 7.1V2.5C1 1.67157 1.67157 1 2.5 1Z"
+                  fill="#DEC37E"
+                  stroke="#1B1D19"
+                  strokeWidth="1.25"
+                />
+                <path
+                  d="M2.5 2.2H13.5"
+                  stroke="#F7E8BD"
+                  strokeWidth="1.2"
+                  strokeLinecap="round"
+                />
+                <path
+                  d="M5.5 5.6L8 8.3L10.5 5.6"
+                  stroke="#3E3214"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
             </div>
+          </div>
           </div>
         </div>
       </div>
@@ -4832,6 +5189,432 @@ export const StoryTimeline: React.FC<StoryTimelineProps> = ({
                 <span>Delete Phoneme</span>
               </button>
             )}
+          </div>
+        </>
+      )}
+
+      {/* Collapsible Filter Dropdown Popover */}
+      {openToolbarMenu?.kind === 'filter' && (
+        <>
+          <div
+            className="fixed inset-0 z-[60]"
+            onClick={() => setOpenToolbarMenu(null)}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              setOpenToolbarMenu(null);
+            }}
+          />
+          <div
+            role="menu"
+            aria-label="Filter timeline tracks"
+            style={{
+              left: clampNum(openToolbarMenu.rect.left, 8, Math.max(8, window.innerWidth - 260)),
+              ...(openToolbarMenu.rect.top > 280
+                ? { bottom: Math.max(8, window.innerHeight - openToolbarMenu.rect.top + 6) }
+                : { top: Math.min(window.innerHeight - 280, openToolbarMenu.rect.bottom + 6) }),
+            }}
+            className="fixed z-[61] w-[248px] rounded-xl bg-[#F4F6F3] dark:bg-[#161A17] border border-[#9CAE9E] dark:border-[#2C352F] shadow-[0_14px_34px_rgba(0,0,0,0.32)] p-2 space-y-1.5 text-xs"
+          >
+            <div className="flex items-center justify-between gap-2 px-1 pb-1 border-b border-[#BAC4BB]/70 dark:border-[#2C352F]">
+              <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-700 dark:text-[#DEC37E] inline-flex items-center gap-1.5">
+                <Filter size={11} />
+                <span>Filter Tracks</span>
+              </span>
+              <button
+                type="button"
+                aria-label="Collapse Filter menu"
+                onClick={() => setOpenToolbarMenu(null)}
+                className="p-0.5 rounded-md text-slate-500 dark:text-[#9AA39C] hover:text-slate-900 dark:hover:text-white hover:bg-black/10 dark:hover:bg-white/10"
+              >
+                <X size={13} />
+              </button>
+            </div>
+
+            {/* Multi-Setting Timeline Scope (when story has 2+ saved worlds) */}
+            {storyWorlds.length > 1 && onChangeTimelineWorldFilter && (
+              <div className="p-1.5 rounded-lg bg-[#E7ECE5]/80 dark:bg-[#111512] border border-[#B6C3B7] dark:border-[#2C3730] space-y-1">
+                <div className="flex items-center justify-between gap-1 text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-[#9BC2AC]">
+                  <span>Setting Scope</span>
+                  {onAddWorldCutAtPlayhead && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onAddWorldCutAtPlayhead(resolvedActiveWorldId);
+                        setOpenToolbarMenu(null);
+                      }}
+                      className="text-[9px] font-black text-[#856A28] dark:text-[#DEC37E] hover:underline"
+                    >
+                      + Cut Here
+                    </button>
+                  )}
+                </div>
+                <div className="grid grid-cols-2 gap-1">
+                  <button
+                    type="button"
+                    onClick={() => onChangeTimelineWorldFilter('activeWorld')}
+                    className={`px-2 py-1 rounded-md border text-[10px] font-bold truncate transition-colors ${
+                      !effectiveShowAllWorlds
+                        ? 'bg-[#5A8770] border-[#5A8770] text-white'
+                        : 'bg-white/60 dark:bg-[#171C19] border-[#BAC4BB] dark:border-[#2C352F] text-slate-700 dark:text-[#D5DCD6]'
+                    }`}
+                  >
+                    {activeWorldMeta?.name ?? 'This Setting'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onChangeTimelineWorldFilter('allWorlds')}
+                    className={`px-2 py-1 rounded-md border text-[10px] font-bold truncate transition-colors ${
+                      worldFilterMode === 'allWorlds'
+                        ? 'bg-[#DEC37E] border-[#856A28] text-[#1B1D19]'
+                        : 'bg-white/60 dark:bg-[#171C19] border-[#BAC4BB] dark:border-[#2C352F] text-slate-700 dark:text-[#D5DCD6]'
+                    }`}
+                  >
+                    All Worlds
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Hide Empty + Show All Quick Controls */}
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => {
+                  if (isHideEmptyActive) {
+                    handleShowAllTracks();
+                  } else {
+                    handleHideEmptyTracks();
+                  }
+                }}
+                className={`flex-1 px-2 py-1.5 rounded-lg border text-[11px] font-bold flex items-center gap-1.5 transition-colors ${
+                  isHideEmptyActive
+                    ? 'bg-[#5A8770]/22 border-[#5A8770] text-[#2D4F3E] dark:text-[#9BC2AC]'
+                    : 'bg-[#E7ECE5] dark:bg-[#111512] border-[#BAC4BB] dark:border-[#2C352F] text-slate-700 dark:text-[#D5DCD6] hover:border-[#5A8770]/60'
+                }`}
+              >
+                <span
+                  className={`w-3.5 h-3.5 rounded flex items-center justify-center border shrink-0 ${
+                    isHideEmptyActive
+                      ? 'bg-[#5A8770] border-[#5A8770] text-white'
+                      : 'border-[#9CAE9E] dark:border-[#49594D]'
+                  }`}
+                >
+                  {isHideEmptyActive && <Check size={10} strokeWidth={3} />}
+                </span>
+                <span>Hide Empty</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleShowAllTracks}
+                className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold transition-colors ${
+                  !isHideEmptyActive && allTracksVisible
+                    ? 'bg-[#5A8770] border-[#5A8770] text-white'
+                    : 'bg-[#E7ECE5] dark:bg-[#111512] border-[#BAC4BB] dark:border-[#2C352F] text-slate-700 dark:text-[#D5DCD6] hover:border-[#DEC37E]/60'
+                }`}
+              >
+                All
+              </button>
+            </div>
+
+            {/* Category Checkboxes */}
+            <div className="space-y-1 pt-0.5">
+              {trackCategories.map((cat) => {
+                const isVisible = visibleTracks[cat.key] !== false;
+                const Icon = cat.icon;
+                return (
+                  <div
+                    key={cat.key}
+                    className={`flex items-center justify-between gap-1 rounded-lg border px-2 py-1.5 transition-colors ${
+                      isVisible
+                        ? 'bg-[#E7ECE5]/80 dark:bg-[#1B221D] border-[#B6C3B7] dark:border-[#2C3730]'
+                        : 'bg-transparent border-transparent opacity-65 hover:opacity-95 hover:bg-black/5 dark:hover:bg-white/5'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handleToggleTrackCategory(cat.key)}
+                      className="flex-1 min-w-0 flex items-center gap-2 text-left"
+                    >
+                      <span
+                        className={`w-4 h-4 rounded flex items-center justify-center border shrink-0 transition-colors ${
+                          isVisible
+                            ? 'bg-[#5A8770] border-[#5A8770] text-white'
+                            : 'bg-white/60 dark:bg-[#0E110F] border-[#9CAE9E] dark:border-[#3A453D]'
+                        }`}
+                      >
+                        {isVisible && <Check size={11} strokeWidth={3} />}
+                      </span>
+                      <Icon size={12} style={{ color: cat.color }} className="shrink-0" />
+                      <span className="text-[11px] font-bold text-slate-800 dark:text-[#ECEFEA] truncate">
+                        {cat.label}
+                      </span>
+                      <span className="ml-auto font-mono tabular-nums text-[10px] text-slate-500 dark:text-[#9AA39C] shrink-0">
+                        {cat.count}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSoloTrackCategory(cat.key)}
+                      title={`Solo ${cat.label}`}
+                      className="px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase tracking-wide text-slate-500 dark:text-[#9AA39C] hover:text-[#856A28] dark:hover:text-[#DEC37E] hover:bg-black/10 dark:hover:bg-white/10 shrink-0"
+                    >
+                      Solo
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* Collapsible Edit & Selection Dropdown Popover */}
+      {openToolbarMenu?.kind === 'edit' && (
+        <>
+          <div
+            className="fixed inset-0 z-[60]"
+            onClick={() => setOpenToolbarMenu(null)}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              setOpenToolbarMenu(null);
+            }}
+          />
+          <div
+            role="menu"
+            aria-label="Timeline edit and selection"
+            style={{
+              left: clampNum(openToolbarMenu.rect.left, 8, Math.max(8, window.innerWidth - 248)),
+              ...(openToolbarMenu.rect.top > 260
+                ? { bottom: Math.max(8, window.innerHeight - openToolbarMenu.rect.top + 6) }
+                : { top: Math.min(window.innerHeight - 260, openToolbarMenu.rect.bottom + 6) }),
+            }}
+            className="fixed z-[61] w-[236px] rounded-xl bg-[#F4F6F3] dark:bg-[#161A17] border border-[#9CAE9E] dark:border-[#2C352F] shadow-[0_14px_34px_rgba(0,0,0,0.32)] p-2 space-y-1 text-xs"
+          >
+            <div className="flex items-center justify-between gap-2 px-1 pb-1 border-b border-[#BAC4BB]/70 dark:border-[#2C352F]">
+              <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-700 dark:text-[#DEC37E] inline-flex items-center gap-1.5">
+                <Scissors size={11} />
+                <span>Edit &amp; Select</span>
+              </span>
+              <button
+                type="button"
+                aria-label="Collapse Edit menu"
+                onClick={() => setOpenToolbarMenu(null)}
+                className="p-0.5 rounded-md text-slate-500 dark:text-[#9AA39C] hover:text-slate-900 dark:hover:text-white hover:bg-black/10 dark:hover:bg-white/10"
+              >
+                <X size={13} />
+              </button>
+            </div>
+
+            <button
+              type="button"
+              disabled={effectiveSelection.length === 0}
+              onClick={() => {
+                handleActionCut();
+                setOpenToolbarMenu(null);
+              }}
+              className="w-full px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2 text-[11px] font-bold text-slate-800 dark:text-[#ECEFEA] hover:bg-[#DEC37E]/18 disabled:opacity-35"
+            >
+              <span className="inline-flex items-center gap-2">
+                <Scissors size={12} className="text-[#B4535A] dark:text-[#D99B9F]" />
+                <span>Cut</span>
+              </span>
+              <span className="font-mono text-[10px] text-slate-500 dark:text-[#9AA39C]">Ctrl+X</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={effectiveSelection.length === 0}
+              onClick={() => {
+                handleActionCopy();
+                setOpenToolbarMenu(null);
+              }}
+              className="w-full px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2 text-[11px] font-bold text-slate-800 dark:text-[#ECEFEA] hover:bg-[#DEC37E]/18 disabled:opacity-35"
+            >
+              <span className="inline-flex items-center gap-2">
+                <Copy size={12} className="text-[#6398B5]" />
+                <span>Copy</span>
+              </span>
+              <span className="font-mono text-[10px] text-slate-500 dark:text-[#9AA39C]">Ctrl+C</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={clipboardCount === 0}
+              onClick={() => {
+                handleActionPaste();
+                setOpenToolbarMenu(null);
+              }}
+              className="w-full px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2 text-[11px] font-bold text-slate-800 dark:text-[#ECEFEA] hover:bg-[#5A8770]/20 disabled:opacity-35"
+            >
+              <span className="inline-flex items-center gap-2">
+                <ClipboardPaste size={12} className="text-[#5A8770] dark:text-[#8BB59D]" />
+                <span>{clipboardCount > 0 ? `Paste (${clipboardCount})` : 'Paste'}</span>
+              </span>
+              <span className="font-mono text-[10px] text-slate-500 dark:text-[#9AA39C]">Ctrl+V</span>
+            </button>
+
+            <div className="my-1 border-t border-[#BAC4BB]/70 dark:border-[#2C352F]" />
+
+            <button
+              type="button"
+              onClick={() => {
+                setMarqueeMode((m) => !m);
+                setOpenToolbarMenu(null);
+              }}
+              className={`w-full px-2.5 py-1.5 rounded-lg border text-left transition-colors ${
+                marqueeMode
+                  ? 'bg-[#DEC37E]/22 border-[#DEC37E] text-slate-900 dark:text-[#EDE2C4]'
+                  : 'bg-[#E7ECE5]/80 dark:bg-[#1B221D] border-[#BAC4BB] dark:border-[#2C352F] text-slate-800 dark:text-[#ECEFEA] hover:border-[#DEC37E]/70'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2 text-[11px] font-bold">
+                <span className="inline-flex items-center gap-2">
+                  <BoxSelect size={12} className="text-[#856A28] dark:text-[#DEC37E]" />
+                  <span>Marquee Selection</span>
+                </span>
+                <span
+                  className={`w-4 h-4 rounded flex items-center justify-center border shrink-0 ${
+                    marqueeMode
+                      ? 'bg-[#DEC37E] border-[#856A28] text-[#1B1D19]'
+                      : 'border-[#9CAE9E] dark:border-[#49594D]'
+                  }`}
+                >
+                  {marqueeMode && <Check size={10} strokeWidth={3} />}
+                </span>
+              </div>
+              <div className="text-[10px] text-slate-500 dark:text-[#9AA39C] mt-0.5 leading-tight">
+                {marqueeMode
+                  ? 'Active — drag anywhere in tracks to box-select'
+                  : 'Box-drag over clips & keys to select multiple'}
+              </div>
+            </button>
+
+            <div className="flex items-center gap-1 pt-0.5">
+              <button
+                type="button"
+                onClick={() => {
+                  const container = tracksCanvasRef.current;
+                  if (container) {
+                    const hits = computeMarqueeHits(0, 0, container.clientWidth, container.clientHeight);
+                    setMultiSelection(hits);
+                    onSelectTimelineTarget(hits[0] ?? null);
+                  }
+                  setOpenToolbarMenu(null);
+                }}
+                className="flex-1 px-2 py-1 rounded-lg bg-[#E7ECE5] dark:bg-[#111512] border border-[#BAC4BB] dark:border-[#2C352F] text-[10px] font-bold text-slate-700 dark:text-[#D5DCD6] hover:border-[#DEC37E]/60"
+              >
+                Select All
+              </button>
+              <button
+                type="button"
+                disabled={effectiveSelection.length === 0}
+                onClick={() => {
+                  setMultiSelection([]);
+                  onSelectTimelineTarget(null);
+                  setOpenToolbarMenu(null);
+                }}
+                className="px-2 py-1 rounded-lg bg-[#E7ECE5] dark:bg-[#111512] border border-[#BAC4BB] dark:border-[#2C352F] text-[10px] font-bold text-slate-700 dark:text-[#D5DCD6] hover:border-[#B4535A]/60 disabled:opacity-35"
+              >
+                Clear
+              </button>
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* Collapsible Clip-Edge Stretch Mode Popover (Speed | Loop | Size) */}
+      {openToolbarMenu?.kind === 'stretch' && (
+        <>
+          <div
+            className="fixed inset-0 z-[60]"
+            onClick={() => setOpenToolbarMenu(null)}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              setOpenToolbarMenu(null);
+            }}
+          />
+          <div
+            role="menu"
+            aria-label="Motion clip edge drag mode"
+            style={{
+              left: clampNum(openToolbarMenu.rect.left, 8, Math.max(8, window.innerWidth - 236)),
+              ...(openToolbarMenu.rect.top > 210
+                ? { bottom: Math.max(8, window.innerHeight - openToolbarMenu.rect.top + 6) }
+                : { top: Math.min(window.innerHeight - 210, openToolbarMenu.rect.bottom + 6) }),
+            }}
+            className="fixed z-[61] w-[224px] rounded-xl bg-[#F4F6F3] dark:bg-[#161A17] border border-[#9CAE9E] dark:border-[#2C352F] shadow-[0_14px_34px_rgba(0,0,0,0.32)] p-2 space-y-1 text-xs"
+          >
+            <div className="flex items-center justify-between gap-2 px-1 pb-1 border-b border-[#BAC4BB]/70 dark:border-[#2C352F]">
+              <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-700 dark:text-[#DEC37E]">
+                Clip Edge Drag
+              </span>
+              <button
+                type="button"
+                aria-label="Close stretch mode menu"
+                onClick={() => setOpenToolbarMenu(null)}
+                className="p-0.5 rounded-md text-slate-500 dark:text-[#9AA39C] hover:text-slate-900 dark:hover:text-white hover:bg-black/10 dark:hover:bg-white/10"
+              >
+                <X size={13} />
+              </button>
+            </div>
+
+            {(
+              [
+                {
+                  id: 'speed' as const,
+                  label: 'Speed',
+                  desc: 'Stretch edge to speed up or slow down playback',
+                  icon: Gauge,
+                  tone: 'text-[#856A28] dark:text-[#DEC37E]',
+                  activeCls: 'bg-[#DEC37E]/22 border-[#DEC37E] text-slate-900 dark:text-[#EDE2C4]',
+                },
+                {
+                  id: 'loop' as const,
+                  label: 'Loop',
+                  desc: 'Stretch edge to repeat the motion seamlessly',
+                  icon: Repeat,
+                  tone: 'text-[#5A8770] dark:text-[#8BB59D]',
+                  activeCls: 'bg-[#5A8770]/22 border-[#5A8770] text-slate-900 dark:text-[#ECEFEA]',
+                },
+                {
+                  id: 'size' as const,
+                  label: 'Size',
+                  desc: 'Trim or reveal clip length at normal speed',
+                  icon: MoveHorizontal,
+                  tone: 'text-[#3F6B82] dark:text-[#98C2D8]',
+                  activeCls: 'bg-[#6398B5]/22 border-[#6398B5] text-slate-900 dark:text-[#ECEFEA]',
+                },
+              ] as const
+            ).map((opt) => {
+              const Icon = opt.icon;
+              const isSel = stretchMode === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    setStretchMode(opt.id);
+                    setOpenToolbarMenu(null);
+                  }}
+                  className={`w-full px-2.5 py-1.5 rounded-lg border text-left transition-colors ${
+                    isSel
+                      ? opt.activeCls
+                      : 'bg-[#E7ECE5]/60 dark:bg-[#111512] border-transparent hover:border-[#BAC4BB] dark:hover:border-[#2C352F] text-slate-800 dark:text-[#ECEFEA]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 text-[11px] font-bold">
+                    <span className="inline-flex items-center gap-2">
+                      <Icon size={12} className={opt.tone} />
+                      <span>{opt.label}</span>
+                    </span>
+                    {isSel && <Check size={11} className={opt.tone} strokeWidth={3} />}
+                  </div>
+                  <div className="text-[10px] text-slate-500 dark:text-[#9AA39C] mt-0.5 leading-tight">
+                    {opt.desc}
+                  </div>
+                </button>
+              );
+            })}
           </div>
         </>
       )}

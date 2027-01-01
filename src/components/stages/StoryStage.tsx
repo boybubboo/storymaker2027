@@ -37,6 +37,7 @@ import {
   type BuildingBlockConfig,
   type BuildingMaterialId,
   type BuildingShapeId,
+  type GameLevel,
   type StoryAnimationLayer,
   type StoryAttachJoint,
   type StoryAttachmentKeyframe,
@@ -55,8 +56,11 @@ import {
   type StoryTransformTool,
   type StoryViewAngle,
   type StoryViewportStats,
+  type StoryWorldCut,
+  type StoryWorldLocation,
   type TerrainBrush,
   type ViewportTool,
+  type WorldMapData,
 } from '../../types/maker';
 import { AudioEngine } from '../../utils/audio/audio';
 import { resolveStoryItemLinkedAssetId } from '../../utils/storySync';
@@ -88,7 +92,6 @@ import type {
   GeoloStoneSurface,
   PaintedWaterStroke,
 } from '../../types/maker';
-import { hasOpenWorldLandMass } from '../../utils/world/worldMap';
 import { StoryLeftPanel } from '../story/StoryLeftPanel';
 import type { StoryLookSubTab } from '../story/leftPanel/StoryLeftLookTab';
 import type { ActiveBlockToolAdjustments } from '../world/WorldDomainInspector';
@@ -144,10 +147,8 @@ import {
 } from '../story/storyStoryboardCompiler';
 import {
   regroundStoryItemsForWorldToggle,
-  resolvePlantedWorldY,
   sampleStoryWorldGroundY,
   shiftStoryCamerasForWorldToggle,
-  type StoryWorldBridgeItem,
 } from '../story/storyTerrainGround';
 import { DEFAULT_STAGE_SENSE_CONFIG } from '../story/storyStageSense';
 import {
@@ -249,6 +250,21 @@ import { useStoryPuppetAndSmartSnap } from '../story/stage/useStoryPuppetAndSmar
 import { useStoryRenderExport } from '../story/stage/useStoryRenderExport';
 import { useStorySpeechAndFace } from '../story/stage/useStorySpeechAndFace';
 import { useStoryStageSenseAndPinPath } from '../story/stage/useStoryStageSenseAndPinPath';
+import { StoryWorldCreator } from '../story/StoryWorldCreator';
+import { buildMovieSetWorldMapAndLevel } from '../../utils/world/worldMap';
+import {
+  NIGEL_STUDIO_CAMERA,
+  STORY_WORLD_ACCENTS,
+  applyNigelHomePoseToItem,
+  compileWorldMapIntoLevel,
+  doesBelongToWorld,
+  doesSceneItemAppearInWorld,
+  ensureInitialStoryWorldList,
+  getPrimaryWorldId,
+  isNigelCharacterItem,
+  pickNextWorldAccent,
+  snapCharacterForTargetWorld,
+} from '../story/storyWorldLocations';
 
 export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
   const { currentProject, currentLevel, customAssets, bundledDefaultCharacterId } = store;
@@ -400,6 +416,460 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
 
   // One-click Fullscreen Preview ("Play Show")
   const [isPreviewMode, setIsPreviewMode] = useState(false);
+
+  // In-Story Multi-World Settings & Play All Movie Mode
+  const [worldCreatorMode, setWorldCreatorMode] = useState<'editActive' | 'createNew' | null>(null);
+  const [isPlayingAllMovie, setIsPlayingAllMovie] = useState(false);
+  const [worldDissolveCurtain, setWorldDissolveCurtain] = useState<{
+    active: boolean;
+    fadingOut: boolean;
+    worldName?: string;
+    nonce: number;
+  }>({ active: false, fadingOut: false, nonce: 0 });
+
+  useEffect(() => {
+    if (!isPlaying && isPlayingAllMovie) {
+      setIsPlayingAllMovie(false);
+    }
+  }, [isPlaying, isPlayingAllMovie]);
+
+  const storyWorldsMeta = useMemo(
+    () =>
+      ensureInitialStoryWorldList(
+        sceneState,
+        currentLevel,
+        currentProject?.worldMap ?? null
+      ),
+    [sceneState, currentLevel, currentProject?.worldMap]
+  );
+
+  const handleSwitchStoryWorld = useCallback(
+    (
+      targetWorldId: string,
+      opts?: { fromPlayback?: boolean; transition?: 'cut' | 'dissolve' }
+    ) => {
+      const proj = currentProject;
+      if (!proj) return;
+      let nextLevelId: string | null = null;
+      let nextPrimaryWorldId: string | undefined;
+      let nextWorldIdsSnapshot: Set<string> = new Set();
+
+      if (opts?.transition === 'dissolve') {
+        const targetWorldObj = storyWorldsMeta.worlds.find((w) => w.id === targetWorldId);
+        setWorldDissolveCurtain({
+          active: true,
+          fadingOut: false,
+          worldName: targetWorldObj?.name,
+          nonce: Date.now(),
+        });
+        setTimeout(() => {
+          setWorldDissolveCurtain((c) => ({ ...c, fadingOut: true }));
+        }, 160);
+        setTimeout(() => {
+          setWorldDissolveCurtain({ active: false, fadingOut: false, nonce: 0 });
+        }, 520);
+      }
+
+      store.updateProject(
+        'Switch Story Setting',
+        (p) => {
+          const curScene = normalizeStorySceneState(p.storyScene, bundledDefaultCharacter);
+          const curLevel =
+            p.levels.find((l) => l.id === store.selectedLevelID) ?? p.levels[0] ?? null;
+          const ensured = ensureInitialStoryWorldList(curScene, curLevel, p.worldMap ?? null);
+          const targetWorld = ensured.worlds.find((w) => w.id === targetWorldId);
+          if (!targetWorld) return p;
+
+          nextLevelId = targetWorld.levelId;
+          nextPrimaryWorldId = ensured.primaryWorldId;
+          nextWorldIdsSnapshot = new Set(ensured.worlds.map((w) => w.id));
+
+          if (ensured.activeWorldId === targetWorldId && curScene.storyWorlds?.length) {
+            return p;
+          }
+
+          const targetLevel =
+            p.levels.find((l) => l.id === targetWorld.levelId) ?? curLevel;
+          const nowIso = new Date().toISOString();
+          const updatedWorlds = ensured.worlds.map((w) =>
+            w.id === ensured.activeWorldId
+              ? {
+                  ...w,
+                  look: curScene.look,
+                  studioCamera: curScene.studioCamera,
+                  worldImported: curScene.worldImported,
+                  activeCameraId: curScene.activeCameraId,
+                  updatedAt: nowIso,
+                }
+              : w
+          );
+
+          const snappedItems = curScene.items.map((item) =>
+            item.kind === 'character'
+              ? snapCharacterForTargetWorld(
+                  item,
+                  ensured.activeWorldId,
+                  targetWorldId,
+                  targetLevel
+                )
+              : item
+          );
+
+          const candidateCamId = targetWorld.activeCameraId ?? curScene.activeCameraId;
+          const validCam =
+            candidateCamId === 'studio' ||
+            curScene.cameras.some(
+              (c) =>
+                c.id === candidateCamId &&
+                doesBelongToWorld(c.worldId, targetWorldId, ensured.primaryWorldId)
+            )
+              ? candidateCamId
+              : 'studio';
+
+          return {
+            ...p,
+            ...(targetWorld.worldMap ? { worldMap: targetWorld.worldMap } : {}),
+            storyScene: {
+              ...curScene,
+              storyWorlds: updatedWorlds,
+              activeStoryWorldId: targetWorldId,
+              items: snappedItems,
+              look: targetWorld.look ? { ...targetWorld.look } : curScene.look,
+              studioCamera: targetWorld.studioCamera ?? curScene.studioCamera,
+              worldImported:
+                targetWorld.worldImported !== undefined
+                  ? targetWorld.worldImported
+                  : true,
+              activeCameraId: validCam,
+            },
+          };
+        },
+        opts?.fromPlayback ? false : true
+      );
+
+      if (nextLevelId) {
+        store.setSelectedLevelID(nextLevelId);
+        store.setWorldEditorScope(nextLevelId);
+      }
+      if (!opts?.fromPlayback && nextWorldIdsSnapshot.has(targetWorldId)) {
+        viewportActionsRef.current?.clearCameraPoseOverride();
+        setSelectedIds((prevSel) =>
+          prevSel.filter((id) => {
+            const it = sceneState.items.find((x) => x.id === id);
+            if (it) return doesSceneItemAppearInWorld(it, targetWorldId, nextPrimaryWorldId);
+            const lt = sceneState.lights.find((l) => l.id === id);
+            if (lt) return doesBelongToWorld(lt.worldId, targetWorldId, nextPrimaryWorldId);
+            const cam = sceneState.cameras.find((c) => c.id === id);
+            if (cam) return doesBelongToWorld(cam.worldId, targetWorldId, nextPrimaryWorldId);
+            return false;
+          })
+        );
+      }
+    },
+    [bundledDefaultCharacter, currentProject, sceneState.cameras, sceneState.items, sceneState.lights, store]
+  );
+
+  const handleCommitWorldDraft = useCallback(
+    (payload: {
+      worldId?: string;
+      name: string;
+      worldRadius: number;
+      worldMap: WorldMapData;
+      accentColor: string;
+      activateAndGenerate3D?: boolean;
+      presetKind?: 'nigelGlade';
+    }): string => {
+      let resolvedWorldId = payload.worldId || `world_${uid()}`;
+      let resolvedLevelId: string | null = null;
+      const nowIso = new Date().toISOString();
+
+      store.updateProject(
+        payload.activateAndGenerate3D ? 'Generate 3D Story World' : 'Save Story World',
+        (p) => {
+          const curScene = normalizeStorySceneState(p.storyScene, bundledDefaultCharacter);
+          const curLevel =
+            p.levels.find((l) => l.id === store.selectedLevelID) ?? p.levels[0] ?? null;
+          const ensured = ensureInitialStoryWorldList(curScene, curLevel, p.worldMap ?? null);
+          const existingWorld = payload.worldId
+            ? ensured.worlds.find((w) => w.id === payload.worldId)
+            : undefined;
+
+          resolvedWorldId = existingWorld?.id ?? resolvedWorldId;
+          const targetLevelId = existingWorld?.levelId ?? `story_lvl_${uid()}`;
+          resolvedLevelId = targetLevelId;
+          const prevLevel = p.levels.find((l) => l.id === targetLevelId) ?? null;
+
+          const isNigelGlade = payload.presetKind === 'nigelGlade';
+          let compiledLevel: GameLevel;
+          if (isNigelGlade) {
+            const gladePreset = buildMovieSetWorldMapAndLevel(targetLevelId);
+            compiledLevel = {
+              ...gladePreset.level,
+              name: payload.name || "Nigel's Glade",
+            };
+            if (compiledLevel.terrain) {
+              compiledLevel.terrain = {
+                ...compiledLevel.terrain,
+                worldRadius: Math.max(IslandTerrain.radius, payload.worldRadius),
+              };
+            }
+          } else {
+            compiledLevel = compileWorldMapIntoLevel(
+              prevLevel,
+              targetLevelId,
+              payload.name,
+              payload.worldMap,
+              payload.worldRadius
+            );
+          }
+          const hasLevel = p.levels.some((l) => l.id === targetLevelId);
+          const nextLevels = hasLevel
+            ? p.levels.map((l) => (l.id === targetLevelId ? compiledLevel : l))
+            : [...p.levels, compiledLevel];
+
+          const newWorldEntry: StoryWorldLocation = existingWorld
+            ? {
+                ...existingWorld,
+                name: payload.name,
+                worldRadius: payload.worldRadius,
+                worldMap: payload.worldMap,
+                accentColor: payload.accentColor,
+                worldImported: true,
+                updatedAt: nowIso,
+                studioCamera: isNigelGlade ? NIGEL_STUDIO_CAMERA : existingWorld.studioCamera,
+              }
+            : {
+                id: resolvedWorldId,
+                name: payload.name,
+                levelId: targetLevelId,
+                worldRadius: payload.worldRadius,
+                worldMap: payload.worldMap,
+                accentColor: payload.accentColor,
+                createdAt: nowIso,
+                updatedAt: nowIso,
+                worldImported: true,
+                look: curScene.look,
+                studioCamera: isNigelGlade ? NIGEL_STUDIO_CAMERA : curScene.studioCamera,
+                activeCameraId: 'studio',
+              };
+
+          const baseWorlds = ensured.worlds.map((w) =>
+            w.id === ensured.activeWorldId
+              ? {
+                  ...w,
+                  look: curScene.look,
+                  studioCamera: curScene.studioCamera,
+                  worldImported: curScene.worldImported,
+                  activeCameraId: curScene.activeCameraId,
+                }
+              : w
+          );
+          const nextWorlds = existingWorld
+            ? baseWorlds.map((w) => (w.id === existingWorld.id ? newWorldEntry : w))
+            : [...baseWorlds, newWorldEntry];
+
+          const shouldActivate = payload.activateAndGenerate3D || !existingWorld;
+          const snappedItems = shouldActivate
+            ? curScene.items.map((item) => {
+                if (item.kind === 'character') {
+                  if (isNigelGlade && isNigelCharacterItem(item)) {
+                    return applyNigelHomePoseToItem(item, resolvedWorldId, compiledLevel);
+                  }
+                  if (resolvedWorldId !== ensured.activeWorldId) {
+                    return snapCharacterForTargetWorld(
+                      item,
+                      ensured.activeWorldId,
+                      resolvedWorldId,
+                      compiledLevel
+                    );
+                  }
+                }
+                return item;
+              })
+            : curScene.items;
+
+          return {
+            ...p,
+            levels: nextLevels,
+            ...(shouldActivate ? { worldMap: payload.worldMap } : {}),
+            storyScene: {
+              ...curScene,
+              storyWorlds: nextWorlds,
+              activeStoryWorldId: shouldActivate ? resolvedWorldId : ensured.activeWorldId,
+              timelineWorldFilter:
+                curScene.timelineWorldFilter ??
+                (nextWorlds.length > 1 ? 'activeWorld' : 'allWorlds'),
+              worldImported: shouldActivate ? true : curScene.worldImported,
+              items: snappedItems,
+              studioCamera: isNigelGlade ? NIGEL_STUDIO_CAMERA : curScene.studioCamera,
+            },
+            updatedAt: nowIso,
+          };
+        },
+        true
+      );
+
+      if (resolvedLevelId && (payload.activateAndGenerate3D || !payload.worldId)) {
+        store.setSelectedLevelID(resolvedLevelId);
+        store.setWorldEditorScope(resolvedLevelId);
+      }
+      if (payload.activateAndGenerate3D) {
+        setWorldCreatorMode(null);
+      }
+      return resolvedWorldId;
+    },
+    [bundledDefaultCharacter, store]
+  );
+
+  const handleDeleteStoryWorld = useCallback(
+    (worldId: string) => {
+      let nextLevelId: string | null = null;
+      store.updateProject(
+        'Delete Story Setting',
+        (p) => {
+          const curScene = normalizeStorySceneState(p.storyScene, bundledDefaultCharacter);
+          const curLevel =
+            p.levels.find((l) => l.id === store.selectedLevelID) ?? p.levels[0] ?? null;
+          const ensured = ensureInitialStoryWorldList(curScene, curLevel, p.worldMap ?? null);
+          if (ensured.worlds.length <= 1) return p;
+          const removed = ensured.worlds.find((w) => w.id === worldId);
+          const remaining = ensured.worlds.filter((w) => w.id !== worldId);
+          const nextActive =
+            ensured.activeWorldId === worldId ? remaining[0] : ensured.activeWorld;
+          nextLevelId = nextActive.levelId;
+          const nextLevels = removed
+            ? p.levels.filter(
+                (l) =>
+                  l.id !== removed.levelId ||
+                  remaining.some((rw) => rw.levelId === l.id)
+              )
+            : p.levels;
+
+          return {
+            ...p,
+            levels: nextLevels.length > 0 ? nextLevels : p.levels,
+            ...(nextActive.worldMap ? { worldMap: nextActive.worldMap } : {}),
+            storyScene: {
+              ...curScene,
+              storyWorlds: remaining,
+              activeStoryWorldId: nextActive.id,
+              worldCuts: (curScene.worldCuts ?? []).filter((c) => c.worldId !== worldId),
+            },
+          };
+        },
+        true
+      );
+      if (nextLevelId) {
+        store.setSelectedLevelID(nextLevelId);
+        store.setWorldEditorScope(nextLevelId);
+      }
+    },
+    [bundledDefaultCharacter, store]
+  );
+
+  const handleAddWorldCutAtPlayhead = useCallback(
+    (worldId?: string, transition?: 'cut' | 'dissolve') => {
+      const targetWorldId = worldId ?? storyWorldsMeta.activeWorldId;
+      const targetWorld = storyWorldsMeta.worlds.find((w) => w.id === targetWorldId);
+      if (!targetWorld) return;
+      const t = clampNum(Math.round(playhead * 1000) / 1000, 0, 1);
+      const chosenTransition = transition ?? 'cut';
+      updateStoryScene(
+        (prev) => {
+          const existing = prev.worldCuts ?? [];
+          const near = existing.find((c) => Math.abs(c.time - t) < 0.015);
+          const nextCut: StoryWorldCut = near
+            ? { ...near, worldId: targetWorldId, label: targetWorld.name, transition: chosenTransition }
+            : {
+                id: `wcut_${uid()}`,
+                worldId: targetWorldId,
+                time: t,
+                label: targetWorld.name,
+                transition: chosenTransition,
+              };
+          const nextCuts = near
+            ? existing.map((c) => (c.id === near.id ? nextCut : c))
+            : [...existing, nextCut];
+          return {
+            ...prev,
+            storyWorlds: prev.storyWorlds?.length ? prev.storyWorlds : storyWorldsMeta.worlds,
+            activeStoryWorldId: prev.activeStoryWorldId ?? storyWorldsMeta.activeWorldId,
+            worldCuts: nextCuts.sort((a, b) => a.time - b.time),
+          };
+        },
+        { label: `${chosenTransition === 'dissolve' ? 'Dissolve' : 'Cut'} to ${targetWorld.name}` }
+      );
+    },
+    [playhead, storyWorldsMeta.activeWorldId, storyWorldsMeta.worlds, updateStoryScene]
+  );
+
+  const handleToggleWorldCutTransition = useCallback(
+    (cutId: string) => {
+      updateStoryScene(
+        (prev) => ({
+          ...prev,
+          worldCuts: (prev.worldCuts ?? []).map((c) =>
+            c.id === cutId
+              ? { ...c, transition: c.transition === 'dissolve' ? 'cut' : 'dissolve' }
+              : c
+          ),
+        }),
+        { label: 'Toggle Cut Transition' }
+      );
+    },
+    [updateStoryScene]
+  );
+
+  const handleResetNigelHome = useCallback(() => {
+    const activeWorld = storyWorldsMeta.activeWorld;
+    const targetLevel = currentLevel ?? currentProject?.levels[0] ?? null;
+    updateStoryScene(
+      (prev) => {
+        let found = false;
+        const nextItems = prev.items.map((it) => {
+          if (it.kind === 'character' && (isNigelCharacterItem(it) || !found)) {
+            found = true;
+            return applyNigelHomePoseToItem(it, activeWorld.id, targetLevel);
+          }
+          return it;
+        });
+        return {
+          ...prev,
+          items: nextItems,
+          studioCamera: NIGEL_STUDIO_CAMERA,
+        };
+      },
+      { label: 'Reset Nigel to Glade Log' }
+    );
+  }, [currentLevel, currentProject?.levels, storyWorldsMeta.activeWorld, updateStoryScene]);
+
+  const handleMoveWorldCut = useCallback(
+    (cutId: string, nextTime: number) => {
+      updateStoryScene(
+        (prev) => ({
+          ...prev,
+          worldCuts: (prev.worldCuts ?? [])
+            .map((c) => (c.id === cutId ? { ...c, time: clampNum(nextTime, 0, 1) } : c))
+            .sort((a, b) => a.time - b.time),
+        }),
+        { label: 'Move World Cut', coalesceKey: `story:moveWorldCut:${cutId}` }
+      );
+    },
+    [updateStoryScene]
+  );
+
+  const handleDeleteWorldCut = useCallback(
+    (cutId: string) => {
+      updateStoryScene(
+        (prev) => ({
+          ...prev,
+          worldCuts: (prev.worldCuts ?? []).filter((c) => c.id !== cutId),
+        }),
+        { label: 'Delete World Cut' }
+      );
+    },
+    [updateStoryScene]
+  );
 
   // Live Main-Viewport Designer Preview (Walk/Run, Action, Gesture Designers)
   const [designerPreview, setDesignerPreview] = useState<StoryDesignerPreviewConfig | null>(null);
@@ -645,7 +1115,8 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
                           },
                           'transform',
                           tNow,
-                          isRecording ? 0.018 : 0.025
+                          isRecording ? 0.018 : 0.025,
+                          prev.activeStoryWorldId
                         )
                       : nextLayer.keyframes.map((k) =>
                           isTransformKf(k)
@@ -697,7 +1168,8 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
                   },
                   'transform',
                   tNow,
-                  isRecording ? 0.018 : 0.025
+                  isRecording ? 0.018 : 0.025,
+                  prev.activeStoryWorldId
                 );
               } else if (transformKfs.length === 1) {
                 updated.keyframes = updated.keyframes.map((k) =>
@@ -715,6 +1187,7 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
                   ...updated.keyframes,
                   {
                     id: `kf_${uid()}`,
+                    ...(prev.activeStoryWorldId ? { worldId: prev.activeStoryWorldId } : {}),
                     time: 0,
                     kind: 'transform',
                     position: updated.position,
@@ -927,6 +1400,7 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
   } = useStoryPlaybackLoop({
     sceneState,
     isPlaying,
+    isPlayingAllMovie,
     isRecording,
     playbackSpeedScale: liveDirector.mode === 'record' ? liveDirector.recordSpeed : 1,
     playhead,
@@ -938,6 +1412,7 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
     stopAllSceneAudio,
     updateStoryScene,
     handleApplyLookPreset,
+    onSwitchStoryWorld: handleSwitchStoryWorld,
     setPlayhead,
     setIsPlaying,
     setIsRecording,
@@ -2047,10 +2522,15 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
             locked: false,
           };
       updateStoryScene(
-        (prev) => ({
-          ...prev,
-          lights: isSun ? [newLight, ...prev.lights] : [...prev.lights, newLight],
-        }),
+        (prev) => {
+          const taggedLight: StoryLightItem = prev.activeStoryWorldId
+            ? { ...newLight, worldId: prev.activeStoryWorldId }
+            : newLight;
+          return {
+            ...prev,
+            lights: isSun ? [taggedLight, ...prev.lights] : [...prev.lights, taggedLight],
+          };
+        },
         { label: isSun ? 'Add Key Sun Light' : 'Add Studio Light' }
       );
       setSelectedIds([newId]);
@@ -2128,7 +2608,12 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
     updateStoryScene(
       (prev) => ({
         ...prev,
-        cameras: [...prev.cameras, newCam],
+        cameras: [
+          ...prev.cameras,
+          prev.activeStoryWorldId
+            ? { ...newCam, worldId: prev.activeStoryWorldId }
+            : newCam,
+        ],
         ...(switchLiveOnAdd ? { activeCameraId: newId } : {}),
       }),
       true
@@ -2220,6 +2705,7 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
             : resolveBaseClipInsertWindow(baseSpans, playhead, clipNorm);
           const step: StoryMotionChainStep = {
             id: `mstep_${uid()}`,
+            ...(sceneState.activeStoryWorldId ? { worldId: sceneState.activeStoryWorldId } : {}),
             slot: asset.preset.slot,
             label: asset.preset.name,
             presetId: asset.preset.id,
@@ -2522,7 +3008,12 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
       updateStoryScene(
         (prev) => ({
           ...prev,
-          items: [...prev.items, newItem],
+          items: [
+            ...prev.items,
+            newItem.kind !== 'character' && prev.activeStoryWorldId
+              ? { ...newItem, worldId: prev.activeStoryWorldId }
+              : newItem,
+          ],
         }),
         true
       );
@@ -2581,7 +3072,8 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
               },
               layer.puppetPose ? 'pose' : 'transform',
               t,
-              0.02
+              0.02,
+              prev.activeStoryWorldId
             ),
           }));
         }),
@@ -3235,6 +3727,7 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
             }
             const newCue: StoryCameraLookCue = {
               id: resultCueId,
+              ...(prev.activeStoryWorldId ? { worldId: prev.activeStoryWorldId } : {}),
               time: cueTime,
               kind: 'camera',
               label: targetLabel,
@@ -3271,9 +3764,10 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
       updateStoryScene(
         (prev) => ({
           ...prev,
-          cameraLookCues: [...(prev.cameraLookCues ?? []), cue].sort(
-            (a, b) => a.time - b.time
-          ),
+          cameraLookCues: [
+            ...(prev.cameraLookCues ?? []),
+            prev.activeStoryWorldId ? { ...cue, worldId: prev.activeStoryWorldId } : cue,
+          ].sort((a, b) => a.time - b.time),
         }),
         true
       );
@@ -3367,7 +3861,10 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
     updateStoryScene(
       (prev) => ({
         ...prev,
-        beats: [...(prev.beats ?? []), beat].sort((a, b) => a.time - b.time),
+        beats: [
+          ...(prev.beats ?? []),
+          prev.activeStoryWorldId ? { ...beat, worldId: prev.activeStoryWorldId } : beat,
+        ].sort((a, b) => a.time - b.time),
       }),
       true
     );
@@ -4586,13 +5083,17 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
         setOrthoLockMode('off');
         setIsRecording(false);
         setPlayhead(0);
+        if (storyWorldsMeta.worlds.length > 1) {
+          setIsPlayingAllMovie(true);
+        }
         setIsPlaying(true);
       } else {
         setIsPlaying(false);
+        setIsPlayingAllMovie(false);
       }
       return next;
     });
-  }, []);
+  }, [storyWorldsMeta.worlds.length]);
 
   const handleToggleWorldSet = useCallback(
     (nextWorldImported: boolean) => {
@@ -5108,189 +5609,6 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
     );
   }, [sceneState.worldImported, currentLevel, updateStoryScene]);
 
-  const handleEnterWorldFromStory = useCallback(
-    (opts?: { ensureMovieSet?: boolean }): boolean => {
-      const shouldEnsureMovieSet = opts?.ensureMovieSet !== false;
-      let targetLevel = currentLevel ?? currentProject?.levels[0] ?? null;
-      let regionCode: number | null =
-        targetLevel && currentProject?.worldMap
-          ? currentProject.worldMap.regions.find((r) => r.levelId === targetLevel?.id)?.code ??
-            null
-          : null;
-
-      if (shouldEnsureMovieSet) {
-        const ensured = store.ensureMovieSetWorldForStory();
-        targetLevel = ensured.level;
-        regionCode = ensured.regionCode;
-      } else {
-        const env = targetLevel?.environmentType ?? 'openWorld';
-        const hasLand = Boolean(
-          targetLevel &&
-            (env !== 'openWorld' || hasOpenWorldLandMass(targetLevel, currentProject?.worldMap))
-        );
-        if (!hasLand) {
-          if (!sceneState.worldImported) {
-            return false;
-          }
-          const ensured = store.ensureMovieSetWorldForStory();
-          targetLevel = ensured.level;
-          regionCode = ensured.regionCode;
-        }
-      }
-      if (!targetLevel) return false;
-
-      const livePose = viewportActionsRef.current?.getCameraPose();
-      const activeCam =
-        sceneState.activeCameraId !== 'studio'
-          ? sceneState.cameras.find((c) => c.id === sceneState.activeCameraId)
-          : undefined;
-      const rawCamPos: [number, number, number] = livePose?.position ??
-        activeCam?.position ?? [4.8, 3.2, 6.2];
-      const rawCamTarget: [number, number, number] = livePose?.target ??
-        activeCam?.target ?? [0, 1.0, 0];
-      const camFov = livePose?.fov ?? activeCam?.fov ?? 45;
-
-      const refTerrainY = sampleStoryWorldGroundY(
-        targetLevel,
-        rawCamTarget[0],
-        rawCamTarget[2]
-      );
-      const wasWorldImported = sceneState.worldImported;
-      const switchedLevel = Boolean(currentLevel && targetLevel.id !== currentLevel.id);
-      const prevGroundY = wasWorldImported
-        ? sampleStoryWorldGroundY(currentLevel, rawCamTarget[0], rawCamTarget[2])
-        : 0;
-      const verticalShiftY =
-        !wasWorldImported || switchedLevel ? refTerrainY - prevGroundY : 0;
-      const camPos: [number, number, number] = [
-        rawCamPos[0],
-        Math.round((rawCamPos[1] + verticalShiftY) * 1000) / 1000,
-        rawCamPos[2],
-      ];
-      const camTarget: [number, number, number] = [
-        rawCamTarget[0],
-        Math.round((rawCamTarget[1] + verticalShiftY) * 1000) / 1000,
-        rawCamTarget[2],
-      ];
-
-      const normalizeItemsToTargetLevel = (items: typeof sceneState.items) => {
-        if (!wasWorldImported) {
-          return regroundStoryItemsForWorldToggle(items, false, true, targetLevel);
-        }
-        if (switchedLevel) {
-          const flatItems = regroundStoryItemsForWorldToggle(
-            items,
-            true,
-            false,
-            currentLevel
-          );
-          return regroundStoryItemsForWorldToggle(flatItems, false, true, targetLevel);
-        }
-        return items;
-      };
-
-      const normalizeCamerasToTargetLevel = (cams: typeof sceneState.cameras) => {
-        if (!wasWorldImported) {
-          return shiftStoryCamerasForWorldToggle(cams, false, true, targetLevel);
-        }
-        if (switchedLevel) {
-          const flatCams = shiftStoryCamerasForWorldToggle(
-            cams,
-            true,
-            false,
-            currentLevel
-          );
-          return shiftStoryCamerasForWorldToggle(flatCams, false, true, targetLevel);
-        }
-        return cams;
-      };
-
-      const effectiveItems = normalizeItemsToTargetLevel(sceneState.items);
-
-      if ((shouldEnsureMovieSet && !wasWorldImported) || (wasWorldImported && switchedLevel)) {
-        updateStoryScene(
-          (prev) => ({
-            ...prev,
-            worldImported: true,
-            items: normalizeItemsToTargetLevel(prev.items),
-            cameras: normalizeCamerasToTargetLevel(prev.cameras),
-          }),
-          true
-        );
-      }
-
-      const bridgeItems: StoryWorldBridgeItem[] = [];
-      for (const item of effectiveItems) {
-        if (item.kind === 'audio' || item.kind === 'fx' || item.kind === 'fauna' || !item.visible || item.parentItemId) continue;
-        const tr = evaluateLayeredItemTransform(item, playhead, sceneState.duration);
-        const keepFeetPlanted =
-          item.kind === 'character' ? item.keepFeetPlanted !== false : true;
-        const plantedY = resolvePlantedWorldY({
-          worldImported: true,
-          level: targetLevel,
-          baseX: tr.position[0],
-          baseY: tr.position[1],
-          baseZ: tr.position[2],
-          worldX: tr.position[0],
-          worldZ: tr.position[2],
-          keepFeetPlanted,
-        });
-        const gndY = sampleStoryWorldGroundY(
-          targetLevel,
-          tr.position[0],
-          tr.position[2],
-          plantedY
-        );
-        const elevationAboveTerrain = Math.max(0, plantedY - gndY);
-        const evalMotion =
-          item.kind === 'character'
-            ? evaluateLayeredCharacterMotionAndFace(
-                item,
-                playhead,
-                sceneState.duration
-              )
-            : null;
-        bridgeItems.push({
-          id: item.id,
-          name: item.name,
-          subtitle: item.subtitle,
-          kind: item.kind,
-          position: [tr.position[0], plantedY, tr.position[2]],
-          rotationDeg: [...tr.rotationDeg] as [number, number, number],
-          scale: [...tr.scale] as [number, number, number],
-          keepFeetPlanted,
-          elevationAboveTerrain,
-          animSlot:
-            item.kind === 'character'
-              ? evalMotion?.slot ?? item.animSlot
-              : undefined,
-          puppetPose:
-            item.kind === 'character'
-              ? evalMotion?.puppetPose ?? item.puppetPose
-              : undefined,
-          actorTarget: item.actorTarget,
-          customAssetId: item.customAssetId,
-          entityKind: item.entityKind,
-          styleTint: item.styleTint,
-        });
-      }
-
-      store.openWorldFromStory({
-        levelId: targetLevel.id,
-        regionCode,
-        camera: {
-          position: camPos,
-          target: camTarget,
-          fov: camFov,
-          refTerrainY,
-        },
-        items: bridgeItems,
-      });
-      return true;
-    },
-    [currentLevel, currentProject, playhead, sceneState, store, updateStoryScene]
-  );
-
   const handleEditCharacterFromStory = useCallback(() => {
     const targetChar = activeCharacter;
     if (!targetChar) return;
@@ -5323,15 +5641,6 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
       defaultPresetId: 'stylizedHumanoid',
     });
   }, [activeCharacter, currentLevel, currentProject, store]);
-
-  useEffect(() => {
-    store.registerStoryWorldBridgeHandler(() =>
-      handleEnterWorldFromStory({ ensureMovieSet: false })
-    );
-    return () => {
-      store.registerStoryWorldBridgeHandler(null);
-    };
-  }, [store, handleEnterWorldFromStory]);
 
   return (
     <StoryToolHelpProvider>
@@ -5938,10 +6247,20 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
               onClearDeformableGround={() => setDeformableGroundClearNonce((n) => n + 1)}
               onOpenFullWorldBuilder={() => {
                 setSceneryTool('move');
-                store.setWorldEditorScope('worldMap');
-                handleEnterWorldFromStory({ ensureMovieSet: true });
-                store.setWorldEditorScope('worldMap');
+                setIsPlaying(false);
+                setWorldCreatorMode('editActive');
               }}
+              storyWorlds={storyWorldsMeta.worlds}
+              activeStoryWorldId={storyWorldsMeta.activeWorldId}
+              onSwitchStoryWorld={handleSwitchStoryWorld}
+              onOpenWorldCreator={(mode) => {
+                setSceneryTool('move');
+                setIsPlaying(false);
+                setWorldCreatorMode(mode);
+              }}
+              onDeleteStoryWorld={handleDeleteStoryWorld}
+              onAddWorldCutAtPlayhead={(trans?: 'cut' | 'dissolve') => handleAddWorldCutAtPlayhead(undefined, trans)}
+              onResetNigelHome={handleResetNigelHome}
               onOpenSunShadows={() => {
                 setSceneryTool('move');
                 setModifyContext({ kind: 'sunShadows' });
@@ -5968,6 +6287,36 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
           )}
 
           <div className="relative flex-1 min-w-0 min-h-0 flex">
+          {worldCreatorMode && (
+            <StoryWorldCreator
+              worlds={storyWorldsMeta.worlds}
+              activeWorldId={storyWorldsMeta.activeWorldId}
+              initialMode={worldCreatorMode}
+              levels={currentProject?.levels ?? []}
+              projectWorldMap={currentProject?.worldMap ?? null}
+              onCommitWorldDraft={handleCommitWorldDraft}
+              onSelectExistingWorld={(worldId) => handleSwitchStoryWorld(worldId)}
+              onDeleteWorld={handleDeleteStoryWorld}
+              onClose={() => setWorldCreatorMode(null)}
+            />
+          )}
+
+          {/* Gruffalo-style Atmospheric Crossfade Dissolve Curtain */}
+          {worldDissolveCurtain.active && (
+            <div
+              className={`pointer-events-none absolute inset-0 z-20 transition-opacity duration-300 flex items-center justify-center ${
+                worldDissolveCurtain.fadingOut ? 'opacity-0' : 'opacity-100'
+              } bg-gradient-to-b from-[#18231C]/92 via-[#111613]/88 to-[#0B0F0D]/92 backdrop-blur-[2px]`}
+            >
+              <div className="flex flex-col items-center gap-1.5 transform transition-transform duration-300">
+                <span className="w-2.5 h-2.5 rounded-full bg-[#DEC37E] shadow-[0_0_12px_#DEC37E]" />
+                <span className="text-xs font-display font-black tracking-widest uppercase text-[#FAF6E9] drop-shadow-md">
+                  {worldDissolveCurtain.worldName ?? 'Scene Transition'}
+                </span>
+              </div>
+            </div>
+          )}
+
           <StoryViewport3D
             isPhoneViewport={isPhone}
             mobileForcePortraitFrame={isPhone && mobileFrameMode === '9:16'}
@@ -7550,6 +7899,7 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
               setIsPlaying(false);
             }}
             isPlaying={isPlaying}
+            isPlayingAllMovie={isPlayingAllMovie}
             playhead={playhead}
             isRecording={isRecording}
             recordCountdown={recordCountdown}
@@ -7567,8 +7917,23 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
               setSeamLoopWindow(null);
               setIsPreviewingStoryboardShot(false);
               setViewportPreviewSource('main');
+              setIsPlayingAllMovie(false);
               if (!isPlaying && playhead >= 0.99) setPlayhead(0);
               setIsPlaying((p) => !p);
+            }}
+            onTogglePlayAllMovie={() => {
+              stopAudioScrubGrain();
+              setSeamLoopWindow(null);
+              setIsPreviewingStoryboardShot(false);
+              setViewportPreviewSource('main');
+              if (isPlaying && isPlayingAllMovie) {
+                setIsPlaying(false);
+                setIsPlayingAllMovie(false);
+              } else {
+                if (playhead >= 0.99) setPlayhead(0);
+                setIsPlayingAllMovie(true);
+                setIsPlaying(true);
+              }
             }}
             onStop={() => {
               stopAudioScrubGrain();
@@ -7576,6 +7941,7 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
               setIsPreviewingStoryboardShot(false);
               setViewportPreviewSource('main');
               setIsPlaying(false);
+              setIsPlayingAllMovie(false);
               setIsRecording(false);
               setPlayhead(0);
             }}
@@ -7668,6 +8034,16 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
             onUpdateSpeechClipWords={handleUpdateSpeechClipWords}
             onGenerateSpeechClipReactions={handleGenerateSpeechClipReactions}
             onSelectTimelinePhoneme={handleSelectTimelinePhoneme}
+            storyWorlds={storyWorldsMeta.worlds}
+            activeStoryWorldId={storyWorldsMeta.activeWorldId}
+            onSwitchStoryWorld={(id) => handleSwitchStoryWorld(id)}
+            onChangeTimelineWorldFilter={(mode) =>
+              updateStoryScene((prev) => ({ ...prev, timelineWorldFilter: mode }), false)
+            }
+            onAddWorldCutAtPlayhead={(id) => handleAddWorldCutAtPlayhead(id)}
+            onToggleWorldCutTransition={handleToggleWorldCutTransition}
+            onMoveWorldCut={handleMoveWorldCut}
+            onDeleteWorldCut={handleDeleteWorldCut}
           />
           </MaybeMobileTimelineDock>
           </div>

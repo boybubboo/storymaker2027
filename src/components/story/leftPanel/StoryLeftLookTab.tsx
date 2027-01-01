@@ -76,6 +76,7 @@ export interface StoryLeftLookTabProps {
   onChangeDeformableGround?: (patch: Partial<DeformableGroundConfig>) => void;
   onClearDeformableGround?: () => void;
   onOpenFullWorldBuilder: () => void;
+  onCreateNewWorld?: () => void;
   isSunShadowsOpen?: boolean;
   onOpenSunShadows?: () => void;
   isSkyAtmosphereOpen?: boolean;
@@ -599,22 +600,26 @@ export const StoryLeftLookTab: React.FC<StoryLeftLookTabProps> = ({
             )}
           </div>
 
-          {/* Dedicated Entry to Full World Map Builder (for multi-location worlds) */}
-          <div className="pt-2 border-t border-[#BAC4BB] dark:border-[#2C352F]">
+          {/* In-Story Bird's-Eye World Map Creator */}
+          <div className="pt-2 border-t border-[#BAC4BB] dark:border-[#2C352F] flex items-center gap-1.5">
             <button
               type="button"
               onClick={onOpenFullWorldBuilder}
-              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-left transition-all ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_DARKER}`}
+              className={`flex-1 min-w-0 flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-left transition-all ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_DARKER}`}
+              title="Open the Bird's-Eye 2D World Creator for this setting"
             >
-              <span className="w-9 h-9 rounded-xl bg-[#5A8770]/15 border border-[#5A8770]/40 flex items-center justify-center text-[#3D6A54] dark:text-[#7FA992] shrink-0">
-                <MapIcon size={20} strokeWidth={2.5} />
+              <span className="w-8 h-8 rounded-xl bg-[#5A8770]/15 border border-[#5A8770]/40 flex items-center justify-center text-[#3D6A54] dark:text-[#7FA992] shrink-0">
+                <MapIcon size={18} strokeWidth={2.5} />
               </span>
               <div className="min-w-0 flex-1">
-                <div className="text-[13px] font-display font-black uppercase tracking-[0.07em] leading-none truncate">
-                  WORLD MAP
+                <div className="text-[12px] font-display font-black uppercase tracking-[0.06em] leading-none truncate">
+                  WORLD CREATOR
+                </div>
+                <div className="text-[9.5px] font-medium text-slate-500 dark:text-[#8E9B92] mt-0.5 truncate">
+                  Bird&apos;s-eye paint &amp; size
                 </div>
               </div>
-              <ChevronRight size={17} strokeWidth={2.5} className="text-slate-500 dark:text-[#7E8981] shrink-0" />
+              <ChevronRight size={16} strokeWidth={2.5} className="text-slate-500 dark:text-[#7E8981] shrink-0" />
             </button>
           </div>
         </div>

@@ -77,13 +77,15 @@ export function upsertKeyframeIntoList(
   payload: UpsertKeyframePayload,
   kind: 'transform' | 'pose' | 'face',
   tRaw: number,
-  minDelta = 0.015
+  minDelta = 0.015,
+  worldId?: string
 ): StorySceneKeyframe[] {
   const t = clampNum(Math.round(tRaw * 1000) / 1000, 0, 1);
   const nearIdx = keyframes.findIndex(
     (kf) => Math.abs(kf.time - t) < minDelta && (kf.kind ?? 'transform') === kind
   );
   const existing = nearIdx >= 0 ? keyframes[nearIdx] : null;
+  const resolvedWorldId = existing?.worldId ?? worldId;
   const mergedLimbPins =
     payload.limbPins !== undefined
       ? { ...(existing?.limbPins ?? {}), ...payload.limbPins }
@@ -92,6 +94,7 @@ export function upsertKeyframeIntoList(
       : undefined;
   const nextKf: StorySceneKeyframe = {
     id: existing ? existing.id : `kf_${uid()}`,
+    ...(resolvedWorldId ? { worldId: resolvedWorldId } : {}),
     time: t,
     kind,
     curvePreset: existing?.curvePreset,

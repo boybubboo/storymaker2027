@@ -75,10 +75,7 @@ import {
 } from '../utils/storage/startupDefaults';
 import { recordQuickSaveMeta } from '../utils/storage/quickSaveManager';
 import {
-  regroundStoryItemsForWorldToggle,
-  shiftStoryCamerasForWorldToggle,
   type StoryWorldBridgeCamera,
-  type StoryWorldBridgeItem,
   type StoryWorldBridgeState,
 } from '../components/story/storyTerrainGround';
 import {
@@ -129,7 +126,6 @@ import type {
   ItemMetadata,
   LevelEntity,
   LogicWorkspaceMode,
-  MakerIssue,
   MonsterBlueprint,
   MotionActorTarget,
   MotionAssignmentScope,
@@ -139,7 +135,6 @@ import type {
   ObjectInteractionCalibration,
   ObjectMakerDoc,
   ObjectMechanism,
-  PlayerTelemetry,
   RoadSpline,
   RuleRecipe,
   SavePresetEntry,
@@ -204,13 +199,7 @@ import {
   inferRoofStyleFromMaterial,
 } from '../three/architecture/buildingBlocks';
 
-import { publishLivePlayerTelemetry } from './liveTelemetry';
 import { clearSavedPlayProgress } from '../utils/world/worldMapFog';
-export {
-  getLivePlayerTelemetry,
-  publishLivePlayerTelemetry,
-  subscribeLivePlayerTelemetry,
-} from './liveTelemetry';
 import {
   BOTW_DEFAULT_CANOPY_MIGRATION_KEY,
   DECATEGORIZE_MIXAMO_MIGRATION_KEY,
@@ -372,16 +361,6 @@ interface HistorySnapshot {
   recordedAtMs?: number;
 }
 
-export interface IdeaSuggestion {
-  id: string;
-  title: string;
-  detail: string;
-  symbol: string;
-  tint: string;
-  actionTitle: string;
-  perform: () => void;
-}
-
 export function useMakerStore() {
   const [projects, setProjects] = useState<GameProject[]>(loadInitialProjects);
   const [customAssetsLoaded, setCustomAssetsLoaded] = useState(false);
@@ -417,7 +396,6 @@ export function useMakerStore() {
   const [showingAssetVault, setShowingAssetVault] = useState(false);
   const [showingPresets, setShowingPresets] = useState(false);
   const [showingLogicFlow, setShowingLogicFlow] = useState(false);
-  const [showingPublish, setShowingPublish] = useState(false);
   const [showingTerrainEditor, setShowingTerrainEditorRaw] = useState(false);
   const [rehearseSkitId, setRehearseSkitId] = useState<string | null>(null);
 
@@ -498,17 +476,9 @@ export function useMakerStore() {
   const [pendingStoryCameraPose, setPendingStoryCameraPose] =
     useState<StoryWorldBridgeCamera | null>(null);
   const lastStoryCameraPoseRef = useRef<StoryWorldBridgeCamera | null>(null);
-  const [pendingWorldCameraPose, setPendingWorldCameraPose] = useState<{
-    camera: StoryWorldBridgeCamera;
-    nonce: number;
-  } | null>(null);
 
   const setLastStoryCameraPose = useCallback((pose: StoryWorldBridgeCamera) => {
     lastStoryCameraPoseRef.current = pose;
-  }, []);
-
-  const consumePendingWorldCameraPose = useCallback(() => {
-    setPendingWorldCameraPose(null);
   }, []);
 
   const selectedTabRef = useRef<StageTab>(selectedTab);
@@ -525,31 +495,10 @@ export function useMakerStore() {
   const registerSyncFlushHandler = useCallback((handler: (() => boolean | void) | null) => {
     syncFlushHandlerRef.current = handler;
   }, []);
-  const storyWorldBridgeHandlerRef = useRef<(() => boolean) | null>(null);
-  const registerStoryWorldBridgeHandler = useCallback((handler: (() => boolean) | null) => {
-    storyWorldBridgeHandlerRef.current = handler;
-  }, []);
 
   const setSelectedTab = useCallback((nextTab: StageTab) => {
-    const prevTab = selectedTabRef.current;
     const activeBridge = storyWorldBridgeRef.current;
-    if (
-      prevTab === 'story' &&
-      nextTab === 'world' &&
-      !activeBridge?.active &&
-      storyWorldBridgeHandlerRef.current
-    ) {
-      if (storyWorldBridgeHandlerRef.current()) {
-        return;
-      }
-    }
-    if (nextTab === 'world' && !activeBridge?.active && lastStoryCameraPoseRef.current) {
-      setPendingWorldCameraPose({
-        camera: lastStoryCameraPoseRef.current,
-        nonce: Date.now(),
-      });
-    }
-    if (activeBridge?.active && nextTab !== 'world') {
+    if (activeBridge?.active) {
       if (nextTab === 'story') {
         setPendingStoryCameraPose(activeBridge.camera);
       }
@@ -558,55 +507,6 @@ export function useMakerStore() {
       setPendingStoryCameraPose(lastStoryCameraPoseRef.current);
     }
     setSelectedTabRaw(nextTab);
-  }, []);
-
-  const openWorldFromStory = useCallback(
-    (payload: {
-      levelId: string;
-      regionCode?: number | null;
-      camera: StoryWorldBridgeCamera;
-      items: StoryWorldBridgeItem[];
-    }) => {
-      setPendingStoryCameraPose(null);
-      setStoryWorldBridge({
-        active: true,
-        levelId: payload.levelId,
-        camera: payload.camera,
-        items: payload.items,
-        showCast: true,
-        cameraSyncNonce: Date.now(),
-      });
-      setSelectedEntityID((prev) => (prev === HERO_START_ENTITY_ID ? null : prev));
-      setSelectedLevelID(payload.levelId);
-      setWorldViewMode('3d');
-      setWorldEditorScope(payload.levelId);
-      if (payload.regionCode !== undefined) {
-        setSelectedWorldLandCode(payload.regionCode);
-      }
-      setSelectedTabRaw('world');
-    },
-    []
-  );
-
-  const snapWorldToStoryCamera = useCallback(() => {
-    setStoryWorldBridge((prev) =>
-      prev ? { ...prev, cameraSyncNonce: Date.now() } : prev
-    );
-  }, []);
-
-  const toggleStoryWorldBridgeCast = useCallback(() => {
-    setStoryWorldBridge((prev) =>
-      prev ? { ...prev, showCast: !prev.showCast } : prev
-    );
-  }, []);
-
-  const returnToStoryFromWorld = useCallback(() => {
-    const activeBridge = storyWorldBridgeRef.current;
-    if (activeBridge?.active) {
-      setPendingStoryCameraPose(activeBridge.camera);
-    }
-    setStoryWorldBridge(null);
-    setSelectedTabRaw('story');
   }, []);
 
   const consumePendingStoryCameraPose = useCallback(() => {
@@ -644,37 +544,10 @@ export function useMakerStore() {
   const [sculptStudioOpen, setSculptStudioOpen] = useState(false);
   const [sculptStudioTargetAssetId, setSculptStudioTargetAssetId] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
-  const [playModalOpen, setPlayModalOpenRaw] = useState(false);
-  const setPlayModalOpen = useCallback((val: boolean | ((p: boolean) => boolean)) => {
-    setPlayModalOpenRaw((prev) => {
-      const next = typeof val === 'function' ? val(prev) : val;
-      return next === prev ? prev : next;
-    });
-  }, []);
-  const [playFromPoint, setPlayFromPoint] = useState<BoardPoint | null>(null);
-  const [playerTelemetry, setPlayerTelemetryRaw] = useState<PlayerTelemetry | null>(null);
-  const setPlayerTelemetry = useCallback(
-    (
-      next:
-        | PlayerTelemetry
-        | null
-        | ((prev: PlayerTelemetry | null) => PlayerTelemetry | null)
-    ) => {
-      setPlayerTelemetryRaw((prev) => {
-        const resolved = typeof next === 'function' ? next(prev) : next;
-        publishLivePlayerTelemetry(resolved);
-        return resolved;
-      });
-    },
-    []
-  );
-  const [showingNewGame, setShowingNewGame] = useState(false);
-  const [showingIdeas, setShowingIdeas] = useState(false);
 
   const setShowingTerrainEditor = useCallback((open: boolean) => {
     setShowingTerrainEditorRaw(open);
     if (open) {
-      setSelectedTab('world');
       setActiveWorldDomain('mountains');
       setWorldTool('terrain');
     }
@@ -831,9 +704,19 @@ export function useMakerStore() {
       let json = prevProjCache.get(proj);
       if (json === undefined) {
         const { levels, worldMap: rawWm, ...rest } = proj;
-        const persistHead = rawWm
-          ? { ...rest, worldMap: compactWorldMapForStorage(rawWm) }
-          : rest;
+        const compactedStoryScene = rest.storyScene?.storyWorlds?.length
+          ? {
+              ...rest.storyScene,
+              storyWorlds: rest.storyScene.storyWorlds.map((w) =>
+                w.worldMap ? { ...w, worldMap: compactWorldMapForStorage(w.worldMap) } : w
+              ),
+            }
+          : rest.storyScene;
+        const persistHead = {
+          ...rest,
+          ...(compactedStoryScene ? { storyScene: compactedStoryScene } : {}),
+          ...(rawWm ? { worldMap: compactWorldMapForStorage(rawWm) } : {}),
+        };
         const baseJson = JSON.stringify(persistHead);
         const levelParts = new Array<string>(levels.length);
         for (let li = 0; li < levels.length; li++) {
@@ -2086,7 +1969,6 @@ export function useMakerStore() {
       setSelectedWorldLandCode(initScope.regionCode);
       setWorldMapBrushMode('terrain');
       setActiveWorldDomain(initScope.ready && initScope.regionCode !== null ? 'mountains' : 'select');
-      setPlayerTelemetry(null);
       setSelectedTab('story');
       clearHistory();
     },
@@ -2097,8 +1979,6 @@ export function useMakerStore() {
     userClosedProjectRef.current = true;
     setCurrentProjectID(null);
     setIsPlaying(false);
-    setPlayFromPoint(null);
-    setPlayerTelemetry(null);
     clearHistory();
   }, [clearHistory]);
 
@@ -2162,10 +2042,7 @@ export function useMakerStore() {
     setSelectedWorldLandCode(initScope.regionCode);
     setWorldMapBrushMode('terrain');
     setActiveWorldDomain(initScope.ready && initScope.regionCode !== null ? 'mountains' : 'select');
-    setPlayFromPoint(null);
-    setPlayerTelemetry(null);
     setSelectedTab('story');
-    setShowingNewGame(false);
     clearHistory();
   }, [applyProjectsState, clearHistory]);
 
@@ -4933,7 +4810,6 @@ export function useMakerStore() {
       levels: [demoLevel],
     });
     clearSavedPlayProgress(currentProject.id);
-    setPlayFromPoint(null);
     updateProject('load demo medieval village world', (proj) => ({
       ...proj,
       worldMap: demoWm,
@@ -4955,7 +4831,6 @@ export function useMakerStore() {
     if (!currentProject) return null;
     const { worldMap: movieWm, level: movieLevel } = buildMovieSetWorldMapAndLevel(uid());
     clearSavedPlayProgress(currentProject.id);
-    setPlayFromPoint(null);
     updateProject('load Movie Set forest glade', (proj) => ({
       ...proj,
       worldMap: movieWm,
@@ -5003,7 +4878,6 @@ export function useMakerStore() {
 
     const { worldMap: movieWm, level: movieLevel } = buildMovieSetWorldMapAndLevel(uid());
     clearSavedPlayProgress(currentProject.id);
-    setPlayFromPoint(null);
     updateProject('prepare Movie Set forest glade', (proj) => ({
       ...proj,
       worldMap: movieWm,
@@ -5572,7 +5446,6 @@ export function useMakerStore() {
   const moveEntity = useCallback(
     (id: string, pos: { x: number; y: number }, recordUndo = false, elevationY?: number) => {
       if (id === HERO_START_ENTITY_ID) {
-        setPlayFromPoint(null);
         updateLevel(
           'move hero',
           (lvl) => ({
@@ -6117,7 +5990,7 @@ export function useMakerStore() {
     async (
       rawText: string,
       opts?: {
-        preferredTab?: 'story' | 'world';
+        preferredTab?: StageTab;
         sourceFilename?: string;
         sourceBytes?: number;
         skipUserMutationFlag?: boolean;
@@ -6300,10 +6173,7 @@ export function useMakerStore() {
             mode: 'file',
           });
         }
-        const hasPopulatedStory = Boolean(
-          imported.storyScene && (imported.storyScene.items?.length ?? 0) > 0
-        );
-        const nextTab = opts?.preferredTab ?? (hasPopulatedStory ? 'story' : 'world');
+        const nextTab = opts?.preferredTab ?? 'story';
         setSelectedTab(nextTab);
         clearHistory();
         return { ok: true, project: imported };
@@ -6641,6 +6511,7 @@ export function useMakerStore() {
         id: newId,
         kind: 'object',
         name: asset.name,
+        ...(baseScene.activeStoryWorldId ? { worldId: baseScene.activeStoryWorldId } : {}),
         subtitle: asset.treeRecipe?.silvanOak?.logSlice?.enabled ? 'Silvan Sliced Log' : 'Scene Prop',
         customAssetId: asset.id,
         roughness: 0.72,
@@ -6722,7 +6593,6 @@ export function useMakerStore() {
       },
     };
     clearSavedPlayProgress(baseProj.id);
-    setPlayFromPoint(null);
     updateProject('start new story', (proj) => ({
       ...proj,
       heroCustomAssetId: undefined,
@@ -6767,7 +6637,6 @@ export function useMakerStore() {
       },
     };
     clearSavedPlayProgress(baseProj.id);
-    setPlayFromPoint(null);
     updateProject('start new Forest Glade story', (proj) => ({
       ...proj,
       worldMap: movieWm,
@@ -7179,7 +7048,7 @@ export function useMakerStore() {
             setSelectedLevelID(opened.levels[0]?.id ?? null);
             setSelectedEntityID(opened.levels[0]?.entities[0]?.id ?? null);
             setSelectedWidgetID(opened.hud?.widgets?.[0]?.id ?? null);
-            setSelectedTab('world');
+            setSelectedTab('story');
             clearHistory();
             return { ok: true, message: `Opened "${preset.name}" as a new game.` };
           }
@@ -7383,112 +7252,6 @@ export function useMakerStore() {
     [savedPresets]
   );
 
-  const issues: MakerIssue[] = useMemo(() => {
-    if (!currentProject) return [];
-    const list: MakerIssue[] = [];
-    const noPortal = currentProject.levels.find((l) => !l.hasPortal);
-    if (noPortal) {
-      list.push({
-        id: 'portal',
-        title: `${noPortal.name} has no portal`,
-        detail: 'Turn on the end portal in World so players can finish the level.',
-        symbol: 'sparkles',
-        tab: 'world',
-        isBlocking: true,
-      });
-    }
-    if (currentLevel && currentLevel.entities.length === 0) {
-      list.push({
-        id: 'empty',
-        title: `${currentLevel.name} is empty`,
-        detail: 'Add a character, prop, or creature in World or Story.',
-        symbol: 'person.2.fill',
-        tab: 'world',
-        isBlocking: false,
-      });
-    }
-    if (!currentProject.coverTagline.trim()) {
-      list.push({
-        id: 'tagline',
-        title: 'Add a cover tagline',
-        detail: 'Give your game a one-line hook in Publish.',
-        symbol: 'paperplane.fill',
-        tab: 'world',
-        openPublish: true,
-        isBlocking: false,
-      });
-    }
-    return list;
-  }, [currentLevel, currentProject]);
-
-  const suggestions: IdeaSuggestion[] = useMemo(() => {
-    if (!currentProject || !currentLevel) return [];
-    const list: IdeaSuggestion[] = [];
-
-    const hasBaddie = currentLevel.entities.some((e) => e.kind === 'baddie');
-    if (!hasBaddie) {
-      list.push({
-        id: 'add-baddie',
-        title: 'Add a grumpy guard',
-        detail: 'Every adventure feels more exciting with someone to dodge or battle.',
-        symbol: 'bolt.fill',
-        tint: Palette.coral,
-        actionTitle: 'Drop a baddie',
-        perform: () => {
-          addEntity('baddie', 'Grumpy Slime', { x: 0.54, y: 0.44 });
-          setSelectedTab('world');
-        },
-      });
-    }
-
-    const hasTreasure = currentLevel.entities.some((e) => e.kind === 'treasure');
-    if (!hasTreasure) {
-      list.push({
-        id: 'add-treasure',
-        title: 'Hide a treasure chest',
-        detail: 'Reward curious explorers who wander off the main path.',
-        symbol: 'gift.fill',
-        tint: Palette.gold,
-        actionTitle: 'Add a chest',
-        perform: () => {
-          addEntity('treasure', 'Secret Chest', { x: 0.72, y: 0.65 });
-          setSelectedTab('world');
-        },
-      });
-    }
-
-    if (currentLevel.audio.mood === 'none') {
-      list.push({
-        id: 'add-music',
-        title: 'Pick a music mood',
-        detail: 'Music sets the tone as soon as the player steps onto the island.',
-        symbol: 'speaker.wave.2.fill',
-        tint: Palette.sky,
-        actionTitle: 'Set Adventure music',
-        perform: () => {
-          updateLevel('set adventure music', (lvl) => ({
-            ...lvl,
-            audio: { ...lvl.audio, mood: 'adventure' },
-          }));
-        },
-      });
-    }
-
-    if (currentProject.levels.length < 2) {
-      list.push({
-        id: 'add-level',
-        title: 'Build Level 2',
-        detail: 'Connect a second island so the portal takes the player somewhere new.',
-        symbol: 'map.fill',
-        tint: Palette.mint,
-        actionTitle: 'Add Level 2',
-        perform: () => addLevel(),
-      });
-    }
-
-    return list;
-  }, [addEntity, addLevel, currentLevel, currentProject, updateLevel]);
-
   const updateLevelSceneryTexture = useCallback(
     (slot: SceneryTextureSlot, settings: SurfaceTextureSettings | undefined, recordUndo = false) => {
       updateLevel(
@@ -7623,61 +7386,6 @@ export function useMakerStore() {
         activeMaker: makerTarget,
       });
 
-      if (!makerTarget && selectedTab === 'world') {
-        if (!availability.isActiveInStory && !opts?.forceImportWorld) {
-          flushProjectsToStorage(true);
-          return {
-            synced: false,
-            kind: 'world-inactive',
-            targetLabel: availability.targetLabel,
-            message: `"${availability.targetLabel}" isn't active in Story Mode yet. Import it to Story Mode to sync trees and terrain.`,
-            canForceImportWorld: true,
-            syncedTab: 'world',
-          };
-        }
-
-        const candidateScene =
-          opts?.forceImportWorld && !baseScene.worldImported
-            ? {
-                ...baseScene,
-                worldImported: true,
-                items: regroundStoryItemsForWorldToggle(baseScene.items, false, true, level),
-                cameras: shiftStoryCamerasForWorldToggle(baseScene.cameras, false, true, level),
-              }
-            : baseScene;
-
-        const synced = syncStorySceneWithProjectAndWorld({
-          scene: candidateScene,
-          project: proj,
-          level,
-          customAssets: assets,
-          syncWorldTerrain: true,
-          bridge: storyWorldBridgeRef.current,
-        });
-
-        if (synced.changed || (opts?.forceImportWorld && !baseScene.worldImported)) {
-          flushImmediateNextRef.current = true;
-          updateProject(
-            `sync ${availability.targetLabel} to Story`,
-            (p) => ({
-              ...p,
-              storyScene: synced.nextScene,
-            }),
-            true
-          );
-        } else {
-          flushProjectsToStorage(true);
-        }
-        setStorySyncNonce((n) => n + 1);
-        return {
-          synced: true,
-          kind: 'synced',
-          targetLabel: availability.targetLabel,
-          message: `Synced "${availability.targetLabel}" landscape, trees & placement to Story Mode.`,
-          syncedTab: 'world',
-        };
-      }
-
       if (!availability.isActiveInStory) {
         flushProjectsToStorage(true);
         return {
@@ -7779,8 +7487,6 @@ export function useMakerStore() {
     setShowingAssetVault,
     showingPresets,
     setShowingPresets,
-    showingPublish,
-    setShowingPublish,
     showingLogicFlow,
     setShowingLogicFlow: (_open: boolean) => {
       setShowingLogicFlow(false);
@@ -7897,14 +7603,7 @@ export function useMakerStore() {
     setSelectedTab,
     storyWorldBridge,
     pendingStoryCameraPose,
-    pendingWorldCameraPose,
     setLastStoryCameraPose,
-    consumePendingWorldCameraPose,
-    openWorldFromStory,
-    registerStoryWorldBridgeHandler,
-    snapWorldToStoryCamera,
-    toggleStoryWorldBridgeCast,
-    returnToStoryFromWorld,
     consumePendingStoryCameraPose,
     motionSection,
     setMotionSection,
@@ -7985,7 +7684,6 @@ export function useMakerStore() {
       setCharacterMakerOpen(false);
       setTreeMakerOpen(false);
       setSculptStudioOpen(false);
-      setSelectedTab('world');
       setObjectMakerOpen(true);
     },
     openObjectMakerForInventoryItem: (itemId: string) => {
@@ -8015,7 +7713,6 @@ export function useMakerStore() {
       setCharacterMakerOpen(false);
       setTreeMakerOpen(false);
       setSculptStudioOpen(false);
-      setSelectedTab('world');
       setPlantMakerOpen(true);
     },
     characterMakerOpen,
@@ -8228,9 +7925,6 @@ export function useMakerStore() {
       setCharacterMakerOpen(false);
       setMonsterMakerOpen(false);
       setSculptStudioOpen(false);
-      if (!opts?.preserveTab && !opts?.startLogSlice) {
-        setSelectedTab('world');
-      }
       setTreeMakerOpen(true);
     },
     monsterMakerOpen,
@@ -8306,16 +8000,6 @@ export function useMakerStore() {
     duplicateCustomAsset,
     isPlaying,
     setIsPlaying,
-    playModalOpen,
-    setPlayModalOpen,
-    playFromPoint,
-    setPlayFromPoint,
-    playerTelemetry,
-    setPlayerTelemetry,
-    showingNewGame,
-    setShowingNewGame,
-    showingIdeas,
-    setShowingIdeas,
     canUndo: past.length > 0,
     canRedo: future.length > 0,
     undoLabel: past[past.length - 1]?.label ?? '',
@@ -8447,8 +8131,6 @@ export function useMakerStore() {
     applySyncedSavedPresets: (nextPresets: SavePresetEntry[]) => {
       setSavedPresets(nextPresets);
     },
-    issues,
-    suggestions,
   };
 }
 

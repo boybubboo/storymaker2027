@@ -31,6 +31,7 @@ import type {
   StoryStoryboardDraft,
   StoryTransformTool,
   StoryVoiceSourceKind,
+  StoryWorldLocation,
 } from '../../types/maker';
 import { StoryLayersPanel } from './StoryLayersPanel';
 import { BASE_LAYER_ID } from './storyLayerCurveHelpers';
@@ -51,12 +52,7 @@ import {
   stripAssetFileExtension,
   type PreloadCandidateItem,
 } from '../../utils/importPreloadReview';
-import {
-  EMBOSSED_PANEL_CLASS,
-  EMBOSSED_TAB_BASE,
-  EMBOSSED_TAB_DARKER,
-  EMBOSSED_TAB_YELLOW,
-} from '../world/DrawnWorldIcons';
+import { EMBOSSED_PANEL_CLASS } from '../world/DrawnWorldIcons';
 import type {
   StoryAssetPreviewTarget,
   StoryCameraFramingPreset,
@@ -262,6 +258,13 @@ interface StoryLeftPanelProps {
   onChangeDeformableGround?: (patch: Partial<DeformableGroundConfig>) => void;
   onClearDeformableGround?: () => void;
   onOpenFullWorldBuilder?: () => void;
+  storyWorlds?: StoryWorldLocation[];
+  activeStoryWorldId?: string;
+  onSwitchStoryWorld?: (worldId: string) => void;
+  onOpenWorldCreator?: (mode: 'editActive' | 'createNew') => void;
+  onDeleteStoryWorld?: (worldId: string) => void;
+  onAddWorldCutAtPlayhead?: (transition?: 'cut' | 'dissolve') => void;
+  onResetNigelHome?: () => void;
   onOpenSunShadows?: () => void;
   onOpenSkyAtmosphere?: () => void;
   onOpenPanoramaVista?: () => void;
@@ -433,6 +436,13 @@ export const StoryLeftPanel: React.FC<StoryLeftPanelProps> = ({
   onChangeDeformableGround,
   onClearDeformableGround,
   onOpenFullWorldBuilder,
+  storyWorlds,
+  activeStoryWorldId,
+  onSwitchStoryWorld,
+  onOpenWorldCreator,
+  onDeleteStoryWorld,
+  onAddWorldCutAtPlayhead,
+  onResetNigelHome,
   onOpenSunShadows,
   onOpenSkyAtmosphere,
   onOpenPanoramaVista,
@@ -683,7 +693,12 @@ export const StoryLeftPanel: React.FC<StoryLeftPanelProps> = ({
   const ActiveTabIcon = activeTabMeta.icon;
 
   const panelBody = (
-    <div className="flex-1 min-h-0 overflow-y-auto maker-scroll p-3 space-y-4">
+    <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden bg-[#DDE6DC] dark:bg-[#1E2C23]">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 z-20 shadow-[inset_4px_5px_12px_rgba(0,0,0,0.14),inset_-2px_-2px_6px_rgba(255,255,255,0.28)] dark:shadow-[inset_5px_6px_14px_rgba(0,0,0,0.62),inset_-1px_-1px_0_rgba(155,194,172,0.08)]"
+      />
+      <div className="story-inset-well flex-1 min-h-0 overflow-y-auto maker-scroll p-3 space-y-4 relative z-10">
         {activeTab === 'scene' && (
           <StoryLeftSceneTab
             sceneState={sceneState}
@@ -727,6 +742,13 @@ export const StoryLeftPanel: React.FC<StoryLeftPanelProps> = ({
                 soloLightId: turningOn ? lightId : null,
               });
             }}
+            storyWorlds={storyWorlds}
+            activeStoryWorldId={activeStoryWorldId}
+            onSwitchStoryWorld={onSwitchStoryWorld}
+            onOpenWorldCreator={onOpenWorldCreator}
+            onDeleteStoryWorld={onDeleteStoryWorld}
+            onAddWorldCutAtPlayhead={onAddWorldCutAtPlayhead}
+            onResetNigelHome={onResetNigelHome}
           />
         )}
 
@@ -897,6 +919,7 @@ export const StoryLeftPanel: React.FC<StoryLeftPanelProps> = ({
             stageSenseTargets={stageSenseTargets}
           />
         )}
+      </div>
     </div>
   );
 
@@ -924,7 +947,7 @@ export const StoryLeftPanel: React.FC<StoryLeftPanelProps> = ({
           <div
             role="tablist"
             aria-label="Story Studio Sections"
-            className="shrink-0 p-1.5 bg-[#E7ECE5] dark:bg-[#0E110F] border-b border-[#BAC4BB] dark:border-[#2C352F] grid grid-cols-6 gap-1"
+            className="relative z-20 shrink-0 p-1.5 bg-[#E7ECE5] dark:bg-[#0E110F] border-b border-[#BAC4BB] dark:border-[#2C352F] shadow-[0_2px_6px_rgba(0,0,0,0.08)] dark:shadow-[0_3px_8px_rgba(0,0,0,0.45)] grid grid-cols-6 gap-1"
           >
             {LEFT_TABS.map((tab) => {
               const active = activeTab === tab.id;
@@ -939,8 +962,10 @@ export const StoryLeftPanel: React.FC<StoryLeftPanelProps> = ({
                   title={showTips ? undefined : tab.fullLabel}
                   onClick={() => onChangeTab(tab.id)}
                   {...hoverBind(tab.helpId)}
-                  className={`py-1.5 px-1 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[9.5px] leading-none tracking-tight uppercase whitespace-nowrap ${EMBOSSED_TAB_BASE} ${
-                    active ? `${EMBOSSED_TAB_YELLOW} font-black` : `${EMBOSSED_TAB_DARKER} font-extrabold`
+                  className={`py-1.5 px-1 rounded-xl border-2 flex flex-col items-center justify-center gap-0.5 text-[9.5px] leading-none tracking-tight uppercase whitespace-nowrap transition-all active:translate-y-[0.5px] ${
+                    active
+                      ? 'bg-[#DEC37E] hover:bg-[#E5CC8D] border-[#5A8770] dark:border-[#7FA992] text-[#1B1D19] font-black tracking-wide shadow-[inset_0_1px_0_rgba(255,255,255,0.58),inset_0_-1.5px_0_rgba(122,96,30,0.28),0_1.5px_2px_rgba(0,0,0,0.2)]'
+                      : 'bg-[#E2E7E0] dark:bg-[#191E1B] hover:bg-[#EAEFE8] dark:hover:bg-[#212824] border-[#5A8770] dark:border-[#7FA992] text-slate-700 dark:text-[#CDD4CE] font-extrabold shadow-[inset_0_1px_0_rgba(255,255,255,0.5),inset_0_-1px_0_rgba(0,0,0,0.11),0_1px_2px_rgba(0,0,0,0.12)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07),inset_0_-1px_0_rgba(0,0,0,0.4),0_1px_2px_rgba(0,0,0,0.25)]'
                   }`}
                 >
                   <Icon size={16} strokeWidth={active ? 2.6 : 2.3} className="shrink-0" />
@@ -982,7 +1007,7 @@ export const StoryLeftPanel: React.FC<StoryLeftPanelProps> = ({
               aria-label={`Hide ${activeTabMeta.fullLabel} panel`}
               title="Click to slide panel back in"
               tabIndex={isOpen ? 0 : -1}
-              className="group shrink-0 w-full px-3.5 py-2.5 flex items-center justify-between gap-2.5 bg-[#E7ECE5] dark:bg-[#0E110F] hover:bg-[#DCE3D9] dark:hover:bg-[#171D19] border-b border-[#BAC4BB] dark:border-[#2C352F] text-left transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#DEC37E]"
+              className="group relative z-20 shrink-0 w-full px-3.5 py-2.5 flex items-center justify-between gap-2.5 bg-[#E7ECE5] dark:bg-[#0E110F] hover:bg-[#DCE3D9] dark:hover:bg-[#171D19] border-b border-[#BAC4BB] dark:border-[#2C352F] shadow-[0_2px_6px_rgba(0,0,0,0.08)] dark:shadow-[0_3px_8px_rgba(0,0,0,0.45)] text-left transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#DEC37E]"
             >
               <span className="flex items-center gap-2.5 min-w-0">
                 <span className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0 bg-[#DEC37E] border border-[#9B854B]/75 text-[#1B1D19] shadow-[inset_0_1px_0_rgba(255,255,255,0.58)]">
@@ -1038,23 +1063,23 @@ export const StoryLeftPanel: React.FC<StoryLeftPanelProps> = ({
                       }
                     }}
                     {...hoverBind(tab.helpId)}
-                    className={`group pointer-events-auto absolute right-0 top-0 h-[40px] w-[132px] rounded-r-xl border border-l-0 flex items-center justify-end cursor-pointer transition-transform duration-[180ms] ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none will-change-transform hover:translate-x-[86px] focus-visible:translate-x-[86px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#DEC37E] ${
-                      isVisuallyOpen
-                        ? `${EMBOSSED_TAB_YELLOW} shadow-[3px_2px_10px_rgba(0,0,0,0.28)]`
-                        : isSelected
-                        ? 'bg-[#E7ECE5]/95 dark:bg-[#19201B]/95 border-[#9B854B]/70 dark:border-[#6F6239] text-slate-900 dark:text-[#DEC37E] shadow-[2px_2px_8px_rgba(0,0,0,0.24)] backdrop-blur-sm hover:bg-[#ECEFE9] dark:hover:bg-[#212A24]'
-                        : 'bg-[#E7ECE5]/92 dark:bg-[#141815]/92 border-[#BAC4BB] dark:border-[#2E3831] text-slate-700 dark:text-[#CBD3CD] shadow-[2px_2px_8px_rgba(0,0,0,0.22)] backdrop-blur-sm hover:bg-[#F3F5F2] dark:hover:bg-[#1F2722] hover:text-slate-950 dark:hover:text-[#F4F7F4]'
+                    className={`group pointer-events-auto absolute right-0 top-0 h-[40px] w-[132px] rounded-r-xl border-2 border-l-0 border-[#5A8770] dark:border-[#7FA992] flex items-center justify-end cursor-pointer transition-transform duration-[180ms] ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none will-change-transform hover:translate-x-[86px] focus-visible:translate-x-[86px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#DEC37E] ${
+                      isSelected
+                        ? isVisuallyOpen
+                          ? 'bg-[#DEC37E] hover:bg-[#E5CC8D] text-[#1B1D19] font-semibold tracking-wide shadow-[inset_0_1px_0_rgba(255,255,255,0.6),inset_0_-1.5px_0_rgba(122,96,30,0.28),3px_2px_10px_rgba(0,0,0,0.3)]'
+                          : 'bg-[#DEC37E] hover:bg-[#E5CC8D] text-[#1B1D19] font-semibold tracking-wide shadow-[inset_0_1px_0_rgba(255,255,255,0.52),inset_0_-1.5px_0_rgba(122,96,30,0.25),2px_2px_8px_rgba(0,0,0,0.26)]'
+                        : 'bg-[#E7ECE5]/95 dark:bg-[#141815]/95 text-slate-700 dark:text-[#D4DDD6] shadow-[2px_2px_8px_rgba(0,0,0,0.24)] backdrop-blur-sm hover:bg-[#F3F5F2] dark:hover:bg-[#1F2722] hover:text-slate-950 dark:hover:text-[#F4F7F4]'
                     }`}
                   >
                     <span
                       className={`flex-1 pl-3 pr-1 text-left text-[11px] font-extrabold uppercase tracking-wide whitespace-nowrap opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity duration-150 ${
-                        isVisuallyOpen ? 'text-[#1B1D19]' : ''
+                        isSelected ? 'text-[#1B1D19]' : ''
                       }`}
                     >
                       {tab.label}
                     </span>
                     <span className="w-[46px] h-full shrink-0 flex items-center justify-center">
-                      <Icon size={18} strokeWidth={isVisuallyOpen || isSelected ? 2.5 : 2.1} />
+                      <Icon size={18} strokeWidth={isSelected ? 2.5 : 2.1} />
                     </span>
                   </button>
                 </div>

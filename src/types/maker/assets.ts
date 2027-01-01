@@ -804,7 +804,6 @@ export interface VertexPaintStroke {
 
 export type StageTab =
   | 'story'
-  | 'world'
   | 'character'
   | 'audio';
 
