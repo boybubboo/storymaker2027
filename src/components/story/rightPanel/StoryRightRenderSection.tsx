@@ -22,6 +22,7 @@ import {
   toggleSplitCompare,
   useSplitCompare,
 } from '../../../three/rendering/splitCompareStore';
+import { StoryOptimizePanel } from './StoryOptimizePanel';
 import { LightShaftTunePopover } from '../../shared/LightShaftTunePopover';
 import { COLOR_GRADING_PRESETS } from '../../../data/postProcessingPresets';
 import {
@@ -391,6 +392,9 @@ export const StoryRightRenderSection: React.FC<StoryRightRenderSectionProps> = (
 
   return (
     <div className="space-y-3">
+      {/* 0. Optimize & GPU Panel (RTX/WebGPU status, DPR, Grass Governor, Animate/Cinema presets) */}
+      <StoryOptimizePanel />
+
       {/* 1. One-Click Cinema Looks + Split Compare */}
       <section className="p-2.5 rounded-xl bg-[#D1E2CE]/75 dark:bg-[#0F1C14] border-2 border-[#365B43] space-y-2">
         <div className="flex items-center justify-between gap-1.5">

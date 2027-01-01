@@ -114,6 +114,7 @@ import {
   isWebGPUFallbackAdapter,
   sanitizeObjectMorphTargets,
 } from '../../three/rendering/webglUtils';
+import { getPerformanceOptimizerConfig } from '../../three/rendering/performanceOptimizer';
 import {
   instantiateStudioActor,
   resolveStudioCustomAnimationsAndDefaults,
@@ -16014,24 +16015,39 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
           ) {
             govFrames++;
             const govSpan = now - govWindowStartMs;
-            if (govSpan >= 650) {
+            const perfCfg = getPerformanceOptimizerConfig();
+            // Apply live manual grass view scale override immediately if locked
+            if (perfCfg.grassScaleOverride !== null) {
+              if (Math.abs(refs.liveGrassScale - perfCfg.grassScaleOverride) > 0.01) {
+                refs.liveGrassScale = perfCfg.grassScaleOverride;
+                refs.worldHandles.grassSystem.setDynamicViewScale(refs.liveGrassScale);
+              }
+            }
+            // Apply live Render Resolution (DPR) scale if changed
+            const targetDpr = Math.max(0.5, Math.min(2.5, perfCfg.pixelRatioScale));
+            if (Math.abs(refs.renderer.getPixelRatio() - targetDpr) > 0.04) {
+              refs.renderer.setPixelRatio(targetDpr);
+            }
+            if (govSpan >= 650 && perfCfg.grassScaleOverride === null) {
               const liveFps = (govFrames * 1000) / govSpan;
               govFrames = 0;
               govWindowStartMs = now;
-              if (liveFps < 40) {
+              const lowThreshold = Math.max(24, perfCfg.grassTargetFps * 0.72);
+              const highThreshold = Math.max(30, perfCfg.grassTargetFps * 0.9);
+              if (liveFps < lowThreshold) {
                 govLowStreak++;
                 govHighStreak = 0;
-                if (govLowStreak >= 3 && refs.liveGrassScale > 0.72) {
+                if (govLowStreak >= 3 && refs.liveGrassScale > 0.55) {
                   govLowStreak = 0;
-                  refs.liveGrassScale = refs.liveGrassScale > 0.88 ? 0.84 : 0.72;
+                  refs.liveGrassScale = Math.max(0.55, refs.liveGrassScale - 0.12);
                   refs.worldHandles.grassSystem.setDynamicViewScale(refs.liveGrassScale);
                 }
-              } else if (liveFps >= 54 && refs.liveGrassScale < 1.0) {
+              } else if (liveFps >= highThreshold && refs.liveGrassScale < 1.0) {
                 govHighStreak++;
                 govLowStreak = 0;
-                if (govHighStreak >= 6) {
+                if (govHighStreak >= 5) {
                   govHighStreak = 0;
-                  refs.liveGrassScale = refs.liveGrassScale < 0.78 ? 0.84 : 1.0;
+                  refs.liveGrassScale = Math.min(1.0, refs.liveGrassScale + 0.1);
                   refs.worldHandles.grassSystem.setDynamicViewScale(refs.liveGrassScale);
                 }
               } else {
