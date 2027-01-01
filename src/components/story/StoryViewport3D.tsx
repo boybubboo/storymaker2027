@@ -1786,9 +1786,13 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
     executeOfflineFrame: ((dtSec: number, allowBreath: boolean) => void) | null;
   } | null>(null);
 
+  const isActiveCameraLocked = (cur: typeof stateRef.current): boolean =>
+    cur.sceneState.activeCameraId !== 'studio' &&
+    Boolean(cur.sceneState.cameras.find((c) => c.id === cur.sceneState.activeCameraId)?.locked);
+
   const focusObjectOrId = (targetId?: string) => {
     const refs = stageRef.current;
-    if (!refs || stateRef.current.viewLocked) return;
+    if (!refs || stateRef.current.viewLocked || isActiveCameraLocked(stateRef.current)) return;
     const id = targetId ?? stateRef.current.selectedIds[0];
     let targetPos = new THREE.Vector3(0, 0.85, 0);
     let focusDist = 5.4;
@@ -1877,6 +1881,7 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
           stateRef.current.onChangeOrthoLockMode?.('off');
           refs.applyOrthoMode('off');
         }
+        if (stateRef.current.viewLocked || isActiveCameraLocked(stateRef.current)) return;
         // Clear any leftover OrbitControls damping delta so it cannot pull back against the view snap
         const prevDamp = refs.controls.enableDamping;
         refs.controls.enableDamping = false;
@@ -1963,7 +1968,7 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
       focusTarget: (targetId: string) => focusObjectOrId(targetId),
       focusDesignerAngle: (charId: string, angle: StoryDesignerCameraAngle) => {
         const refs = stageRef.current;
-        if (!refs || stateRef.current.viewLocked) return;
+        if (!refs || stateRef.current.viewLocked || isActiveCameraLocked(stateRef.current)) return;
         const cur = stateRef.current;
         const targetCharId =
           charId ||
@@ -2082,7 +2087,7 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
       },
       frameCameraPreset: (preset: StoryCameraFramingPreset, fov?: number) => {
         const refs = stageRef.current;
-        if (!refs || stateRef.current.viewLocked) return;
+        if (!refs || stateRef.current.viewLocked || isActiveCameraLocked(stateRef.current)) return;
         const cur = stateRef.current;
         const selectedItemId = cur.selectedIds.find((id) => refs.itemGroups.has(id));
         const fallbackChar = cur.sceneState.items.find((i) => i.kind === 'character');
@@ -2134,7 +2139,7 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
       },
       zoomBy: (factor: number) => {
         const refs = stageRef.current;
-        if (!refs || stateRef.current.viewLocked) return;
+        if (!refs || stateRef.current.viewLocked || isActiveCameraLocked(stateRef.current)) return;
         if (refs.orthoAppliedMode !== 'off') {
           refs.orthoCamera.zoom = THREE.MathUtils.clamp(
             refs.orthoCamera.zoom / Math.max(0.2, factor),
@@ -3463,7 +3468,7 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
         domEl.style.cursor = 'crosshair';
         return;
       }
-      if (stateRef.current.viewLocked) {
+      if (stateRef.current.viewLocked || isActiveCameraLocked(stateRef.current)) {
         domEl.style.cursor = 'default';
         return;
       }
@@ -3477,7 +3482,7 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
     const syncModKeys = (ctrlIsHeld: boolean) => {
       ctrlHeld = ctrlIsHeld;
       if (refs.controls) {
-        const locked = Boolean(stateRef.current.viewLocked);
+        const locked = Boolean(stateRef.current.viewLocked) || isActiveCameraLocked(stateRef.current);
         const orthoActive =
           (stateRef.current.orthoLockMode ?? 'off') !== 'off' ||
           refs.orthoAppliedMode !== 'off';
@@ -8284,7 +8289,9 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
     const onViewportWheel = () => {
       const cur = stateRef.current;
       const activeCamId = cur.sceneState.activeCameraId;
-      if (activeCamId === 'studio' || cur.viewLocked || cur.isPlaying) return;
+      if (activeCamId === 'studio' || cur.viewLocked || cur.isPlaying || isActiveCameraLocked(cur)) {
+        return;
+      }
       refs.userAdjustedCamOverride = { cameraId: activeCamId, playhead: cur.playhead };
       setCameraPoseDirty(true);
     };
@@ -8298,13 +8305,13 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
       const cur = stateRef.current;
       const activeCamId = cur.sceneState.activeCameraId;
       if (activeCamId !== 'studio') {
+        const activeCamDef = cur.sceneState.cameras.find((c) => c.id === activeCamId);
+        if (activeCamDef?.locked) return;
         refs.userAdjustedCamOverride = { cameraId: activeCamId, playhead: cur.playhead };
         setCameraPoseDirty(true);
         const hasCues = cameraHasTimelineCues(cur.sceneState.cameraLookCues, activeCamId);
         // Protect keyed camera presets & earlier keys — only auto-write base camera pose when unkeyed
         if (hasCues) return;
-
-        const activeCamDef = cur.sceneState.cameras.find((c) => c.id === activeCamId);
         let updatedFollowOffset: [number, number, number] | undefined;
         if (activeCamDef?.followItemId && activeCamDef.followOffset) {
           const fEntry = refs.itemGroups.get(activeCamDef.followItemId);
@@ -8397,7 +8404,7 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
       const handleControlsStart = () => {
         refs.controlsDragging = true;
         cancelCamGoal();
-        if (!stateRef.current.viewLocked) {
+        if (!stateRef.current.viewLocked && !isActiveCameraLocked(stateRef.current)) {
           stateRef.current.onUserOrbitStart?.();
         }
       };
@@ -8801,7 +8808,9 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
           STORY_BACKDROPS.find((b) => b.id === look.backdropId) ?? STORY_BACKDROPS[0];
         if (!cur.sceneState.worldImported) {
           const desiredBg = look.skyColor || backdropDef.skyColor;
-          if ((refs.scene.background as THREE.Color | null)?.getHexString) {
+          if (refs.scene.background instanceof THREE.Color) {
+            refs.scene.background.set(desiredBg);
+          } else {
             refs.scene.background = new THREE.Color(desiredBg);
           }
           refs.groundMat.color.set(backdropDef.groundColor);
@@ -8979,9 +8988,36 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
                 skyU.uSkyVignette.value = THREE.MathUtils.clamp(look.skyVignette ?? 0.0, 0, 1);
               }
 
-              // 2. Time-of-Day Sun, Moon & Stars
-              skyU.uSunDir?.value.copy(atmo.sunPos).normalize();
-              skyU.uSunColor?.value.copy(atmo.sunColor);
+              // 2. Sun, Moon & Stars (align sky sun disc with visible directional key light when present so shadows match sky!)
+              const worldActiveId = getActiveWorldId(cur.sceneState);
+              const worldPrimaryId = getPrimaryWorldId(cur.sceneState);
+              const hasWorldTaggedLight = worldActiveId
+                ? cur.sceneState.lights.some((l) => l.worldId === worldActiveId)
+                : true;
+              const worldKeySun = cur.sceneState.lights.find(
+                (l) =>
+                  l.kind === 'directional' &&
+                  l.visible &&
+                  !l.isolateToTarget &&
+                  (doesBelongToWorld(l.worldId, worldActiveId, worldPrimaryId) ||
+                    (!hasWorldTaggedLight && !l.worldId))
+              );
+              if (worldKeySun && skyU.uSunDir) {
+                skyU.uSunDir.value
+                  .set(
+                    worldKeySun.position[0] - worldKeySun.target[0],
+                    Math.max(0.25, worldKeySun.position[1] - worldKeySun.target[1]),
+                    worldKeySun.position[2] - worldKeySun.target[2]
+                  )
+                  .normalize();
+              } else {
+                skyU.uSunDir?.value.copy(atmo.sunPos).normalize();
+              }
+              skyU.uSunColor?.value.copy(
+                worldKeySun
+                  ? _storyCloudCol.set(worldKeySun.color).lerp(atmo.sunColor, 0.25)
+                  : atmo.sunColor
+              );
               if (skyU.uSunVisible) {
                 skyU.uSunVisible.value =
                   Math.max(0, 1 - atmo.nightFactor * 0.95) * (1 - stormVal * 0.85);
@@ -8996,7 +9032,14 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
                 skyU.uWarmGlow.value = atmo.warmGlow * (1 - stormVal * 0.75);
               }
               if (skyU.uMoonDir) {
-                skyU.uMoonDir.value.set(-0.32, 0.36, -0.87).normalize();
+                const refSun = skyU.uSunDir?.value;
+                if (refSun && refSun.lengthSq() > 0.01) {
+                  skyU.uMoonDir.value
+                    .set(-refSun.x, Math.max(0.28, Math.abs(refSun.y) * 0.65), -refSun.z)
+                    .normalize();
+                } else {
+                  skyU.uMoonDir.value.set(-0.32, 0.36, -0.87).normalize();
+                }
               }
               if (skyU.uMoonVis) {
                 skyU.uMoonVis.value = THREE.MathUtils.clamp(
@@ -9009,22 +9052,24 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
                 skyU.uMoonPhase.value = THREE.MathUtils.clamp(uw?.moonPhase ?? 0.75, 0, 1);
               }
               if (skyU.uMoonSize) {
-                skyU.uMoonSize.value = 1.35;
+                skyU.uMoonSize.value = THREE.MathUtils.lerp(0.95, 1.55, uw?.moonPhase ?? 0.75);
               }
               if (skyU.uMoonGlow) {
-                skyU.uMoonGlow.value = 1.25;
+                skyU.uMoonGlow.value = THREE.MathUtils.lerp(0.7, 1.4, uw?.moonPhase ?? 0.75);
               }
 
-              // 2b. Night Starfield (maker-stars Points mesh)
+              // 2b. Night Starfield (maker-stars Points mesh) — set userData.baseOpacity so updateSkyClouds preserves it!
               const starsObj = (refs.scene.userData.__makerStars ??
                 refs.scene.getObjectByName('maker-stars')) as THREE.Points | undefined;
               if (starsObj) {
+                starsObj.scale.setScalar(1);
                 const starVis = THREE.MathUtils.clamp(
-                  atmo.nightFactor * (uw?.starDensity ?? 0.78) * (1 - stormVal * 0.8),
+                  atmo.nightFactor * (uw?.starDensity ?? 0.72) * (1 - stormVal * 0.85),
                   0,
                   1
                 );
                 starsObj.visible = starVis > 0.02;
+                starsObj.userData.baseOpacity = starVis;
                 const starMat = starsObj.material as THREE.PointsMaterial | undefined;
                 if (starMat && 'opacity' in starMat) {
                   starMat.opacity = starVis;
@@ -9050,8 +9095,8 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
               }
               if (skyU.uCloudSoftness) {
                 skyU.uCloudSoftness.value = THREE.MathUtils.clamp(
-                  stormVal > 0.25 ? Math.max(look.cloudSoftness ?? 0.68, 0.68) : Math.max(look.cloudSoftness ?? 0.64, 0.45),
-                  0.15,
+                  stormVal > 0.25 ? Math.max(look.cloudSoftness ?? 0.68, 0.68) : look.cloudSoftness ?? 0.64,
+                  0.12,
                   1.0
                 );
               }
@@ -9100,10 +9145,10 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
                 skyU.uCloudShadowOverride.value = look.cloudShadowColor || stormVal > 0.2 ? 1.0 : 0.0;
               }
               if (skyU.uCloudShadowColor) {
-                if (stormVal > 0.2) {
-                  skyU.uCloudShadowColor.value.set('#1C283C');
-                } else if (look.cloudShadowColor) {
+                if (look.cloudShadowColor) {
                   skyU.uCloudShadowColor.value.set(look.cloudShadowColor);
+                } else if (stormVal > 0.2) {
+                  skyU.uCloudShadowColor.value.set('#1C283C');
                 }
               }
               if (skyU.uCloudShadowDepth) {
@@ -9133,21 +9178,6 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
               : `#${atmo.horizonColor.getHexString()}`,
           };
 
-          const starsObj =
-            (refs.scene.userData.__makerStars as THREE.Points | undefined) ??
-            (refs.scene.getObjectByName('maker-stars') as THREE.Points | undefined);
-          if (starsObj) {
-            starsObj.scale.setScalar(1);
-            const starOp = THREE.MathUtils.clamp(
-              atmo.nightFactor * (uw?.starDensity ?? 0.55) * (1 - stormVal * 0.85),
-              0,
-              1
-            );
-            starsObj.visible = starOp > 0.01;
-            if (starsObj.material instanceof THREE.PointsMaterial) {
-              starsObj.material.opacity = starOp;
-            }
-          }
           syncSkyDomeToCamera(refs.scene, liveViewCam.position);
           const skyWindCtrl = getLivingSceneControls();
           const effectiveCloudWind = Math.max(
@@ -9156,6 +9186,8 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
           );
           updateSkyClouds(refs.scene, effElapsedSec, effectiveCloudWind);
         } else if (look.skyDomeEnabled) {
+          refs.scene.userData.__weatherAtmoLight = undefined;
+          allWeatherLightningFlashRef.current = 0;
           ensureSkyDome(refs.scene);
           const skyDome =
             (refs.scene.userData.__makerSkyDome as THREE.Mesh | undefined) ??
@@ -9202,8 +9234,14 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
                   uSunDir?: { value: THREE.Vector3 };
                   uSunColor?: { value: THREE.Color };
                   uSunVisible?: { value: number };
+                  uSunSize?: { value: number };
+                  uSunGlow?: { value: number };
                   uWarmGlow?: { value: number };
+                  uMoonDir?: { value: THREE.Vector3 };
                   uMoonVis?: { value: number };
+                  uMoonPhase?: { value: number };
+                  uMoonSize?: { value: number };
+                  uMoonGlow?: { value: number };
                   uCloudDensity?: { value: number };
                   uCloudOpacity?: { value: number };
                   uCloudSoftness?: { value: number };
@@ -9221,9 +9259,20 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
                 }
               | undefined;
             if (skyU) {
-              _storySkyZenith.set(look.skyZenithColor || moodDef.zenithColor);
-              _storySkyMid.set(look.skyMidColor || moodDef.midColor);
-              _storySkyHorizon.set(look.skyColor || moodDef.horizonColor);
+              const uwSky = cur.unifiedWeather;
+              if (uwSky?.customSkyLayersEnabled && uwSky.skyLayers.length >= 2) {
+                const sorted = [...uwSky.skyLayers].sort((a, b) => a.altitude - b.altitude);
+                const lowBand = sorted[0];
+                const topBand = sorted[sorted.length - 1];
+                const midBand = sorted[Math.floor(sorted.length / 2)];
+                _storySkyHorizon.set(lowBand.color);
+                _storySkyMid.set(midBand.color);
+                _storySkyZenith.set(topBand.color);
+              } else {
+                _storySkyZenith.set(look.skyZenithColor || moodDef.zenithColor);
+                _storySkyMid.set(look.skyMidColor || moodDef.midColor);
+                _storySkyHorizon.set(look.skyColor || moodDef.horizonColor);
+              }
               if (stormVal > 0.01) {
                 _storySkyZenith.lerp(_storyCloudCol.set('#161D28'), stormVal * 0.72);
                 _storySkyHorizon.lerp(_storyCloudCol.set('#4D5A6B'), stormVal * 0.65);
@@ -9240,19 +9289,37 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
               if (skyU.uSkyVignette) {
                 skyU.uSkyVignette.value = THREE.MathUtils.clamp(look.skyVignette ?? 0.0, 0, 1);
               }
-              skyU.uSunDir?.value
-                .set(
-                  Math.cos(sunAzRad) * Math.cos(sunElRad),
-                  Math.sin(sunElRad),
-                  Math.sin(sunAzRad) * Math.cos(sunElRad)
-                )
-                .normalize();
+              // Match Story azimuth convention: 0° = +Z, 90° = +X
+              const sdx = Math.sin(sunAzRad) * Math.cos(sunElRad);
+              const sdy = Math.sin(sunElRad);
+              const sdz = Math.cos(sunAzRad) * Math.cos(sunElRad);
+              skyU.uSunDir?.value.set(sdx, sdy, sdz).normalize();
               skyU.uSunColor?.value.set(keyLightDefSky?.color ?? '#FFF2CC');
               if (skyU.uSunVisible) {
                 skyU.uSunVisible.value = moodDef.sunVisible && !stormActive ? 1.0 : 0.0;
               }
+              if (skyU.uSunSize) {
+                skyU.uSunSize.value = THREE.MathUtils.lerp(0.55, 1.85, uwSky?.sunShape ?? 0.42);
+              }
+              if (skyU.uSunGlow) {
+                skyU.uSunGlow.value = THREE.MathUtils.lerp(0.4, 1.6, uwSky?.sunShape ?? 0.42);
+              }
               if (skyU.uWarmGlow) skyU.uWarmGlow.value = moodDef.warmGlow;
+              if (skyU.uMoonDir) {
+                skyU.uMoonDir.value
+                  .set(-sdx, Math.max(0.28, Math.abs(sdy) * 0.65), -sdz)
+                  .normalize();
+              }
               if (skyU.uMoonVis) skyU.uMoonVis.value = moodDef.nightFactor > 0.4 ? 0.9 : 0.0;
+              if (skyU.uMoonPhase) {
+                skyU.uMoonPhase.value = THREE.MathUtils.clamp(uwSky?.moonPhase ?? 0.75, 0, 1);
+              }
+              if (skyU.uMoonSize) {
+                skyU.uMoonSize.value = THREE.MathUtils.lerp(0.95, 1.55, uwSky?.moonPhase ?? 0.75);
+              }
+              if (skyU.uMoonGlow) {
+                skyU.uMoonGlow.value = THREE.MathUtils.lerp(0.7, 1.4, uwSky?.moonPhase ?? 0.75);
+              }
               if (skyU.uCloudDensity) {
                 skyU.uCloudDensity.value = THREE.MathUtils.clamp(
                   look.cloudDensity ?? moodDef.defaultCloudDensity,
@@ -9305,21 +9372,30 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
           }
           if (starsObj) {
             starsObj.scale.setScalar(0.14);
-            starsObj.visible = moodDef.nightFactor > 0.35;
-            starsObj.userData.baseOpacity = THREE.MathUtils.clamp(
-              moodDef.nightFactor * 0.92 * (1 - (look.cloudDensity ?? 0.4) * 0.55),
+            const starVis = THREE.MathUtils.clamp(
+              moodDef.nightFactor *
+                (cur.unifiedWeather?.starDensity ?? 0.92) *
+                (1 - (look.cloudDensity ?? 0.4) * 0.55) *
+                (1 - stormVal * 0.8),
               0,
               1
             );
+            starsObj.visible = starVis > 0.02;
+            starsObj.userData.baseOpacity = starVis;
+            if (starsObj.material instanceof THREE.PointsMaterial) {
+              starsObj.material.opacity = starVis;
+            }
           }
           syncSkyDomeToCamera(refs.scene, liveViewCam.position);
           const skyWindCtrl = getLivingSceneControls();
-          updateSkyClouds(
-            refs.scene,
-            effElapsedSec,
-            skyWindCtrl.windEnabled ? computeEffectiveSceneWind(effElapsedSec, skyWindCtrl) : 0
+          const effectiveCloudWind = Math.max(
+            skyWindCtrl.windEnabled ? computeEffectiveSceneWind(effElapsedSec, skyWindCtrl) : 0,
+            (cur.unifiedWeather?.windStrength ?? 0) * 1.15
           );
+          updateSkyClouds(refs.scene, effElapsedSec, effectiveCloudWind);
         } else {
+          refs.scene.userData.__weatherAtmoLight = undefined;
+          allWeatherLightningFlashRef.current = 0;
           const skyDome =
             (refs.scene.userData.__makerSkyDome as THREE.Mesh | undefined) ??
             (refs.scene.getObjectByName('maker-skydome') as THREE.Mesh | undefined);
@@ -9371,8 +9447,13 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
         refs.hemiLight.intensity = allowAmbientLight
           ? Math.max(0.08, (look.ambientFill / Math.max(0.65, look.contrast)) * (0.14 + wDayScale * 0.86)) + wFlash * 1.2
           : 0;
-        if (allowIblLight && typeof refs.scene.environmentIntensity === 'number') {
-          refs.scene.environmentIntensity = Math.max(0.06, wDayScale * 0.88) + wFlash * 0.4;
+        const iblWeatherScale = allowIblLight
+          ? wAtmo
+            ? Math.max(0.06, wDayScale * 0.88) + wFlash * 0.4
+            : 1.0
+          : 0;
+        if (typeof refs.scene.environmentIntensity === 'number') {
+          refs.scene.environmentIntensity = iblWeatherScale;
         }
         if (wAtmo) {
           refs.hemiLight.color
@@ -9383,6 +9464,9 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
             .set('#3A3228')
             .lerp(_storyCloudCol.set('#18202B'), wAtmo.stormVal * 0.75)
             .lerp(_storyCloudCol.set('#080C16'), wAtmo.nightFactor * 0.88);
+        } else {
+          refs.hemiLight.color.set('#E3F7E9');
+          refs.hemiLight.groundColor.set('#0B1E13');
         }
         refs.rimLight.intensity = allowRimLight
           ? Math.max(0, cinema.rimLightIntensity) * look.contrast * (0.25 + wDayScale * 0.75)
@@ -9401,16 +9485,17 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
 
         const activeStoryWorldId = getActiveWorldId(cur.sceneState);
         const primaryStoryWorldId = getPrimaryWorldId(cur.sceneState);
+        const hasExplicitActiveWorldLights = activeStoryWorldId
+          ? cur.sceneState.lights.some((l) => l.worldId === activeStoryWorldId)
+          : true;
 
         // Sync Lights
         for (const lDef of cur.sceneState.lights) {
           const lEntry = refs.lightGroups.get(lDef.id);
           if (!lEntry) continue;
-          const belongsToWorld = doesBelongToWorld(
-            lDef.worldId,
-            activeStoryWorldId,
-            primaryStoryWorldId
-          );
+          const belongsToWorld =
+            doesBelongToWorld(lDef.worldId, activeStoryWorldId, primaryStoryWorldId) ||
+            (!hasExplicitActiveWorldLights && lDef.kind === 'directional' && !lDef.worldId);
           const isSoloed = Boolean(soloLightId && soloLightId === lDef.id);
           const effectiveVisible = belongsToWorld && (lDef.visible || isSoloed);
           const isLinked = Boolean(lDef.assignedItemId && refs.itemGroups.has(lDef.assignedItemId));
@@ -9428,23 +9513,27 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
           lEntry.bulbMat.color.set(lDef.color);
           lEntry.light.color.set(lDef.color);
           const contrastScale = lDef.kind === 'directional' ? look.contrast : 1;
-          const weatherLightScale = lDef.kind === 'directional' ? wDayScale : 1;
-          if (lDef.kind === 'directional' && wAtmo) {
+          const weatherLightScale = lDef.kind === 'directional' && !isSoloed ? wDayScale : 1;
+          if (lDef.kind === 'directional' && wAtmo && !isSoloed) {
             lEntry.light.color
               .set(lDef.color)
-              .lerp(_storyCloudCol.set(wAtmo.sunColorHex), 0.75)
-              .lerp(_storyCloudCol.set('#6E88B5'), wAtmo.stormVal * 0.55)
-              .lerp(_storyCloudCol.set('#5C7CC2'), wAtmo.nightFactor * 0.8);
+              .lerp(_storyCloudCol.set(wAtmo.sunColorHex), 0.25)
+              .lerp(_storyCloudCol.set('#6E88B5'), wAtmo.stormVal * 0.45)
+              .lerp(_storyCloudCol.set('#5C7CC2'), wAtmo.nightFactor * 0.68);
           }
           lEntry.light.intensity =
-            !belongsToWorld || isIsolated || mutedBySolo
+            !effectiveVisible || isIsolated || mutedBySolo
               ? 0
               : (lDef.kind === 'point' ? lDef.intensity * 3.2 : lDef.intensity) *
                   contrastScale *
                   weatherLightScale +
-                (lDef.kind === 'directional' ? wFlash * 2.4 : 0);
-          lEntry.light.castShadow =
-            !belongsToWorld || isIsolated || mutedBySolo ? false : lDef.castShadow;
+                (lDef.kind === 'directional' && !isSoloed ? wFlash * 2.4 : 0);
+          const nextCastShadow =
+            !effectiveVisible || isIsolated || mutedBySolo ? false : lDef.castShadow;
+          if (nextCastShadow && !lEntry.light.castShadow) {
+            lEntry.light.shadow.needsUpdate = true;
+          }
+          lEntry.light.castShadow = nextCastShadow;
           if (lEntry.light instanceof THREE.PointLight) {
             const ptDist = Math.max(1, lDef.falloffDistance ?? 18);
             lEntry.light.distance = ptDist;
@@ -13934,14 +14023,6 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
             deformableGroundRef.current.lastWetSync = 0;
             syncWorldRainWetness(0, 0, now * 0.001);
           }
-
-          if (refs.worldHandles?.windUniform) {
-            refs.worldHandles.windUniform.value = THREE.MathUtils.clamp(
-              0.2 + uw.windStrength * 1.4,
-              0.1,
-              1.8
-            );
-          }
         }
 
         // Hide pose assist 3D guides when preview mode is active or no character is selected
@@ -15415,14 +15496,16 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
               refs.camGoalTarget = null;
               refs.camGoalDist = null;
               if (cur.sceneState.activeCameraId !== 'studio') {
-                cur.onUpdateCamera(cur.sceneState.activeCameraId, {
-                  position: [round2(camera.position.x), round2(camera.position.y), round2(camera.position.z)],
-                  target: [
-                    round2(refs.controls.target.x),
-                    round2(refs.controls.target.y),
-                    round2(refs.controls.target.z),
-                  ],
-                });
+                if (!isActiveCameraLocked(cur)) {
+                  cur.onUpdateCamera(cur.sceneState.activeCameraId, {
+                    position: [round2(camera.position.x), round2(camera.position.y), round2(camera.position.z)],
+                    target: [
+                      round2(refs.controls.target.x),
+                      round2(refs.controls.target.y),
+                      round2(refs.controls.target.z),
+                    ],
+                  });
+                }
               } else {
                 refs.studioOrbitPose.position.copy(camera.position);
                 refs.studioOrbitPose.target.copy(refs.controls.target);
@@ -15520,7 +15603,7 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
           _storySunColor.set(keyLightDef.color);
         } else {
           const sunRad = ((look.sunAngleDeg ?? 42) * Math.PI) / 180;
-          _storySunDir.set(Math.cos(sunRad) * 8, 6.5, Math.sin(sunRad) * 8);
+          _storySunDir.set(Math.sin(sunRad) * 8, 6.5, Math.cos(sunRad) * 8);
           _storySunColor.set('#FFF5E0');
         }
 
@@ -15543,7 +15626,7 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
             _storyAtmoState.sunPos.copy(_storySunDir).normalize().multiplyScalar(80);
             _storyAtmoState.sunColor.copy(_storySunColor);
             _storyAtmoState.sunIntensity = keyLightDef?.intensity ?? 1.8;
-            _storyAtmoState.horizonColor.set(look.fogColor || look.skyColor || '#264430');
+            _storyAtmoState.horizonColor.set(uwForFog?.mistColor || look.fogColor || look.skyColor || '#264430');
             _storyAtmoState.fogColor.copy(_storyAtmoState.horizonColor);
             refs.stageVolAtmo.applyConfig({
               godRaysEnabled: true,
@@ -15563,7 +15646,7 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
             _storyAtmoState.sunPos.copy(_storySunDir).normalize().multiplyScalar(80);
             _storyAtmoState.sunColor.copy(_storySunColor);
             _storyAtmoState.sunIntensity = keyLightDef?.intensity ?? 1.8;
-            _storyAtmoState.horizonColor.set(look.fogColor || look.skyColor || '#264430');
+            _storyAtmoState.horizonColor.set(uwForFog?.mistColor || look.fogColor || look.skyColor || '#264430');
             _storyAtmoState.fogColor.copy(_storyAtmoState.horizonColor);
             refs.worldHandles.volumetricAtmosphere.applyConfig({
               godRaysEnabled: true,
@@ -15598,10 +15681,14 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
             _storyWeatherFocus.copy(camera.position).addScaledVector(_storyWeatherFwd, reach);
             _storyWeatherFocus.y = refs.controls.target.y + 1.4;
             const stageWindCtrl = getLivingSceneControls();
-            const windRad = ((stageWindCtrl.windDirectionDeg ?? look.weatherWindAngleDeg ?? 32) * Math.PI) / 180;
-            const stageWindStrength = stageWindCtrl.windEnabled
+            const windRad = ((look.weatherWindAngleDeg ?? stageWindCtrl.windDirectionDeg ?? 32) * Math.PI) / 180;
+            const livingWindStrength = stageWindCtrl.windEnabled
               ? computeEffectiveSceneWind(effElapsedSec, stageWindCtrl)
               : 0;
+            const stageWindStrength =
+              typeof look.weatherWind === 'number'
+                ? look.weatherWind
+                : livingWindStrength;
             refs.stageWeather.update(
               refs.renderer,
               dt,
@@ -15688,8 +15775,11 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
             }
           }
 
+          const belongsToWorldIso =
+            doesBelongToWorld(lDef.worldId, activeStoryWorldId, primaryStoryWorldId) ||
+            (!hasExplicitActiveWorldLights && lDef.kind === 'directional' && !lDef.worldId);
           const mutedBySolo = Boolean(soloLightId && soloLightId !== lDef.id);
-          const effectiveVisible = lDef.visible || Boolean(soloLightId && soloLightId === lDef.id);
+          const effectiveVisible = belongsToWorldIso && (lDef.visible || Boolean(soloLightId && soloLightId === lDef.id));
           if (
             effectiveVisible &&
             lDef.isolateToTarget &&
@@ -15769,7 +15859,16 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
           }
           const sceneWindCtrl = getLivingSceneControls();
           if (wh.windUniform) {
-            if (!sceneWindCtrl.windEnabled) {
+            const uwWind = cur.unifiedWeather?.windStrength ?? 0;
+            const lookWind =
+              look.weatherKind && look.weatherKind !== 'none' && typeof look.weatherWind === 'number'
+                ? look.weatherWind
+                : 0;
+            const livingWind = sceneWindCtrl.windEnabled
+              ? computeEffectiveSceneWind(effElapsedSec, sceneWindCtrl)
+              : 0;
+            const combinedWind = Math.max(livingWind, uwWind * 1.4, lookWind);
+            if (combinedWind <= 0.001) {
               wh.windUniform.value = 0;
             } else {
               const storyWeather = cur.sceneState.look?.weatherKind;
@@ -15777,9 +15876,7 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
                 storyWeather && storyWeather !== 'none'
                   ? storyWeather
                   : cur.currentLevel?.weather;
-              const effWind = computeEffectiveSceneWind(effElapsedSec, sceneWindCtrl);
-              wh.windUniform.value =
-                effWind <= 0.001 ? 0 : computeWeatherWindFactor(effWeather, effWind);
+              wh.windUniform.value = computeWeatherWindFactor(effWeather, combinedWind);
             }
           }
           wh.chunkedTerrain?.updateLOD(camera.position, 'balanced');
@@ -15873,7 +15970,7 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
             cur.sceneState.look?.fogColor ||
             cur.sceneState.look?.skyColor ||
             '#A8C4D8';
-          refs.panoramaVistaRig.update(panoCfg, fallbackHaze, camera.position);
+          refs.panoramaVistaRig.update(panoCfg, fallbackHaze, camera.position, currentLevel);
         }
         if (refs.volumetricLightRig && !refs.isSoftwareGl) {
           refs.volumetricLightRig.update(
@@ -15916,10 +16013,13 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
 
         // Phase 3: Dynamic Cinema Studio IBL Dome & Dappled Woodland Canopy Shadow Gobo
         if (refs.cinemaEnvRig && refs.rendererReady) {
-          refs.cinemaEnvRig.applyToScene(refs.scene, refs.renderer, cinema, envTex);
-          if (!allowIblLight && typeof refs.scene.environmentIntensity === 'number') {
-            refs.scene.environmentIntensity = 0;
-          }
+          refs.cinemaEnvRig.applyToScene(
+            refs.scene,
+            refs.renderer,
+            cinema,
+            envTex,
+            iblWeatherScale
+          );
         }
         if (refs.canopyGoboRig && !refs.isSoftwareGl) {
           refs.canopyGoboRig.update(
@@ -16131,7 +16231,8 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
             );
 
             // Sync Project Post-Production FX + Story Cinema Pipeline seamlessly
-            _storyPostCfg.toneMapping = pp?.toneMapping ?? cinema.toneMapping;
+            // Keep Story Cinema Tone Mapping toggle authoritative in Story mode
+            _storyPostCfg.toneMapping = cinema.toneMapping ?? pp?.toneMapping ?? 'agx';
             _storyPostCfg.ssgiEnabled = Boolean(cinema.ssgiEnabled || pp?.ssgiEnabled);
             _storyPostCfg.ssgiIntensity = pp?.ssgiEnabled
               ? pp.ssgiIntensity ?? cinema.ssgiIntensity
@@ -16235,10 +16336,10 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
               ? pp.chromaticAberrationIntensity ?? cinema.chromaticAberrationIntensity
               : cinema.chromaticAberrationIntensity;
 
-            _storyVolFogColor.set(look.fogColor || look.skyColor || '#264430');
+            _storyVolFogColor.set(uwForFog?.mistColor || look.fogColor || look.skyColor || '#264430');
             _storyVolInscatter.copy(_storyVolFogColor).lerp(_storySunColor, 0.6);
-            _storyVolFogCfg.enabled = raysOn && look.fogDensity > 0.05;
-            _storyVolFogCfg.density = THREE.MathUtils.clamp(look.fogDensity * 2.2, 0.15, 1.8);
+            _storyVolFogCfg.enabled = raysOn && effectiveFogSlider > 0.05;
+            _storyVolFogCfg.density = THREE.MathUtils.clamp(effectiveFogSlider * 2.2, 0.15, 1.8);
 
             // Phase 3 Cinema Optics: Film Halation/Pro-Mist, Atmospheric Depth Mist & 35mm Film Grain
             _storyDepthMistColor.set(cinema.depthMistColor || '#A8C7B8');
@@ -16640,6 +16741,7 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
         refs.controls.enableDamping = prevDamp;
         refs.applyingTimelineCam = false;
       }
+      refs.syncModKeys(false);
       return;
     }
     const targetCam = sceneState.cameras.find((c) => c.id === sceneState.activeCameraId);
@@ -16741,6 +16843,12 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
         refs.controls.update();
         refs.applyingTimelineCam = false;
       }
+      if (targetCam.locked) {
+        refs.camGoalPos = null;
+        refs.camGoalTarget = null;
+        refs.camGoalDist = null;
+      }
+      refs.syncModKeys(false);
     }
   }, [sceneState.activeCameraId, sceneState.cameras]);
 

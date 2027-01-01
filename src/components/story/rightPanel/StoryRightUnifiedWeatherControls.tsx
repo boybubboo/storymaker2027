@@ -121,6 +121,71 @@ export const StoryRightUnifiedWeatherControls: React.FC<
     }
   };
 
+  const handleClearAllFx = () => {
+    onChangeWeather({
+      rainEnabled: false,
+      snowEnabled: false,
+      hailEnabled: false,
+      lightningEnabled: false,
+      tornadoEnabled: false,
+      fogDensity: 0,
+      mistBanks: 0,
+    });
+    onUpdateLook({
+      weatherKind: 'none',
+      stormClouds: false,
+      stormIntensity: 0,
+      fogDensity: 0,
+    });
+  };
+
+  const handleClearToSunny = () => {
+    const sunnyPreset = WEATHER_SEASON_PRESETS.find((p) => p.id === 'summer_clear');
+    onChangeWeather({
+      season: 'summer',
+      activePresetId: sunnyPreset?.id ?? 'summer_clear',
+      timeOfDay: sunnyPreset?.patch.timeOfDay ?? 14.5,
+      windStrength: sunnyPreset?.patch.windStrength ?? 0.12,
+      rainEnabled: false,
+      snowEnabled: false,
+      hailEnabled: false,
+      lightningEnabled: false,
+      tornadoEnabled: false,
+      fogDensity: 0,
+      mistBanks: 0,
+      customSkyLayersEnabled: false,
+    });
+    onUpdateLook({
+      weatherKind: 'none',
+      skyMoodId: 'clear',
+      skyColor: '',
+      skyMidColor: '',
+      skyZenithColor: '',
+      cloudTopColor: '',
+      cloudShadowColor: '',
+      cloudDensity: sunnyPreset?.cloudPatch?.cloudDensity ?? 0.12,
+      stormClouds: false,
+      stormIntensity: 0,
+      fogDensity: 0,
+    });
+  };
+
+  const hasAnyActiveFx = Boolean(
+    weather.rainEnabled ||
+      weather.snowEnabled ||
+      weather.hailEnabled ||
+      weather.lightningEnabled ||
+      weather.tornadoEnabled ||
+      weather.fogDensity > 0.02 ||
+      weather.mistBanks > 0.02
+  );
+
+  const isAlreadySunny =
+    !hasAnyActiveFx &&
+    weather.season === 'summer' &&
+    weather.activePresetId === 'summer_clear' &&
+    !weather.customSkyLayersEnabled;
+
   const updateSkyLayer = (id: string, patch: Partial<SkyColorBandStop>) => {
     onChangeWeather({
       customSkyLayersEnabled: true,
@@ -188,7 +253,9 @@ export const StoryRightUnifiedWeatherControls: React.FC<
       Icon: CloudFog,
       onQuickToggle: () => {
         const isOn = weather.fogDensity > 0.02 || weather.mistBanks > 0.02;
-        onChangeWeather(isOn ? { fogDensity: 0, mistBanks: 0 } : { fogDensity: 0.25, mistBanks: 0.45 });
+        const nextFog = isOn ? 0 : 0.25;
+        onChangeWeather({ fogDensity: nextFog, mistBanks: isOn ? 0 : 0.45 });
+        onUpdateLook({ fogDensity: nextFog });
       },
     },
     {
@@ -219,13 +286,23 @@ export const StoryRightUnifiedWeatherControls: React.FC<
     <div className="space-y-2.5">
       {/* 1. MACRO: SEASON SELECTOR */}
       <div className="p-2.5 rounded-xl bg-[#D1E2CE]/70 dark:bg-[#0F1C14] border border-[#365B43] space-y-2">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <span className="text-[10.5px] font-black uppercase tracking-wider text-slate-800 dark:text-[#E5ECE6]">
             1 · Season &amp; Preset
           </span>
-          <span className="text-[9.5px] font-bold text-slate-600 dark:text-[#9CB0A3]">
-            AllWeatherJS + Pixar
-          </span>
+          <button
+            type="button"
+            onClick={handleClearToSunny}
+            title="Clear all weather effects and return to a bright sunny day"
+            className={`px-2 py-0.5 rounded-md border inline-flex items-center gap-1 text-[9.5px] font-black transition-all ${
+              isAlreadySunny
+                ? 'bg-[#DEC37E] border-[#856A28] text-[#171C18]'
+                : 'bg-[#E6F0E4] dark:bg-[#15251B] border-[#365B43] text-slate-800 dark:text-[#DEC37E] hover:border-[#DEC37E]'
+            }`}
+          >
+            <Sun size={10} />
+            <span>{isAlreadySunny ? 'Sunny' : 'Reset to Sunny'}</span>
+          </button>
         </div>
 
         <div className="grid grid-cols-4 gap-1">
@@ -270,13 +347,24 @@ export const StoryRightUnifiedWeatherControls: React.FC<
 
       {/* 2. MICRO: WEATHER FX SELECTOR + EXPANDED SUB-CONTROLS */}
       <div className="p-2.5 rounded-xl bg-[#D1E2CE]/70 dark:bg-[#0F1C14] border border-[#365B43] space-y-2.5">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <span className="text-[10.5px] font-black uppercase tracking-wider text-slate-800 dark:text-[#E5ECE6]">
             2 · Weather FX
           </span>
-          <span className="text-[9.5px] font-bold text-slate-600 dark:text-[#9CB0A3]">
-            Click icon to tune
-          </span>
+          {hasAnyActiveFx ? (
+            <button
+              type="button"
+              onClick={handleClearAllFx}
+              title="Turn off all active weather effects while keeping your season and time of day"
+              className="px-2 py-0.5 rounded-md border border-[#DEC37E]/80 bg-[#DEC37E]/20 text-[9.5px] font-black text-slate-900 dark:text-[#F4E3B4] hover:bg-[#DEC37E]/35 transition-colors"
+            >
+              Clear FX
+            </button>
+          ) : (
+            <span className="text-[9.5px] font-bold text-slate-600 dark:text-[#9CB0A3]">
+              Click icon to tune
+            </span>
+          )}
         </div>
 
         <div className="grid grid-cols-4 gap-1">
@@ -534,8 +622,9 @@ export const StoryRightUnifiedWeatherControls: React.FC<
                 step={5}
                 unit="%"
                 onChange={(v) => {
-                  onChangeWeather({ fogDensity: v / 100 });
-                  onUpdateLook({ fogDensity: (v / 100) * 0.025 });
+                  const norm = v / 100;
+                  onChangeWeather({ fogDensity: norm });
+                  onUpdateLook({ fogDensity: norm });
                 }}
               />
               <SliderNumericPair

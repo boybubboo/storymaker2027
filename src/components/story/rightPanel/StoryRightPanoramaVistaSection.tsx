@@ -17,6 +17,7 @@ import {
   DEFAULT_STORY_PANORAMA_MOUNTAIN_LAYERS,
   DEFAULT_STORY_PANORAMA_TREE_ROWS,
   type StoryLookSettings,
+  type StoryPanoramaHorizonConiferLayerConfig,
   type StoryPanoramaMountainLayerConfig,
   type StoryPanoramaMountainLayers,
   type StoryPanoramaTreeRowConfig,
@@ -40,6 +41,7 @@ const TREE_SWATCHES = ['#2F5B3A', '#5B8442', '#254C36', '#426F3D', '#7A6332', '#
 type MountainTierKey = keyof StoryPanoramaMountainLayers;
 
 const MOUNTAIN_TIER_META: Array<{ key: MountainTierKey; label: string; hint: string }> = [
+  { key: 'horizonConifers', label: 'Horizon Pines', hint: 'Front treeline using scene conifers' },
   { key: 'foothill', label: 'Foothills', hint: 'Low mossy front slopes' },
   { key: 'midRange', label: 'Mid Peaks', hint: 'Medium rocky ridges' },
   { key: 'alpinePeaks', label: 'Alpine Spires', hint: 'Tall snow-wrapped peaks' },
@@ -73,6 +75,15 @@ export const StoryRightPanoramaVistaSection: React.FC<StoryRightPanoramaVistaSec
       mountainLayers: {
         ...mountainLayers,
         [tier]: { ...mountainLayers[tier], ...patch },
+      },
+    });
+  };
+
+  const patchHorizonConifers = (patch: Partial<StoryPanoramaHorizonConiferLayerConfig>) => {
+    patchPanorama({
+      mountainLayers: {
+        ...mountainLayers,
+        horizonConifers: { ...mountainLayers.horizonConifers, ...patch },
       },
     });
   };
@@ -267,12 +278,12 @@ export const StoryRightPanoramaVistaSection: React.FC<StoryRightPanoramaVistaSec
         />
       </div>
 
-      {/* Multi-Layer Mountain Ranges (Depth, Spread & Height per tier) */}
+      {/* Multi-Layer Vista (Horizon Conifers + 3 Mountain Ranges) */}
       <div className="p-3 rounded-2xl bg-[#E7ECE5]/85 dark:bg-[#161A17] border border-[#BAC4BB] dark:border-[#2C352F] space-y-2.5">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 text-[11px] font-display font-extrabold uppercase tracking-wider text-[#3E6450] dark:text-[#7FA992]">
             <Layers size={13} />
-            <span>Mountain Layers</span>
+            <span>Vista Layers (4)</span>
           </div>
           <button
             type="button"
@@ -285,7 +296,7 @@ export const StoryRightPanoramaVistaSection: React.FC<StoryRightPanoramaVistaSec
           </button>
         </div>
 
-        <div className="grid grid-cols-3 gap-1">
+        <div className="grid grid-cols-2 gap-1">
           {MOUNTAIN_TIER_META.map((t) => {
             const selected = activeMountainTier === t.key;
             const on = mountainLayers[t.key].enabled;
@@ -293,12 +304,14 @@ export const StoryRightPanoramaVistaSection: React.FC<StoryRightPanoramaVistaSec
               <button
                 key={t.key}
                 type="button"
+                data-testid={`vista-layer-${t.key}`}
                 onClick={() => setActiveMountainTier(t.key)}
-                className={`px-1.5 py-1.5 rounded-lg text-[10px] font-extrabold truncate ${EMBOSSED_TAB_BASE} ${
+                className={`px-2 py-1.5 rounded-lg text-[10px] font-extrabold truncate inline-flex items-center justify-center gap-1 ${EMBOSSED_TAB_BASE} ${
                   selected ? EMBOSSED_TAB_YELLOW : on ? EMBOSSED_TAB_DARK : EMBOSSED_TAB_DARKER
                 }`}
               >
-                {t.label}
+                {t.key === 'horizonConifers' && <TreePine size={11} className="shrink-0" />}
+                <span className="truncate">{t.label}</span>
               </button>
             );
           })}
@@ -311,23 +324,23 @@ export const StoryRightPanoramaVistaSection: React.FC<StoryRightPanoramaVistaSec
         <SliderNumericPair
           label="Layer Depth"
           value={Number(activeTierCfg.depth.toFixed(2))}
-          min={0.5}
+          min={activeMountainTier === 'horizonConifers' ? 0.35 : 0.5}
           max={2.2}
-          step={0.04}
+          step={0.02}
           unit="×"
           onChange={(depth) => patchMountainLayer(activeMountainTier, { depth })}
         />
         <SliderNumericPair
           label="Layer Spread"
           value={Number(activeTierCfg.spread.toFixed(2))}
-          min={0.35}
+          min={activeMountainTier === 'horizonConifers' ? 0.1 : 0.35}
           max={2.0}
-          step={0.05}
+          step={0.04}
           unit="×"
           onChange={(spread) => patchMountainLayer(activeMountainTier, { spread })}
         />
         <SliderNumericPair
-          label="Layer Height"
+          label={activeMountainTier === 'horizonConifers' ? 'Tree Height' : 'Layer Height'}
           value={Number(activeTierCfg.height.toFixed(2))}
           min={0.2}
           max={2.2}
@@ -335,6 +348,58 @@ export const StoryRightPanoramaVistaSection: React.FC<StoryRightPanoramaVistaSec
           unit="×"
           onChange={(height) => patchMountainLayer(activeMountainTier, { height })}
         />
+
+        {activeMountainTier === 'horizonConifers' && (
+          <>
+            <SliderNumericPair
+              label="Tree Density"
+              value={Math.round((mountainLayers.horizonConifers.density ?? 0.85) * 100)}
+              min={0}
+              max={100}
+              step={2}
+              unit="%"
+              onChange={(v) => patchHorizonConifers({ density: v / 100 })}
+            />
+            <div className="flex items-center justify-between gap-2 pt-0.5">
+              <div className="flex items-center gap-1.5">
+                <span className="text-[11px] font-bold text-slate-700 dark:text-[#CBD4CC]">
+                  Conifer Tint
+                </span>
+                {mountainLayers.horizonConifers.color && (
+                  <button
+                    type="button"
+                    onClick={() => patchHorizonConifers({ color: '' })}
+                    className="text-[9.5px] font-bold text-[#3E6450] dark:text-[#7FA992] underline underline-offset-2"
+                  >
+                    Match Scene
+                  </button>
+                )}
+              </div>
+              <div className="flex items-center gap-1">
+                {TREE_SWATCHES.map((hex) => (
+                  <button
+                    key={hex}
+                    type="button"
+                    onClick={() => patchHorizonConifers({ color: hex })}
+                    style={{ backgroundColor: hex }}
+                    className={`w-4 h-4 rounded-full border ${
+                      mountainLayers.horizonConifers.color.toLowerCase() === hex.toLowerCase()
+                        ? 'border-white ring-2 ring-[#DEC37E]'
+                        : 'border-black/25'
+                    }`}
+                    aria-label={`Horizon conifer color ${hex}`}
+                  />
+                ))}
+                <input
+                  type="color"
+                  value={mountainLayers.horizonConifers.color || '#2F5B3A'}
+                  onChange={(e) => patchHorizonConifers({ color: e.target.value })}
+                  className="w-5 h-5 rounded cursor-pointer border-0 bg-transparent"
+                />
+              </div>
+            </div>
+          </>
+        )}
       </div>
 
       {/* Mountains, Rock & Peak-Wrapped Snow Realism */}

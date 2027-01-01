@@ -925,9 +925,9 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
       if (!preset) return;
       const rad = ((preset.patch.sunAngleDeg ?? 42) * Math.PI) / 180;
       const keyPos: [number, number, number] = [
-        Number((Math.cos(rad) * 8).toFixed(2)),
-        8.5,
         Number((Math.sin(rad) * 8).toFixed(2)),
+        8.5,
+        Number((Math.cos(rad) * 8).toFixed(2)),
       ];
       const bd = preset.patch.backdropId
         ? STORY_BACKDROPS.find((b) => b.id === preset.patch.backdropId)
@@ -2299,7 +2299,21 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
       updateStoryScene(
         (prev) => ({
           ...prev,
-          cameras: prev.cameras.map((cam) => (cam.id === id ? { ...cam, ...patch } : cam)),
+          cameras: prev.cameras.map((cam) => {
+            if (cam.id !== id) return cam;
+            if (cam.locked && patch.locked !== false) {
+              const {
+                position: _position,
+                target: _target,
+                followOffset: _followOffset,
+                lookAtItemId: _lookAtItemId,
+                followItemId: _followItemId,
+                ...allowedPatch
+              } = patch;
+              return Object.keys(allowedPatch).length > 0 ? { ...cam, ...allowedPatch } : cam;
+            }
+            return { ...cam, ...patch };
+          }),
         }),
         { label: 'Edit Camera', coalesceKey: `story:camera:${id}` }
       );
@@ -2625,6 +2639,8 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
 
   const handleMatchCameraToCurrentView = useCallback(
     (camId: string) => {
+      const targetCam = sceneState.cameras.find((c) => c.id === camId);
+      if (targetCam?.locked) return;
       const pose = viewportActionsRef.current?.getCameraPose();
       if (!pose) return;
       handleUpdateCamera(camId, {
@@ -2633,7 +2649,7 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
         fov: pose.fov,
       });
     },
-    [handleUpdateCamera]
+    [handleUpdateCamera, sceneState.cameras]
   );
 
   const handleApplyBackdrop = useCallback(
@@ -4967,11 +4983,30 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
             const targetIdx = keyIdx >= 0 ? keyIdx : fallbackDirIdx;
             if (targetIdx >= 0) {
               const targetLight = prev.lights[targetIdx];
-              const azRad = ((nextLook.sunAngleDeg ?? 42) * Math.PI) / 180;
-              const elRad = (Math.max(8, Math.min(85, nextLook.sunElevationDeg ?? 46)) * Math.PI) / 180;
-              const dist = prev.worldImported ? 18 : 12;
-              const horiz = Math.cos(elRad) * dist;
               const t = targetLight.target ?? [0, 0.8, 0];
+              const curDx = targetLight.position[0] - t[0];
+              const curDy = targetLight.position[1] - t[1];
+              const curDz = targetLight.position[2] - t[2];
+              const curDist = Math.hypot(curDx, curDy, curDz);
+              const dist =
+                curDist > 1.0 ? curDist : prev.worldImported ? 18 : 12;
+              const currentElDeg =
+                curDist > 0.2
+                  ? Math.max(
+                      8,
+                      Math.min(
+                        85,
+                        (Math.asin(Math.max(-1, Math.min(1, curDy / curDist))) * 180) / Math.PI
+                      )
+                    )
+                  : nextLook.sunElevationDeg ?? 46;
+              const azRad = ((nextLook.sunAngleDeg ?? 42) * Math.PI) / 180;
+              const elDeg =
+                typeof patch.sunElevationDeg === 'number'
+                  ? Math.max(8, Math.min(85, patch.sunElevationDeg))
+                  : currentElDeg;
+              const elRad = (elDeg * Math.PI) / 180;
+              const horiz = Math.cos(elRad) * dist;
               const keyPos: [number, number, number] = [
                 Number((t[0] + Math.sin(azRad) * horiz).toFixed(2)),
                 Number((t[1] + Math.sin(elRad) * dist).toFixed(2)),

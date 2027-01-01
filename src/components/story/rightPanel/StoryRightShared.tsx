@@ -193,13 +193,24 @@ export const Vec3Inputs: React.FC<{
   step?: number;
   min?: number;
   max?: number;
+  disabled?: boolean;
   onSnapToGround?: () => void;
   onPlaceAtCenter?: () => void;
   onChange: (next: [number, number, number]) => void;
-}> = ({ label, value, step = 0.1, min, max, onSnapToGround, onPlaceAtCenter, onChange }) => {
+}> = ({
+  label,
+  value,
+  step = 0.1,
+  min,
+  max,
+  disabled = false,
+  onSnapToGround,
+  onPlaceAtCenter,
+  onChange,
+}) => {
   const axes = ['X', 'Y', 'Z'] as const;
   return (
-    <div className="space-y-1.5">
+    <div className={`space-y-1.5 ${disabled ? 'opacity-55 pointer-events-none' : ''}`}>
       <div className="flex items-center justify-between gap-2">
         <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-[#9AA39C]">
           {label}
@@ -242,6 +253,7 @@ export const Vec3Inputs: React.FC<{
               step={step}
               min={min}
               max={max}
+              disabled={disabled}
               value={Number(value[idx].toFixed(2))}
               onChange={(e) => {
                 const parsed = Number(e.target.value);

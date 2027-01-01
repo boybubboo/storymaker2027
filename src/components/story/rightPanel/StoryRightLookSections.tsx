@@ -8,20 +8,25 @@ import {
   SlidersHorizontal,
   Sun,
 } from 'lucide-react';
-import type {
-  StoryAspectPresetId,
-  StoryInstagramAspectVariant,
-  StoryLightItem,
-  StoryLookSettings,
-  StoryRenderStyle,
-  StorySceneState,
+import {
+  createDefaultStoryCinemaRender,
+  type StoryAspectPresetId,
+  type StoryCinemaRenderSettings,
+  type StoryInstagramAspectVariant,
+  type StoryLightItem,
+  type StoryLookSettings,
+  type StoryRenderStyle,
+  type StorySceneState,
 } from '../../../types/maker';
 import {
   clampNum,
+  resolveStoryCinemaSettings,
   STORY_ASPECT_PRESETS,
   STORY_INSTAGRAM_VARIANTS,
   type StoryCameraFramingPreset,
 } from '../storyHelpers';
+import { STORY_CINEMA_IBL_PRESETS } from '../../../three/story/storyCinemaEnvironment';
+import { SunShadowLightSphere } from './SunShadowLightSphere';
 import {
   EMBOSSED_TAB_BASE,
   EMBOSSED_TAB_DARK,
@@ -66,7 +71,42 @@ export const StoryRightSunShadowsSection: React.FC<StoryRightSunShadowsSectionPr
   };
 
   const ambientPct = Math.round((look.ambientFill ?? 0.95) * 100);
+  const keySunHidden = Boolean(keySunLight && keySunLight.visible === false);
+  const keySunIsolated = Boolean(keySunLight && keySunLight.isolateToTarget && keySunLight.assignedItemId);
+  const keySunMutedBySolo = Boolean(keySunLight && soloId && soloId !== keySunLight.id);
   const shadowsOn = keySunLight ? keySunLight.castShadow !== false : true;
+  const shadowsEffectivelyOn = Boolean(shadowsOn && !keySunHidden && !keySunIsolated && !keySunMutedBySolo);
+  const cinema = resolveStoryCinemaSettings(look);
+  const patchCinema = (patch: Partial<StoryCinemaRenderSettings>) =>
+    onUpdateLook({
+      cinema: {
+        ...createDefaultStoryCinemaRender(),
+        ...cinema,
+        ...patch,
+      },
+    });
+  const liveSunElDeg = (() => {
+    if (!keySunLight) return look.sunElevationDeg ?? 46;
+    const dx = keySunLight.position[0] - keySunLight.target[0];
+    const dy = keySunLight.position[1] - keySunLight.target[1];
+    const dz = keySunLight.position[2] - keySunLight.target[2];
+    const dist = Math.hypot(dx, dy, dz);
+    if (dist <= 0.2) return look.sunElevationDeg ?? 46;
+    return Math.round(
+      clampNum((Math.asin(clampNum(dy / dist, -1, 1)) * 180) / Math.PI, 8, 85)
+    );
+  })();
+  const sphereSoloMode: 'none' | 'sun' | 'ambient' | 'ibl' | 'rim' | 'other' = !soloId
+    ? 'none'
+    : isSunSolo
+    ? 'sun'
+    : isAmbientSolo
+    ? 'ambient'
+    : isIblSolo
+    ? 'ibl'
+    : isRimSolo
+    ? 'rim'
+    : 'other';
 
   return (
     <div className="space-y-3">
@@ -126,6 +166,49 @@ export const StoryRightSunShadowsSection: React.FC<StoryRightSunShadowsSectionPr
           )}
         </div>
 
+        {keySunLight && (keySunHidden || keySunIsolated) && (
+          <div className="rounded-lg px-2.5 py-2 border border-amber-500/60 bg-amber-500/15 flex items-center justify-between gap-2">
+            <span className="text-[10px] font-bold text-amber-900 dark:text-amber-200 leading-tight">
+              {keySunHidden
+                ? 'Direct Sun is turned off — light & shadows are hidden.'
+                : 'Direct Sun is isolated to one character — global shadows are off.'}
+            </span>
+            <button
+              type="button"
+              onClick={() =>
+                onUpdateLight(
+                  keySunLight.id,
+                  keySunHidden ? { visible: true } : { isolateToTarget: false }
+                )
+              }
+              className={`px-2 py-0.5 rounded-md text-[10px] font-bold shrink-0 ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_YELLOW}`}
+            >
+              {keySunHidden ? 'Turn On' : 'Un-isolate'}
+            </button>
+          </div>
+        )}
+
+        {/* Interactive Light & Shadow Preview Sphere */}
+        <SunShadowLightSphere
+          sunAngleDeg={look.sunAngleDeg ?? 42}
+          sunElevationDeg={liveSunElDeg}
+          sunColor={keySunLight?.color ?? '#FFF8E7'}
+          sunIntensity={keySunLight?.intensity ?? 1.8}
+          sunSoftness={keySunLight?.softness ?? 0.35}
+          sunActive={!keySunHidden && !keySunIsolated}
+          shadowsActive={shadowsEffectivelyOn}
+          exposure={look.exposure ?? 1.05}
+          contrast={look.contrast ?? 1.04}
+          ambientFill={look.ambientFill ?? 0.95}
+          rimIntensity={cinema.rimLightIntensity ?? 0.45}
+          rimColor={cinema.rimLightColor || '#F3C454'}
+          iblIntensity={cinema.iblIntensity ?? 1.0}
+          soloMode={sphereSoloMode}
+          onChangeSunDirection={(sunAngleDeg, sunElevationDeg) =>
+            onUpdateLook({ sunAngleDeg, sunElevationDeg })
+          }
+        />
+
         {/* Direction Presets */}
         {onApplySunPreset && (
           <div className="grid grid-cols-2 gap-1.5">
@@ -163,20 +246,6 @@ export const StoryRightSunShadowsSection: React.FC<StoryRightSunShadowsSectionPr
             onChange={(e) => {
               const deg = Number(e.target.value);
               onUpdateLook({ sunAngleDeg: deg });
-              if (keySunLight) {
-                const rad = (deg * Math.PI) / 180;
-                const radius = Math.max(
-                  6,
-                  Math.hypot(keySunLight.position[0], keySunLight.position[2]) || 8.5
-                );
-                onUpdateLight(keySunLight.id, {
-                  position: [
-                    Number((Math.cos(rad) * radius).toFixed(2)),
-                    keySunLight.position[1],
-                    Number((Math.sin(rad) * radius).toFixed(2)),
-                  ],
-                });
-              }
             }}
             className="w-full accent-[#DEC37E]"
           />
@@ -270,10 +339,10 @@ export const StoryRightSunShadowsSection: React.FC<StoryRightSunShadowsSectionPr
                 type="button"
                 onClick={() => onUpdateLight(keySunLight.id, { castShadow: !shadowsOn })}
                 className={`px-2.5 py-0.5 rounded-md text-[10px] font-bold ${EMBOSSED_TAB_BASE} ${
-                  shadowsOn ? EMBOSSED_TAB_GREEN : EMBOSSED_TAB_DARK
+                  shadowsEffectivelyOn ? EMBOSSED_TAB_GREEN : EMBOSSED_TAB_DARK
                 }`}
               >
-                {shadowsOn ? 'On' : 'Off'}
+                {shadowsEffectivelyOn ? 'On' : shadowsOn ? 'Muted' : 'Off'}
               </button>
             </div>
           )}
@@ -356,28 +425,161 @@ export const StoryRightSunShadowsSection: React.FC<StoryRightSunShadowsSectionPr
           />
         </label>
 
-        {/* Quick Isolate Helpers for Studio IBL & Rim Backlight */}
-        <div className="pt-1 border-t border-[#BAC4BB]/60 dark:border-[#2C352F]/60 grid grid-cols-2 gap-1.5">
-          <button
-            type="button"
-            onClick={() => toggleSolo('ibl')}
-            className={`py-1.5 px-2 rounded-lg text-[10px] font-bold inline-flex items-center justify-center gap-1 ${EMBOSSED_TAB_BASE} ${
-              isIblSolo ? EMBOSSED_TAB_YELLOW : EMBOSSED_TAB_DARK
-            }`}
-          >
-            {isIblSolo ? <Lightbulb size={10} /> : <LightbulbOff size={10} />}
-            <span>Solo Studio IBL</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => toggleSolo('rim')}
-            className={`py-1.5 px-2 rounded-lg text-[10px] font-bold inline-flex items-center justify-center gap-1 ${EMBOSSED_TAB_BASE} ${
-              isRimSolo ? EMBOSSED_TAB_YELLOW : EMBOSSED_TAB_DARK
-            }`}
-          >
-            {isRimSolo ? <Lightbulb size={10} /> : <LightbulbOff size={10} />}
-            <span>Solo Rim Light</span>
-          </button>
+        {/* Studio IBL (Lighting Dome) */}
+        <div className="pt-2 border-t border-[#BAC4BB]/60 dark:border-[#2C352F]/60 space-y-2">
+          <label className="block space-y-1">
+            <div className="flex items-center justify-between gap-1.5 text-[11px] font-semibold text-slate-600 dark:text-[#9AA39C]">
+              <div className="flex items-center gap-1.5">
+                <span>Studio IBL</span>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    toggleSolo('ibl');
+                  }}
+                  className={`px-1.5 py-0.5 rounded text-[9px] font-bold inline-flex items-center gap-0.5 ${EMBOSSED_TAB_BASE} ${
+                    isIblSolo ? EMBOSSED_TAB_YELLOW : EMBOSSED_TAB_DARK
+                  }`}
+                >
+                  {isIblSolo ? <Lightbulb size={9} /> : <LightbulbOff size={9} />}
+                  <span>Solo</span>
+                </button>
+              </div>
+              <span className="font-mono text-[#856A28] dark:text-[#DEC37E]">
+                {Math.round((cinema.iblIntensity ?? 1.0) * 100)}%
+              </span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={2.2}
+              step={0.05}
+              value={cinema.iblIntensity ?? 1.0}
+              onChange={(e) => patchCinema({ iblIntensity: Number(e.target.value) })}
+              className="w-full accent-[#5A8770]"
+            />
+          </label>
+
+          {isIblSolo && (
+            <div className="rounded-lg bg-[#C9D3C7]/60 dark:bg-[#101612] border border-[#DEC37E]/50 p-2 space-y-2">
+              <div className="text-[9.5px] font-bold uppercase tracking-wider text-[#6E561D] dark:text-[#DEC37E]">
+                Lighting Dome Preset
+              </div>
+              <div className="grid grid-cols-3 gap-1">
+                {STORY_CINEMA_IBL_PRESETS.map((dome) => {
+                  const active = cinema.iblPreset === dome.id;
+                  return (
+                    <button
+                      key={dome.id}
+                      type="button"
+                      onClick={() => patchCinema({ iblPreset: dome.id })}
+                      className={`p-1 rounded-md border text-left space-y-0.5 transition-colors ${
+                        active
+                          ? 'bg-[#DEC37E]/25 border-[#DEC37E] text-slate-900 dark:text-[#F4E3B4]'
+                          : 'bg-[#E3EBE1] dark:bg-[#161E18] border-[#BAC4BB] dark:border-[#2C352F] text-slate-700 dark:text-[#C5CCC6] hover:border-[#DEC37E]/60'
+                      }`}
+                    >
+                      <div
+                        className="h-2 w-full rounded-sm border border-black/25"
+                        style={{
+                          background: `linear-gradient(180deg, ${dome.swatchTop}, ${dome.swatchBottom})`,
+                        }}
+                      />
+                      <div className="text-[8.5px] font-extrabold truncate whitespace-nowrap">
+                        {dome.label}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+              <label className="block space-y-1">
+                <div className="flex justify-between text-[10px] font-semibold text-slate-600 dark:text-[#9AA39C]">
+                  <span>Catchlight Rotation</span>
+                  <span className="font-mono text-[#856A28] dark:text-[#DEC37E]">
+                    {Math.round(cinema.iblRotationDeg ?? 0)}°
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={360}
+                  step={5}
+                  value={cinema.iblRotationDeg ?? 0}
+                  onChange={(e) => patchCinema({ iblRotationDeg: Number(e.target.value) })}
+                  className="w-full accent-[#DEC37E]"
+                />
+              </label>
+            </div>
+          )}
+        </div>
+
+        {/* Silhouette Rim Backlight */}
+        <div className="pt-2 border-t border-[#BAC4BB]/60 dark:border-[#2C352F]/60 space-y-2">
+          <label className="block space-y-1">
+            <div className="flex items-center justify-between gap-1.5 text-[11px] font-semibold text-slate-600 dark:text-[#9AA39C]">
+              <div className="flex items-center gap-1.5">
+                <span>Rim Light</span>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    toggleSolo('rim');
+                  }}
+                  className={`px-1.5 py-0.5 rounded text-[9px] font-bold inline-flex items-center gap-0.5 ${EMBOSSED_TAB_BASE} ${
+                    isRimSolo ? EMBOSSED_TAB_YELLOW : EMBOSSED_TAB_DARK
+                  }`}
+                >
+                  {isRimSolo ? <Lightbulb size={9} /> : <LightbulbOff size={9} />}
+                  <span>Solo</span>
+                </button>
+              </div>
+              <span className="font-mono text-[#856A28] dark:text-[#DEC37E]">
+                {Math.round((cinema.rimLightIntensity ?? 0.45) * 100)}%
+              </span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={2.2}
+              step={0.05}
+              value={cinema.rimLightIntensity ?? 0.45}
+              onChange={(e) => patchCinema({ rimLightIntensity: Number(e.target.value) })}
+              className="w-full accent-[#DEC37E]"
+            />
+          </label>
+
+          {isRimSolo && (
+            <div className="rounded-lg bg-[#C9D3C7]/60 dark:bg-[#101612] border border-[#DEC37E]/50 p-2 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-semibold text-slate-600 dark:text-[#9AA39C]">
+                  Rim Tint
+                </span>
+                <div className="flex items-center gap-1.5">
+                  {['#FFE4A8', '#FF9F5A', '#93C5FD', '#A7F3D0'].map((hex) => (
+                    <button
+                      key={hex}
+                      type="button"
+                      onClick={() => patchCinema({ rimLightColor: hex })}
+                      title={hex}
+                      className={`w-4 h-4 rounded-full border ${
+                        (cinema.rimLightColor || '#F3C454').toUpperCase() === hex
+                          ? 'border-slate-900 dark:border-white scale-110'
+                          : 'border-black/25'
+                      }`}
+                      style={{ backgroundColor: hex }}
+                    />
+                  ))}
+                  <input
+                    type="color"
+                    aria-label="Rim light color"
+                    value={cinema.rimLightColor || '#F3C454'}
+                    onChange={(e) => patchCinema({ rimLightColor: e.target.value })}
+                    className="w-5 h-5 rounded cursor-pointer border-0 bg-transparent"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </div>

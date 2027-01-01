@@ -355,8 +355,21 @@ export const StoryRightSkyAtmosphereSection: React.FC<StoryRightSkyAtmosphereSec
       stormIntensity: mood.defaultStormIntensity,
       ...(moodId === 'storm' && weatherKind === 'none'
         ? { weatherKind: 'storm', weatherIntensity: 0.72, weatherWind: 0.9 }
+        : moodId === 'clear'
+        ? { weatherKind: 'none', stormClouds: false, stormIntensity: 0 }
         : {}),
     });
+    if (moodId === 'clear' && onChangeUnifiedWeather) {
+      onChangeUnifiedWeather({
+        rainEnabled: false,
+        snowEnabled: false,
+        hailEnabled: false,
+        lightningEnabled: false,
+        tornadoEnabled: false,
+        fogDensity: 0,
+        mistBanks: 0,
+      });
+    }
   };
 
   return (
@@ -891,7 +904,10 @@ export const StoryRightSkyAtmosphereSection: React.FC<StoryRightSkyAtmosphereSec
                   {isDistFogModified && (
                     <button
                       type="button"
-                      onClick={() => onUpdateLook({ fogDensity: 0, fogColor: '#0A1F13' })}
+                      onClick={() => {
+                        onUpdateLook({ fogDensity: 0, fogColor: '#0A1F13' });
+                        onChangeUnifiedWeather?.({ fogDensity: 0 });
+                      }}
                       title="Reset scene distance fog to defaults"
                       aria-label="Reset scene distance fog to defaults"
                       className="p-0.5 rounded-md text-emerald-900/70 dark:text-[#9CB0A3] hover:text-emerald-950 dark:hover:text-[#F3C454] hover:bg-black/5 dark:hover:bg-white/10 opacity-0 group-hover/distfog:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F3C454]/70 transition-opacity duration-150"
@@ -906,7 +922,12 @@ export const StoryRightSkyAtmosphereSection: React.FC<StoryRightSkyAtmosphereSec
                   min={0}
                   max={1}
                   step={0.02}
-                  onChange={(fogDensity) => onUpdateLook({ fogDensity })}
+                  onChange={(fogDensity) => {
+                    onUpdateLook({ fogDensity });
+                    if (unifiedWeather) {
+                      onChangeUnifiedWeather?.({ fogDensity });
+                    }
+                  }}
                 />
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] font-bold text-slate-700 dark:text-[#DCE8DC]">
@@ -1051,7 +1072,22 @@ export const StoryRightSkyAtmosphereSection: React.FC<StoryRightSkyAtmosphereSec
                 <button
                   key={mode.id}
                   type="button"
-                  onClick={() => onUpdateLook({ weatherKind: mode.id })}
+                  onClick={() => {
+                    onUpdateLook(
+                      mode.id === 'none'
+                        ? { weatherKind: 'none', stormClouds: false, stormIntensity: 0 }
+                        : { weatherKind: mode.id }
+                    );
+                    if (mode.id === 'none' && onChangeUnifiedWeather) {
+                      onChangeUnifiedWeather({
+                        rainEnabled: false,
+                        snowEnabled: false,
+                        hailEnabled: false,
+                        lightningEnabled: false,
+                        tornadoEnabled: false,
+                      });
+                    }
+                  }}
                   className={`py-1.5 px-1 rounded-lg text-[10px] font-extrabold ${EMBOSSED_TAB_BASE} ${
                     weatherKind === mode.id ? EMBOSSED_TAB_YELLOW : EMBOSSED_TAB_DARKER
                   }`}
@@ -1138,14 +1174,21 @@ export const StoryRightSkyAtmosphereSection: React.FC<StoryRightSkyAtmosphereSec
                 <span>{look.godRaysEnabled ? 'On' : 'Off'}</span>
               </button>
               {look.godRaysEnabled && (
-                <SliderNumericPair
-                  label="Shaft Intensity"
-                  value={look.godRaysIntensity ?? 0.72}
-                  min={0.05}
-                  max={1.5}
-                  step={0.05}
-                  onChange={(godRaysIntensity) => onUpdateLook({ godRaysIntensity })}
-                />
+                <>
+                  <SliderNumericPair
+                    label="Shaft Intensity"
+                    value={look.godRaysIntensity ?? 0.72}
+                    min={0.05}
+                    max={1.5}
+                    step={0.05}
+                    onChange={(godRaysIntensity) => onUpdateLook({ godRaysIntensity })}
+                  />
+                  {cinema.volumetricBeamsEnabled && (
+                    <p className="text-[10px] leading-snug text-amber-800 dark:text-amber-200/90">
+                      3D Volumetric Sunbeams are active below and take priority over screen-space shafts to prevent double glare.
+                    </p>
+                  )}
+                </>
               )}
             </div>
 

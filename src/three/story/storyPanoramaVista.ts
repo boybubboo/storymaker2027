@@ -21,15 +21,24 @@ import {
   vec4,
   vertexColor,
 } from 'three/tsl';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
   createDefaultStoryPanoramaVista,
   DEFAULT_STORY_PANORAMA_MOUNTAIN_LAYERS,
   DEFAULT_STORY_PANORAMA_TREE_ROWS,
+  type GameLevel,
+  type StoryPanoramaHorizonConiferLayerConfig,
   type StoryPanoramaMountainLayerConfig,
   type StoryPanoramaPresetId,
   type StoryPanoramaTreeRowConfig,
   type StoryPanoramaVistaSettings,
+  type StylizedCanopyConfig,
 } from '../../types/maker';
+import { createDefaultSpeciesConfig } from '../../data/canopyEnginePresets';
+import { resolveEffectiveVistaTreeConfig } from '../../utils/vaults/defaultTreeStyles';
+import { buildSingleCanopyTreeGroup } from '../foliage/canopyClusterBuilder';
+import { getProceduralPineFrondTextures } from '../foliage/treeBarkTextures';
+import { getTerrainTextureAtlas } from '../rendering/proceduralTextures';
 import { IslandTerrain } from '../../utils/terrain';
 
 export interface StoryPanoramaPresetMeta {
@@ -69,6 +78,7 @@ export const STORY_PANORAMA_PRESETS: StoryPanoramaPresetMeta[] = [
       fadeFalloff: 1.05,
       horizonFog: 0.46,
       mountainLayers: {
+        horizonConifers: { enabled: true, depth: 0.62, spread: 0.34, height: 1.05, density: 0.85, color: '' },
         foothill: { enabled: true, depth: 0.78, spread: 0.85, height: 0.44 },
         midRange: { enabled: true, depth: 1.08, spread: 1.0, height: 0.86 },
         alpinePeaks: { enabled: true, depth: 1.46, spread: 1.15, height: 1.42 },
@@ -102,6 +112,7 @@ export const STORY_PANORAMA_PRESETS: StoryPanoramaPresetMeta[] = [
       fadeFalloff: 1.05,
       horizonFog: 0.42,
       mountainLayers: {
+        horizonConifers: { enabled: true, depth: 0.56, spread: 0.36, height: 1.0, density: 0.78, color: '' },
         foothill: { enabled: true, depth: 0.74, spread: 0.98, height: 0.54 },
         midRange: { enabled: true, depth: 1.08, spread: 1.12, height: 0.88 },
         alpinePeaks: { enabled: true, depth: 1.48, spread: 1.1, height: 1.08 },
@@ -169,6 +180,7 @@ export const STORY_PANORAMA_PRESETS: StoryPanoramaPresetMeta[] = [
       fadeFalloff: 0.88,
       horizonFog: 0.68,
       mountainLayers: {
+        horizonConifers: { enabled: true, depth: 0.55, spread: 0.42, height: 1.2, density: 0.95, color: '' },
         foothill: { enabled: true, depth: 0.72, spread: 0.95, height: 0.55 },
         midRange: { enabled: true, depth: 1.06, spread: 1.1, height: 0.9 },
         alpinePeaks: { enabled: true, depth: 1.5, spread: 1.05, height: 1.05 },
@@ -206,6 +218,7 @@ export const STORY_PANORAMA_PRESETS: StoryPanoramaPresetMeta[] = [
       fadeFalloff: 1.15,
       horizonFog: 0.34,
       mountainLayers: {
+        horizonConifers: { enabled: true, depth: 0.55, spread: 0.32, height: 0.95, density: 0.65, color: '' },
         foothill: { enabled: true, depth: 0.74, spread: 1.05, height: 0.52 },
         midRange: { enabled: true, depth: 1.12, spread: 1.2, height: 0.72 },
         alpinePeaks: { enabled: false, depth: 1.5, spread: 1.1, height: 0.95 },
@@ -243,6 +256,7 @@ export const STORY_PANORAMA_PRESETS: StoryPanoramaPresetMeta[] = [
       fadeFalloff: 0.95,
       horizonFog: 0.52,
       mountainLayers: {
+        horizonConifers: { enabled: true, depth: 0.6, spread: 0.34, height: 0.92, density: 0.72, color: '' },
         foothill: { enabled: true, depth: 0.76, spread: 0.88, height: 0.5 },
         midRange: { enabled: true, depth: 1.08, spread: 1.05, height: 1.0 },
         alpinePeaks: { enabled: true, depth: 1.44, spread: 1.18, height: 1.52 },
@@ -280,6 +294,7 @@ export const STORY_PANORAMA_PRESETS: StoryPanoramaPresetMeta[] = [
       fadeFalloff: 1.05,
       horizonFog: 0.36,
       mountainLayers: {
+        horizonConifers: { enabled: false, depth: 0.59, spread: 0.28, height: 0.82, density: 0.35, color: '' },
         foothill: { enabled: true, depth: 0.74, spread: 0.82, height: 0.48 },
         midRange: { enabled: true, depth: 1.04, spread: 0.96, height: 0.92 },
         alpinePeaks: { enabled: true, depth: 1.38, spread: 1.08, height: 1.36 },
@@ -317,6 +332,7 @@ export const STORY_PANORAMA_PRESETS: StoryPanoramaPresetMeta[] = [
       fadeFalloff: 0.92,
       horizonFog: 0.56,
       mountainLayers: {
+        horizonConifers: { enabled: true, depth: 0.65, spread: 0.34, height: 0.95, density: 0.72, color: '' },
         foothill: { enabled: true, depth: 0.82, spread: 0.9, height: 0.45 },
         midRange: { enabled: true, depth: 1.18, spread: 1.0, height: 0.82 },
         alpinePeaks: { enabled: true, depth: 1.56, spread: 1.05, height: 1.15 },
@@ -1555,6 +1571,212 @@ function buildTexturedBroadleafPrototypeGeometry(): THREE.BufferGeometry {
 // StoryPanoramaVistaRig — Multi-Layer Textured Alpine Mountains & Forest Rows
 // ============================================================================
 
+const HORIZON_CONIFER_ZERO_TIME = { value: 0 };
+
+interface SceneConiferPrototype {
+  sig: string;
+  trunkGeo: THREE.BufferGeometry;
+  foliageGeo: THREE.BufferGeometry;
+  trunkTex: THREE.Texture | null;
+  foliageTex: THREE.Texture | null;
+  dispose: () => void;
+}
+
+interface HorizonConiferRuntime {
+  trunkInst: THREE.InstancedMesh;
+  foliageInst: THREE.InstancedMesh;
+  trunkMat: MeshStandardNodeMaterial;
+  foliageMat: MeshStandardNodeMaterial;
+  uTintColor: { value: THREE.Color };
+  uHasTint: { value: number };
+}
+
+function normalizeExtractedPartGeometry(
+  mesh: THREE.Mesh,
+  mat: THREE.Material | undefined,
+  sinkY: number
+): THREE.BufferGeometry {
+  const cloned = mesh.geometry.clone();
+  cloned.applyMatrix4(mesh.matrixWorld);
+  if (sinkY > 0) {
+    cloned.translate(0, -sinkY, 0);
+  }
+  const geo = cloned.index ? cloned.toNonIndexed() : cloned;
+  if (geo !== cloned) cloned.dispose();
+
+  if (!geo.attributes.normal) {
+    geo.computeVertexNormals();
+  }
+  const posAttr = geo.attributes.position as THREE.BufferAttribute;
+  const vCount = posAttr.count;
+  if (!geo.attributes.uv) {
+    geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(vCount * 2), 2));
+  }
+
+  const stdMat = mat as THREE.MeshStandardMaterial | undefined;
+  const matColor = stdMat?.color ? stdMat.color.clone() : new THREE.Color('#FFFFFF');
+  const hsvShift =
+    mat?.userData?.uHsvShift instanceof THREE.Vector3 ? mat.userData.uHsvShift : null;
+  if (
+    hsvShift &&
+    (Math.abs(hsvShift.x) > 1e-4 || Math.abs(hsvShift.y) > 1e-4 || Math.abs(hsvShift.z) > 1e-4)
+  ) {
+    matColor.offsetHSL(hsvShift.x, hsvShift.y, hsvShift.z);
+  }
+
+  const useGeoColors =
+    Boolean(geo.attributes.color) &&
+    (Boolean(stdMat?.vertexColors) || Boolean(mat?.userData?._vpBakedVertexColors));
+  const srcCol = useGeoColors ? (geo.attributes.color as THREE.BufferAttribute) : null;
+  const cols = new Float32Array(vCount * 3);
+  for (let i = 0; i < vCount; i++) {
+    const r = srcCol && i < srcCol.count ? srcCol.getX(i) * matColor.r : matColor.r;
+    const g = srcCol && i < srcCol.count ? srcCol.getY(i) * matColor.g : matColor.g;
+    const b = srcCol && i < srcCol.count ? srcCol.getZ(i) * matColor.b : matColor.b;
+    cols[i * 3] = r;
+    cols[i * 3 + 1] = g;
+    cols[i * 3 + 2] = b;
+  }
+
+  // Keep only the canonical attributes so mergeGeometries never fails on extra attrs (e.g. aHsvShift)
+  const clean = new THREE.BufferGeometry();
+  clean.setAttribute('position', geo.attributes.position);
+  clean.setAttribute('normal', geo.attributes.normal);
+  clean.setAttribute('uv', geo.attributes.uv);
+  clean.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+  geo.dispose();
+  return clean;
+}
+
+function buildSceneConiferPrototype(
+  rawCfg: StylizedCanopyConfig,
+  sig: string,
+  sceneryTextures?: GameLevel['sceneryTextures']
+): SceneConiferPrototype {
+  const cfg: StylizedCanopyConfig = {
+    ...rawCfg,
+    treeType: 'conifer',
+    windSway: 0,
+  };
+
+  const archetype = buildSingleCanopyTreeGroup(
+    cfg,
+    'panorama_horizon_conifer_proto',
+    'painterlyPBR',
+    HORIZON_CONIFER_ZERO_TIME,
+    undefined,
+    {
+      detail: 'forest',
+      sceneryTextures,
+    }
+  );
+  archetype.updateMatrixWorld(true);
+  const sinkY = (archetype.userData.rootSinkLocal as number | undefined) ?? 0;
+
+  const trunkParts: THREE.BufferGeometry[] = [];
+  const foliageParts: THREE.BufferGeometry[] = [];
+  const atlas = getTerrainTextureAtlas();
+  const pineTexPair = getProceduralPineFrondTextures();
+  let trunkTex: THREE.Texture | null = atlas.pineBark;
+  let foliageTex: THREE.Texture | null = pineTexPair.map;
+
+  const seenGeos = new Set<THREE.BufferGeometry>();
+  const seenMats = new Set<THREE.Material>();
+
+  archetype.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh || !mesh.geometry) return;
+    if (mesh.userData?.isShadowProxy || mesh.name === 'ConiferShadowProxy') {
+      seenGeos.add(mesh.geometry);
+      const pm = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const m of pm) if (m) seenMats.add(m);
+      return;
+    }
+
+    const mat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+    const stdMat = mat as THREE.MeshStandardMaterial | undefined;
+    const isFoliage = mesh.userData?.paintPart === 'leaves';
+    const partGeo = normalizeExtractedPartGeometry(mesh, mat, sinkY);
+
+    if (isFoliage) {
+      if (stdMat?.map) foliageTex = stdMat.map;
+      foliageParts.push(partGeo);
+    } else {
+      if (stdMat?.map) trunkTex = stdMat.map;
+      trunkParts.push(partGeo);
+    }
+
+    seenGeos.add(mesh.geometry);
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    for (const m of mats) if (m) seenMats.add(m);
+  });
+
+  // Dispose only the temporary archetype geometries and materials (never shared texture atlases)
+  for (const g of seenGeos) g.dispose();
+  for (const m of seenMats) m.dispose();
+
+  const mergedTrunk =
+    trunkParts.length > 0
+      ? mergeGeometries(trunkParts, false) ?? new THREE.BufferGeometry()
+      : new THREE.BufferGeometry();
+  const mergedFoliage =
+    foliageParts.length > 0
+      ? mergeGeometries(foliageParts, false) ?? buildTexturedPinePrototypeGeometry()
+      : buildTexturedPinePrototypeGeometry();
+
+  for (const g of trunkParts) g.dispose();
+  for (const g of foliageParts) g.dispose();
+
+  mergedTrunk.computeBoundingSphere();
+  mergedFoliage.computeBoundingSphere();
+
+  return {
+    sig,
+    trunkGeo: mergedTrunk,
+    foliageGeo: mergedFoliage,
+    trunkTex,
+    foliageTex,
+    dispose: () => {
+      mergedTrunk.dispose();
+      mergedFoliage.dispose();
+    },
+  };
+}
+
+function computeConiferConfigSignature(
+  cfg: StylizedCanopyConfig,
+  levelKey: string
+): string {
+  return [
+    levelKey,
+    cfg.seed,
+    cfg.treeType,
+    cfg.trunkHeight,
+    cfg.trunkThickness,
+    cfg.trunkTaper,
+    cfg.canopyHeight,
+    cfg.coniferTiers,
+    cfg.coniferLeavesPerTier,
+    cfg.coniferShape,
+    cfg.coniferScarcity,
+    cfg.coniferDroop,
+    cfg.coniferWidth,
+    cfg.coniferTopColor,
+    cfg.coniferBottomColor,
+    cfg.coniferGradientStrength,
+    cfg.coniferWholeTopColor,
+    cfg.coniferWholeBottomColor,
+    cfg.coniferWholeGradientStrength,
+    cfg.barkColor,
+    cfg.barkStyle,
+    cfg.hueShift,
+    cfg.saturationShift,
+    cfg.valueShift,
+    cfg.canopyTexture?.textureId ?? '',
+    cfg.barkTexture?.textureId ?? '',
+  ].join('|');
+}
+
 interface TreeRowRuntime {
   id: string;
   mesh: THREE.InstancedMesh;
@@ -1568,6 +1790,11 @@ export class StoryPanoramaVistaRig {
   private mountainGroup: THREE.Group;
   private mountainMeshes: THREE.Mesh[] = [];
   private treeRowRuntimes: TreeRowRuntime[] = [];
+  private horizonConiferRuntime: HorizonConiferRuntime | null = null;
+  private sceneConiferProto: SceneConiferPrototype | null = null;
+  private cachedConiferLevelRef: GameLevel | null = null;
+  private cachedConiferCfg: StylizedCanopyConfig | null = null;
+  private cachedConiferSig = '';
   private fogBandMesh: THREE.Mesh;
 
   private mountainMat: MeshStandardNodeMaterial;
@@ -1840,10 +2067,110 @@ export class StoryPanoramaVistaRig {
     return { mat, uRowColor };
   }
 
+  private createHorizonConiferMaterial(
+    part: 'trunk' | 'foliage',
+    mapTex: THREE.Texture | null,
+    tintHex: string
+  ): {
+    mat: MeshStandardNodeMaterial;
+    uTintColor: { value: THREE.Color };
+    uHasTint: { value: number };
+  } {
+    const hasTint = Boolean(tintHex && tintHex.trim().length > 0);
+    const uTintColor = uniform(new THREE.Color(hasTint ? tintHex : '#FFFFFF'));
+    const uHasTint = uniform(hasTint ? 1.0 : 0.0);
+
+    const mat = new MeshStandardNodeMaterial({
+      color: '#FFFFFF',
+      roughness: part === 'trunk' ? 0.9 : 0.86,
+      metalness: 0.0,
+      envMapIntensity: 0.34,
+    });
+
+    mat.colorNode = (() => {
+      const wp = positionWorld;
+      const dist = length(wp.xz);
+      const distNorm = clamp(
+        dist.sub(this.uFadeStart.mul(0.95)).div(max(float(16.0), this.uFadeEnd.sub(this.uFadeStart))),
+        0.0,
+        1.0
+      );
+      const fadeCurve = pow(distNorm, clamp(this.uFadeFalloff, 0.25, 2.2));
+      const atmosFade = clamp(fadeCurve.mul(this.uDistanceFade).mul(0.94), 0.0, 0.88);
+
+      const vCol = vertexColor().rgb;
+      let baseCol = mapTex ? texture(mapTex, uv()).rgb.mul(vCol) : vCol;
+
+      if (part === 'foliage') {
+        const worldDapple = sin(wp.x.mul(0.31).add(wp.z.mul(0.27))).mul(0.08).add(0.96);
+        const lum = baseCol.r.mul(0.299).add(baseCol.g.mul(0.587)).add(baseCol.b.mul(0.114));
+        const tinted = uTintColor.mul(lum.mul(1.85).add(0.22));
+        baseCol = mix(baseCol, tinted, uHasTint).mul(worldDapple);
+      }
+
+      const relH = wp.y.sub(this.uBaseY);
+      const valleyMist = float(1.0)
+        .sub(smoothstep(float(0.0), float(10.0), relH))
+        .mul(this.uHorizonFog)
+        .mul(0.62);
+      const misted = mix(baseCol, this.uFadeColor, clamp(valleyMist, 0.0, 0.82));
+      return mix(misted, this.uFadeColor, atmosFade);
+    })();
+
+    return { mat, uTintColor, uHasTint };
+  }
+
+  private ensureSceneConiferPrototype(level?: GameLevel | null): SceneConiferPrototype {
+    const levelRef = level ?? null;
+    if (levelRef !== this.cachedConiferLevelRef || !this.cachedConiferCfg) {
+      this.cachedConiferLevelRef = levelRef;
+      const resolved = levelRef ? resolveEffectiveVistaTreeConfig(levelRef, 'conifer') : null;
+      this.cachedConiferCfg = resolved ?? createDefaultSpeciesConfig('conifer', { windSway: 0 });
+      this.cachedConiferSig = computeConiferConfigSignature(
+        this.cachedConiferCfg,
+        levelRef?.id ?? 'default'
+      );
+    }
+
+    if (this.sceneConiferProto && this.sceneConiferProto.sig === this.cachedConiferSig) {
+      return this.sceneConiferProto;
+    }
+
+    if (this.sceneConiferProto) {
+      this.sceneConiferProto.dispose();
+      this.sceneConiferProto = null;
+    }
+
+    try {
+      this.sceneConiferProto = buildSceneConiferPrototype(
+        this.cachedConiferCfg,
+        this.cachedConiferSig,
+        levelRef?.sceneryTextures
+      );
+    } catch {
+      const fallbackTrunk = new THREE.BufferGeometry();
+      const fallbackFoliage = buildTexturedPinePrototypeGeometry();
+      this.sceneConiferProto = {
+        sig: this.cachedConiferSig,
+        trunkGeo: fallbackTrunk,
+        foliageGeo: fallbackFoliage,
+        trunkTex: null,
+        foliageTex: getVistaTextures().pineTex,
+        dispose: () => {
+          fallbackTrunk.dispose();
+          fallbackFoliage.dispose();
+        },
+      };
+    }
+
+    return this.sceneConiferProto;
+  }
+
   public update(
     rawCfg: StoryPanoramaVistaSettings | undefined,
     fallbackHazeHex: string,
-    cameraPos?: THREE.Vector3
+    cameraPos?: THREE.Vector3,
+    level?: GameLevel | null
   ): void {
     if (!rawCfg || !rawCfg.enabled || rawCfg.presetId === 'off') {
       this.group.visible = false;
@@ -1894,10 +2221,34 @@ export class StoryPanoramaVistaRig {
       }
     }
 
-    // Build structural signature covering all mountain layers & tree rows
     const ml = cfg.mountainLayers ?? DEFAULT_STORY_PANORAMA_MOUNTAIN_LAYERS;
+    const hc: StoryPanoramaHorizonConiferLayerConfig =
+      ml.horizonConifers ?? DEFAULT_STORY_PANORAMA_MOUNTAIN_LAYERS.horizonConifers;
+
+    // Live zero-rebuild tint update for the 4th horizon conifer layer
+    if (this.horizonConiferRuntime) {
+      const hasTint = Boolean(hc.color && hc.color.trim().length > 0);
+      this.horizonConiferRuntime.uHasTint.value = hasTint ? 1.0 : 0.0;
+      if (hasTint) {
+        this.horizonConiferRuntime.uTintColor.value.set(hc.color);
+      }
+    }
+
+    // Track active scene conifer config signature without calling localStorage every frame
+    if ((level ?? null) !== this.cachedConiferLevelRef || !this.cachedConiferCfg) {
+      this.cachedConiferLevelRef = level ?? null;
+      const resolved = level ? resolveEffectiveVistaTreeConfig(level, 'conifer') : null;
+      this.cachedConiferCfg = resolved ?? createDefaultSpeciesConfig('conifer', { windSway: 0 });
+      this.cachedConiferSig = computeConiferConfigSignature(
+        this.cachedConiferCfg,
+        level?.id ?? 'default'
+      );
+    }
+
+    // Build structural signature covering all 4 vista layers & tree rows
     const mlSig = (l: StoryPanoramaMountainLayerConfig) =>
       `${l.enabled ? 1 : 0}:${l.depth.toFixed(2)}:${l.spread.toFixed(2)}:${l.height.toFixed(2)}`;
+    const hcSig = `${mlSig(hc)}:${(hc.density ?? 0.85).toFixed(2)}:${this.cachedConiferSig}`;
     const trSig = rows
       .map(
         (r) =>
@@ -1905,10 +2256,10 @@ export class StoryPanoramaVistaRig {
       )
       .join(',');
 
-    const sig = `${cfg.presetId}|${cfg.seed}|${Math.round(dist)}|${Math.round(cfg.elevationY * 10)}|${cfg.mountainScale.toFixed(2)}|${cfg.mountainDensity.toFixed(2)}|${cfg.treeDensity.toFixed(2)}|${cfg.treeScale.toFixed(2)}|${mlSig(ml.foothill)}|${mlSig(ml.midRange)}|${mlSig(ml.alpinePeaks)}|${trSig}`;
+    const sig = `${cfg.presetId}|${cfg.seed}|${Math.round(dist)}|${Math.round(cfg.elevationY * 10)}|${cfg.mountainScale.toFixed(2)}|${cfg.mountainDensity.toFixed(2)}|${cfg.treeDensity.toFixed(2)}|${cfg.treeScale.toFixed(2)}|${hcSig}|${mlSig(ml.foothill)}|${mlSig(ml.midRange)}|${mlSig(ml.alpinePeaks)}|${trSig}`;
     if (sig !== this.builtSignature) {
       this.builtSignature = sig;
-      this.rebuildGeometry(cfg, dist);
+      this.rebuildGeometry(cfg, dist, level);
     }
   }
 
@@ -1925,9 +2276,23 @@ export class StoryPanoramaVistaRig {
       rt.mat.dispose();
     }
     this.treeRowRuntimes = [];
+
+    if (this.horizonConiferRuntime) {
+      this.mountainGroup.remove(this.horizonConiferRuntime.trunkInst);
+      this.mountainGroup.remove(this.horizonConiferRuntime.foliageInst);
+      this.horizonConiferRuntime.trunkInst.dispose();
+      this.horizonConiferRuntime.foliageInst.dispose();
+      this.horizonConiferRuntime.trunkMat.dispose();
+      this.horizonConiferRuntime.foliageMat.dispose();
+      this.horizonConiferRuntime = null;
+    }
   }
 
-  private rebuildGeometry(cfg: StoryPanoramaVistaSettings, dist: number): void {
+  private rebuildGeometry(
+    cfg: StoryPanoramaVistaSettings,
+    dist: number,
+    level?: GameLevel | null
+  ): void {
     this.clearBuiltMeshes();
 
     const ml = cfg.mountainLayers ?? DEFAULT_STORY_PANORAMA_MOUNTAIN_LAYERS;
@@ -2111,10 +2476,96 @@ export class StoryPanoramaVistaRig {
       this.mountainGroup.add(inst);
       this.treeRowRuntimes.push({ id: row.id, mesh: inst, mat, uRowColor });
     });
+
+    // 4th Vista Layer: Front Horizon Conifer Treeline at the very base of the front mountain range
+    // Uses the exact same procedural conifer tree model as the rest of the scene.
+    const hc: StoryPanoramaHorizonConiferLayerConfig =
+      ml.horizonConifers ?? DEFAULT_STORY_PANORAMA_MOUNTAIN_LAYERS.horizonConifers;
+    if (hc.enabled) {
+      const hcDensity = THREE.MathUtils.clamp(hc.density ?? 0.85, 0, 1);
+      const hcCount = Math.round(hcDensity * 240);
+      if (hcCount > 0) {
+        const proto = this.ensureSceneConiferPrototype(level);
+        const { mat: trunkMat } = this.createHorizonConiferMaterial('trunk', proto.trunkTex, '');
+        const {
+          mat: foliageMat,
+          uTintColor,
+          uHasTint,
+        } = this.createHorizonConiferMaterial('foliage', proto.foliageTex, hc.color ?? '');
+
+        const trunkInst = new THREE.InstancedMesh(proto.trunkGeo, trunkMat, hcCount);
+        trunkInst.name = 'StoryPanoramaHorizonConifers_Trunk';
+        trunkInst.castShadow = false;
+        trunkInst.receiveShadow = false;
+
+        const foliageInst = new THREE.InstancedMesh(proto.foliageGeo, foliageMat, hcCount);
+        foliageInst.name = 'StoryPanoramaHorizonConifers_Foliage';
+        foliageInst.castShadow = false;
+        foliageInst.receiveShadow = false;
+
+        const rng = createSeededRng(cfg.seed + 4271);
+        const dummy = new THREE.Object3D();
+        const centerR = dist * THREE.MathUtils.clamp(hc.depth, 0.35, 2.2);
+        const bandWidth = dist * 0.22 * THREE.MathUtils.clamp(hc.spread, 0.1, 2.0);
+        const minR = Math.max(20, centerR - bandWidth * 0.5);
+        const baseScale =
+          THREE.MathUtils.clamp(hc.height, 0.2, 2.4) *
+          THREE.MathUtils.clamp(cfg.treeScale, 0.4, 2.2) *
+          (dist / 125);
+        // Keep the front treeline continuous & grounded just above waterline along the base of the front range
+        const baseHorizonY = Math.max(0.0, IslandTerrain.waterLevel - cfg.elevationY + 0.15);
+
+        for (let i = 0; i < hcCount; i++) {
+          const angle =
+            (i / hcCount) * Math.PI * 2 + (rng() - 0.5) * (Math.PI / hcCount) * 1.45;
+          const r = minR + rng() * bandWidth;
+          const terrainY = sampleGroundY(angle, r);
+          const groundY = terrainY > baseHorizonY ? terrainY - 0.55 : baseHorizonY - 0.35;
+
+          const s = baseScale * (0.76 + rng() * 0.58);
+          dummy.position.set(Math.cos(angle) * r, groundY, Math.sin(angle) * r);
+          dummy.rotation.set(
+            (rng() - 0.5) * 0.05,
+            rng() * Math.PI * 2,
+            (rng() - 0.5) * 0.05
+          );
+          dummy.scale.set(
+            s * (0.86 + rng() * 0.28),
+            s * (0.84 + rng() * 0.42),
+            s * (0.86 + rng() * 0.28)
+          );
+          dummy.updateMatrix();
+          trunkInst.setMatrixAt(i, dummy.matrix);
+          foliageInst.setMatrixAt(i, dummy.matrix);
+        }
+
+        trunkInst.count = hcCount;
+        foliageInst.count = hcCount;
+        trunkInst.instanceMatrix.needsUpdate = true;
+        foliageInst.instanceMatrix.needsUpdate = true;
+        trunkInst.computeBoundingSphere();
+        foliageInst.computeBoundingSphere();
+
+        this.mountainGroup.add(trunkInst);
+        this.mountainGroup.add(foliageInst);
+        this.horizonConiferRuntime = {
+          trunkInst,
+          foliageInst,
+          trunkMat,
+          foliageMat,
+          uTintColor,
+          uHasTint,
+        };
+      }
+    }
   }
 
   public dispose(): void {
     this.clearBuiltMeshes();
+    if (this.sceneConiferProto) {
+      this.sceneConiferProto.dispose();
+      this.sceneConiferProto = null;
+    }
     this.pineProtoGeo.dispose();
     this.broadleafProtoGeo.dispose();
     this.mountainMat.dispose();

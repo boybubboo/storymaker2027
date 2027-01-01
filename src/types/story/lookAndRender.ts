@@ -262,7 +262,15 @@ export interface StoryPanoramaMountainLayerConfig {
   height: number;
 }
 
+export interface StoryPanoramaHorizonConiferLayerConfig extends StoryPanoramaMountainLayerConfig {
+  /** Horizon treeline density (0..1) */
+  density: number;
+  /** Optional canopy tint hex; empty string matches the scene's conifer colors */
+  color: string;
+}
+
 export interface StoryPanoramaMountainLayers {
+  horizonConifers: StoryPanoramaHorizonConiferLayerConfig;
   foothill: StoryPanoramaMountainLayerConfig;
   midRange: StoryPanoramaMountainLayerConfig;
   alpinePeaks: StoryPanoramaMountainLayerConfig;
@@ -288,6 +296,14 @@ export interface StoryPanoramaTreeRowConfig {
 }
 
 export const DEFAULT_STORY_PANORAMA_MOUNTAIN_LAYERS: StoryPanoramaMountainLayers = {
+  horizonConifers: {
+    enabled: true,
+    depth: 0.62,
+    spread: 0.34,
+    height: 1.05,
+    density: 0.85,
+    color: '',
+  },
   foothill: { enabled: true, depth: 0.78, spread: 0.85, height: 0.44 },
   midRange: { enabled: true, depth: 1.08, spread: 1.0, height: 0.86 },
   alpinePeaks: { enabled: true, depth: 1.46, spread: 1.15, height: 1.42 },
@@ -373,6 +389,7 @@ export function createDefaultStoryPanoramaVista(
   const baseLayers = DEFAULT_STORY_PANORAMA_MOUNTAIN_LAYERS;
   const ovLayers = overrides.mountainLayers;
   const mountainLayers: StoryPanoramaMountainLayers = {
+    horizonConifers: { ...baseLayers.horizonConifers, ...(ovLayers?.horizonConifers ?? {}) },
     foothill: { ...baseLayers.foothill, ...(ovLayers?.foothill ?? {}) },
     midRange: { ...baseLayers.midRange, ...(ovLayers?.midRange ?? {}) },
     alpinePeaks: { ...baseLayers.alpinePeaks, ...(ovLayers?.alpinePeaks ?? {}) },

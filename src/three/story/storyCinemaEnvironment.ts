@@ -184,7 +184,8 @@ export class StoryCinemaEnvironmentRig {
     scene: THREE.Scene,
     renderer: WebGPURenderer,
     cinema: StoryCinemaRenderSettings,
-    fallbackEnvTex?: THREE.Texture | null
+    fallbackEnvTex?: THREE.Texture | null,
+    intensityScale = 1
   ): void {
     // If renderer was recreated (e.g. WebGPU -> WebGL fallback), invalidate baked cache
     if (this.boundRenderer && this.boundRenderer !== renderer) {
@@ -224,10 +225,11 @@ export class StoryCinemaEnvironmentRig {
       }
     }
 
-    const intensity = THREE.MathUtils.clamp(cinema.iblIntensity ?? 1.0, 0, 2.5);
+    const baseIntensity = THREE.MathUtils.clamp(cinema.iblIntensity ?? 1.0, 0, 2.5);
+    const scale = Math.max(0, Number.isFinite(intensityScale) ? intensityScale : 1);
     const rotRad = THREE.MathUtils.degToRad(cinema.iblRotationDeg ?? 0);
     if (typeof scene.environmentIntensity === 'number') {
-      scene.environmentIntensity = intensity;
+      scene.environmentIntensity = baseIntensity * scale;
     }
     if (scene.environmentRotation) {
       scene.environmentRotation.y = rotRad;

@@ -724,16 +724,24 @@ export const StoryRightCameraSection: React.FC<StoryRightCameraSectionProps> = (
       </div>
     )}
 
-    <label className="block space-y-1 text-[10px] font-bold">
+    {sceneCamera.locked && (
+      <div className="px-2 py-1.5 rounded-lg bg-[#3C2C0E]/75 border border-[#F3C454]/45 text-[10px] font-bold text-[#F3C454] flex items-center gap-1.5">
+        <Lock size={11} className="shrink-0" />
+        <span>Position locked — unlock to move, orbit, or snap.</span>
+      </div>
+    )}
+
+    <label className={`block space-y-1 text-[10px] font-bold ${sceneCamera.locked ? 'opacity-55' : ''}`}>
       <span className="text-slate-600 dark:text-[#9CB0A3]">Look-At Target</span>
       <select
         value={sceneCamera.lookAtItemId ?? ''}
+        disabled={Boolean(sceneCamera.locked)}
         onChange={(e) =>
           onUpdateCamera(sceneCamera.id, {
             lookAtItemId: e.target.value || null,
           })
         }
-        className="w-full px-2 py-1.5 rounded-lg bg-[#E6F0E4] dark:bg-[#15251B] border border-[#365B43] text-xs font-bold focus:outline-none"
+        className="w-full px-2 py-1.5 rounded-lg bg-[#E6F0E4] dark:bg-[#15251B] border border-[#365B43] text-xs font-bold focus:outline-none disabled:cursor-not-allowed"
       >
         <option value="">Manual Coordinates</option>
         {nonAudioTargets.map((item) => (
@@ -748,6 +756,7 @@ export const StoryRightCameraSection: React.FC<StoryRightCameraSectionProps> = (
       label="Camera Position"
       value={sceneCamera.position}
       step={0.2}
+      disabled={Boolean(sceneCamera.locked)}
       onChange={(position) => onUpdateCamera(sceneCamera.id, { position })}
     />
 
@@ -756,16 +765,22 @@ export const StoryRightCameraSection: React.FC<StoryRightCameraSectionProps> = (
         label="Look Target"
         value={sceneCamera.target}
         step={0.2}
+        disabled={Boolean(sceneCamera.locked)}
         onChange={(target) => onUpdateCamera(sceneCamera.id, { target })}
       />
     )}
 
     <button
       type="button"
+      disabled={Boolean(sceneCamera.locked)}
       onClick={() => onMatchCameraToCurrentView(sceneCamera.id)}
-      className={`w-full py-1.5 rounded-xl text-xs font-extrabold ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_GREEN}`}
+      className={`w-full py-1.5 rounded-xl text-xs font-extrabold ${EMBOSSED_TAB_BASE} ${
+        sceneCamera.locked
+          ? `${EMBOSSED_TAB_DARK} opacity-50 cursor-not-allowed`
+          : EMBOSSED_TAB_GREEN
+      }`}
     >
-      Snap Camera to Current View
+      {sceneCamera.locked ? 'Camera Position Locked' : 'Snap Camera to Current View'}
     </button>
   </div>
 );

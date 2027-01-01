@@ -694,7 +694,7 @@ export const StoryRightRenderSection: React.FC<StoryRightRenderSectionProps> = (
             <EffectRow
               label="Global Illumination (Bounce)"
               enabled={cinema.ssgiEnabled}
-              summary={`${Math.round(cinema.ssgiIntensity * 100)}%`}
+              summary="Off (WebGPU)"
               expanded={Boolean(expandedRows.ssgi)}
               onToggleExpand={() =>
                 toggleRowExpanded('ssgi', cinema.ssgiEnabled, () =>
@@ -724,12 +724,15 @@ export const StoryRightRenderSection: React.FC<StoryRightRenderSectionProps> = (
                 unit="m"
                 onChange={(ssgiRadius) => patchCinema({ ssgiRadius })}
               />
+              <p className="text-[10px] leading-snug text-amber-800 dark:text-amber-200/90">
+                Currently bypassed in the WebGPU pipeline to avoid MRT shader limits. Use Ambient Fill &amp; Ground Bounce below for live bounce lighting.
+              </p>
             </EffectRow>
 
             <EffectRow
               label="Micro Contact Shadows"
               enabled={cinema.contactShadowsEnabled}
-              summary={`${Math.round(cinema.contactShadowIntensity * 100)}%`}
+              summary="Off (WebGPU)"
               expanded={Boolean(expandedRows.contactShadows)}
               onToggleExpand={() =>
                 toggleRowExpanded('contactShadows', cinema.contactShadowsEnabled, () =>
@@ -752,6 +755,9 @@ export const StoryRightRenderSection: React.FC<StoryRightRenderSectionProps> = (
                 step={0.05}
                 onChange={(contactShadowIntensity) => patchCinema({ contactShadowIntensity })}
               />
+              <p className="text-[10px] leading-snug text-amber-800 dark:text-amber-200/90">
+                Currently bypassed in the WebGPU pipeline to avoid frame-1 shadow pipeline stalls. Direct Sun shadows &amp; GTAO handle contact darkening.
+              </p>
             </EffectRow>
           </section>
 
