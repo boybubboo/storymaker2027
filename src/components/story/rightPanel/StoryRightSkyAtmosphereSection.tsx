@@ -93,8 +93,8 @@ export const StoryRightSkyAtmosphereSection: React.FC<StoryRightSkyAtmosphereSec
   unifiedWeather,
   onChangeUnifiedWeather,
 }) => {
-  const [activeTab, setActiveTab] = useState<SkyAtmoTab>('sky');
-  // Horizon Sky, Pixar Clouds & Vignette drawer starts collapsed by default so Weather takes precedence
+  const [activeTab, setActiveTab] = useState<SkyAtmoTab>(unifiedWeather ? 'weather' : 'sky');
+  // Secondary storybook atmosphere drawer starts collapsed so the Unified Weather Studio stays clean & inspiring
   const [horizonVignetteOpen, setHorizonVignetteOpen] = useState(false);
   const look = sceneState.look;
   const cinema = resolveStoryCinemaSettings(look);
@@ -160,7 +160,11 @@ export const StoryRightSkyAtmosphereSection: React.FC<StoryRightSkyAtmosphereSec
         >
           <span className="inline-flex items-center gap-1.5">
             <CloudSun size={12} className="text-[#DEC37E]" />
-            <span>Pixar Clouds, Vignette &amp; Light Shafts</span>
+            <span>
+              {unifiedWeather
+                ? 'Sunbeams, Motes, Depth Mist & Vignette'
+                : 'Pixar Clouds, Vignette & Light Shafts'}
+            </span>
           </span>
           {horizonVignetteOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
         </button>
@@ -199,7 +203,7 @@ export const StoryRightSkyAtmosphereSection: React.FC<StoryRightSkyAtmosphereSec
             >
               <TabDot active={skyTabActive} title={skyTabActive ? 'Sky active' : 'Sky off'} />
               <CloudSun size={11} />
-              <span>Sky &amp; Clouds</span>
+              <span>{unifiedWeather ? 'Vignette' : 'Sky & Clouds'}</span>
             </button>
             <button
               type="button"
@@ -210,7 +214,7 @@ export const StoryRightSkyAtmosphereSection: React.FC<StoryRightSkyAtmosphereSec
             >
               <TabDot active={mistTabActive} title={mistTabActive ? 'Fog or mist active' : 'No fog or mist'} />
               <CloudFog size={11} />
-              <span>Fog &amp; Mist</span>
+              <span>Depth Mist</span>
             </button>
             <button
               type="button"
@@ -219,9 +223,9 @@ export const StoryRightSkyAtmosphereSection: React.FC<StoryRightSkyAtmosphereSec
                 activeTab === 'weather' ? EMBOSSED_TAB_YELLOW : EMBOSSED_TAB_DARKER
               }`}
             >
-              <TabDot active={raysTabActive} title={raysTabActive ? 'Weather or light rays active' : 'No weather or rays'} />
+              <TabDot active={raysTabActive} title={raysTabActive ? 'Motes or light rays active' : 'No motes or rays'} />
               <CloudRain size={11} />
-              <span>Rain &amp; Rays</span>
+              <span>{unifiedWeather ? 'Rays & Motes' : 'Rain & Rays'}</span>
             </button>
           </div>
         );
@@ -407,7 +411,7 @@ export const StoryRightSkyAtmosphereSection: React.FC<StoryRightSkyAtmosphereSec
             </div>
           </section>
 
-          {(skyDomeOn || sceneState.worldImported) && (
+          {!unifiedWeather && (skyDomeOn || sceneState.worldImported) && (
             <section className="p-2.5 rounded-xl bg-[#D1E2CE]/75 dark:bg-[#0F1C14] border-2 border-[#365B43] space-y-2.5">
               <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-wider text-emerald-900 dark:text-[#F3C454]">
                 <span>Cloud Shaping &amp; Mass</span>
@@ -646,8 +650,8 @@ export const StoryRightSkyAtmosphereSection: React.FC<StoryRightSkyAtmosphereSec
       {/* TAB 2: FOG & DEPTH MIST */}
       {activeTab === 'mist' && (
         <div className="space-y-2.5">
-          {/* Scene Distance Fog */}
-          {(() => {
+          {/* Scene Distance Fog (hidden when Unified Weather already provides Fog/Mist above) */}
+          {!unifiedWeather && (() => {
             const isDistFogModified =
               Math.abs((look.fogDensity ?? 0) - 0) > 0.005 ||
               (look.fogColor || '#0A1F13').toLowerCase() !== '#0a1f13';
@@ -813,51 +817,61 @@ export const StoryRightSkyAtmosphereSection: React.FC<StoryRightSkyAtmosphereSec
         </div>
       )}
 
-      {/* TAB 3: CAMERA-ZONE RAIN / WEATHER & SUNBEAMS */}
+      {/* TAB 3: WOODLAND MOTES & SUNBEAMS */}
       {activeTab === 'weather' && (
         <div className="space-y-2.5">
-          {/* Camera-Anchored Rain & Weather */}
+          {/* Woodland Fireflies / Stage Particles (Rain/Snow/Storm handled by Unified AllWeatherJS above) */}
           <section className="p-2.5 rounded-xl bg-[#D1E2CE]/75 dark:bg-[#0F1C14] border-2 border-[#365B43] space-y-2.5">
             <div className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-emerald-900 dark:text-[#F3C454]">
               <CloudRain size={12} />
-              <span>Camera-Zone Weather</span>
+              <span>{unifiedWeather ? 'Woodland Fireflies & Stage Motes' : 'Camera-Zone Weather'}</span>
             </div>
 
-            <div className="grid grid-cols-5 gap-1">
-              {WEATHER_MODES.map((mode) => (
-                <button
-                  key={mode.id}
-                  type="button"
-                  onClick={() => {
-                    onUpdateLook(
-                      mode.id === 'none'
-                        ? { weatherKind: 'none', stormClouds: false, stormIntensity: 0 }
-                        : { weatherKind: mode.id }
-                    );
-                    if (mode.id === 'none' && onChangeUnifiedWeather) {
-                      onChangeUnifiedWeather({
-                        rainEnabled: false,
-                        snowEnabled: false,
-                        hailEnabled: false,
-                        lightningEnabled: false,
-                        tornadoEnabled: false,
-                      });
-                    }
-                  }}
-                  className={`py-1.5 px-1 rounded-lg text-[10px] font-extrabold ${EMBOSSED_TAB_BASE} ${
-                    weatherKind === mode.id ? EMBOSSED_TAB_YELLOW : EMBOSSED_TAB_DARKER
-                  }`}
-                >
-                  {mode.label}
-                </button>
-              ))}
-            </div>
+            {unifiedWeather ? (
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateLook({
+                    weatherKind: weatherKind === 'fireflies' ? 'none' : 'fireflies',
+                  })
+                }
+                className={`w-full py-1.5 px-2.5 rounded-lg text-[11px] font-extrabold flex items-center justify-between ${EMBOSSED_TAB_BASE} ${
+                  weatherKind === 'fireflies' ? EMBOSSED_TAB_GREEN : EMBOSSED_TAB_DARK
+                }`}
+              >
+                <span>Glowing Glade Fireflies</span>
+                <span>{weatherKind === 'fireflies' ? 'On' : 'Off'}</span>
+              </button>
+            ) : (
+              <div className="grid grid-cols-5 gap-1">
+                {WEATHER_MODES.map((mode) => (
+                  <button
+                    key={mode.id}
+                    type="button"
+                    onClick={() => {
+                      onUpdateLook(
+                        mode.id === 'none'
+                          ? { weatherKind: 'none', stormClouds: false, stormIntensity: 0 }
+                          : { weatherKind: mode.id }
+                      );
+                    }}
+                    className={`py-1.5 px-1 rounded-lg text-[10px] font-extrabold ${EMBOSSED_TAB_BASE} ${
+                      weatherKind === mode.id ? EMBOSSED_TAB_YELLOW : EMBOSSED_TAB_DARKER
+                    }`}
+                  >
+                    {mode.label}
+                  </button>
+                ))}
+              </div>
+            )}
 
             <p className="text-[10px] leading-snug text-slate-600 dark:text-[#9CB0A3]">
-              Spawns right inside your camera&apos;s framed view so rain and particles stay dense in the shot without taxing the scene.
+              {unifiedWeather
+                ? 'Adds glowing fireflies right inside your camera framing (rain, snow, squalls & storms run through AllWeatherJS above).'
+                : "Spawns right inside your camera's framed view so rain and particles stay dense in the shot without taxing the scene."}
             </p>
 
-            {weatherKind !== 'none' && (
+            {weatherKind !== 'none' && (!unifiedWeather || weatherKind === 'fireflies') && (
               <div className="space-y-2 pt-1 border-t border-[#365B43]/50">
                 <SliderNumericPair
                   label="Intensity"

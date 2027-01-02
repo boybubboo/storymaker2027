@@ -11,10 +11,11 @@ import type {
 import type { MakerStore } from '../../../store/useMakerStore';
 import { getBuildingShapeBaseSize } from '../../../three/architecture/buildingBlocks';
 import { createDefaultCurveGuide } from '../../../three/rendering/curveGuide';
-import {
-  WorldDomainInspector,
-  type ActiveBlockToolAdjustments,
-} from '../../world/WorldDomainInspector';
+import type { ActiveBlockToolAdjustments } from '../../world/WorldDomainInspector';
+
+const LazyWorldDomainInspector = React.lazy(() =>
+  import('../../world/WorldDomainInspector').then((m) => ({ default: m.WorldDomainInspector }))
+);
 import type { StorySceneryDomainId } from '../storyHelpers';
 import {
   EMBOSSED_TAB_BASE,
@@ -99,7 +100,14 @@ export const StoryRightWorldScenerySection: React.FC<StoryRightWorldScenerySecti
   return (
     <div className="flex flex-col min-h-0 -mx-2.5 -mt-2.5">
       {/* Embedded World Domain Inspector (brush/erase/done controls live at the bottom of the viewport) */}
-      <WorldDomainInspector
+      <React.Suspense
+        fallback={
+          <div className="px-3 py-6 text-center text-[11px] font-bold text-[#7A6B52] dark:text-[#BFB29A]">
+            Loading scenery tools…
+          </div>
+        }
+      >
+        <LazyWorldDomainInspector
         store={store}
         embedded
         activeTool={activeTool}
@@ -192,6 +200,7 @@ export const StoryRightWorldScenerySection: React.FC<StoryRightWorldScenerySecti
         onSaveEntityToFxLibrary={() => {}}
         onAddVistaItem={() => {}}
       />
+      </React.Suspense>
 
       {!isBrushArmed && domain !== 'buildings' && (
         <div className="px-3 pb-3">

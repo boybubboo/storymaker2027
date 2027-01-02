@@ -36,7 +36,7 @@ import {
 } from '../../three/animation/universalMotionAdapter';
 import { buildEntityMesh } from '../../three/proceduralModels';
 import { FxEmitterRuntime } from '../../three/rendering/fxEmitterRuntime';
-import { WoodlandFaunaRuntime } from '../../three/story/woodlandFaunaRuntime';
+import type { WoodlandFaunaRuntime } from '../../three/story/woodlandFaunaRuntime';
 import { createDefaultFaunaConfig } from '../../data/woodlandFaunaCatalog';
 import { AudioEngine } from '../../utils/audio/audio';
 import type {
@@ -1065,20 +1065,30 @@ export const StoryAssetSquareViewer: React.FC<StoryAssetSquareViewerProps> = ({
           setFaunaError(null);
         };
 
-        const faunaRt = new WoodlandFaunaRuntime(previewCfg, `preview_${sp.id}`, {
-          previewMode: true,
-          onReady: () => frameFaunaWrapper(faunaRt),
-          onError: (err) => {
-            if (!active || stageStateRef.current.faunaRuntime !== faunaRt) return;
-            setFaunaLoading(false);
-            setFaunaError(err.message || 'Could not load 3D model');
-          },
-        });
-        wrapper.add(faunaRt.group);
-        stageStateRef.current.faunaRuntime = faunaRt;
+        try {
+          const { WoodlandFaunaRuntime: FaunaRuntimeCtor } = await import(
+            '../../three/story/woodlandFaunaRuntime'
+          );
+          if (!active) return;
+          const faunaRt = new FaunaRuntimeCtor(previewCfg, `preview_${sp.id}`, {
+            previewMode: true,
+            onReady: () => frameFaunaWrapper(faunaRt),
+            onError: (err) => {
+              if (!active || stageStateRef.current.faunaRuntime !== faunaRt) return;
+              setFaunaLoading(false);
+              setFaunaError(err.message || 'Could not load 3D model');
+            },
+          });
+          wrapper.add(faunaRt.group);
+          stageStateRef.current.faunaRuntime = faunaRt;
 
-        if (faunaRt.isLoaded()) {
-          frameFaunaWrapper(faunaRt);
+          if (faunaRt.isLoaded()) {
+            frameFaunaWrapper(faunaRt);
+          }
+        } catch (err) {
+          if (!active) return;
+          setFaunaLoading(false);
+          setFaunaError(err instanceof Error ? err.message : 'Could not load 3D model');
         }
       } else {
         setFaunaLoading(false);

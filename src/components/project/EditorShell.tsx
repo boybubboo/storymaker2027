@@ -1,4 +1,4 @@
-import React, { Profiler, useEffect, useRef, useState } from 'react';
+import React, { Profiler, Suspense, lazy, useEffect, useRef, useState } from 'react';
 import {
   Box,
   CloudSun,
@@ -6,6 +6,7 @@ import {
   HelpCircle,
   Layers,
   Menu,
+  Moon,
   Mountain,
   Paintbrush,
   PenTool,
@@ -14,41 +15,18 @@ import {
   Sparkles,
   Sprout,
   Sun,
+  Sunrise,
+  Sunset,
   Trees,
   User,
   X,
 } from 'lucide-react';
 import type { MakerStore } from '../../store/useMakerStore';
-import type { StageTab } from '../../types/maker';
-import { AudioStage } from '../stages/AudioStage';
-import { MotionStage } from '../stages/MotionStage';
-import { StoryStage } from '../stages/StoryStage';
-import { AtmosphereDrawer } from '../world/AtmosphereDrawer';
-import { CanopyEngineModal } from '../world/CanopyEngineModal';
-import { CharacterMakerModal } from '../world/CharacterMakerModal';
-import { ObjectMakerModal } from '../world/ObjectMakerModal';
-import { PlantMakerModal } from '../world/PlantMakerModal';
-import { SculptStudioModal } from '../world/SculptStudioModal';
-import { TextureStudioModal } from '../world/TextureStudioModal';
-import { VertexPaintModal } from '../world/VertexPaintModal';
-import { AssetVaultModal } from './AssetVaultModal';
-import { EntityAttributeModal } from '../logic/EntityAttributeModal';
-import { ExportProjectZipModal } from './ExportProjectZipModal';
-import { LoadSaveHubModal, type LoadSaveHubCategory } from './LoadSaveHubModal';
-import { SaveCharacterModal } from './SaveCharacterModal';
+import type { GameLevel, StageTab } from '../../types/maker';
+import type { LoadSaveHubCategory } from './LoadSaveHubModal';
 import { CloudSyncControl } from './CloudSyncControl';
 import { QuickSaveControl } from './QuickSaveControl';
 import { ThemeToggle } from '../ui/MakerUI';
-import { MonsterBuilderModal } from '../character/MonsterBuilderModal';
-import { PostProcessingMenuModal } from '../world/PostProcessingMenuModal';
-import { SavePresetsModal } from './SavePresetsModal';
-import {
-  detectTimeOfDayPreset,
-  SkyboxLightingEditorModal,
-  TimeOfDayIcon,
-} from '../world/SkyboxLightingEditorModal';
-import { TerrainEditorModal } from '../world/TerrainEditorModal';
-import { ContextualAiModal } from '../ai/ContextualAiModal';
 import {
   setContextualAiPanelOpen,
   toggleContextualAiPanel,
@@ -62,6 +40,114 @@ import {
   onEditorProfilerRender,
   useEditorResourceMonitor,
 } from '../../utils/runtime/resourceMonitor';
+
+const AudioStage = lazy(() =>
+  import('../stages/AudioStage').then((m) => ({ default: m.AudioStage }))
+);
+const MotionStage = lazy(() =>
+  import('../stages/MotionStage').then((m) => ({ default: m.MotionStage }))
+);
+const StoryStage = lazy(() =>
+  import('../stages/StoryStage').then((m) => ({ default: m.StoryStage }))
+);
+const AtmosphereDrawer = lazy(() =>
+  import('../world/AtmosphereDrawer').then((m) => ({ default: m.AtmosphereDrawer }))
+);
+const CanopyEngineModal = lazy(() =>
+  import('../world/CanopyEngineModal').then((m) => ({ default: m.CanopyEngineModal }))
+);
+const CharacterMakerModal = lazy(() =>
+  import('../world/CharacterMakerModal').then((m) => ({ default: m.CharacterMakerModal }))
+);
+const ObjectMakerModal = lazy(() =>
+  import('../world/ObjectMakerModal').then((m) => ({ default: m.ObjectMakerModal }))
+);
+const PlantMakerModal = lazy(() =>
+  import('../world/PlantMakerModal').then((m) => ({ default: m.PlantMakerModal }))
+);
+const SculptStudioModal = lazy(() =>
+  import('../world/SculptStudioModal').then((m) => ({ default: m.SculptStudioModal }))
+);
+const TextureStudioModal = lazy(() =>
+  import('../world/TextureStudioModal').then((m) => ({ default: m.TextureStudioModal }))
+);
+const VertexPaintModal = lazy(() =>
+  import('../world/VertexPaintModal').then((m) => ({ default: m.VertexPaintModal }))
+);
+const AssetVaultModal = lazy(() =>
+  import('./AssetVaultModal').then((m) => ({ default: m.AssetVaultModal }))
+);
+const EntityAttributeModal = lazy(() =>
+  import('../logic/EntityAttributeModal').then((m) => ({ default: m.EntityAttributeModal }))
+);
+const ExportProjectZipModal = lazy(() =>
+  import('./ExportProjectZipModal').then((m) => ({ default: m.ExportProjectZipModal }))
+);
+const LoadSaveHubModal = lazy(() =>
+  import('./LoadSaveHubModal').then((m) => ({ default: m.LoadSaveHubModal }))
+);
+const SaveCharacterModal = lazy(() =>
+  import('./SaveCharacterModal').then((m) => ({ default: m.SaveCharacterModal }))
+);
+const MonsterBuilderModal = lazy(() =>
+  import('../character/MonsterBuilderModal').then((m) => ({ default: m.MonsterBuilderModal }))
+);
+const PostProcessingMenuModal = lazy(() =>
+  import('../world/PostProcessingMenuModal').then((m) => ({ default: m.PostProcessingMenuModal }))
+);
+const SavePresetsModal = lazy(() =>
+  import('./SavePresetsModal').then((m) => ({ default: m.SavePresetsModal }))
+);
+const SkyboxLightingEditorModal = lazy(() =>
+  import('../world/SkyboxLightingEditorModal').then((m) => ({
+    default: m.SkyboxLightingEditorModal,
+  }))
+);
+const TerrainEditorModal = lazy(() =>
+  import('../world/TerrainEditorModal').then((m) => ({ default: m.TerrainEditorModal }))
+);
+const ContextualAiModal = lazy(() =>
+  import('../ai/ContextualAiModal').then((m) => ({ default: m.ContextualAiModal }))
+);
+
+type LightTimePreset = 'dawn' | 'noon' | 'dusk' | 'night';
+
+function detectTimeOfDayPresetLite(level: GameLevel): LightTimePreset {
+  const hour =
+    level.timeOfDay !== undefined
+      ? ((level.timeOfDay % 24) + 24) % 24
+      : level.sky === 'night' || level.sky === 'cave'
+      ? 23
+      : level.sky === 'golden'
+      ? 17.8
+      : 12.5;
+  if (hour >= 4.75 && hour < 9.25) return 'dawn';
+  if (hour >= 9.25 && hour < 16.0) return 'noon';
+  if (hour >= 16.0 && hour < 20.25) return 'dusk';
+  return 'night';
+}
+
+const TimeOfDayIconLite: React.FC<{ preset: LightTimePreset; size?: number; className?: string }> = ({
+  preset,
+  size = 14,
+  className,
+}) => {
+  if (preset === 'dawn') return <Sunrise size={size} className={className} />;
+  if (preset === 'noon') return <Sun size={size} className={className} />;
+  if (preset === 'dusk') return <Sunset size={size} className={className} />;
+  return <Moon size={size} className={className} />;
+};
+
+const StageLoadingFallback: React.FC = () => (
+  <div className="h-full w-full flex items-center justify-center bg-[#DCE3DA] dark:bg-[#0E110F] text-slate-700 dark:text-[#DEC37E]">
+    <div className="flex flex-col items-center gap-2.5">
+      <div className="w-7 h-7 rounded-full border-2 border-current border-t-transparent animate-spin" />
+      <span className="text-[11px] font-bold uppercase tracking-widest opacity-75">
+        Loading Workspace…
+      </span>
+    </div>
+  </div>
+);
 
 import {
   EMBOSSED_TAB_DARK,
@@ -247,7 +333,7 @@ export const EditorShell: React.FC<{ store: MakerStore }> = ({ store }) => {
 
   if (!currentProject) return null;
 
-  const activeTimePreset = currentLevel ? detectTimeOfDayPreset(currentLevel) : 'noon';
+  const activeTimePreset = currentLevel ? detectTimeOfDayPresetLite(currentLevel) : 'noon';
 
   return (
     <div className="h-dvh min-h-0 flex flex-col bg-[#DCE3DA] dark:bg-[#0E110F] text-slate-900 dark:text-[#F0F2EF] overflow-hidden transition-colors">
@@ -935,7 +1021,7 @@ export const EditorShell: React.FC<{ store: MakerStore }> = ({ store }) => {
                   className="w-full px-2.5 py-2 rounded-xl flex items-center justify-between gap-2 text-left text-xs font-bold hover:bg-[#E7ECE5] dark:hover:bg-[#1E2420]"
                 >
                   <span className="flex items-center gap-2.5">
-                    <TimeOfDayIcon
+                    <TimeOfDayIconLite
                       preset={activeTimePreset}
                       size={14}
                       className="text-[#78AFC9]"
@@ -970,22 +1056,25 @@ export const EditorShell: React.FC<{ store: MakerStore }> = ({ store }) => {
       {/* Main Stage */}
       <Profiler id={`EditorShell.Stage.${store.selectedTab}`} onRender={onEditorProfilerRender}>
         <div className="flex-1 min-h-0 overflow-hidden">
-          {store.selectedTab === 'story' && <StoryStage store={store} />}
-          {store.selectedTab === 'character' && (
-            <CharacterMakerModal
-              store={store}
-              embedded
-              initialAssetId={store.characterMakerTargetAssetId}
-              storyContext={store.characterMakerStoryContext}
-              onClose={() => store.setSelectedTab('story')}
-            />
-          )}
-          {store.selectedTab === 'audio' && <AudioStage store={store} />}
+          <Suspense fallback={<StageLoadingFallback />}>
+            {store.selectedTab === 'story' && <StoryStage store={store} />}
+            {store.selectedTab === 'character' && (
+              <CharacterMakerModal
+                store={store}
+                embedded
+                initialAssetId={store.characterMakerTargetAssetId}
+                storyContext={store.characterMakerStoryContext}
+                onClose={() => store.setSelectedTab('story')}
+              />
+            )}
+            {store.selectedTab === 'audio' && <AudioStage store={store} />}
+          </Suspense>
         </div>
       </Profiler>
 
       {/* Global Overlays, Drawers & Maker Studios */}
       <Profiler id="EditorShell.Overlays" onRender={onEditorProfilerRender}>
+        <Suspense fallback={null}>
         {store.showingAtmosphereDrawer && <AtmosphereDrawer store={store} />}
         {store.attributeModifierTarget !== null && <EntityAttributeModal store={store} />}
 
@@ -1142,6 +1231,7 @@ export const EditorShell: React.FC<{ store: MakerStore }> = ({ store }) => {
             />
           </div>
         )}
+        </Suspense>
       </Profiler>
     </div>
   );

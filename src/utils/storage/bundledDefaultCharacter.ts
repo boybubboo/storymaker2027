@@ -158,8 +158,29 @@ export async function fetchBundledDefaultCharacter(
   for (const rawName of candidates) {
     const cleanName = rawName.replace(/^\/+/, '');
     if (!cleanName || cleanName.includes('..')) continue;
+    const url = `/defaults/${encodeURIComponent(cleanName)}`;
     try {
-      const res = await fetch(`/defaults/${encodeURIComponent(cleanName)}`, { cache: 'no-cache' });
+      // Fast-path: when we already have a cached signature, verify byte size via HEAD
+      // first so reloads never re-download a multi-megabyte character archive unnecessarily.
+      if (existingSig && existingSig.startsWith(`${cleanName}:`)) {
+        try {
+          const headRes = await fetch(url, { method: 'HEAD', cache: 'no-cache' });
+          if (headRes.ok) {
+            const ct = (headRes.headers.get('content-type') || '').toLowerCase();
+            const len = Number(headRes.headers.get('content-length') || '0');
+            if (len >= 16 && !ct.includes('text/html')) {
+              const headSig = `${cleanName}:${len}`;
+              if (existingSig === headSig) {
+                return { status: 'unchanged', signature: headSig };
+              }
+            }
+          }
+        } catch {
+          // Fall through to GET if HEAD is blocked or unsupported
+        }
+      }
+
+      const res = await fetch(url, { cache: 'no-cache' });
       if (!res.ok) continue;
       const buf = await res.arrayBuffer();
       const bytes = new Uint8Array(buf);

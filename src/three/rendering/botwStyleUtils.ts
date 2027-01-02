@@ -27,6 +27,7 @@ import {
   pow,
   sin,
   smoothstep,
+  step,
   uniform,
   vec2,
   vec3,
@@ -55,6 +56,15 @@ export interface BotwAtmosphereInput {
   warmGlow: number;
 }
 
+let _fallbackWhiteShadowTex: THREE.DataTexture | null = null;
+function getFallbackWhiteShadowTex(): THREE.DataTexture {
+  if (!_fallbackWhiteShadowTex) {
+    _fallbackWhiteShadowTex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+    _fallbackWhiteShadowTex.needsUpdate = true;
+  }
+  return _fallbackWhiteShadowTex;
+}
+
 function createSharedBotwUniforms() {
   return {
     uSunDir: uniform(new THREE.Vector3(0.55, 0.48, 0.45).normalize()),
@@ -71,8 +81,50 @@ function createSharedBotwUniforms() {
     uShadowLiftStrength: uniform(0.14),
     uTranslucencyStrength: uniform(0.32),
     uCloudShadowStrength: uniform(0.11),
+    uAllWeatherCloudActive: uniform(0),
+    uAllWeatherCloudStrength: uniform(0),
+    uAllWeatherCloudCentre: uniform(new THREE.Vector3(0, 0, 0)),
+    uAllWeatherCloudAxisU: uniform(new THREE.Vector3(1 / 4000, 0, 0)),
+    uAllWeatherCloudAxisV: uniform(new THREE.Vector3(0, 0, 1 / 4000)),
+    uAllWeatherCloudMapNode: texture(getFallbackWhiteShadowTex()),
     uTime: uniform(0),
   };
+}
+
+export interface AllWeatherShadowUniformsLike {
+  cloudShadeMap: { value: THREE.Texture };
+  cloudAxisU: { value: THREE.Vector3 };
+  cloudAxisV: { value: THREE.Vector3 };
+  cloudCentre: { value: THREE.Vector3 };
+  cloudStrength: { value: number };
+}
+
+/**
+ * Syncs live AllWeatherJS volumetric cloud-shadow projection onto terrain, grass, and foliage
+ * without triggering any material recompilation.
+ */
+export function syncAllWeatherCloudShadows(
+  shadowUniforms: AllWeatherShadowUniformsLike | null,
+  enabled = true
+): void {
+  const u = getSharedBotwUniforms();
+  if (enabled && shadowUniforms && shadowUniforms.cloudShadeMap?.value) {
+    u.uAllWeatherCloudMapNode.value = shadowUniforms.cloudShadeMap.value;
+    u.uAllWeatherCloudCentre.value.copy(shadowUniforms.cloudCentre.value);
+    u.uAllWeatherCloudAxisU.value.copy(shadowUniforms.cloudAxisU.value);
+    u.uAllWeatherCloudAxisV.value.copy(shadowUniforms.cloudAxisV.value);
+    // Keep dappled glade cloud shadows lush & storybook-readable rather than harsh blackouts
+    u.uAllWeatherCloudStrength.value = THREE.MathUtils.clamp(
+      (shadowUniforms.cloudStrength.value ?? 0) * 0.44,
+      0,
+      0.46
+    );
+    u.uAllWeatherCloudActive.value = 1;
+  } else {
+    u.uAllWeatherCloudMapNode.value = getFallbackWhiteShadowTex();
+    u.uAllWeatherCloudStrength.value = 0;
+    u.uAllWeatherCloudActive.value = 0;
+  }
 }
 
 export type BotwSharedUniforms = ReturnType<typeof createSharedBotwUniforms>;
@@ -289,6 +341,7 @@ export function syncBotwSceneFog(
  */
 export function createDriftingCloudShadowNode(worldXZ: any) {
   const u = getSharedBotwUniforms();
+  // Analytic drifting wave fallback (used when volumetric sky or cloud shadows are inactive)
   const drift = vec2(u.uTime.mul(0.065), u.uTime.mul(0.038));
   const uv = worldXZ.mul(0.135).sub(drift);
   const w1 = sin(uv.x.add(sin(uv.y.mul(0.82)).mul(1.15))).mul(
@@ -298,7 +351,20 @@ export function createDriftingCloudShadowNode(worldXZ: any) {
     sin(uv.y.mul(1.61).add(uv.x.mul(0.88)).sub(0.7))
   );
   const cloud = smoothstep(0.08, 0.76, w1.mul(0.65).add(w2.mul(0.35)).mul(0.5).add(0.5));
-  return float(1.0).sub(cloud.mul(u.uCloudShadowStrength));
+  const analyticMul = float(1.0).sub(cloud.mul(u.uCloudShadowStrength));
+
+  // Live AllWeatherJS 3D volumetric cloud shadow projection across world XZ
+  const worldPos = vec3(worldXZ.x, float(0.0), worldXZ.y);
+  const offset = worldPos.sub(u.uAllWeatherCloudCentre);
+  const awUv = vec2(dot(offset, u.uAllWeatherCloudAxisU), dot(offset, u.uAllWeatherCloudAxisV)).add(0.5);
+  const inside = step(float(0.0), awUv.x)
+    .mul(step(awUv.x, float(1.0)))
+    .mul(step(float(0.0), awUv.y))
+    .mul(step(awUv.y, float(1.0)));
+  const shadeSample = u.uAllWeatherCloudMapNode.sample(clamp(awUv, vec2(0.0), vec2(1.0))).r;
+  const awMul = float(1.0).sub(inside.mul(u.uAllWeatherCloudStrength).mul(float(1.0).sub(shadeSample)));
+
+  return mix(analyticMul, awMul, u.uAllWeatherCloudActive);
 }
 
 export interface AttachBotwOptions {

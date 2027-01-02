@@ -72,7 +72,7 @@ import type { StoryActionDesignerId } from './storyActionDesigner';
 import type { StoryGestureId } from './storyGestureDesigner';
 import type { HeadPuppetSettings } from './rightPanel/StoryRightFaceStudio';
 import type { LiveDirectorConfig } from './storyLiveDirector';
-import type { DeformableGroundConfig } from '../../three/world/deformableGroundSystem';
+import type { DeformableGroundConfig } from '../../three/world/deformableGroundConfig';
 import { StoryLeftLookTab, type StoryLookSubTab } from './leftPanel/StoryLeftLookTab';
 import { StoryLeftStoryboardTab } from './leftPanel/StoryLeftStoryboardTab';
 import type { StageSenseScannedTarget } from './storyStageSense';

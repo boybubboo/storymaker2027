@@ -62,7 +62,11 @@ import type {
 } from '../../types/maker';
 import { createInitialTerrain } from '../../utils/terrain';
 import { getScatterDisplayMeta } from '../../three/world/scatterMaterialOverride';
-import { WorldScatterInspectorPanel } from '../world/inspector/WorldScatterInspectorPanel';
+const LazyWorldScatterInspectorPanel = React.lazy(() =>
+  import('../world/inspector/WorldScatterInspectorPanel').then((m) => ({
+    default: m.WorldScatterInspectorPanel,
+  }))
+);
 import { useAudioLibrary } from '../../utils/audio/useAudioLibrary';
 import {
   EMBOSSED_PANEL_CLASS,
@@ -118,7 +122,11 @@ import {
   StoryRightCameraFramingSection,
   StoryRightSunShadowsSection,
 } from './rightPanel/StoryRightLookSections';
-import { StoryRightWorldScenerySection } from './rightPanel/StoryRightWorldScenerySection';
+const LazyStoryRightWorldScenerySection = React.lazy(() =>
+  import('./rightPanel/StoryRightWorldScenerySection').then((m) => ({
+    default: m.StoryRightWorldScenerySection,
+  }))
+);
 import type { ActiveBlockToolAdjustments } from '../world/WorldDomainInspector';
 import type {
   BuildingMaterialId,
@@ -127,7 +135,11 @@ import type {
   ViewportTool,
 } from '../../types/maker';
 import type { StoryCameraFramingPreset } from './storyHelpers';
-import { PostProcessingPanel } from '../world/PostProcessingPanel';
+const LazyPostProcessingPanel = React.lazy(() =>
+  import('../world/PostProcessingPanel').then((m) => ({
+    default: m.PostProcessingPanel,
+  }))
+);
 import { StoryRightStageSenseSection } from './rightPanel/StoryRightStageSenseSection';
 import type { StageSenseScannedTarget } from './storyStageSense';
 import type { StageSenseDirectActionId } from './storyStageSenseBridge';
@@ -2187,28 +2199,36 @@ export const StoryRightPanel: React.FC<StoryRightPanelProps> = ({
           resolvedContext?.kind === 'worldScenery' &&
           sceneryBlockAdj &&
           onChangeSceneryBlockAdj && (
-            <StoryRightWorldScenerySection
-              store={store}
-              domain={resolvedContext.domain}
-              activeTool={sceneryTool}
-              setTool={(t) => onChangeSceneryTool?.(t)}
-              brush={sceneryBrush}
-              setBrush={(b) => onChangeSceneryBrush?.(b)}
-              brushRadius={sceneryBrushRadius}
-              setBrushRadius={(r) => onChangeSceneryBrushRadius?.(r)}
-              activeBuildShape={sceneryBuildShape}
-              setActiveBuildShape={(s) => onChangeSceneryBuildShape?.(s)}
-              activeBuildMaterial={sceneryBuildMaterial}
-              setActiveBuildMaterial={(m) => onChangeSceneryBuildMaterial?.(m)}
-              activeBlockAdjustments={sceneryBlockAdj}
-              setActiveBlockAdjustments={onChangeSceneryBlockAdj}
-              activeScatterAssetId={sceneryScatterAssetId}
-              setActiveScatterAssetId={(id) => onChangeSceneryScatterAssetId?.(id)}
-              eraseActive={sceneryEraseActive}
-              eraseLock={sceneryEraseLock}
-              onToggleEraseLock={onToggleSceneryEraseLock}
-              onDisarmBrush={() => onDisarmSceneryBrush?.()}
-            />
+            <React.Suspense
+              fallback={
+                <div className="px-3 py-6 text-center text-[11px] font-bold text-[#7A6B52] dark:text-[#BFB29A]">
+                  Loading scenery tools…
+                </div>
+              }
+            >
+              <LazyStoryRightWorldScenerySection
+                store={store}
+                domain={resolvedContext.domain}
+                activeTool={sceneryTool}
+                setTool={(t) => onChangeSceneryTool?.(t)}
+                brush={sceneryBrush}
+                setBrush={(b) => onChangeSceneryBrush?.(b)}
+                brushRadius={sceneryBrushRadius}
+                setBrushRadius={(r) => onChangeSceneryBrushRadius?.(r)}
+                activeBuildShape={sceneryBuildShape}
+                setActiveBuildShape={(s) => onChangeSceneryBuildShape?.(s)}
+                activeBuildMaterial={sceneryBuildMaterial}
+                setActiveBuildMaterial={(m) => onChangeSceneryBuildMaterial?.(m)}
+                activeBlockAdjustments={sceneryBlockAdj}
+                setActiveBlockAdjustments={onChangeSceneryBlockAdj}
+                activeScatterAssetId={sceneryScatterAssetId}
+                setActiveScatterAssetId={(id) => onChangeSceneryScatterAssetId?.(id)}
+                eraseActive={sceneryEraseActive}
+                eraseLock={sceneryEraseLock}
+                onToggleEraseLock={onToggleSceneryEraseLock}
+                onDisarmBrush={() => onDisarmSceneryBrush?.()}
+              />
+            </React.Suspense>
           )}
         {!faceStudioActive && resolvedContext?.kind === 'worldScatter' && (() => {
           const scatterTerrain = store.currentLevel?.terrain ?? createInitialTerrain();
@@ -2217,19 +2237,27 @@ export const StoryRightPanel: React.FC<StoryRightPanelProps> = ({
           );
           if (!scatterItem) return null;
           return (
-            <WorldScatterInspectorPanel
-              ctx={{
-                store,
-                terrain: scatterTerrain,
-                asideScrollClass: 'space-y-3',
-                controlHintBadge: 'STORY PROP',
-              }}
-              item={scatterItem}
-              embedded
-              onClose={onCloseWorldScatter}
-              onFocusCamera={onFocusWorldScatter}
-              onDeleteItem={onDeleteWorldScatter}
-            />
+            <React.Suspense
+              fallback={
+                <div className="px-3 py-6 text-center text-[11px] font-bold text-[#7A6B52] dark:text-[#BFB29A]">
+                  Loading prop inspector…
+                </div>
+              }
+            >
+              <LazyWorldScatterInspectorPanel
+                ctx={{
+                  store,
+                  terrain: scatterTerrain,
+                  asideScrollClass: 'space-y-3',
+                  controlHintBadge: 'STORY PROP',
+                }}
+                item={scatterItem}
+                embedded
+                onClose={onCloseWorldScatter}
+                onFocusCamera={onFocusWorldScatter}
+                onDeleteItem={onDeleteWorldScatter}
+              />
+            </React.Suspense>
           );
         })()}
         {!faceStudioActive && resolvedContext?.kind === 'livingElement' && (
@@ -2268,7 +2296,15 @@ export const StoryRightPanel: React.FC<StoryRightPanelProps> = ({
                 <span>Full FX Studio</span>
               </button>
             </div>
-            <PostProcessingPanel store={store} />
+            <React.Suspense
+              fallback={
+                <div className="px-3 py-6 text-center text-[11px] font-bold text-[#7A6B52] dark:text-[#BFB29A]">
+                  Loading post-FX controls…
+                </div>
+              }
+            >
+              <LazyPostProcessingPanel store={store} />
+            </React.Suspense>
           </div>
         )}
         {!faceStudioActive &&

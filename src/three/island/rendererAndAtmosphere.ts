@@ -2903,117 +2903,13 @@ export function ensureSkyDome(scene: THREE.Scene, radiusScale = 1.0) {
     scene.userData.__makerStars = scene.getObjectByName('maker-stars');
   }
 
+  // Legacy low-poly orbiting mesh clouds retired in favor of volumetric 3D AllWeatherJS clouds (and procedural skydome fallback).
+  // Keep an empty invisible named group so legacy callers querying 'maker-clouds' remain null-safe.
   if (!scene.userData.__makerClouds && !scene.getObjectByName('maker-clouds')) {
     const cloudsGroup = new THREE.Group();
     cloudsGroup.name = 'maker-clouds';
-    const uCloudColor = uniform(new THREE.Color('#FFFFFF'));
-    const uEmissiveColor = uniform(new THREE.Color('#000000'));
-    const uEmissiveIntensity = uniform(0.14);
-    const uSoftness = uniform(0.68);
-    const uOpacity = uniform(0.88);
-    const uStorm = uniform(0.0);
-    const uCloudTime = uniform(0.0);
-    const botwU = getSharedBotwUniforms();
-
-    // Lightweight analytically sun-lit MeshBasicNodeMaterial (skips PBR shadow-map sampling & CSM overhead on 3D sky clouds)
-    const cloudMat = new MeshBasicNodeMaterial({
-      color: '#FFFFFF',
-      transparent: true,
-      depthWrite: false,
-      side: THREE.FrontSide,
-      toneMapped: true,
-      fog: true,
-    });
-    cloudMat.userData.botwPatched = true;
-
-    cloudMat.colorNode = Fn(() => {
-      const nW = normalize(normalWorld);
-      const sunN = normalize(botwU.uSunDir);
-      const sunWrap = clamp(dot(nW, sunN).mul(0.55).add(0.58), 0.18, 1.08);
-      const topLift = smoothstep(-0.35, 0.75, nW.y);
-      const cloudCol = uCloudColor.rgb;
-      const shadowTint = mix(botwU.uShadowCoolColor.rgb, vec3(0.76, 0.84, 0.94), 0.55);
-      const litBase = mix(
-        cloudCol.mul(shadowTint).mul(0.88),
-        cloudCol.mul(1.06),
-        sunWrap.mul(0.72).add(topLift.mul(0.28))
-      );
-      const viewDir = normalize(cameraPosition.sub(positionWorld).add(vec3(0.0001)));
-      const rim = pow(float(1.0).sub(clamp(abs(dot(nW, viewDir)), 0.0, 1.0)), 2.6)
-        .mul(topLift)
-        .mul(botwU.uSunColor.rgb)
-        .mul(0.22);
-      const stormUnder = mix(vec3(1.0), vec3(0.68, 0.72, 0.82), uStorm.mul(float(1.0).sub(topLift)).mul(0.65));
-      return litBase.mul(stormUnder).add(rim).add(uEmissiveColor.rgb.mul(uEmissiveIntensity));
-    })();
-
-    // Soft Fresnel + fast analytic wispy edge feathering for fluffy/storm clouds
-    cloudMat.opacityNode = Fn(() => {
-      const viewDir = normalize(cameraPosition.sub(positionWorld).add(vec3(0.0001)));
-      const ndv = clamp(abs(dot(normalize(normalWorld), viewDir)), 0.0, 1.0);
-      const softPow = mix(float(0.18), float(2.35), uSoftness);
-      const edgeFeather = pow(ndv, softPow);
-      const wP = positionWorld.xz.mul(0.22).add(vec2(uCloudTime.mul(0.15), positionWorld.y.mul(0.18)));
-      const wispWave = sin(wP.x.add(cos(wP.y.mul(1.3)).mul(0.9))).mul(cos(wP.y.sub(wP.x.mul(0.6)))).mul(0.5).add(0.5);
-      const wispyMask = mix(
-        float(1.0),
-        smoothstep(0.12, 0.84, wispWave.mul(0.55).add(ndv.mul(0.68))),
-        uSoftness.mul(0.85)
-      );
-      const stormThickness = mix(float(1.0), float(1.18), uStorm);
-      return clamp(edgeFeather.mul(wispyMask).mul(uOpacity).mul(stormThickness), 0.0, 0.98);
-    })();
-
-    cloudsGroup.userData.material = cloudMat;
+    cloudsGroup.visible = false;
     cloudsGroup.userData.radiusScale = radiusScale;
-    cloudsGroup.userData.cloudUniforms = {
-      uCloudColor,
-      uEmissiveColor,
-      uEmissiveIntensity,
-      uSoftness,
-      uOpacity,
-      uStorm,
-      uTime: uCloudTime,
-    };
-
-    const totalClouds = 42;
-    for (let i = 0; i < totalClouds; i++) {
-      const baseAngle = (i / totalClouds) * Math.PI * 2 + (i % 3) * 0.14;
-      const band = i % 3;
-      const radius =
-        (band === 0 ? 124 + (i % 5) * 18 : band === 1 ? 224 + (i % 7) * 18 : 335 + (i % 5) * 20) *
-        radiusScale;
-      const baseY =
-        (band === 0 ? 44 + (i % 4) * 6 : band === 1 ? 66 + (i % 5) * 7 : 86 + (i % 4) * 9) *
-        radiusScale;
-      const baseScale =
-        (band === 0 ? 2.5 + (i % 3) * 0.65 : band === 1 ? 3.5 + (i % 3) * 0.85 : 4.5 + (i % 4) * 0.8) *
-        radiusScale;
-      const priority = (i * 0.61803398875) % 1;
-      // Layered moving clouds: distinct parallax drift speed per altitude deck (low deck faster, high deck stately)
-      const deckDriftSpeed =
-        band === 0
-          ? 0.0074 + (i % 4) * 0.0019
-          : band === 1
-          ? 0.0052 + (i % 4) * 0.0014
-          : 0.0036 + (i % 4) * 0.0011;
-
-      const cloud = createFacetedCloudMesh(cloudMat, i);
-      cloud.scale.set(baseScale * 1.12, baseScale * (band === 2 ? 0.78 : 0.92), baseScale);
-      cloud.position.set(Math.cos(baseAngle) * radius, baseY, Math.sin(baseAngle) * radius);
-      cloud.rotation.y = -baseAngle + Math.PI * 0.5;
-      cloud.userData = {
-        baseAngle,
-        radius,
-        baseY,
-        baseScale,
-        band,
-        priority,
-        driftSpeed: deckDriftSpeed,
-        bobPhase: i * 0.9,
-      };
-      cloudsGroup.add(cloud);
-    }
     scene.userData.__makerClouds = cloudsGroup;
     scene.add(cloudsGroup);
   } else if (!scene.userData.__makerClouds) {

@@ -38,7 +38,7 @@ import { getTerrainTextureAtlas } from '../../../three/rendering/proceduralTextu
 import { MOSS_LICHEN_TYPE_META } from '../../../three/world/mossLichenPainter';
 import { resolveGrassConfig } from '../../../three/world/stylizedGrassSystem';
 import { WATERY_OPTICAL_PRESETS } from '../../../three/island/wateryMicrostructure';
-import { buildGeoloWaterSidesFeature } from '../../../three/world/geoloBridge';
+import { buildGeoloWaterSidesFeature } from '../../../three/world/geoloTerrainHelpers';
 import {
   updateLivingSceneControls,
   useLivingSceneControls,

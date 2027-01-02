@@ -556,7 +556,26 @@ export async function fetchBundledDefaultScene(
   }
 
   try {
-    const res = await fetch(`/defaults/${encodeURIComponent(filename)}`, { cache: 'no-cache' });
+    const url = `/defaults/${encodeURIComponent(filename)}`;
+    if (existingSig && existingSig.startsWith(`bundled:${filename}:`)) {
+      try {
+        const headRes = await fetch(url, { method: 'HEAD', cache: 'no-cache' });
+        if (headRes.ok) {
+          const ct = (headRes.headers.get('content-type') || '').toLowerCase();
+          const len = Number(headRes.headers.get('content-length') || '0');
+          if (len >= 64 && !ct.includes('text/html')) {
+            const headSig = `bundled:${filename}:${len}:${updatedAt ?? ''}`;
+            if (existingSig === headSig) {
+              return { status: 'unchanged', signature: headSig };
+            }
+          }
+        }
+      } catch {
+        // Fall through to GET if HEAD fails
+      }
+    }
+
+    const res = await fetch(url, { cache: 'no-cache' });
     if (!res.ok) return { status: 'none' };
     const buf = await res.arrayBuffer();
     const bytes = new Uint8Array(buf);

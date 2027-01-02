@@ -83,7 +83,7 @@ import {
 import {
   carveGeoloCliffEdgeIntoTerrain,
   carveGeoloGorgeIntoTerrain,
-} from '../../three/world/geoloBridge';
+} from '../../three/world/geoloTerrainHelpers';
 import type {
   GeoloCliffLineKind,
   GeoloGorgeMaterial,
@@ -108,7 +108,7 @@ import {
   createDefaultDeformableGroundConfig,
   GROUNDS_JS_DEFAULT_DEPTH,
   type DeformableGroundConfig,
-} from '../../three/world/deformableGroundSystem';
+} from '../../three/world/deformableGroundConfig';
 import {
   createDefaultUnifiedWeatherConfig,
   type UnifiedWeatherConfig,
@@ -260,7 +260,9 @@ import { useStoryPuppetAndSmartSnap } from '../story/stage/useStoryPuppetAndSmar
 import { useStoryRenderExport } from '../story/stage/useStoryRenderExport';
 import { useStorySpeechAndFace } from '../story/stage/useStorySpeechAndFace';
 import { useStoryStageSenseAndPinPath } from '../story/stage/useStoryStageSenseAndPinPath';
-import { StoryWorldCreator } from '../story/StoryWorldCreator';
+const StoryWorldCreator = React.lazy(() =>
+  import('../story/StoryWorldCreator').then((m) => ({ default: m.StoryWorldCreator }))
+);
 import { buildMovieSetWorldMapAndLevel } from '../../utils/world/worldMap';
 import {
   NIGEL_STUDIO_CAMERA,
@@ -6444,17 +6446,19 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
 
           <div className="relative flex-1 min-w-0 min-h-0 flex">
           {worldCreatorMode && (
-            <StoryWorldCreator
-              worlds={storyWorldsMeta.worlds}
-              activeWorldId={storyWorldsMeta.activeWorldId}
-              initialMode={worldCreatorMode}
-              levels={currentProject?.levels ?? []}
-              projectWorldMap={currentProject?.worldMap ?? null}
-              onCommitWorldDraft={handleCommitWorldDraft}
-              onSelectExistingWorld={(worldId) => handleSwitchStoryWorld(worldId)}
-              onDeleteWorld={handleDeleteStoryWorld}
-              onClose={() => setWorldCreatorMode(null)}
-            />
+            <React.Suspense fallback={null}>
+              <StoryWorldCreator
+                worlds={storyWorldsMeta.worlds}
+                activeWorldId={storyWorldsMeta.activeWorldId}
+                initialMode={worldCreatorMode}
+                levels={currentProject?.levels ?? []}
+                projectWorldMap={currentProject?.worldMap ?? null}
+                onCommitWorldDraft={handleCommitWorldDraft}
+                onSelectExistingWorld={(worldId) => handleSwitchStoryWorld(worldId)}
+                onDeleteWorld={handleDeleteStoryWorld}
+                onClose={() => setWorldCreatorMode(null)}
+              />
+            </React.Suspense>
           )}
 
           {/* Gruffalo-style Atmospheric Crossfade Dissolve Curtain */}

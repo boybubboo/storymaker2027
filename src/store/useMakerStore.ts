@@ -4,7 +4,7 @@ import {
   detectBridgesForRoadStroke,
   type BridgePieceKind,
 } from '../utils/terrain/roadBridges';
-import { buildGeoloWaterSidesFeature } from '../three/world/geoloBridge';
+import { buildGeoloWaterSidesFeature } from '../three/world/geoloTerrainHelpers';
 import {
   ActionRegistry,
   buildMedievalDemoVillageLevel,

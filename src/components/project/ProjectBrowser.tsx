@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   Bookmark,
@@ -21,8 +21,6 @@ import type { MakerStore } from '../../store/useMakerStore';
 import type { GameProject } from '../../types/maker';
 import { formatBytes } from '../../utils/vaults/assetVault';
 import { projectToMakerFilename, type CompressedMakerResult } from '../../utils/storage/makerArchive';
-import { AssetVaultModal } from './AssetVaultModal';
-import { PresetsDropdown } from './PresetsDropdown';
 import {
   EMBOSSED_PANEL_CLASS,
   EMBOSSED_TAB_BASE,
@@ -36,7 +34,16 @@ import { PWAInstallButton } from '../ui/PWAInstallButton';
 import { formatRelativeTime, IconBadge, ThemeToggle } from '../ui/MakerUI';
 import { CloudSyncControl } from './CloudSyncControl';
 import { useCloudSync } from './CloudSyncProvider';
-import { SavePresetsModal } from './SavePresetsModal';
+
+const AssetVaultModal = lazy(() =>
+  import('./AssetVaultModal').then((m) => ({ default: m.AssetVaultModal }))
+);
+const PresetsDropdown = lazy(() =>
+  import('./PresetsDropdown').then((m) => ({ default: m.PresetsDropdown }))
+);
+const SavePresetsModal = lazy(() =>
+  import('./SavePresetsModal').then((m) => ({ default: m.SavePresetsModal }))
+);
 
 export const ProjectBrowser: React.FC<{ store: MakerStore }> = ({ store }) => {
   const cloudSync = useCloudSync();
@@ -344,12 +351,16 @@ export const ProjectBrowser: React.FC<{ store: MakerStore }> = ({ store }) => {
           )}
         </section>
 
-        <PresetsDropdown
-          store={store}
-          open={presetsMenuOpen}
-          onClose={() => setPresetsMenuOpen(false)}
-          pos={presetsMenuPos}
-        />
+        {presetsMenuOpen && (
+          <Suspense fallback={null}>
+            <PresetsDropdown
+              store={store}
+              open={presetsMenuOpen}
+              onClose={() => setPresetsMenuOpen(false)}
+              pos={presetsMenuPos}
+            />
+          </Suspense>
+        )}
 
         {/* Quiet Footer */}
         <footer className="shrink-0 flex items-center gap-2 text-xs text-slate-600 dark:text-[#7E9486]">
@@ -632,19 +643,21 @@ export const ProjectBrowser: React.FC<{ store: MakerStore }> = ({ store }) => {
         </div>
       )}
 
-      {store.showingAssetVault && (
-        <AssetVaultModal
-          store={store}
-          onClose={() => store.setShowingAssetVault(false)}
-        />
-      )}
+      <Suspense fallback={null}>
+        {store.showingAssetVault && (
+          <AssetVaultModal
+            store={store}
+            onClose={() => store.setShowingAssetVault(false)}
+          />
+        )}
 
-      {store.showingPresets && (
-        <SavePresetsModal
-          store={store}
-          onClose={() => store.setShowingPresets(false)}
-        />
-      )}
+        {store.showingPresets && (
+          <SavePresetsModal
+            store={store}
+            onClose={() => store.setShowingPresets(false)}
+          />
+        )}
+      </Suspense>
     </div>
   );
 };

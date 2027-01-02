@@ -26,7 +26,7 @@ import {
   type DeformableGroundConfig,
   type DeformableGroundQuality,
   type DeformableGroundSurfaceKind,
-} from '../../../three/world/deformableGroundSystem';
+} from '../../../three/world/deformableGroundConfig';
 import type { MakerStore } from '../../../store/useMakerStore';
 import type {
   StoryLookSettings,

@@ -16,16 +16,23 @@ import {
   Sparkles,
   Sun,
   Trash2,
+  Volume2,
+  VolumeX,
   Wind,
   Zap,
 } from 'lucide-react';
+import { unlockWeatherAudioContext } from '../../../three/world/weatherAudioContext';
 import type { StoryLookSettings } from '../../../types/maker';
 import {
   DEFAULT_SKY_LAYERS,
+  HERO_CLOUD_FORM_OPTIONS,
   WEATHER_SEASON_PRESETS,
+  mapCloudTypeToAllWeatherPatch,
+  type HeroCloudFormId,
   type SkyColorBandStop,
   type UnifiedWeatherConfig,
   type WeatherSeasonId,
+  type WeatherSkyQualityMode,
 } from '../../../types/weatherDirector';
 import {
   CLOUD_CATEGORIES,
@@ -101,7 +108,15 @@ export const StoryRightUnifiedWeatherControls: React.FC<
   const [skyLayersOpen, setSkyLayersOpen] = useState(false);
 
   const activeCloudId = resolveActiveCloudTypeId(look ?? {});
-  const cloudsVisible = (look?.cloudDensity ?? 0.5) > 0.01;
+  const isVolumetricMode =
+    weather.volumetricSkyEnabled !== false && !weather.customSkyLayersEnabled;
+  const effectiveCover = weather.cloudCoverage ?? look?.cloudDensity ?? 0.42;
+  const cloudsVisible =
+    effectiveCover > 0.01 ||
+    (weather.cloudCirrus ?? 0) > 0.02 ||
+    (weather.cloudRipples ?? 0) > 0.02 ||
+    (weather.cloudStratus ?? 0) > 0.02 ||
+    (weather.heroCloudForm && weather.heroCloudForm !== 'none');
   const activeCloudDef = useMemo(
     () => STORY_CLOUD_CATALOG.find((c) => c.id === activeCloudId) ?? STORY_CLOUD_CATALOG[0],
     [activeCloudId]
@@ -177,6 +192,9 @@ export const StoryRightUnifiedWeatherControls: React.FC<
       hailEnabled: false,
       lightningEnabled: false,
       tornadoEnabled: false,
+      squallEnabled: false,
+      stormFrontActive: false,
+      rainbowIntensity: 0,
       fogDensity: 0,
       mistBanks: 0,
     });
@@ -193,6 +211,7 @@ export const StoryRightUnifiedWeatherControls: React.FC<
     onChangeWeather({
       season: 'summer',
       activePresetId: sunnyPreset?.id ?? 'summer_clear',
+      ...(sunnyPreset?.patch ?? {}),
       timeOfDay: sunnyPreset?.patch.timeOfDay ?? 14.5,
       windStrength: sunnyPreset?.patch.windStrength ?? 0.12,
       rainEnabled: false,
@@ -200,6 +219,10 @@ export const StoryRightUnifiedWeatherControls: React.FC<
       hailEnabled: false,
       lightningEnabled: false,
       tornadoEnabled: false,
+      squallEnabled: false,
+      stormFrontActive: false,
+      rainbowIntensity: 0,
+      heroCloudForm: 'none',
       fogDensity: 0,
       mistBanks: 0,
       customSkyLayersEnabled: false,
@@ -226,6 +249,8 @@ export const StoryRightUnifiedWeatherControls: React.FC<
       weather.hailEnabled ||
       weather.lightningEnabled ||
       weather.tornadoEnabled ||
+      weather.squallEnabled ||
+      weather.stormFrontActive ||
       weather.fogDensity > 0.02 ||
       weather.mistBanks > 0.02
   );
@@ -336,24 +361,62 @@ export const StoryRightUnifiedWeatherControls: React.FC<
     <div className="space-y-2.5">
       {/* 1. MACRO: SEASON SELECTOR */}
       <div className="p-2.5 rounded-xl bg-[#D1E2CE]/70 dark:bg-[#0F1C14] border border-[#365B43] space-y-2">
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-[10.5px] font-black uppercase tracking-wider text-slate-800 dark:text-[#E5ECE6]">
+        <div className="flex items-center justify-between gap-1.5">
+          <span className="text-[10.5px] font-black uppercase tracking-wider text-slate-800 dark:text-[#E5ECE6] truncate">
             1 · Season &amp; Preset
           </span>
-          <button
-            type="button"
-            onClick={handleClearToSunny}
-            title="Clear all weather effects and return to a bright sunny day"
-            className={`px-2 py-0.5 rounded-md border inline-flex items-center gap-1 text-[9.5px] font-black transition-all ${
-              isAlreadySunny
-                ? 'bg-[#DEC37E] border-[#856A28] text-[#171C18]'
-                : 'bg-[#E6F0E4] dark:bg-[#15251B] border-[#365B43] text-slate-800 dark:text-[#DEC37E] hover:border-[#DEC37E]'
-            }`}
-          >
-            <Sun size={10} />
-            <span>{isAlreadySunny ? 'Sunny' : 'Reset to Sunny'}</span>
-          </button>
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                const next = !weather.weatherSoundEnabled;
+                if (next) {
+                  unlockWeatherAudioContext();
+                }
+                onChangeWeather({ weatherSoundEnabled: next });
+              }}
+              title="Procedural spatial weather sound (rain, wind gusts, thunder & canopy shelter muffling)"
+              className={`px-2 py-0.5 rounded-md border inline-flex items-center gap-1 text-[9.5px] font-black transition-all ${
+                weather.weatherSoundEnabled
+                  ? 'bg-[#2BB673] border-[#208A56] text-[#0D1A12]'
+                  : 'bg-[#E6F0E4] dark:bg-[#15251B] border-[#365B43] text-slate-700 dark:text-[#BFD4C5] hover:border-[#DEC37E]'
+              }`}
+            >
+              {weather.weatherSoundEnabled ? <Volume2 size={10} /> : <VolumeX size={10} />}
+              <span>Sound</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleClearToSunny}
+              title="Clear all weather effects and return to a bright sunny day"
+              className={`px-2 py-0.5 rounded-md border inline-flex items-center gap-1 text-[9.5px] font-black transition-all ${
+                isAlreadySunny
+                  ? 'bg-[#DEC37E] border-[#856A28] text-[#171C18]'
+                  : 'bg-[#E6F0E4] dark:bg-[#15251B] border-[#365B43] text-slate-800 dark:text-[#DEC37E] hover:border-[#DEC37E]'
+              }`}
+            >
+              <Sun size={10} />
+              <span>{isAlreadySunny ? 'Sunny' : 'Reset to Sunny'}</span>
+            </button>
+          </div>
         </div>
+
+        {weather.weatherSoundEnabled && (
+          <div className="px-2 py-1.5 rounded-lg bg-[#E6F0E4]/90 dark:bg-[#132018] border border-[#2BB673]/50">
+            <SliderNumericPair
+              label="Weather Ambience Volume"
+              value={Math.round((weather.weatherSoundVolume ?? 0.65) * 100)}
+              min={0}
+              max={100}
+              step={5}
+              unit="%"
+              onChange={(v) => {
+                unlockWeatherAudioContext();
+                onChangeWeather({ weatherSoundVolume: v / 100 });
+              }}
+            />
+          </div>
+        )}
 
         <div className="grid grid-cols-4 gap-1">
           {SEASONS.map(({ id, label, Icon, accent }) => {
@@ -395,12 +458,12 @@ export const StoryRightUnifiedWeatherControls: React.FC<
         </div>
       </div>
 
-      {/* 2. CLOUDS: PIXAR + 15 METEOROLOGICAL FORMATIONS */}
+      {/* 2. CLOUDS: VOLUMETRIC 3D CLOUDSCAPE + 16 METEOROLOGICAL & PIXAR FORMATIONS */}
       <div className="p-2.5 rounded-xl bg-[#D1E2CE]/70 dark:bg-[#0F1C14] border border-[#365B43] space-y-2">
         <div className="flex items-center justify-between gap-2">
           <span className="text-[10.5px] font-black uppercase tracking-wider text-slate-800 dark:text-[#E5ECE6] inline-flex items-center gap-1.5">
             <Cloud size={12} className="text-[#7DD3FC]" />
-            <span>2 · Clouds</span>
+            <span>2 · 3D Clouds &amp; Sky</span>
           </span>
           <div className="flex items-center gap-1.5 min-w-0">
             <span className="text-[9.5px] font-bold text-slate-600 dark:text-[#BFD4C5] truncate max-w-[110px]">
@@ -409,13 +472,21 @@ export const StoryRightUnifiedWeatherControls: React.FC<
             {cloudsVisible && (
               <button
                 type="button"
-                onClick={() =>
+                onClick={() => {
                   onUpdateLook({
                     cloudDensity: 0,
                     stormClouds: false,
                     stormIntensity: 0,
-                  })
-                }
+                  });
+                  onChangeWeather({
+                    cloudCoverage: 0,
+                    cloudCirrus: 0,
+                    cloudRipples: 0,
+                    cloudStratus: 0,
+                    cloudShelf: 0,
+                    heroCloudForm: 'none',
+                  });
+                }}
                 title="Clear all clouds from the sky"
                 className="px-1.5 py-0.5 rounded-md border border-[#365B43] bg-[#E6F0E4] dark:bg-[#15251B] text-[9px] font-black text-slate-700 dark:text-[#DEC37E] hover:border-[#DEC37E] transition-colors shrink-0"
               >
@@ -423,6 +494,72 @@ export const StoryRightUnifiedWeatherControls: React.FC<
               </button>
             )}
           </div>
+        </div>
+
+        {/* Sky Engine & Animation Performance Bar */}
+        <div className="flex items-center justify-between gap-1.5">
+          <div className="grid grid-cols-2 gap-1 flex-1">
+            <button
+              type="button"
+              onClick={() =>
+                onChangeWeather({ volumetricSkyEnabled: true, customSkyLayersEnabled: false })
+              }
+              className={`py-1 px-1.5 rounded-md border text-[9px] font-black transition-all ${
+                isVolumetricMode
+                  ? 'bg-[#2BB673] border-[#208A56] text-[#0D1A12]'
+                  : 'bg-[#E6F0E4] dark:bg-[#15251B] border-[#365B43]/70 text-slate-700 dark:text-[#9CB0A3]'
+              }`}
+              title="AllWeatherJS raymarched 3D volumetric sky & layered clouds (auto-falls back on WebGL2)"
+            >
+              3D Volumetric
+            </button>
+            <button
+              type="button"
+              onClick={() => onChangeWeather({ volumetricSkyEnabled: false })}
+              className={`py-1 px-1.5 rounded-md border text-[9px] font-black transition-all ${
+                !isVolumetricMode
+                  ? 'bg-[#DEC37E] border-[#856A28] text-[#171C18]'
+                  : 'bg-[#E6F0E4] dark:bg-[#15251B] border-[#365B43]/70 text-slate-700 dark:text-[#9CB0A3]'
+              }`}
+              title="Stylized painted gradient skydome"
+            >
+              Painted Sky
+            </button>
+          </div>
+          {isVolumetricMode && (
+            <div className="flex items-center gap-0.5 bg-[#E6F0E4]/80 dark:bg-[#132018] p-0.5 rounded-md border border-[#365B43]/70">
+              {(
+                [
+                  { id: 'auto', label: 'Auto' },
+                  { id: 'low', label: 'Fast' },
+                  { id: 'high', label: 'Cine' },
+                ] as Array<{ id: WeatherSkyQualityMode; label: string }>
+              ).map((q) => {
+                const active = (weather.skyQuality ?? 'auto') === q.id;
+                return (
+                  <button
+                    key={q.id}
+                    type="button"
+                    onClick={() => onChangeWeather({ skyQuality: q.id })}
+                    title={
+                      q.id === 'auto'
+                        ? 'Auto: fast while animating/posing, sharper at rest, high on render'
+                        : q.id === 'low'
+                        ? 'Fast: lightest GPU cost while animating'
+                        : 'Cinema: maximum volumetric cloud detail'
+                    }
+                    className={`px-1.5 py-0.5 rounded text-[8.5px] font-black transition-colors ${
+                      active
+                        ? 'bg-[#DEC37E] text-[#171C18]'
+                        : 'text-slate-600 dark:text-[#9CB0A3] hover:text-white'
+                    }`}
+                  >
+                    {q.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* Altitude / Style Category Filter Pills */}
@@ -460,7 +597,12 @@ export const StoryRightUnifiedWeatherControls: React.FC<
                 key={cloud.id}
                 type="button"
                 title={`${cloud.label} — ${cloud.subtitle} (${cloud.altitudeTag})`}
-                onClick={() => onUpdateLook({ skyDomeEnabled: true, ...cloud.patch })}
+                onClick={() => {
+                  onUpdateLook({ skyDomeEnabled: true, ...cloud.patch });
+                  onChangeWeather({
+                    ...mapCloudTypeToAllWeatherPatch(cloud.id),
+                  });
+                }}
                 className={`p-1 rounded-lg border-2 text-left flex flex-col gap-1 transition-all group ${
                   isSelected
                     ? 'bg-[#DEC37E]/25 border-[#DEC37E] shadow-[0_0_8px_rgba(222,195,126,0.28)]'
@@ -483,27 +625,43 @@ export const StoryRightUnifiedWeatherControls: React.FC<
           })}
         </div>
 
-        {/* Quick Cover & Altitude Tuning + Collapsible Shape & Lighting Sculpting */}
+        {/* Quick Cover & Puff/Altitude Tuning + Contextual 3D Volumetric Sculptor */}
         {look && (
           <div className="pt-1.5 border-t border-[#365B43]/50 space-y-2">
             <div className="grid grid-cols-2 gap-2">
               <SliderNumericPair
                 label="Cover"
-                value={Math.round((look.cloudDensity ?? 0.5) * 100)}
+                value={Math.round(effectiveCover * 100)}
                 min={0}
                 max={100}
                 step={2}
                 unit="%"
-                onChange={(v) => onUpdateLook({ skyDomeEnabled: true, cloudDensity: v / 100 })}
+                onChange={(v) => {
+                  const norm = v / 100;
+                  onUpdateLook({ skyDomeEnabled: true, cloudDensity: norm });
+                  onChangeWeather({ cloudCoverage: norm });
+                }}
               />
-              <SliderNumericPair
-                label="Altitude"
-                value={Math.round(look.cloudHeight ?? 0)}
-                min={-15}
-                max={45}
-                step={1}
-                onChange={(v) => onUpdateLook({ skyDomeEnabled: true, cloudHeight: v })}
-              />
+              {isVolumetricMode ? (
+                <SliderNumericPair
+                  label="Puff Height"
+                  value={Math.round((weather.cloudDevelopment ?? 0.48) * 100)}
+                  min={0}
+                  max={100}
+                  step={2}
+                  unit="%"
+                  onChange={(v) => onChangeWeather({ cloudDevelopment: v / 100 })}
+                />
+              ) : (
+                <SliderNumericPair
+                  label="Altitude"
+                  value={Math.round(look.cloudHeight ?? 0)}
+                  min={-15}
+                  max={45}
+                  step={1}
+                  onChange={(v) => onUpdateLook({ skyDomeEnabled: true, cloudHeight: v })}
+                />
+              )}
             </div>
 
             <div className="rounded-lg bg-[#E6F0E4]/80 dark:bg-[#132018] border border-[#365B43]/75 overflow-hidden">
@@ -514,15 +672,240 @@ export const StoryRightUnifiedWeatherControls: React.FC<
               >
                 <span className="inline-flex items-center gap-1.5">
                   <SlidersHorizontal size={11} className="text-[#DEC37E]" />
-                  <span>Shape &amp; Lighting</span>
+                  <span>
+                    {isVolumetricMode
+                      ? '3D Layers, Hero Form & Shadows'
+                      : 'Painted Dome Shape & Light'}
+                  </span>
                 </span>
                 <span className="inline-flex items-center gap-1 text-[9px] font-bold text-slate-600 dark:text-[#9CB0A3] normal-case tracking-normal">
-                  <span>{(look.cloudSunRays ?? 0) > 0.05 ? 'Rays On' : 'Tune'}</span>
+                  <span>
+                    {isVolumetricMode
+                      ? weather.heroCloudForm && weather.heroCloudForm !== 'none'
+                        ? weather.heroCloudForm
+                        : 'Sculpt'
+                      : (look.cloudSunRays ?? 0) > 0.05
+                      ? 'Rays On'
+                      : 'Tune'}
+                  </span>
                   {cloudTuneOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
                 </span>
               </button>
 
-              {cloudTuneOpen && (
+              {cloudTuneOpen && isVolumetricMode && (
+                <div className="px-2 pb-2.5 pt-2 space-y-2.5 border-t border-[#365B43]/50">
+                  {/* 3-Altitude Volumetric Layers */}
+                  <div className="space-y-1.5">
+                    <div className="text-[8.5px] font-black uppercase tracking-wider text-emerald-900 dark:text-[#DEC37E]">
+                      3-Altitude Cloud Layers
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <SliderNumericPair
+                        label="High Cirrus"
+                        value={Math.round((weather.cloudCirrus ?? 0.22) * 100)}
+                        min={0}
+                        max={100}
+                        step={2}
+                        unit="%"
+                        onChange={(v) => onChangeWeather({ cloudCirrus: v / 100 })}
+                      />
+                      <SliderNumericPair
+                        label="Mid Ripples"
+                        value={Math.round((weather.cloudRipples ?? 0.14) * 100)}
+                        min={0}
+                        max={100}
+                        step={2}
+                        unit="%"
+                        onChange={(v) => onChangeWeather({ cloudRipples: v / 100 })}
+                      />
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <SliderNumericPair
+                        label="Stratus Veil"
+                        value={Math.round((weather.cloudStratus ?? 0) * 100)}
+                        min={0}
+                        max={100}
+                        step={2}
+                        unit="%"
+                        onChange={(v) => onChangeWeather({ cloudStratus: v / 100 })}
+                      />
+                      <SliderNumericPair
+                        label="Storm Shelf"
+                        value={Math.round((weather.cloudShelf ?? 0) * 100)}
+                        min={0}
+                        max={100}
+                        step={2}
+                        unit="%"
+                        onChange={(v) => onChangeWeather({ cloudShelf: v / 100 })}
+                      />
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <SliderNumericPair
+                        label="Cloud Streets"
+                        value={Math.round((weather.cloudStreets ?? 0.28) * 100)}
+                        min={0}
+                        max={100}
+                        step={2}
+                        unit="%"
+                        onChange={(v) => onChangeWeather({ cloudStreets: v / 100 })}
+                      />
+                      <SliderNumericPair
+                        label="Vertical Depth"
+                        value={Number((weather.cloudVerticalScale ?? 1.25).toFixed(2))}
+                        min={1.0}
+                        max={3.0}
+                        step={0.05}
+                        unit="×"
+                        onChange={(v) => onChangeWeather({ cloudVerticalScale: v })}
+                      />
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <SliderNumericPair
+                        label="Spacing"
+                        value={Math.round(weather.cloudSpacing ?? 460)}
+                        min={180}
+                        max={1200}
+                        step={20}
+                        unit="m"
+                        onChange={(v) => onChangeWeather({ cloudSpacing: v })}
+                      />
+                      <SliderNumericPair
+                        label="Air Haze"
+                        value={Number((weather.skyTurbidity ?? 2.6).toFixed(1))}
+                        min={1.0}
+                        max={8.5}
+                        step={0.5}
+                        onChange={(v) => onChangeWeather({ skyTurbidity: v })}
+                      />
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <SliderNumericPair
+                        label="Storm Green"
+                        value={Math.round((weather.cloudGreenCast ?? 0) * 100)}
+                        min={0}
+                        max={100}
+                        step={4}
+                        unit="%"
+                        onChange={(v) => onChangeWeather({ cloudGreenCast: v / 100 })}
+                      />
+                      <SliderNumericPair
+                        label="Rainbow"
+                        value={Math.round((weather.rainbowIntensity ?? 0) * 100)}
+                        min={0}
+                        max={100}
+                        step={5}
+                        unit="%"
+                        onChange={(v) => onChangeWeather({ rainbowIntensity: v / 100 })}
+                      />
+                    </div>
+                    <label className="flex items-center justify-between gap-2 pt-0.5 text-[10px] font-extrabold text-slate-800 dark:text-[#CBE0D2] cursor-pointer">
+                      <span>Live Cloud Shadows on Glade</span>
+                      <input
+                        type="checkbox"
+                        checked={weather.cloudShadowsEnabled !== false}
+                        onChange={(e) =>
+                          onChangeWeather({ cloudShadowsEnabled: e.target.checked })
+                        }
+                        className="accent-[#2BB673]"
+                      />
+                    </label>
+                    <div
+                      className="pt-1"
+                      title="Multi-pass R2 cloud refinement averaged during Cinema Renders for silky, grain-free volumetric clouds without slowing down live animation"
+                    >
+                      <SliderNumericPair
+                        label="Cinema Multi-Pass Refine"
+                        value={Math.round(weather.cloudCinemaSettlePasses ?? 12)}
+                        min={0}
+                        max={32}
+                        step={4}
+                        unit="×"
+                        onChange={(v) => onChangeWeather({ cloudCinemaSettlePasses: v })}
+                      />
+                    </div>
+                  </div>
+
+                  {/* On-Demand 3D Hero Cloud Volume */}
+                  <div className="pt-2 border-t border-[#365B43]/50 space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[8.5px] font-black uppercase tracking-wider text-emerald-900 dark:text-[#DEC37E]">
+                        3D Hero Cloud Sculpture
+                      </span>
+                      {(weather.heroCloudForm ?? 'none') !== 'none' && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onChangeWeather({
+                              heroCloudLighting:
+                                weather.heroCloudLighting === 'neural' ? 'analytic' : 'neural',
+                            })
+                          }
+                          title="Switch between fast analytic indirect lighting and neural multi-scatter lighting for the hero 3D cloud"
+                          className="px-1.5 py-0.5 rounded bg-[#D1E2CE] dark:bg-[#192B20] border border-[#365B43] text-[8.5px] font-black text-slate-800 dark:text-[#DEC37E]"
+                        >
+                          Light: {weather.heroCloudLighting === 'neural' ? 'Neural' : 'Analytic'}
+                        </button>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-3 gap-1">
+                      {HERO_CLOUD_FORM_OPTIONS.map((opt) => {
+                        const active = (weather.heroCloudForm ?? 'none') === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            title={opt.blurb}
+                            onClick={() =>
+                              onChangeWeather({ heroCloudForm: opt.id as HeroCloudFormId })
+                            }
+                            className={`py-1 px-1 rounded-md border text-[8.5px] font-black truncate transition-all ${
+                              active
+                                ? 'bg-[#DEC37E] border-[#856A28] text-[#171C18]'
+                                : 'bg-[#D1E2CE]/60 dark:bg-[#0F1C14] border-[#365B43]/70 text-slate-700 dark:text-[#BFD4C5] hover:border-[#DEC37E]/70'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {(weather.heroCloudForm ?? 'none') !== 'none' && (
+                      <div className="space-y-1.5 pt-1">
+                        <SliderNumericPair
+                          label="Hero Bearing"
+                          value={Math.round(weather.heroCloudBearingDeg ?? 18)}
+                          min={-180}
+                          max={180}
+                          step={4}
+                          unit="°"
+                          onChange={(v) => onChangeWeather({ heroCloudBearingDeg: v })}
+                        />
+                        <div className="grid grid-cols-2 gap-2">
+                          <SliderNumericPair
+                            label="Density"
+                            value={Number((weather.heroCloudDensity ?? 1.25).toFixed(2))}
+                            min={0.3}
+                            max={2.6}
+                            step={0.05}
+                            onChange={(v) => onChangeWeather({ heroCloudDensity: v })}
+                          />
+                          <SliderNumericPair
+                            label="Scale"
+                            value={Number((weather.heroCloudScale ?? 1.0).toFixed(2))}
+                            min={0.5}
+                            max={1.9}
+                            step={0.05}
+                            unit="×"
+                            onChange={(v) => onChangeWeather({ heroCloudScale: v })}
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {cloudTuneOpen && !isVolumetricMode && (
                 <div className="px-2 pb-2 pt-1.5 space-y-2 border-t border-[#365B43]/50">
                   {/* One-click cinematic lighting look + Reset */}
                   <div className="flex items-center gap-1.5">
@@ -867,7 +1250,7 @@ export const StoryRightUnifiedWeatherControls: React.FC<
                 unit="%"
                 onChange={(v) => onChangeWeather({ rainVariation: v / 100 })}
               />
-              <div className="pt-0.5">
+              <div className="pt-0.5 space-y-1">
                 <label className="flex items-center gap-1.5 text-[10px] font-bold text-slate-800 dark:text-[#CBE0D2] cursor-pointer">
                   <input
                     type="checkbox"
@@ -877,6 +1260,59 @@ export const StoryRightUnifiedWeatherControls: React.FC<
                   />
                   <span>Auto Ground Puddles &amp; Wetness</span>
                 </label>
+                <label
+                  className="flex items-center gap-1.5 text-[10px] font-bold text-slate-800 dark:text-[#CBE0D2] cursor-pointer"
+                  title="Raindrops stop on Nigel & Tiny's head, shoulders, and umbrella, kicking up micro-splashes, glistening drips, and a subtle damp coat sheen"
+                >
+                  <input
+                    type="checkbox"
+                    checked={Boolean(weather.rainCharacterDrips)}
+                    onChange={(e) => onChangeWeather({ rainCharacterDrips: e.target.checked })}
+                    className="accent-[#2BB673]"
+                  />
+                  <span>Character Rain Impacts &amp; Drips</span>
+                </label>
+                {weather.rainCharacterDrips && (
+                  <div className="pl-4 pt-0.5 pb-1">
+                    <SliderNumericPair
+                      label="Impact &amp; Drip Strength"
+                      value={Math.round((weather.rainCharacterIntensity ?? 0.65) * 100)}
+                      min={0}
+                      max={100}
+                      step={5}
+                      unit="%"
+                      onChange={(v) => onChangeWeather({ rainCharacterIntensity: v / 100 })}
+                    />
+                  </div>
+                )}
+                <label
+                  className="flex items-center gap-1.5 text-[10px] font-bold text-slate-800 dark:text-[#CBE0D2] cursor-pointer"
+                  title="Stops rain, snow & hail beneath glade tree canopies and overhanging roofs, and softly muffles weather audio with canopy drips"
+                >
+                  <input
+                    type="checkbox"
+                    checked={weather.rainShelterEnabled !== false}
+                    onChange={(e) => onChangeWeather({ rainShelterEnabled: e.target.checked })}
+                    className="accent-[#2BB673]"
+                  />
+                  <span>Tree Canopy &amp; Roof Shelter</span>
+                </label>
+                {weather.rainShelterEnabled !== false && (
+                  <label
+                    className="flex items-center gap-1.5 pl-4 text-[10px] font-bold text-slate-700 dark:text-[#9CB0A3] cursor-pointer"
+                    title="Creates a personal rain/hail shelter canopy over active characters (like Nigel's umbrella)"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={Boolean(weather.umbrellaShelterEnabled)}
+                      onChange={(e) =>
+                        onChangeWeather({ umbrellaShelterEnabled: e.target.checked })
+                      }
+                      className="accent-[#2BB673]"
+                    />
+                    <span>Character Umbrella Shelter</span>
+                  </label>
+                )}
               </div>
             </>
           )}
@@ -1084,7 +1520,7 @@ export const StoryRightUnifiedWeatherControls: React.FC<
             <>
               <span className="text-[10.5px] font-black text-slate-900 dark:text-white inline-flex items-center gap-1.5">
                 <Wind size={13} className="text-[#5EEAD4]" />
-                <span>Unified Wind (Sky, Trees, Grass &amp; Precip)</span>
+                <span>Unified Wind, Squall &amp; Storm Front</span>
               </span>
               <SliderNumericPair
                 label="Wind Strength"
@@ -1113,6 +1549,50 @@ export const StoryRightUnifiedWeatherControls: React.FC<
                 unit="%"
                 onChange={(v) => onChangeWeather({ windGustiness: v / 100 })}
               />
+              <label className="flex items-center justify-between gap-2 pt-1 border-t border-[#365B43]/40 text-[10px] font-extrabold text-slate-800 dark:text-[#CBE0D2] cursor-pointer">
+                <span>Windborne Squall (Leaves / Petals / Spray)</span>
+                <input
+                  type="checkbox"
+                  checked={Boolean(weather.squallEnabled)}
+                  onChange={(e) => onChangeWeather({ squallEnabled: e.target.checked })}
+                  className="accent-[#2BB673]"
+                />
+              </label>
+              <div className="pt-1 border-t border-[#365B43]/40 space-y-1.5">
+                <SliderNumericPair
+                  label="Passing Storm Front Duration"
+                  value={Math.round(weather.stormFrontDurationSec ?? 65)}
+                  min={30}
+                  max={180}
+                  step={5}
+                  unit="s"
+                  onChange={(v) => onChangeWeather({ stormFrontDurationSec: v })}
+                />
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChangeWeather({
+                        stormFrontActive: true,
+                        stormFrontNonce: (weather.stormFrontNonce ?? 0) + 1,
+                        squallEnabled: true,
+                      })
+                    }
+                    className="flex-1 py-1.5 px-2.5 rounded-lg bg-[#2BB673] hover:bg-[#34C982] text-[#0D1A12] border border-[#208A56] text-[10px] font-black"
+                  >
+                    {weather.stormFrontActive ? 'Replay Passing Storm Front' : 'Play Passing Storm Front'}
+                  </button>
+                  {weather.stormFrontActive && (
+                    <button
+                      type="button"
+                      onClick={() => onChangeWeather({ stormFrontActive: false })}
+                      className="px-2 py-1.5 rounded-lg bg-[#DCE3DA] dark:bg-[#1D2D23] border border-[#365B43] text-[10px] font-black text-slate-800 dark:text-[#DEC37E]"
+                    >
+                      Stop
+                    </button>
+                  )}
+                </div>
+              </div>
             </>
           )}
 
@@ -1121,7 +1601,7 @@ export const StoryRightUnifiedWeatherControls: React.FC<
               <div className="flex items-center justify-between">
                 <span className="text-[10.5px] font-black text-slate-900 dark:text-white inline-flex items-center gap-1.5">
                   <Zap size={13} className="text-[#FDE047]" />
-                  <span>AllWeatherJS Forked Lightning</span>
+                  <span>Cloud-Lit Forked Lightning</span>
                 </span>
                 <button
                   type="button"

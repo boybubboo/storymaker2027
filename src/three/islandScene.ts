@@ -86,9 +86,25 @@ import {
 import {
   buildSurfaceVinesGroup,
 } from './foliage/surfaceVinesBuilder';
-import {
-  buildGeoloFeaturesGroup,
-} from './world/geoloBridge';
+type GeoloBridgeModule = typeof import('./world/geoloBridge');
+let cachedGeoloBridgeModule: GeoloBridgeModule | null = null;
+let pendingGeoloBridgeModule: Promise<GeoloBridgeModule> | null = null;
+function loadGeoloBridgeModule(): Promise<GeoloBridgeModule> {
+  if (cachedGeoloBridgeModule) return Promise.resolve(cachedGeoloBridgeModule);
+  if (!pendingGeoloBridgeModule) {
+    pendingGeoloBridgeModule = import('./world/geoloBridge').then(
+      (mod) => {
+        cachedGeoloBridgeModule = mod;
+        return mod;
+      },
+      (err) => {
+        pendingGeoloBridgeModule = null;
+        throw err;
+      }
+    );
+  }
+  return pendingGeoloBridgeModule;
+}
 import {
   applyScatterMaterialOverrideToObject,
   computeScatterOverrideSignature,
@@ -807,12 +823,38 @@ export function buildIslandMesh(
 
   // GeoloJS procedural gorges, riverbanks, cliff-lines, landforms, slate, soil & stone scatters
   // Added after applyBotwStyleToObject so native WebGPU node materials stay intact.
+  // Loaded dynamically only when a terrain actually contains GeoloJS features.
   const geoloContainer = new THREE.Group();
   geoloContainer.name = 'GeoloFeaturesContainer';
   geoloContainer.userData.isGeoloFeature = true;
-  if (terrain.geoloFeatures && terrain.geoloFeatures.length > 0) {
-    geoloContainer.add(buildGeoloFeaturesGroup(terrain));
-  }
+  let geoloSyncSeq = 0;
+  const syncGeoloFeatures = (nextTerrain: TerrainData | undefined) => {
+    const seq = ++geoloSyncSeq;
+    if (geoloContainer.children.length > 0) {
+      disposeObject3D(geoloContainer);
+      geoloContainer.clear();
+    }
+    if (!nextTerrain?.geoloFeatures || nextTerrain.geoloFeatures.length === 0) {
+      return;
+    }
+    if (cachedGeoloBridgeModule) {
+      geoloContainer.add(cachedGeoloBridgeModule.buildGeoloFeaturesGroup(nextTerrain));
+      return;
+    }
+    void loadGeoloBridgeModule()
+      .then((mod) => {
+        if (seq !== geoloSyncSeq || deferSignal?.aborted) return;
+        if (geoloContainer.children.length > 0) {
+          disposeObject3D(geoloContainer);
+          geoloContainer.clear();
+        }
+        geoloContainer.add(mod.buildGeoloFeaturesGroup(nextTerrain));
+      })
+      .catch(() => {
+        // Ignore deferred GeoloJS load errors
+      });
+  };
+  syncGeoloFeatures(terrain);
   islandGroup.add(geoloContainer);
 
   const choppableTrees: ChoppableTreeHandle[] = [];
@@ -1364,13 +1406,7 @@ export function buildIslandMesh(
       }
     },
     updateGeoloFeaturesInPlace: (nextTerrain) => {
-      if (geoloContainer.children.length > 0) {
-        disposeObject3D(geoloContainer);
-        geoloContainer.clear();
-      }
-      if (nextTerrain?.geoloFeatures && nextTerrain.geoloFeatures.length > 0) {
-        geoloContainer.add(buildGeoloFeaturesGroup(nextTerrain));
-      }
+      syncGeoloFeatures(nextTerrain);
     },
     updateWaterfallsInPlace: (nextTerrain) => {
       if (userWaterfallsContainer.children.length > 0) {

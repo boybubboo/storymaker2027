@@ -56,7 +56,7 @@ import type {
   StoryMirrorSideScope,
 } from '../../../three/story/storyMarionetteRig';
 import type { ShaftHandlePart } from '../../../three/story/storyVolumetricLight';
-import type { DeformableGroundConfig } from '../../../three/world/deformableGroundSystem';
+import type { DeformableGroundConfig } from '../../../three/world/deformableGroundConfig';
 import type { SceneryPreviewMode } from '../../../three/world/sceneryStrokePreview';
 import type { AnchorBoneBinding } from '../springBones/SpringBoneManager';
 import type { StoryAnimPreviewState } from '../rightPanel/StoryAnimationImportInspector';
