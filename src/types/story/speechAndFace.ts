@@ -85,6 +85,31 @@ export interface StoryPbrChannelGrade {
   contrast?: number; // -1..1
   hueDeg?: number; // -180..180
   saturation?: number; // -1..1
+  /** Direct material-level strength/amount multiplier (normalScale, bumpScale, aoMapIntensity, emissiveIntensity, roughness, metalness, alpha). Default 1. */
+  strength?: number;
+}
+
+/** Compact painted subsurface translucency config stored per character (sparse vertex indices -> 0..255). */
+export interface StorySssPaintSettings {
+  enabled: boolean;
+  /** Backlit translucency strength multiplier (0..2.5, default 1.25). */
+  strength: number;
+  /** Translucency scatter color hex (e.g. '#FF7442' warm ear coral). */
+  tint?: string;
+  /** Sparse quantized vertex mask per mesh key: flat [vertexIndex, byte0to255, ...] pairs. */
+  masks: Record<string, number[]>;
+}
+
+/** Active live 3D SSS brush painting session driven by the bottom viewport paint dock. */
+export interface StorySssPaintSession {
+  itemId: string;
+  mode: 'paint' | 'soften' | 'erase';
+  /** Brush radius in meters (0.003..0.35). */
+  radius: number;
+  /** Mirror strokes across the mesh's local X axis (great for painting both ears at once). */
+  symmetry: boolean;
+  /** Show the bright orange painted-area indicator directly on the character mesh. */
+  showMask: boolean;
 }
 
 export interface StoryPbrChannelPreview {

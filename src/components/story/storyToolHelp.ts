@@ -16,6 +16,8 @@ export type StoryHelpId =
   | 'viewHead'
   | 'viewLock'
   | 'focusSelected'
+  | 'goStudioHome'
+  | 'setStudioHome'
   | 'addCamera'
   | 'cameraSwitcher'
   | 'worldBridge'
@@ -295,6 +297,22 @@ export const STORY_TOOL_HELP: Record<StoryHelpId, ToolHelpEntry> = {
       'Re-centers the camera smoothly on whatever character, prop, or light you have selected (or stage center if nothing is selected).',
     tip: 'Handy whenever you lose track of a prop after zooming out.',
     accent: 'sky',
+  },
+  goStudioHome: {
+    title: 'Go to Studio Home',
+    tag: 'Navigation',
+    summary:
+      'Returns the viewport straight to your saved Studio Orbit Home framing whenever you push it.',
+    tip: 'Frame your favorite overview in Studio Orbit, click Set Home once, and jump back from anywhere.',
+    accent: 'gold',
+  },
+  setStudioHome: {
+    title: 'Set Studio Orbit Home',
+    tag: 'Navigation',
+    summary:
+      'Saves your current Studio Orbit framing as the Home location (available only while Studio Orbit is active).',
+    tip: 'Push the Home button anytime to snap right back to this exact framing.',
+    accent: 'gold',
   },
   addCamera: {
     title: 'Add Story Camera',

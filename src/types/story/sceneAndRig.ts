@@ -8,6 +8,7 @@ import type {
   StoryLipSyncProfile,
   StoryPbrChannelGrade,
   StoryPbrChannelId,
+  StorySssPaintSettings,
   StorySpeechTrackClip,
   StoryVoiceTake,
 } from './speechAndFace';
@@ -368,6 +369,8 @@ export interface StorySceneItem {
   opacity?: number;
   pbrChannelGrades?: Partial<Record<StoryPbrChannelId, StoryPbrChannelGrade>>;
   pbrMaterialGrades?: Record<string, Partial<Record<StoryPbrChannelId, StoryPbrChannelGrade>>>;
+  /** Painted backlit subsurface translucency (e.g. ears, snout, fingers) stored sparsely per mesh vertex. */
+  sssPaint?: StorySssPaintSettings;
   /** Parenting / Attach To (default / fallback when no timeline attachmentKeys exist) */
   parentItemId?: string | null;
   attachJoint?: StoryAttachJoint;

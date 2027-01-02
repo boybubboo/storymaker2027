@@ -1254,46 +1254,63 @@ export function createScatterBuildPlan(
       choppableTrees.push(handle);
     }
 
-    // Pool all naturalOrchard apples & stems from this forest batch into 2 shared InstancedMeshes
+    // Partition pooled naturalOrchard apples & stems into 24m spatial sectors so Three.js frustum-culls off-screen sectors
     const pooledOrchardHandles = choppableTrees.filter(
       (h) => Boolean((h as ChoppableTreeHandle & { __pendingBaseMat?: THREE.Matrix4 }).__pendingBaseMat)
     );
     if (pooledOrchardHandles.length > 0) {
       ensureSharedOrchardAssets();
-      let totalApples = 0;
+      const SECTOR_SIZE = 24;
+      const sectorMap = new Map<string, ChoppableTreeHandle[]>();
       for (const h of pooledOrchardHandles) {
-        totalApples += h.fruitInstanceRange!.count;
+        const key = `${Math.floor(h.x / SECTOR_SIZE)}_${Math.floor(h.z / SECTOR_SIZE)}`;
+        let list = sectorMap.get(key);
+        if (!list) {
+          list = [];
+          sectorMap.set(key, list);
+        }
+        list.push(h);
       }
-      const pooledAppleIm = new THREE.InstancedMesh(sharedAppleGeo!, sharedAppleMat!, totalApples);
-      const pooledStemIm = new THREE.InstancedMesh(sharedStemGeo!, sharedStemMat!, totalApples);
-      pooledAppleIm.name = 'CanopyForestOrchardApples';
-      pooledStemIm.name = 'CanopyForestOrchardAppleStems';
-      pooledAppleIm.castShadow = false;
-      pooledAppleIm.userData.noVertexPaint = true;
-      pooledStemIm.userData.noVertexPaint = true;
 
       const tmpWorld = new THREE.Matrix4();
-      let cursor = 0;
-      for (const h of pooledOrchardHandles) {
-        const range = h.fruitInstanceRange!;
-        const baseMat = (h as ChoppableTreeHandle & { __pendingBaseMat?: THREE.Matrix4 }).__pendingBaseMat!;
-        delete (h as ChoppableTreeHandle & { __pendingBaseMat?: THREE.Matrix4 }).__pendingBaseMat;
-        range.start = cursor;
-        for (let ai = 0; ai < range.count; ai++) {
-          tmpWorld.multiplyMatrices(baseMat, range.localAppleMatrices[ai]);
-          pooledAppleIm.setMatrixAt(cursor + ai, tmpWorld);
-          tmpWorld.multiplyMatrices(baseMat, range.localStemMatrices[ai]);
-          pooledStemIm.setMatrixAt(cursor + ai, tmpWorld);
+      for (const [sectorKey, handles] of sectorMap) {
+        let totalApples = 0;
+        for (const h of handles) {
+          totalApples += h.fruitInstanceRange!.count;
         }
-        cursor += range.count;
-        h.fruitMeshes = [pooledAppleIm];
-        h.fruitStemMesh = pooledStemIm;
+        if (totalApples === 0) continue;
+        const sectorAppleIm = new THREE.InstancedMesh(sharedAppleGeo!, sharedAppleMat!, totalApples);
+        const sectorStemIm = new THREE.InstancedMesh(sharedStemGeo!, sharedStemMat!, totalApples);
+        sectorAppleIm.name = `CanopyForestOrchardApples_${sectorKey}`;
+        sectorStemIm.name = `CanopyForestOrchardAppleStems_${sectorKey}`;
+        sectorAppleIm.castShadow = false;
+        sectorAppleIm.frustumCulled = true;
+        sectorStemIm.frustumCulled = true;
+        sectorAppleIm.userData.noVertexPaint = true;
+        sectorStemIm.userData.noVertexPaint = true;
+
+        let cursor = 0;
+        for (const h of handles) {
+          const range = h.fruitInstanceRange!;
+          const baseMat = (h as ChoppableTreeHandle & { __pendingBaseMat?: THREE.Matrix4 }).__pendingBaseMat!;
+          delete (h as ChoppableTreeHandle & { __pendingBaseMat?: THREE.Matrix4 }).__pendingBaseMat;
+          range.start = cursor;
+          for (let ai = 0; ai < range.count; ai++) {
+            tmpWorld.multiplyMatrices(baseMat, range.localAppleMatrices[ai]);
+            sectorAppleIm.setMatrixAt(cursor + ai, tmpWorld);
+            tmpWorld.multiplyMatrices(baseMat, range.localStemMatrices[ai]);
+            sectorStemIm.setMatrixAt(cursor + ai, tmpWorld);
+          }
+          cursor += range.count;
+          h.fruitMeshes = [sectorAppleIm];
+          h.fruitStemMesh = sectorStemIm;
+        }
+        sectorAppleIm.instanceMatrix.needsUpdate = true;
+        sectorStemIm.instanceMatrix.needsUpdate = true;
+        sectorAppleIm.computeBoundingSphere();
+        sectorStemIm.computeBoundingSphere();
+        instancedGroup.add(sectorAppleIm, sectorStemIm);
       }
-      pooledAppleIm.instanceMatrix.needsUpdate = true;
-      pooledStemIm.instanceMatrix.needsUpdate = true;
-      pooledAppleIm.computeBoundingSphere();
-      pooledStemIm.computeBoundingSphere();
-      instancedGroup.add(pooledAppleIm, pooledStemIm);
     }
   };
   const batchSteps: DeferredStep[] = [];
@@ -2106,39 +2123,58 @@ export function createScatterBuildPlan(
           if (batchedItems.length > 0) {
             const stemMat = makeStemMat();
             const headMat = makeHeadMat();
+            const SECTOR_SIZE = 24;
+            const sectorMap = new Map<string, Array<{ item: ScatterItem; origIdx: number }>>();
+            for (const b of batchedItems) {
+              const key = `${Math.floor(b.item.x / SECTOR_SIZE)}_${Math.floor(b.item.z / SECTOR_SIZE)}`;
+              let listInSector = sectorMap.get(key);
+              if (!listInSector) {
+                listInSector = [];
+                sectorMap.set(key, listInSector);
+              }
+              listInSector.push(b);
+            }
 
-            const stemInst = new THREE.InstancedMesh(stemLeafGeo, stemMat, batchedItems.length);
-            stemInst.castShadow = true;
-            stemInst.receiveShadow = true;
-            stemInst.userData.scatterInstanceIds = batchedItems.map((b) => b.item.id);
+            const batchMeshes: THREE.Object3D[] = [];
+            for (const [sectorKey, sectorItems] of sectorMap) {
+              const stemInst = new THREE.InstancedMesh(stemLeafGeo, stemMat, sectorItems.length);
+              stemInst.name = `CattailStems_${sectorKey}`;
+              stemInst.castShadow = true;
+              stemInst.receiveShadow = true;
+              stemInst.frustumCulled = true;
+              stemInst.userData.scatterInstanceIds = sectorItems.map((b) => b.item.id);
 
-            const headInst = new THREE.InstancedMesh(headGeo, headMat, batchedItems.length);
-            headInst.castShadow = true;
-            headInst.receiveShadow = true;
-            headInst.userData.scatterInstanceIds = batchedItems.map((b) => b.item.id);
+              const headInst = new THREE.InstancedMesh(headGeo, headMat, sectorItems.length);
+              headInst.name = `CattailHeads_${sectorKey}`;
+              headInst.castShadow = true;
+              headInst.receiveShadow = true;
+              headInst.frustumCulled = true;
+              headInst.userData.scatterInstanceIds = sectorItems.map((b) => b.item.id);
 
-            batchedItems.forEach(({ item, origIdx }, idx) => {
-              const { y } = groundAt(item.x, item.z, 0.2);
-              dummy.position.set(item.x, y - 0.02, item.z);
-              dummy.rotation.set(0, item.rotation, 0);
-              const s = item.size * 1.45;
-              dummy.scale.set(s, s, s);
-              dummy.updateMatrix();
-              stemInst.setMatrixAt(idx, dummy.matrix);
-              headInst.setMatrixAt(idx, dummy.matrix);
-              stemInst.setColorAt(idx, tintCol.setHex(stemTints[origIdx % stemTints.length]));
-              headInst.setColorAt(idx, tintCol.setHex(headTints[(origIdx + vIdx * 2) % headTints.length]));
-            });
+              sectorItems.forEach(({ item, origIdx }, idx) => {
+                const { y } = groundAt(item.x, item.z, 0.2);
+                dummy.position.set(item.x, y - 0.02, item.z);
+                dummy.rotation.set(0, item.rotation, 0);
+                const s = item.size * 1.45;
+                dummy.scale.set(s, s, s);
+                dummy.updateMatrix();
+                stemInst.setMatrixAt(idx, dummy.matrix);
+                headInst.setMatrixAt(idx, dummy.matrix);
+                stemInst.setColorAt(idx, tintCol.setHex(stemTints[origIdx % stemTints.length]));
+                headInst.setColorAt(idx, tintCol.setHex(headTints[(origIdx + vIdx * 2) % headTints.length]));
+              });
 
-            stemInst.instanceMatrix.needsUpdate = true;
-            if (stemInst.instanceColor) stemInst.instanceColor.needsUpdate = true;
-            stemInst.computeBoundingSphere();
+              stemInst.instanceMatrix.needsUpdate = true;
+              if (stemInst.instanceColor) stemInst.instanceColor.needsUpdate = true;
+              stemInst.computeBoundingSphere();
 
-            headInst.instanceMatrix.needsUpdate = true;
-            if (headInst.instanceColor) headInst.instanceColor.needsUpdate = true;
-            headInst.computeBoundingSphere();
+              headInst.instanceMatrix.needsUpdate = true;
+              if (headInst.instanceColor) headInst.instanceColor.needsUpdate = true;
+              headInst.computeBoundingSphere();
 
-            addBatchMeshes(stemInst, headInst);
+              batchMeshes.push(stemInst, headInst);
+            }
+            addBatchMeshes(...batchMeshes);
           }
 
           // Hero-promoted foreground cattails: unique material per part while preserving identical wind sway

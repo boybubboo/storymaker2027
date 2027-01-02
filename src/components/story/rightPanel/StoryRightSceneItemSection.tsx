@@ -20,6 +20,7 @@ import {
   Smile,
   Unlock,
   User,
+  UserPen,
   Wind,
 } from 'lucide-react';
 import {
@@ -37,6 +38,7 @@ import {
   type StorySceneItem,
   type StorySceneState,
   type StorySecondaryMotionSettings,
+  type StorySssPaintSession,
 } from '../../../types/maker';
 import type { StoryTransformTool } from '../../../types/story';
 import {
@@ -145,6 +147,9 @@ interface StoryRightSceneItemSectionProps {
   onApplyPoseToClip?: (itemId: string, stepId: string) => void;
   inspectItemPbrChannels?: (itemId: string) => StoryPbrChannelPreview[];
   inspectItemPbrMaterials?: (itemId: string) => StoryPbrMaterialSlot[];
+  sssPaintSession?: StorySssPaintSession | null;
+  onChangeSssPaintSession?: (session: StorySssPaintSession | null) => void;
+  onEditCharacterFromStory?: (charId: string) => void;
 }
 
 type CharacterSectionKey =
@@ -280,6 +285,9 @@ export const StoryRightSceneItemSection: React.FC<StoryRightSceneItemSectionProp
   onDropItemToSurface,
   inspectItemPbrChannels,
   inspectItemPbrMaterials,
+  sssPaintSession,
+  onChangeSssPaintSession,
+  onEditCharacterFromStory,
 }) => {
   const [inspectorTab, setInspectorTab] = useState<'properties' | 'texture'>('properties');
   const [openSections, setOpenSections] = useState<Record<CharacterSectionKey, boolean>>(
@@ -356,6 +364,8 @@ export const StoryRightSceneItemSection: React.FC<StoryRightSceneItemSectionProp
           inspectItemPbrChannels={inspectItemPbrChannels}
           inspectItemPbrMaterials={inspectItemPbrMaterials}
           onUpdateSceneItem={onUpdateSceneItem}
+          sssPaintSession={sssPaintSession}
+          onChangeSssPaintSession={onChangeSssPaintSession}
         />
       ) : sceneItem.kind === 'object' ? (
         <StoryRightObjectSection
@@ -410,6 +420,18 @@ export const StoryRightSceneItemSection: React.FC<StoryRightSceneItemSectionProp
               >
                 {sceneItem.locked ? <Lock size={12} /> : <Unlock size={12} />}
               </button>
+              {sceneItem.kind === 'character' && onEditCharacterFromStory && (
+                <button
+                  type="button"
+                  onClick={() => onEditCharacterFromStory(sceneItem.id)}
+                  title={`Edit "${sceneItem.name}" in Character Maker`}
+                  aria-label={`Edit ${sceneItem.name} in Character Maker`}
+                  className="px-2 py-1 rounded-lg bg-[#15251B] hover:bg-[#1E3326] border border-[#365B43] hover:border-[#DEC37E]/65 text-[#DEC37E] inline-flex items-center gap-1 text-[10.5px] font-bold transition-colors shrink-0"
+                >
+                  <UserPen size={11} />
+                  <span>Maker</span>
+                </button>
+              )}
             </div>
           </div>
 

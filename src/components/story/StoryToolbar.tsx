@@ -6,33 +6,28 @@ import {
   Clapperboard,
   Compass,
   Eye,
-  EyeOff,
-  FilePlus2,
   Footprints,
-  Globe,
   Grid3X3,
   Hand,
+  Home,
   Lightbulb,
   LightbulbOff,
   Lock,
+  MapPin,
   Maximize2,
   MousePointer2,
   Move,
   Play,
-  Plus,
   Redo2,
   RefreshCw,
   RotateCcw,
   RotateCw,
-  Save,
   Scan,
   ScanSearch,
   Search,
   Sparkles,
-  Star,
   Undo2,
   Unlock,
-  UserPen,
   Video,
   ZoomIn,
   ZoomOut,
@@ -52,7 +47,6 @@ import {
   STAGE_SENSE_TAG_ORDER,
   type StageSenseScannedTarget,
 } from './storyStageSense';
-import { ShowTipsToggleButton } from '../ui/ToolHoverHelpCard';
 import { useStoryToolHelp } from './StoryToolHelpContext';
 import type { StoryHelpId } from './storyToolHelp';
 
@@ -67,23 +61,14 @@ interface StoryToolbarProps {
   onToggleOrthoLock?: () => void;
   onFocusSelected: () => void;
   hasSelection: boolean;
-  onAddCamera: () => void;
   cameras: StoryCameraItem[];
   activeCameraId: string;
   onSelectCamera: (id: string) => void;
   studioCameraMoved?: boolean;
   onResetStudioCamera?: () => void;
-  worldImported: boolean;
-  onToggleWorldImport: () => void;
-  onEditWorldFromStory?: () => void;
-  onEditCharacterFromStory?: () => void;
-  selectedCharacterLabel?: string | null;
-  canEditSelectedCharacter?: boolean;
-  onStartNewStory?: () => void;
-  onStartGladeStory?: () => void;
-  onLoadSavedDefaultScene?: () => void;
-  onStartBlankStory?: () => void;
-  onOpenDefaultSceneSettings?: () => void;
+  hasStudioHome?: boolean;
+  onGoStudioHome?: () => void;
+  onSetStudioHome?: () => void;
   showGrid: boolean;
   onToggleGrid: () => void;
   showCameraIcons?: boolean;
@@ -113,6 +98,26 @@ interface StoryToolbarProps {
   isPhoneViewport?: boolean;
 }
 
+/**
+ * Recessed lighter-green pocket tray (matching the timeline panel tint) so grouped
+ * toolbar controls visually "bump out" with physical skeuomorphic depth.
+ */
+const ToolbarSectionTray: React.FC<{
+  label: string;
+  children: React.ReactNode;
+}> = ({ label, children }) => (
+  <div
+    role="group"
+    aria-label={label}
+    className="shrink-0 flex items-center gap-1 p-1 rounded-xl bg-[#DDE7DC] dark:bg-[#223429] border border-[#96AA98]/85 dark:border-[#0B100D] shadow-[inset_1.5px_2.5px_5px_rgba(0,0,0,0.16),inset_-1px_-1px_2.5px_rgba(255,255,255,0.48)] dark:shadow-[inset_2px_3px_7px_rgba(0,0,0,0.7),inset_-1px_-1px_0_rgba(155,194,172,0.12)]"
+  >
+    {children}
+  </div>
+);
+
+const RAISED_NEUTRAL_BTN =
+  'bg-[#EFF3EE] dark:bg-[#262E29] border-[#B2BEB3] dark:border-[#39453D] text-slate-700 dark:text-zinc-100 shadow-[0_2px_4px_rgba(0,0,0,0.2),inset_0_1px_0_rgba(255,255,255,0.75),inset_0_-1.5px_0_rgba(0,0,0,0.15)] dark:shadow-[0_2px_5px_rgba(0,0,0,0.58),inset_0_1px_0_rgba(255,255,255,0.14),inset_0_-1.5px_0_rgba(0,0,0,0.45)] hover:bg-[#F7FAF6] dark:hover:bg-[#2E3832] hover:border-[#9B854B]/70 dark:hover:border-[#DEC37E]/55 hover:text-slate-950 dark:hover:text-[#DEC37E]';
+
 const SymbolButton: React.FC<{
   label: string;
   helpId?: StoryHelpId;
@@ -125,10 +130,10 @@ const SymbolButton: React.FC<{
   const { showTips, hoverBind } = useStoryToolHelp();
   const activeStyle =
     accent === 'green'
-      ? 'bg-[#5A8770] text-[#F4F7F4] border-[#3F6351] dark:border-[#2D473A] shadow-[inset_0_1px_0_rgba(255,255,255,0.28),inset_0_-1.5px_0_rgba(16,36,26,0.36),0_1.5px_2px_rgba(0,0,0,0.22)]'
+      ? 'bg-[#5A8770] text-[#F4F7F4] border-[#3F6351] dark:border-[#2D473A] shadow-[0_2px_4px_rgba(0,0,0,0.25),inset_0_1px_0_rgba(255,255,255,0.32),inset_0_-1.5px_0_rgba(16,36,26,0.4)]'
       : accent === 'orange'
-      ? 'bg-[#CF8B57] text-[#1B1D19] border-[#965F36] shadow-[inset_0_1px_0_rgba(255,255,255,0.35),inset_0_-1.5px_0_rgba(105,60,24,0.32),0_1.5px_2px_rgba(0,0,0,0.22)]'
-      : 'bg-[#DEC37E] text-[#1B1D19] border-[#9B854B]/75 dark:border-[#2C332D] shadow-[inset_0_1px_0_rgba(255,255,255,0.58),inset_0_-1.5px_0_rgba(122,96,30,0.28),0_1.5px_2px_rgba(0,0,0,0.2)]';
+      ? 'bg-[#CF8B57] text-[#1B1D19] border-[#965F36] shadow-[0_2px_4px_rgba(0,0,0,0.25),inset_0_1px_0_rgba(255,255,255,0.38),inset_0_-1.5px_0_rgba(105,60,24,0.34)]'
+      : 'bg-[#DEC37E] text-[#1B1D19] border-[#9B854B]/80 dark:border-[#5D4F2B] shadow-[0_2px_4px_rgba(0,0,0,0.24),inset_0_1px_0_rgba(255,255,255,0.62),inset_0_-1.5px_0_rgba(122,96,30,0.32)]';
 
   return (
     <div
@@ -142,10 +147,8 @@ const SymbolButton: React.FC<{
         title={showTips && helpId ? undefined : label}
         aria-label={label}
         aria-pressed={active}
-        className={`w-8 h-8 rounded-lg border flex items-center justify-center transition-all active:translate-y-[0.5px] disabled:opacity-35 disabled:cursor-not-allowed ${
-          active
-            ? activeStyle
-            : 'bg-[#E5EAE3] dark:bg-[#1E2420] border-[#BFC8BF] dark:border-[#323B35] text-slate-700 dark:text-zinc-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.55),inset_0_-1px_0_rgba(0,0,0,0.1),0_1px_2px_rgba(0,0,0,0.12)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),inset_0_-1px_0_rgba(0,0,0,0.35),0_1px_2px_rgba(0,0,0,0.25)] hover:bg-[#ECEFE9] dark:hover:bg-[#262E29] hover:border-[#9B854B]/70 dark:hover:border-[#DEC37E]/50 hover:text-slate-950 dark:hover:text-[#DEC37E]'
+        className={`w-7 h-7 rounded-lg border flex items-center justify-center transition-all active:translate-y-[0.5px] disabled:opacity-35 disabled:cursor-not-allowed ${
+          active ? activeStyle : RAISED_NEUTRAL_BTN
         }`}
       >
         {children}
@@ -161,10 +164,6 @@ const SymbolButton: React.FC<{
     </div>
   );
 };
-
-const ThickDivider: React.FC = () => (
-  <div aria-hidden="true" className="w-px h-4 bg-black/[0.15] dark:bg-[#9BC2AC]/18 mx-1.5 shrink-0" />
-);
 
 const ViewLetterGlyph: React.FC<{ letter: StoryViewAngle | '3D' }> = ({ letter }) => (
   <svg
@@ -210,23 +209,14 @@ export const StoryToolbar: React.FC<StoryToolbarProps> = ({
   onToggleOrthoLock,
   onFocusSelected,
   hasSelection,
-  onAddCamera,
   cameras,
   activeCameraId,
   onSelectCamera,
   studioCameraMoved = false,
   onResetStudioCamera,
-  worldImported,
-  onToggleWorldImport,
-  onEditWorldFromStory,
-  onEditCharacterFromStory,
-  selectedCharacterLabel,
-  canEditSelectedCharacter = false,
-  onStartNewStory,
-  onStartGladeStory,
-  onLoadSavedDefaultScene,
-  onStartBlankStory,
-  onOpenDefaultSceneSettings,
+  hasStudioHome = false,
+  onGoStudioHome,
+  onSetStudioHome,
   showGrid,
   onToggleGrid,
   showCameraIcons = false,
@@ -255,7 +245,7 @@ export const StoryToolbar: React.FC<StoryToolbarProps> = ({
   onRescanStageSense,
   isPhoneViewport = false,
 }) => {
-  const { showTips, toggleShowTips, hoverBind } = useStoryToolHelp();
+  const { showTips, hoverBind } = useStoryToolHelp();
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const switcherBtnRef = useRef<HTMLButtonElement | null>(null);
   const [switcherPos, setSwitcherPos] = useState<{ top: number; left: number }>({
@@ -279,13 +269,6 @@ export const StoryToolbar: React.FC<StoryToolbarProps> = ({
 
   const [angleMenuOpen, setAngleMenuOpen] = useState(false);
   const angleBtnRef = useRef<HTMLButtonElement | null>(null);
-
-  const [newStoryOpen, setNewStoryOpen] = useState(false);
-  const newStoryBtnRef = useRef<HTMLButtonElement | null>(null);
-  const [newStoryPos, setNewStoryPos] = useState<{ top: number; left: number }>({
-    top: 120,
-    left: 280,
-  });
   const [angleMenuPos, setAngleMenuPos] = useState<{ top: number; left: number }>({
     top: 120,
     left: 190,
@@ -334,247 +317,84 @@ export const StoryToolbar: React.FC<StoryToolbarProps> = ({
       aria-label="Story Studio Tools"
       className={
         isPhoneViewport
-          ? 'shrink-0 h-12 min-w-max px-2.5 bg-[#DDE6DC] dark:bg-[#1E2C23] flex items-center justify-between gap-2 select-none z-20'
-          : 'shrink-0 h-11 px-3 bg-[#DDE6DC] dark:bg-[#1E2C23] border-b border-[#9CAE9E] dark:border-[#090C0A] shadow-[inset_3px_4px_10px_rgba(0,0,0,0.13),inset_-2px_-2px_6px_rgba(255,255,255,0.28)] dark:shadow-[inset_4px_5px_12px_rgba(0,0,0,0.62),inset_-1px_-1px_0_rgba(155,194,172,0.08)] flex items-center justify-between gap-2 select-none z-20'
+          ? 'shrink-0 h-12 min-w-max px-2.5 bg-[#CFD9CE] dark:bg-[#131915] flex items-center justify-between gap-2 select-none z-20'
+          : 'shrink-0 h-12 px-3 bg-[#CFD9CE] dark:bg-[#131915] border-b border-[#9CAE9E] dark:border-[#090C0A] flex items-center justify-between gap-2.5 select-none z-20'
       }
     >
       <div
         className={
           isPhoneViewport
-            ? 'flex items-center gap-1.5 shrink-0'
-            : 'min-w-0 flex-1 flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden'
+            ? 'flex items-center gap-2 shrink-0'
+            : 'min-w-0 flex-1 flex items-center gap-2 overflow-x-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden'
         }
       >
-        {/* Global Story Undo / Redo */}
-        <SymbolButton
-          helpId="undo"
-          label={undoLabel ? `Undo: ${undoLabel} (Ctrl+Z)` : 'Undo (Ctrl+Z)'}
-          disabled={!canUndo}
-          onClick={onUndo}
-        >
-          <Undo2 size={14} strokeWidth={2.4} />
-        </SymbolButton>
-        <SymbolButton
-          helpId="redo"
-          label={redoLabel ? `Redo: ${redoLabel} (Ctrl+Y)` : 'Redo (Ctrl+Y)'}
-          disabled={!canRedo}
-          onClick={onRedo}
-        >
-          <Redo2 size={14} strokeWidth={2.4} />
-        </SymbolButton>
-
-        <ThickDivider />
-
-        {/* Transform Tools */}
-        <SymbolButton
-          helpId="selectTool"
-          label="Select (Pointer)"
-          active={transformTool === 'select'}
-          onClick={() => onSelectTransformTool('select')}
-        >
-          <MousePointer2 size={14} strokeWidth={2.4} />
-        </SymbolButton>
-        <SymbolButton
-          helpId="moveTool"
-          label="Move"
-          active={transformTool === 'move'}
-          onClick={() => onSelectTransformTool('move')}
-        >
-          <Move size={14} strokeWidth={2.4} />
-        </SymbolButton>
-        <SymbolButton
-          helpId="rotateTool"
-          label="Rotate"
-          active={transformTool === 'rotate'}
-          onClick={() => onSelectTransformTool('rotate')}
-        >
-          <RotateCw size={14} strokeWidth={2.4} />
-        </SymbolButton>
-        <SymbolButton
-          helpId="scaleTool"
-          label="Scale"
-          active={transformTool === 'scale'}
-          onClick={() => onSelectTransformTool('scale')}
-        >
-          <Maximize2 size={13} strokeWidth={2.4} />
-        </SymbolButton>
-
-        <ThickDivider />
-
-        {/* Compact Camera Angle & Lock Selector */}
-        <div className="relative group shrink-0">
-          <button
-            ref={angleBtnRef}
-            type="button"
-            onClick={() => {
-              const next = !angleMenuOpen;
-              if (next && angleBtnRef.current) {
-                const r = angleBtnRef.current.getBoundingClientRect();
-                setAngleMenuPos({
-                  top: Math.round(r.bottom + 6),
-                  left: Math.min(Math.round(r.left), Math.max(8, window.innerWidth - 268)),
-                });
-              }
-              setSwitcherOpen(false);
-              setOverlaysOpen(false);
-              setStageSenseOpen(false);
-              setAngleMenuOpen(next);
-            }}
-            title={
-              showTips
-                ? undefined
-                : `Camera Angle & Locks (${activeViewAngle ?? '3D'}${
-                    orthoLockMode !== 'off' ? ` · Ortho ${orthoLockMode.toUpperCase()}` : ''
-                  }${viewLocked ? ' · Locked' : ''})`
-            }
-            aria-label="Camera Angle & Locks"
-            aria-expanded={angleMenuOpen}
-            className={`h-8 px-2 rounded-lg border flex items-center gap-1.5 transition-all active:translate-y-[0.5px] ${
-              orthoLockMode !== 'off'
-                ? 'bg-[#CF8B57] text-[#1B1D19] border-[#965F36] shadow-[inset_0_1px_0_rgba(255,255,255,0.35),inset_0_-1.5px_0_rgba(105,60,24,0.32),0_1.5px_2px_rgba(0,0,0,0.22)]'
-                : viewLocked || activeViewAngle || angleMenuOpen
-                ? 'bg-[#DEC37E] text-[#1B1D19] border-[#9B854B]/75 dark:border-[#2C332D] shadow-[inset_0_1px_0_rgba(255,255,255,0.58),inset_0_-1.5px_0_rgba(122,96,30,0.28),0_1.5px_2px_rgba(0,0,0,0.2)]'
-                : 'bg-[#E5EAE3] dark:bg-[#1E2420] border-[#BFC8BF] dark:border-[#323B35] text-slate-700 dark:text-zinc-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.55),inset_0_-1px_0_rgba(0,0,0,0.1),0_1px_2px_rgba(0,0,0,0.12)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),inset_0_-1px_0_rgba(0,0,0,0.35),0_1px_2px_rgba(0,0,0,0.25)] hover:bg-[#ECEFE9] dark:hover:bg-[#262E29] hover:border-[#9B854B]/70 dark:hover:border-[#DEC37E]/50 hover:text-slate-950 dark:hover:text-[#DEC37E]'
-            }`}
-          >
-            {activeViewAngle ? (
-              <ViewLetterGlyph letter={activeViewAngle} />
-            ) : (
-              <Compass size={14} strokeWidth={2.2} />
-            )}
-            {viewLocked && <Lock size={11} strokeWidth={2.6} />}
-            {orthoLockMode !== 'off' && <Scan size={11} strokeWidth={2.6} />}
-            <ChevronDown size={11} strokeWidth={2.4} />
-          </button>
-          {!showTips && (
-            <span
-              role="tooltip"
-              className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-100 absolute left-1/2 -translate-x-1/2 top-full mt-1.5 z-50 px-2.5 py-1 rounded-lg bg-[#111412] border border-white/10 text-zinc-100 text-[11px] font-semibold whitespace-nowrap shadow-lg"
-            >
-              Angle: {activeViewAngle ?? '3D'}
-              {orthoLockMode !== 'off' ? ` · Ortho ${orthoLockMode.toUpperCase()}` : ''}
-              {viewLocked ? ' · Locked' : ''}
-            </span>
-          )}
-        </div>
-
-        <ThickDivider />
-
-        {/* Focus Selected + Add Camera + Camera Switcher */}
-        <SymbolButton
-          helpId="focusSelected"
-          label={hasSelection ? 'Focus Selected' : 'Focus Center (0,0,0)'}
-          disabled={viewLocked}
-          onClick={onFocusSelected}
-        >
-          <Search size={14} strokeWidth={2.4} />
-        </SymbolButton>
-
-        <SymbolButton helpId="addCamera" label="Add Camera to Scene" onClick={onAddCamera}>
-          <span className="relative inline-flex items-center justify-center">
-            <Camera size={14} strokeWidth={2.3} />
-            <Plus
-              size={8}
-              strokeWidth={3.2}
-              className="absolute -top-1 -right-1.5 text-[#DEC37E]"
-            />
-          </span>
-        </SymbolButton>
-
-        <div className="relative group shrink-0" {...hoverBind('cameraSwitcher')}>
-          <button
-            ref={switcherBtnRef}
-            type="button"
-            onClick={() => {
-              const next = !switcherOpen;
-              if (next && switcherBtnRef.current) {
-                const r = switcherBtnRef.current.getBoundingClientRect();
-                setSwitcherPos({
-                  top: Math.round(r.bottom + 6),
-                  left: Math.min(Math.round(r.left), Math.max(8, window.innerWidth - 220)),
-                });
-              }
-              setOverlaysOpen(false);
-              setStageSenseOpen(false);
-              setAngleMenuOpen(false);
-              setSwitcherOpen(next);
-            }}
-            title={showTips ? undefined : `Camera Switcher (${activeCameraLabel})`}
-            aria-label={`Camera Switcher (${activeCameraLabel})`}
-            aria-expanded={switcherOpen}
-            className={`h-8 px-2 rounded-lg border flex items-center gap-1 transition-all active:translate-y-[0.5px] ${
-              activeCameraId !== 'studio' || switcherOpen
-                ? 'bg-[#DEC37E] text-[#1B1D19] border-[#9B854B]/75 dark:border-[#2C332D] shadow-[inset_0_1px_0_rgba(255,255,255,0.58),inset_0_-1.5px_0_rgba(122,96,30,0.28),0_1.5px_2px_rgba(0,0,0,0.2)]'
-                : 'bg-[#E5EAE3] dark:bg-[#1E2420] border-[#BFC8BF] dark:border-[#323B35] text-slate-700 dark:text-zinc-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.55),inset_0_-1px_0_rgba(0,0,0,0.1),0_1px_2px_rgba(0,0,0,0.12)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),inset_0_-1px_0_rgba(0,0,0,0.35),0_1px_2px_rgba(0,0,0,0.25)] hover:bg-[#ECEFE9] dark:hover:bg-[#262E29] hover:border-[#9B854B]/70 dark:hover:border-[#DEC37E]/50 hover:text-slate-950 dark:hover:text-[#DEC37E]'
-            }`}
-          >
-            <Video size={14} strokeWidth={2.2} />
-            <ChevronDown size={11} strokeWidth={2.4} />
-          </button>
-          {!showTips && (
-            <span
-              role="tooltip"
-              className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-100 absolute left-1/2 -translate-x-1/2 top-full mt-1.5 z-50 px-2.5 py-1 rounded-lg bg-[#111412] border border-white/10 text-zinc-100 text-[11px] font-semibold whitespace-nowrap shadow-lg"
-            >
-              Camera Switcher: {activeCameraLabel}
-            </span>
-          )}
-        </div>
-
-        <ThickDivider />
-
-        {/* 3D World Set / Scenery toggle inside Story */}
-        <SymbolButton
-          helpId="worldBridge"
-          label={
-            worldImported
-              ? 'Open Scenery Editor in Look Panel'
-              : 'Enable 3D World Set & Open Scenery Editor'
-          }
-          active={worldImported}
-          accent="green"
-          onClick={onEditWorldFromStory ?? onToggleWorldImport}
-        >
-          <Globe size={14} strokeWidth={2.3} />
-        </SymbolButton>
-
-        {worldImported && (
+        {/* 1. Undo / Redo Section */}
+        <ToolbarSectionTray label="Undo and Redo">
           <SymbolButton
-            helpId="hideWorld"
-            label="Switch to Studio Floor"
-            active={false}
-            onClick={onToggleWorldImport}
+            helpId="undo"
+            label={undoLabel ? `Undo: ${undoLabel} (Ctrl+Z)` : 'Undo (Ctrl+Z)'}
+            disabled={!canUndo}
+            onClick={onUndo}
           >
-            <EyeOff size={13} strokeWidth={2.3} />
+            <Undo2 size={14} strokeWidth={2.4} />
           </SymbolButton>
-        )}
-
-        {onEditCharacterFromStory && (
           <SymbolButton
-            helpId="characterBridge"
-            label={
-              canEditSelectedCharacter && selectedCharacterLabel
-                ? `Send "${selectedCharacterLabel}" to Character Maker`
-                : 'Select or add a character to edit in Character Maker'
-            }
-            disabled={!canEditSelectedCharacter}
-            onClick={onEditCharacterFromStory}
+            helpId="redo"
+            label={redoLabel ? `Redo: ${redoLabel} (Ctrl+Y)` : 'Redo (Ctrl+Y)'}
+            disabled={!canRedo}
+            onClick={onRedo}
           >
-            <UserPen size={14} strokeWidth={2.3} />
+            <Redo2 size={14} strokeWidth={2.4} />
           </SymbolButton>
-        )}
+        </ToolbarSectionTray>
 
-        {(onStartGladeStory || onLoadSavedDefaultScene || onStartBlankStory) && (
+        {/* 2. Transform Tools Section */}
+        <ToolbarSectionTray label="Transform Tools">
+          <SymbolButton
+            helpId="selectTool"
+            label="Select (Pointer)"
+            active={transformTool === 'select'}
+            onClick={() => onSelectTransformTool('select')}
+          >
+            <MousePointer2 size={14} strokeWidth={2.4} />
+          </SymbolButton>
+          <SymbolButton
+            helpId="moveTool"
+            label="Move"
+            active={transformTool === 'move'}
+            onClick={() => onSelectTransformTool('move')}
+          >
+            <Move size={14} strokeWidth={2.4} />
+          </SymbolButton>
+          <SymbolButton
+            helpId="rotateTool"
+            label="Rotate"
+            active={transformTool === 'rotate'}
+            onClick={() => onSelectTransformTool('rotate')}
+          >
+            <RotateCw size={14} strokeWidth={2.4} />
+          </SymbolButton>
+          <SymbolButton
+            helpId="scaleTool"
+            label="Scale"
+            active={transformTool === 'scale'}
+            onClick={() => onSelectTransformTool('scale')}
+          >
+            <Maximize2 size={13} strokeWidth={2.4} />
+          </SymbolButton>
+        </ToolbarSectionTray>
+
+        {/* 3. Camera Angle Dropdown */}
+        <ToolbarSectionTray label="Camera Angle">
           <div className="relative group shrink-0">
             <button
-              ref={newStoryBtnRef}
+              ref={angleBtnRef}
               type="button"
-              data-testid="story-new-story-btn"
               onClick={() => {
-                const next = !newStoryOpen;
-                if (next && newStoryBtnRef.current) {
-                  const r = newStoryBtnRef.current.getBoundingClientRect();
-                  setNewStoryPos({
+                const next = !angleMenuOpen;
+                if (next && angleBtnRef.current) {
+                  const r = angleBtnRef.current.getBoundingClientRect();
+                  setAngleMenuPos({
                     top: Math.round(r.bottom + 6),
                     left: Math.min(Math.round(r.left), Math.max(8, window.innerWidth - 268)),
                   });
@@ -582,146 +402,240 @@ export const StoryToolbar: React.FC<StoryToolbarProps> = ({
                 setSwitcherOpen(false);
                 setOverlaysOpen(false);
                 setStageSenseOpen(false);
-                setAngleMenuOpen(false);
-                setNewStoryOpen(next);
+                setAngleMenuOpen(next);
               }}
-              title="Start a New Story or Load Your Default Scene"
-              aria-label="New Story"
-              aria-expanded={newStoryOpen}
-              className={`h-8 px-2.5 rounded-lg border flex items-center gap-1.5 text-xs font-bold transition-all active:translate-y-[0.5px] ${
-                newStoryOpen
-                  ? 'bg-[#DEC37E] text-[#1B1D19] border-[#9B854B]/75 dark:border-[#2C332D] shadow-[inset_0_1px_0_rgba(255,255,255,0.58),inset_0_-1.5px_0_rgba(122,96,30,0.28),0_1.5px_2px_rgba(0,0,0,0.2)]'
-                  : 'bg-[#E5EAE3] dark:bg-[#1E2420] border-[#BFC8BF] dark:border-[#323B35] text-slate-800 dark:text-zinc-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.55),inset_0_-1px_0_rgba(0,0,0,0.1),0_1px_2px_rgba(0,0,0,0.12)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),inset_0_-1px_0_rgba(0,0,0,0.35),0_1px_2px_rgba(0,0,0,0.25)] hover:bg-[#ECEFE9] dark:hover:bg-[#262E29] hover:border-[#9B854B]/70 dark:hover:border-[#DEC37E]/50 hover:text-slate-950 dark:hover:text-[#DEC37E]'
+              title={
+                showTips
+                  ? undefined
+                  : `Camera Angle & Locks (${activeViewAngle ?? '3D'}${
+                      orthoLockMode !== 'off' ? ` · Ortho ${orthoLockMode.toUpperCase()}` : ''
+                    }${viewLocked ? ' · Locked' : ''})`
+              }
+              aria-label="Camera Angle & Locks"
+              aria-expanded={angleMenuOpen}
+              className={`h-7 px-2 rounded-lg border flex items-center gap-1.5 transition-all active:translate-y-[0.5px] ${
+                orthoLockMode !== 'off'
+                  ? 'bg-[#CF8B57] text-[#1B1D19] border-[#965F36] shadow-[0_2px_4px_rgba(0,0,0,0.25),inset_0_1px_0_rgba(255,255,255,0.38),inset_0_-1.5px_0_rgba(105,60,24,0.34)]'
+                  : viewLocked || activeViewAngle || angleMenuOpen
+                  ? 'bg-[#DEC37E] text-[#1B1D19] border-[#9B854B]/80 dark:border-[#5D4F2B] shadow-[0_2px_4px_rgba(0,0,0,0.24),inset_0_1px_0_rgba(255,255,255,0.62),inset_0_-1.5px_0_rgba(122,96,30,0.32)]'
+                  : RAISED_NEUTRAL_BTN
               }`}
             >
-              <FilePlus2 size={14} strokeWidth={2.2} />
-              <span className="hidden sm:inline whitespace-nowrap">New Story</span>
+              {activeViewAngle ? (
+                <ViewLetterGlyph letter={activeViewAngle} />
+              ) : (
+                <Compass size={14} strokeWidth={2.2} />
+              )}
+              {viewLocked && <Lock size={11} strokeWidth={2.6} />}
+              {orthoLockMode !== 'off' && <Scan size={11} strokeWidth={2.6} />}
               <ChevronDown size={11} strokeWidth={2.4} />
             </button>
-          </div>
-        )}
-
-        <ThickDivider />
-
-        {/* Zoom, Pan & Compact Viewport Overlays Popover */}
-        <SymbolButton helpId="zoomIn" label="Zoom In" disabled={viewLocked} onClick={onZoomIn}>
-          <ZoomIn size={14} strokeWidth={2.3} />
-        </SymbolButton>
-        <SymbolButton helpId="zoomOut" label="Zoom Out" disabled={viewLocked} onClick={onZoomOut}>
-          <ZoomOut size={14} strokeWidth={2.3} />
-        </SymbolButton>
-        <SymbolButton
-          helpId="panMode"
-          label={viewLocked ? 'View Locked (Pan Disabled)' : 'Pan View (or hold Ctrl + drag)'}
-          active={panMode && !viewLocked}
-          disabled={viewLocked}
-          onClick={onTogglePanMode}
-        >
-          <Hand size={14} strokeWidth={2.3} />
-        </SymbolButton>
-
-        <div className="relative group shrink-0">
-          <button
-            ref={overlaysBtnRef}
-            type="button"
-            onClick={() => {
-              const next = !overlaysOpen;
-              if (next && overlaysBtnRef.current) {
-                const r = overlaysBtnRef.current.getBoundingClientRect();
-                setOverlaysPos({
-                  top: Math.round(r.bottom + 6),
-                  left: Math.min(Math.round(r.left), Math.max(8, window.innerWidth - 256)),
-                });
-              }
-              setSwitcherOpen(false);
-              setStageSenseOpen(false);
-              setAngleMenuOpen(false);
-              setOverlaysOpen(next);
-            }}
-            title={showTips ? undefined : 'Viewport Overlays (Grid, Camera Icons, Light Icons)'}
-            aria-label="Viewport Overlays"
-            aria-expanded={overlaysOpen}
-            className={`h-8 px-2 rounded-lg border flex items-center gap-1.5 transition-all active:translate-y-[0.5px] ${
-              overlaysOpen
-                ? 'bg-[#DEC37E] text-[#1B1D19] border-[#9B854B]/75 dark:border-[#2C332D] shadow-[inset_0_1px_0_rgba(255,255,255,0.58),inset_0_-1.5px_0_rgba(122,96,30,0.28),0_1.5px_2px_rgba(0,0,0,0.2)]'
-                : 'bg-[#E5EAE3] dark:bg-[#1E2420] border-[#BFC8BF] dark:border-[#323B35] text-slate-700 dark:text-zinc-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.55),inset_0_-1px_0_rgba(0,0,0,0.1),0_1px_2px_rgba(0,0,0,0.12)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),inset_0_-1px_0_rgba(0,0,0,0.35),0_1px_2px_rgba(0,0,0,0.25)] hover:bg-[#ECEFE9] dark:hover:bg-[#262E29] hover:border-[#9B854B]/70 dark:hover:border-[#DEC37E]/50 hover:text-slate-950 dark:hover:text-[#DEC37E]'
-            }`}
-          >
-            <Eye size={14} strokeWidth={2.2} />
-            {hasCustomOverlayState && !overlaysOpen && (
-              <span className="w-1.5 h-1.5 rounded-full bg-[#DEC37E] shrink-0" />
+            {!showTips && (
+              <span
+                role="tooltip"
+                className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-100 absolute left-1/2 -translate-x-1/2 top-full mt-1.5 z-50 px-2.5 py-1 rounded-lg bg-[#111412] border border-white/10 text-zinc-100 text-[11px] font-semibold whitespace-nowrap shadow-lg"
+              >
+                Angle: {activeViewAngle ?? '3D'}
+                {orthoLockMode !== 'off' ? ` · Ortho ${orthoLockMode.toUpperCase()}` : ''}
+                {viewLocked ? ' · Locked' : ''}
+              </span>
             )}
-            <ChevronDown size={11} strokeWidth={2.4} />
-          </button>
-          {!showTips && (
-            <span
-              role="tooltip"
-              className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-100 absolute left-1/2 -translate-x-1/2 top-full mt-1.5 z-50 px-2.5 py-1 rounded-lg bg-[#111412] border border-white/10 text-zinc-100 text-[11px] font-semibold whitespace-nowrap shadow-lg"
-            >
-              Viewport Overlays
-            </span>
-          )}
-        </div>
+          </div>
+        </ToolbarSectionTray>
 
-        {onChangeStageSense && (
-          <div className="relative group shrink-0">
+        {/* 4. Home, Focus & Zoom Navigation Section (directly beside Camera Angle) */}
+        <ToolbarSectionTray label="Home, Focus and Zoom">
+          {onGoStudioHome && (
+            <SymbolButton
+              helpId="goStudioHome"
+              label={
+                viewLocked
+                  ? 'View Locked (Unlock to return Home)'
+                  : hasStudioHome
+                  ? 'Go to Studio Home Framing'
+                  : 'Go to Studio Home (Set Home in Scene > Studio Orbit first)'
+              }
+              disabled={!hasStudioHome || viewLocked}
+              onClick={onGoStudioHome}
+            >
+              <span className="relative inline-flex items-center justify-center">
+                <Home size={14} strokeWidth={2.3} />
+                {hasStudioHome && (
+                  <span className="absolute -top-0.5 -right-1 w-1.5 h-1.5 rounded-full bg-[#DEC37E]" />
+                )}
+              </span>
+            </SymbolButton>
+          )}
+          <SymbolButton
+            helpId="focusSelected"
+            label={hasSelection ? 'Focus Selected' : 'Focus Center (0,0,0)'}
+            disabled={viewLocked}
+            onClick={onFocusSelected}
+          >
+            <Search size={14} strokeWidth={2.4} />
+          </SymbolButton>
+          <SymbolButton helpId="zoomIn" label="Zoom In" disabled={viewLocked} onClick={onZoomIn}>
+            <ZoomIn size={14} strokeWidth={2.3} />
+          </SymbolButton>
+          <SymbolButton helpId="zoomOut" label="Zoom Out" disabled={viewLocked} onClick={onZoomOut}>
+            <ZoomOut size={14} strokeWidth={2.3} />
+          </SymbolButton>
+          <SymbolButton
+            helpId="panMode"
+            label={viewLocked ? 'View Locked (Pan Disabled)' : 'Pan View (or hold Ctrl + drag)'}
+            active={panMode && !viewLocked}
+            disabled={viewLocked}
+            onClick={onTogglePanMode}
+          >
+            <Hand size={14} strokeWidth={2.3} />
+          </SymbolButton>
+        </ToolbarSectionTray>
+
+        {/* 5. Camera Switcher & Stage Display Section */}
+        <ToolbarSectionTray label="Camera Switcher and Stage View">
+          <div className="relative group shrink-0" {...hoverBind('cameraSwitcher')}>
             <button
-              ref={stageSenseBtnRef}
+              ref={switcherBtnRef}
               type="button"
               onClick={() => {
-                const next = !stageSenseOpen;
-                if (next && stageSenseBtnRef.current) {
-                  const r = stageSenseBtnRef.current.getBoundingClientRect();
-                  setStageSensePos({
+                const next = !switcherOpen;
+                if (next && switcherBtnRef.current) {
+                  const r = switcherBtnRef.current.getBoundingClientRect();
+                  setSwitcherPos({
                     top: Math.round(r.bottom + 6),
-                    left: Math.min(Math.round(r.left), Math.max(8, window.innerWidth - 268)),
+                    left: Math.min(Math.round(r.left), Math.max(8, window.innerWidth - 220)),
+                  });
+                }
+                setOverlaysOpen(false);
+                setStageSenseOpen(false);
+                setAngleMenuOpen(false);
+                setSwitcherOpen(next);
+              }}
+              title={showTips ? undefined : `Camera Switcher (${activeCameraLabel})`}
+              aria-label={`Camera Switcher (${activeCameraLabel})`}
+              aria-expanded={switcherOpen}
+              className={`h-7 px-2 rounded-lg border flex items-center gap-1 transition-all active:translate-y-[0.5px] ${
+                activeCameraId !== 'studio' || switcherOpen
+                  ? 'bg-[#DEC37E] text-[#1B1D19] border-[#9B854B]/80 dark:border-[#5D4F2B] shadow-[0_2px_4px_rgba(0,0,0,0.24),inset_0_1px_0_rgba(255,255,255,0.62),inset_0_-1.5px_0_rgba(122,96,30,0.32)]'
+                  : RAISED_NEUTRAL_BTN
+              }`}
+            >
+              <Video size={14} strokeWidth={2.2} />
+              <ChevronDown size={11} strokeWidth={2.4} />
+            </button>
+            {!showTips && (
+              <span
+                role="tooltip"
+                className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-100 absolute left-1/2 -translate-x-1/2 top-full mt-1.5 z-50 px-2.5 py-1 rounded-lg bg-[#111412] border border-white/10 text-zinc-100 text-[11px] font-semibold whitespace-nowrap shadow-lg"
+              >
+                Camera Switcher: {activeCameraLabel}
+              </span>
+            )}
+          </div>
+
+          <div className="relative group shrink-0">
+            <button
+              ref={overlaysBtnRef}
+              type="button"
+              onClick={() => {
+                const next = !overlaysOpen;
+                if (next && overlaysBtnRef.current) {
+                  const r = overlaysBtnRef.current.getBoundingClientRect();
+                  setOverlaysPos({
+                    top: Math.round(r.bottom + 6),
+                    left: Math.min(Math.round(r.left), Math.max(8, window.innerWidth - 256)),
                   });
                 }
                 setSwitcherOpen(false);
-                setOverlaysOpen(false);
+                setStageSenseOpen(false);
                 setAngleMenuOpen(false);
-                setStageSenseOpen(next);
+                setOverlaysOpen(next);
               }}
-              title={`Stage Sense Interactive Filter (${activeStageSenseLabel})`}
-              aria-label={`Stage Sense Interactive Filter (${activeStageSenseLabel})`}
-              aria-expanded={stageSenseOpen}
-              style={
-                stageSenseAccentHex
-                  ? {
-                      borderColor: stageSenseAccentHex,
-                      backgroundColor: `${stageSenseAccentHex}28`,
-                      color: stageSenseAccentHex,
-                    }
-                  : undefined
-              }
-              className={`h-8 px-2 rounded-lg border flex items-center gap-1 transition-all active:translate-y-[0.5px] ${
-                stageSenseActive
-                  ? ''
-                  : stageSenseOpen
-                  ? 'bg-[#DEC37E] text-[#1B1D19] border-[#9B854B]/75 dark:border-[#2C332D] shadow-[inset_0_1px_0_rgba(255,255,255,0.58),inset_0_-1.5px_0_rgba(122,96,30,0.28),0_1.5px_2px_rgba(0,0,0,0.2)]'
-                  : 'bg-[#E5EAE3] dark:bg-[#1E2420] border-[#BFC8BF] dark:border-[#323B35] text-slate-700 dark:text-zinc-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.55),inset_0_-1px_0_rgba(0,0,0,0.1),0_1px_2px_rgba(0,0,0,0.12)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),inset_0_-1px_0_rgba(0,0,0,0.35),0_1px_2px_rgba(0,0,0,0.25)] hover:bg-[#ECEFE9] dark:hover:bg-[#262E29] hover:border-[#9B854B]/70 dark:hover:border-[#DEC37E]/50 hover:text-slate-950 dark:hover:text-[#DEC37E]'
+              title={showTips ? undefined : 'Viewport Overlays (Grid, Camera Icons, Light Icons)'}
+              aria-label="Viewport Overlays"
+              aria-expanded={overlaysOpen}
+              className={`h-7 px-2 rounded-lg border flex items-center gap-1.5 transition-all active:translate-y-[0.5px] ${
+                overlaysOpen
+                  ? 'bg-[#DEC37E] text-[#1B1D19] border-[#9B854B]/80 dark:border-[#5D4F2B] shadow-[0_2px_4px_rgba(0,0,0,0.24),inset_0_1px_0_rgba(255,255,255,0.62),inset_0_-1.5px_0_rgba(122,96,30,0.32)]'
+                  : RAISED_NEUTRAL_BTN
               }`}
             >
-              <ScanSearch size={14} strokeWidth={2.2} />
-              {stageSenseActive && (
-                <span className="text-[11px] font-bold leading-none tabular-nums">
-                  {stageSenseTargets.length}
-                </span>
+              <Eye size={14} strokeWidth={2.2} />
+              {hasCustomOverlayState && !overlaysOpen && (
+                <span className="w-1.5 h-1.5 rounded-full bg-[#DEC37E] shrink-0" />
               )}
               <ChevronDown size={11} strokeWidth={2.4} />
             </button>
-            <span
-              role="tooltip"
-              className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-100 absolute left-1/2 -translate-x-1/2 top-full mt-1.5 z-50 px-2.5 py-1 rounded-lg bg-[#111412] border border-white/10 text-zinc-100 text-[11px] font-semibold whitespace-nowrap shadow-lg"
-            >
-              Stage Sense: {activeStageSenseLabel}
-            </span>
+            {!showTips && (
+              <span
+                role="tooltip"
+                className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-100 absolute left-1/2 -translate-x-1/2 top-full mt-1.5 z-50 px-2.5 py-1 rounded-lg bg-[#111412] border border-white/10 text-zinc-100 text-[11px] font-semibold whitespace-nowrap shadow-lg"
+              >
+                Viewport Overlays
+              </span>
+            )}
           </div>
-        )}
 
+          {onChangeStageSense && (
+            <div className="relative group shrink-0">
+              <button
+                ref={stageSenseBtnRef}
+                type="button"
+                onClick={() => {
+                  const next = !stageSenseOpen;
+                  if (next && stageSenseBtnRef.current) {
+                    const r = stageSenseBtnRef.current.getBoundingClientRect();
+                    setStageSensePos({
+                      top: Math.round(r.bottom + 6),
+                      left: Math.min(Math.round(r.left), Math.max(8, window.innerWidth - 268)),
+                    });
+                  }
+                  setSwitcherOpen(false);
+                  setOverlaysOpen(false);
+                  setAngleMenuOpen(false);
+                  setStageSenseOpen(next);
+                }}
+                title={`Stage Sense Interactive Filter (${activeStageSenseLabel})`}
+                aria-label={`Stage Sense Interactive Filter (${activeStageSenseLabel})`}
+                aria-expanded={stageSenseOpen}
+                style={
+                  stageSenseAccentHex
+                    ? {
+                        borderColor: stageSenseAccentHex,
+                        backgroundColor: `${stageSenseAccentHex}28`,
+                        color: stageSenseAccentHex,
+                      }
+                    : undefined
+                }
+                className={`h-7 px-2 rounded-lg border flex items-center gap-1 transition-all active:translate-y-[0.5px] ${
+                  stageSenseActive
+                    ? ''
+                    : stageSenseOpen
+                    ? 'bg-[#DEC37E] text-[#1B1D19] border-[#9B854B]/80 dark:border-[#5D4F2B] shadow-[0_2px_4px_rgba(0,0,0,0.24),inset_0_1px_0_rgba(255,255,255,0.62),inset_0_-1.5px_0_rgba(122,96,30,0.32)]'
+                    : RAISED_NEUTRAL_BTN
+                }`}
+              >
+                <ScanSearch size={14} strokeWidth={2.2} />
+                {stageSenseActive && (
+                  <span className="text-[11px] font-bold leading-none tabular-nums">
+                    {stageSenseTargets.length}
+                  </span>
+                )}
+                <ChevronDown size={11} strokeWidth={2.4} />
+              </button>
+              <span
+                role="tooltip"
+                className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-100 absolute left-1/2 -translate-x-1/2 top-full mt-1.5 z-50 px-2.5 py-1 rounded-lg bg-[#111412] border border-white/10 text-zinc-100 text-[11px] font-semibold whitespace-nowrap shadow-lg"
+              >
+                Stage Sense: {activeStageSenseLabel}
+              </span>
+            </div>
+          )}
+        </ToolbarSectionTray>
+
+        {/* 6. AI Director Section */}
         {onOpenAiDirector && (
-          <>
-            <ThickDivider />
+          <ToolbarSectionTray label="AI Director">
             <button
               type="button"
               onClick={onOpenAiDirector}
@@ -731,36 +645,17 @@ export const StoryToolbar: React.FC<StoryToolbarProps> = ({
                   ? undefined
                   : 'Open Story Director AI — Direct characters, dialogue, layered clips & cameras from a script'
               }
-              className="shrink-0 h-8 px-3 rounded-lg border border-[#BFC8BF] dark:border-[#323B35] bg-[#E5EAE3] dark:bg-[#1E2420] hover:bg-[#ECEFE9] dark:hover:bg-[#262E29] hover:border-[#9B854B]/75 dark:hover:border-[#DEC37E]/55 text-[#866C2B] dark:text-[#DEC37E] shadow-[inset_0_1px_0_rgba(255,255,255,0.55),inset_0_-1px_0_rgba(0,0,0,0.1),0_1px_2px_rgba(0,0,0,0.12)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),inset_0_-1px_0_rgba(0,0,0,0.35),0_1px_2px_rgba(0,0,0,0.25)] active:translate-y-[0.5px] flex items-center gap-1.5 text-xs font-bold transition-all"
+              className={`shrink-0 h-7 px-2.5 rounded-lg border flex items-center gap-1.5 text-xs font-bold transition-all active:translate-y-[0.5px] text-[#866C2B] dark:text-[#DEC37E] ${RAISED_NEUTRAL_BTN}`}
             >
               <Sparkles size={13} strokeWidth={2.2} />
               <span className="hidden xl:inline">AI Direct</span>
             </button>
-          </>
+          </ToolbarSectionTray>
         )}
       </div>
 
-      {/* Right-aligned New Story +, Tips Toggle, Render Settings & Play Show Preview Buttons */}
-      <div className="shrink-0 flex items-center gap-2 pl-2 border-l border-black/[0.12] dark:border-[#9BC2AC]/18">
-        {onStartNewStory && (
-          <button
-            type="button"
-            data-testid="story-new-story-plus-btn"
-            onClick={onStartNewStory}
-            title="Start a New Story (grass cover over textured dirt)"
-            aria-label="New Story +"
-            className="shrink-0 h-8 px-2.5 rounded-lg border border-[#3E6A52] dark:border-[#497B60] bg-[#2D5540] hover:bg-[#35634B] text-[#F5F7F2] shadow-[inset_0_1px_0_rgba(255,255,255,0.22),inset_0_-1.5px_0_rgba(0,0,0,0.28),0_1.5px_2px_rgba(0,0,0,0.2)] active:translate-y-[0.5px] flex items-center gap-1.5 text-xs font-extrabold transition-all whitespace-nowrap"
-          >
-            <span>New Story</span>
-            <Plus size={13} strokeWidth={2.8} />
-          </button>
-        )}
-        <ShowTipsToggleButton
-          active={showTips}
-          onToggle={toggleShowTips}
-          variant="story"
-          {...hoverBind('showTips')}
-        />
+      {/* Right-aligned Render & Play Show Section */}
+      <ToolbarSectionTray label="Render and Play Show">
         {onToggleRenderPanel && (
           <button
             type="button"
@@ -772,12 +667,12 @@ export const StoryToolbar: React.FC<StoryToolbarProps> = ({
                 ? undefined
                 : 'Cinema Render Settings — GI, Ambient Occlusion, Contact Shadows, LUT & Color Grade'
             }
-            className={`shrink-0 h-8 px-3 rounded-lg border flex items-center gap-1.5 text-xs font-bold transition-all active:translate-y-[0.5px] ${
+            className={`shrink-0 h-7 px-2.5 rounded-lg border flex items-center gap-1.5 text-xs font-bold transition-all active:translate-y-[0.5px] ${
               isRenderPanelOpen
-                ? 'bg-[#DEC37E] text-[#1B1D19] border-[#9B854B]/75 dark:border-[#2C332D] shadow-[inset_0_1px_0_rgba(255,255,255,0.58),inset_0_-1.5px_0_rgba(122,96,30,0.28),0_1.5px_2px_rgba(0,0,0,0.2)]'
+                ? 'bg-[#DEC37E] text-[#1B1D19] border-[#9B854B]/80 dark:border-[#5D4F2B] shadow-[0_2px_4px_rgba(0,0,0,0.24),inset_0_1px_0_rgba(255,255,255,0.62),inset_0_-1.5px_0_rgba(122,96,30,0.32)]'
                 : cinemaActive
-                ? 'bg-[#DEC37E]/20 text-[#7A6124] dark:text-[#DEC37E] border-[#DEC37E]/45 hover:bg-[#DEC37E]/30 shadow-[inset_0_1px_0_rgba(255,255,255,0.2),0_1px_2px_rgba(0,0,0,0.16)]'
-                : 'bg-[#E5EAE3] dark:bg-[#1E2420] text-slate-700 dark:text-zinc-200 border-[#BFC8BF] dark:border-[#323B35] shadow-[inset_0_1px_0_rgba(255,255,255,0.55),inset_0_-1px_0_rgba(0,0,0,0.1),0_1px_2px_rgba(0,0,0,0.12)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),inset_0_-1px_0_rgba(0,0,0,0.35),0_1px_2px_rgba(0,0,0,0.25)] hover:bg-[#ECEFE9] dark:hover:bg-[#262E29] hover:border-[#9B854B]/70 dark:hover:border-[#DEC37E]/50 hover:text-slate-950 dark:hover:text-[#DEC37E]'
+                ? 'bg-[#DEC37E]/25 text-[#7A6124] dark:text-[#DEC37E] border-[#DEC37E]/55 hover:bg-[#DEC37E]/35 shadow-[0_2px_4px_rgba(0,0,0,0.18),inset_0_1px_0_rgba(255,255,255,0.24)]'
+                : RAISED_NEUTRAL_BTN
             }`}
           >
             <Clapperboard size={13} strokeWidth={2.2} />
@@ -789,16 +684,16 @@ export const StoryToolbar: React.FC<StoryToolbarProps> = ({
           onClick={onTogglePreviewMode}
           {...hoverBind('playShow')}
           title={showTips ? undefined : 'Play Show — Fullscreen stage playback (Esc to return)'}
-          className={`shrink-0 h-8 px-4 rounded-lg border flex items-center gap-1.5 text-xs font-extrabold tracking-wide transition-all active:translate-y-[0.5px] ${
+          className={`shrink-0 h-7 px-3.5 rounded-lg border flex items-center gap-1.5 text-xs font-extrabold tracking-wide transition-all active:translate-y-[0.5px] ${
             isPreviewMode
-              ? 'bg-[#DEC37E] hover:bg-[#E5CC8D] text-[#1B1D19] border-[#9B854B]/75 dark:border-[#2C332D] shadow-[inset_0_1px_0_rgba(255,255,255,0.58),inset_0_-1.5px_0_rgba(122,96,30,0.28),0_1.5px_2px_rgba(0,0,0,0.2)]'
-              : 'bg-[#5A8770] hover:bg-[#4F7963] text-[#F4F7F4] border-[#3F6351] dark:border-[#2D473A] shadow-[inset_0_1px_0_rgba(255,255,255,0.28),inset_0_-1.5px_0_rgba(16,36,26,0.36),0_1.5px_2px_rgba(0,0,0,0.22)]'
+              ? 'bg-[#DEC37E] hover:bg-[#E5CC8D] text-[#1B1D19] border-[#9B854B]/80 dark:border-[#5D4F2B] shadow-[0_2px_4px_rgba(0,0,0,0.24),inset_0_1px_0_rgba(255,255,255,0.62),inset_0_-1.5px_0_rgba(122,96,30,0.32)]'
+              : 'bg-[#5A8770] hover:bg-[#4F7963] text-[#F4F7F4] border-[#3F6351] dark:border-[#2D473A] shadow-[0_2px_4px_rgba(0,0,0,0.28),inset_0_1px_0_rgba(255,255,255,0.3),inset_0_-1.5px_0_rgba(16,36,26,0.4)]'
           }`}
         >
           <Play size={12} fill="currentColor" />
           <span>Play Show</span>
         </button>
-      </div>
+      </ToolbarSectionTray>
 
       {/* Fixed Camera Switcher Menu */}
       {switcherOpen && (
@@ -832,6 +727,21 @@ export const StoryToolbar: React.FC<StoryToolbarProps> = ({
                 <span className="truncate">Studio Orbit (Free)</span>
                 {activeCameraId === 'studio' && <span className="w-2 h-2 rounded-full bg-[#DEC37E] shrink-0" />}
               </button>
+              {activeCameraId === 'studio' && onSetStudioHome && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSetStudioHome();
+                    setSwitcherOpen(false);
+                  }}
+                  title="Set current Studio Orbit framing as Home"
+                  aria-label="Set current Studio Orbit framing as Home"
+                  className="mr-1 p-1 rounded-md text-[#8C702D] dark:text-[#DEC37E] hover:bg-black/10 dark:hover:bg-white/10 opacity-85 hover:opacity-100 transition-opacity shrink-0"
+                >
+                  <MapPin size={11} />
+                </button>
+              )}
               {studioCameraMoved && onResetStudioCamera && (
                 <button
                   type="button"
@@ -906,7 +816,6 @@ export const StoryToolbar: React.FC<StoryToolbarProps> = ({
               )}
             </div>
 
-            {/* Filter Mode Options */}
             <div className="space-y-1">
               {(
                 [
@@ -966,7 +875,6 @@ export const StoryToolbar: React.FC<StoryToolbarProps> = ({
               })}
             </div>
 
-            {/* Camera Distance Radius */}
             <div className="pt-2 border-t border-black/[0.08] dark:border-white/[0.08] space-y-1.5">
               <div className="flex items-center justify-between text-[10px] font-semibold text-slate-700 dark:text-zinc-300">
                 <span>Frame Scan Distance</span>
@@ -987,7 +895,6 @@ export const StoryToolbar: React.FC<StoryToolbarProps> = ({
               />
             </div>
 
-            {/* Terrain Foot-IK Toggle */}
             <div className="pt-2 border-t border-black/[0.08] dark:border-white/[0.08]">
               <button
                 type="button"
@@ -1035,6 +942,7 @@ export const StoryToolbar: React.FC<StoryToolbarProps> = ({
           </div>
         </>
       )}
+
       {/* Fixed Viewport Overlays Menu */}
       {overlaysOpen && (
         <>
@@ -1144,6 +1052,7 @@ export const StoryToolbar: React.FC<StoryToolbarProps> = ({
           </div>
         </>
       )}
+
       {/* Fixed Camera Angle & Lock Menu */}
       {angleMenuOpen && (
         <>
@@ -1264,113 +1173,6 @@ export const StoryToolbar: React.FC<StoryToolbarProps> = ({
                 </button>
               )}
             </div>
-          </div>
-        </>
-      )}
-
-      {newStoryOpen && (
-        <>
-          <div
-            className="fixed inset-0 z-[90]"
-            onClick={() => setNewStoryOpen(false)}
-          />
-          <div
-            data-testid="story-new-story-menu"
-            role="menu"
-            style={{ top: newStoryPos.top, left: newStoryPos.left }}
-            className="fixed w-64 rounded-2xl border-2 border-[#BFC8BF] dark:border-[#323B35] bg-[#F4F6F3] dark:bg-[#151A17] shadow-[0_18px_40px_rgba(0,0,0,0.48)] p-2 z-[100] space-y-1"
-          >
-            <div className="px-2 pt-0.5 pb-1 text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-[#9BB09E]">
-              Start New Story
-            </div>
-
-            {onStartGladeStory && (
-              <button
-                type="button"
-                role="menuitem"
-                data-testid="story-new-glade-btn"
-                onClick={() => {
-                  setNewStoryOpen(false);
-                  onStartGladeStory();
-                }}
-                className="w-full px-2.5 py-2 rounded-xl border border-[#DEC37E]/45 bg-[#DEC37E]/15 hover:bg-[#DEC37E]/25 flex items-start gap-2.5 text-left transition-colors"
-              >
-                <Globe size={15} className="text-[#8F7023] dark:text-[#DEC37E] shrink-0 mt-0.5" />
-                <span className="flex flex-col min-w-0">
-                  <span className="text-xs font-extrabold text-slate-900 dark:text-[#F6E6B7] leading-tight">
-                    Forest Glade Stage
-                  </span>
-                  <span className="text-[10px] text-slate-600 dark:text-[#B8C4B9] leading-tight mt-0.5">
-                    Mossy log, crossword rock, Silvan oaks &amp; brook
-                  </span>
-                </span>
-              </button>
-            )}
-
-            {onLoadSavedDefaultScene && (
-              <button
-                type="button"
-                role="menuitem"
-                data-testid="story-new-default-btn"
-                onClick={() => {
-                  setNewStoryOpen(false);
-                  onLoadSavedDefaultScene();
-                }}
-                className="w-full px-2.5 py-2 rounded-xl border border-transparent hover:bg-black/[0.06] dark:hover:bg-white/[0.07] flex items-start gap-2.5 text-left transition-colors"
-              >
-                <Star size={14} className="text-amber-500 shrink-0 mt-0.5" />
-                <span className="flex flex-col min-w-0">
-                  <span className="text-xs font-bold text-slate-900 dark:text-zinc-100 leading-tight">
-                    My Saved Default Scene
-                  </span>
-                  <span className="text-[10px] text-slate-500 dark:text-zinc-400 leading-tight mt-0.5">
-                    Load your custom startup scene
-                  </span>
-                </span>
-              </button>
-            )}
-
-            {onStartBlankStory && (
-              <button
-                type="button"
-                role="menuitem"
-                data-testid="story-new-blank-btn"
-                onClick={() => {
-                  setNewStoryOpen(false);
-                  onStartBlankStory();
-                }}
-                className="w-full px-2.5 py-2 rounded-xl border border-transparent hover:bg-black/[0.06] dark:hover:bg-white/[0.07] flex items-start gap-2.5 text-left transition-colors"
-              >
-                <Plus size={14} className="text-slate-600 dark:text-zinc-300 shrink-0 mt-0.5" />
-                <span className="flex flex-col min-w-0">
-                  <span className="text-xs font-bold text-slate-900 dark:text-zinc-100 leading-tight">
-                    Blank Scene
-                  </span>
-                  <span className="text-[10px] text-slate-500 dark:text-zinc-400 leading-tight mt-0.5">
-                    Clean empty stage &amp; timeline
-                  </span>
-                </span>
-              </button>
-            )}
-
-            {onOpenDefaultSceneSettings && (
-              <>
-                <div className="my-1 border-t border-black/10 dark:border-white/10" />
-                <button
-                  type="button"
-                  role="menuitem"
-                  data-testid="story-open-default-scene-settings-btn"
-                  onClick={() => {
-                    setNewStoryOpen(false);
-                    onOpenDefaultSceneSettings();
-                  }}
-                  className="w-full px-2.5 py-1.5 rounded-lg hover:bg-black/[0.05] dark:hover:bg-white/[0.06] flex items-center gap-2 text-[11px] font-bold text-slate-700 dark:text-zinc-300 transition-colors"
-                >
-                  <Save size={12} className="text-amber-500 shrink-0" />
-                  <span>Save Current as Default Scene…</span>
-                </button>
-              </>
-            )}
           </div>
         </>
       )}

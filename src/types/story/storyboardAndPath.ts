@@ -364,6 +364,7 @@ export interface StoryWorldLocation {
   /** Per-world atmosphere/lighting/vista snapshot restored when cutting back to this world */
   look?: StoryLookSettings;
   studioCamera?: StoryStudioCameraPose;
+  studioHomeCamera?: StoryStudioCameraPose;
   worldImported?: boolean;
   activeCameraId?: string;
 }
@@ -383,6 +384,8 @@ export interface StorySceneState {
   activeCameraId: string; // 'studio' for the default orbit camera or a StoryCameraItem.id
   /** Persisted free Studio Orbit camera pose so returning to Studio Orbit restores the exact last view */
   studioCamera?: StoryStudioCameraPose;
+  /** User-saved Studio Orbit Home framing restored whenever the top Home button is pressed */
+  studioHomeCamera?: StoryStudioCameraPose;
   items: StorySceneItem[];
   worldImported: boolean;
   /** Multi-world settings/locations belonging to this story (e.g. Forest Glade, The Stream, Bear Cave) */
@@ -536,6 +539,7 @@ export function createDefaultStoryLights(): StoryLightItem[] {
       id: 'light_key_sun',
       name: 'Key Sun Light',
       kind: 'directional',
+      role: 'key',
       color: '#FFF5E0',
       intensity: 1.75,
       softness: 0.45,
@@ -549,6 +553,9 @@ export function createDefaultStoryLights(): StoryLightItem[] {
       id: 'light_rim_gold',
       name: 'Rim Accent Light',
       kind: 'point',
+      role: 'rim',
+      lightSide: 'right',
+      targetBodyPart: 'head',
       color: '#F3C454',
       intensity: 0.9,
       softness: 0.6,

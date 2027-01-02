@@ -202,6 +202,22 @@ export async function initMakerRenderer(
           hasLimitOverrides = true;
         }
       }
+      const adapterMaxSampledTextures = adapter?.limits?.maxSampledTexturesPerShaderStage;
+      if (typeof adapterMaxSampledTextures === 'number' && adapterMaxSampledTextures > 16) {
+        const targetSampledTextures = Math.min(48, adapterMaxSampledTextures);
+        if (targetSampledTextures > 16) {
+          nextLimits.maxSampledTexturesPerShaderStage = targetSampledTextures;
+          hasLimitOverrides = true;
+        }
+      }
+      const adapterMaxSamplers = adapter?.limits?.maxSamplersPerShaderStage;
+      if (typeof adapterMaxSamplers === 'number' && adapterMaxSamplers > 16) {
+        const targetSamplers = Math.min(48, adapterMaxSamplers);
+        if (targetSamplers > 16) {
+          nextLimits.maxSamplersPerShaderStage = targetSamplers;
+          hasLimitOverrides = true;
+        }
+      }
       if (hasLimitOverrides && backend.parameters) {
         backend.parameters.requiredLimits = nextLimits;
       }

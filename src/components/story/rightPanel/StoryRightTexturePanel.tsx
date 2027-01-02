@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Layers, RefreshCw, RotateCcw } from 'lucide-react';
+import { Layers, Paintbrush, RefreshCw, RotateCcw, Sun, Trash2 } from 'lucide-react';
 import type {
   StoryPbrChannelGrade,
   StoryPbrChannelId,
   StoryPbrChannelPreview,
   StoryPbrMaterialSlot,
   StorySceneItem,
+  StorySssPaintSession,
 } from '../../../types/maker';
 import {
   EMBOSSED_TAB_BASE,
@@ -14,11 +15,20 @@ import {
 } from '../../world/DrawnWorldIcons';
 import { SliderNumericPair } from './StoryRightShared';
 
+const SSS_PAINT_TINT_SWATCHES = [
+  { hex: '#FF7442', label: 'Warm Coral' },
+  { hex: '#FFAA4C', label: 'Golden Ear' },
+  { hex: '#F06A7E', label: 'Rosy Pink' },
+  { hex: '#7BD45A', label: 'Leaf Green' },
+];
+
 interface StoryRightTexturePanelProps {
   sceneItem: StorySceneItem;
   inspectItemPbrChannels?: (itemId: string) => StoryPbrChannelPreview[];
   inspectItemPbrMaterials?: (itemId: string) => StoryPbrMaterialSlot[];
   onUpdateSceneItem: (id: string, patch: Partial<StorySceneItem>) => void;
+  sssPaintSession?: StorySssPaintSession | null;
+  onChangeSssPaintSession?: (session: StorySssPaintSession | null) => void;
 }
 
 const DEFAULT_CHANNEL_FALLBACK: StoryPbrChannelPreview[] = [
@@ -37,6 +47,8 @@ export const StoryRightTexturePanel: React.FC<StoryRightTexturePanelProps> = ({
   inspectItemPbrChannels,
   inspectItemPbrMaterials,
   onUpdateSceneItem,
+  sssPaintSession,
+  onChangeSssPaintSession,
 }) => {
   const [materialSlots, setMaterialSlots] = useState<StoryPbrMaterialSlot[]>([]);
   const [selectedSlotKey, setSelectedSlotKey] = useState<string>('__all__');
@@ -144,10 +156,12 @@ export const StoryRightTexturePanel: React.FC<StoryRightTexturePanelProps> = ({
     });
   };
 
-  const buildPreviewFilter = (g: StoryPbrChannelGrade | undefined) => {
-    if (!g) return undefined;
+  const buildPreviewFilter = (g: StoryPbrChannelGrade | undefined, chId: StoryPbrChannelId) => {
+    if (!g || chId === 'normalMap') return undefined;
     const b = Math.max(0.05, 1 + (g.brightness ?? 0));
     const c = Math.max(0.05, 1 + (g.contrast ?? 0));
+    const isColor = chId === 'map' || chId === 'emissiveMap';
+    if (!isColor) return `brightness(${b}) contrast(${c})`;
     const h = g.hueDeg ?? 0;
     const s = Math.max(0, 1 + (g.saturation ?? 0));
     return `brightness(${b}) contrast(${c}) hue-rotate(${h}deg) saturate(${s})`;
@@ -159,7 +173,8 @@ export const StoryRightTexturePanel: React.FC<StoryRightTexturePanelProps> = ({
         (Math.abs(g.brightness ?? 0) > 0.005 ||
           Math.abs(g.contrast ?? 0) > 0.005 ||
           Math.abs(g.hueDeg ?? 0) > 0.5 ||
-          Math.abs(g.saturation ?? 0) > 0.005)
+          Math.abs(g.saturation ?? 0) > 0.005 ||
+          (g.strength !== undefined && Math.abs(g.strength - 1) > 0.005))
     );
 
   const hasAnyEdits =
@@ -254,14 +269,14 @@ export const StoryRightTexturePanel: React.FC<StoryRightTexturePanelProps> = ({
                   <img
                     src={hovMeta.thumbnailUrl}
                     alt={hovMeta.label}
-                    style={{ filter: buildPreviewFilter(hovGrade) }}
+                    style={{ filter: buildPreviewFilter(hovGrade, hovMeta.id) }}
                     className="w-full h-full object-contain"
                   />
                 ) : hovMeta.solidHex ? (
                   <div
                     style={{
                       backgroundColor: hovMeta.solidHex,
-                      filter: buildPreviewFilter(hovGrade),
+                      filter: buildPreviewFilter(hovGrade, hovMeta.id),
                     }}
                     className="w-full h-full"
                   />
@@ -304,14 +319,14 @@ export const StoryRightTexturePanel: React.FC<StoryRightTexturePanelProps> = ({
                     <img
                       src={ch.thumbnailUrl}
                       alt={ch.label}
-                      style={{ filter: buildPreviewFilter(chGrade) }}
+                      style={{ filter: buildPreviewFilter(chGrade, ch.id) }}
                       className="w-full h-full object-cover"
                     />
                   ) : ch.solidHex ? (
                     <div
                       style={{
                         backgroundColor: ch.solidHex,
-                        filter: buildPreviewFilter(chGrade),
+                        filter: buildPreviewFilter(chGrade, ch.id),
                       }}
                       className="w-full h-full"
                     />
@@ -371,43 +386,236 @@ export const StoryRightTexturePanel: React.FC<StoryRightTexturePanelProps> = ({
           </div>
         </div>
 
-        <SliderNumericPair
-          label="Brightness"
-          value={activeGrade.brightness ?? 0}
-          min={-1}
-          max={1}
-          step={0.02}
-          onChange={(brightness) => updateChannelGrade({ brightness })}
-        />
+        {/* Contextual controls tailored to the selected PBR channel */}
+        {(() => {
+          const isColorCh = selectedChannel === 'map' || selectedChannel === 'emissiveMap';
+          const strengthMeta: { label: string; max: number; step: number } | null =
+            selectedChannel === 'normalMap'
+              ? { label: 'Relief Strength', max: 3, step: 0.05 }
+              : selectedChannel === 'bumpMap'
+              ? { label: 'Bump Strength', max: 3, step: 0.05 }
+              : selectedChannel === 'aoMap'
+              ? { label: 'AO Strength', max: 3, step: 0.05 }
+              : selectedChannel === 'emissiveMap'
+              ? { label: 'Glow Intensity', max: 4, step: 0.05 }
+              : selectedChannel === 'roughnessMap'
+              ? { label: 'Roughness Amount', max: 2, step: 0.02 }
+              : selectedChannel === 'metalnessMap'
+              ? { label: 'Metalness Amount', max: 2, step: 0.02 }
+              : selectedChannel === 'alphaMap'
+              ? { label: 'Opacity Amount', max: 1, step: 0.02 }
+              : null;
 
-        <SliderNumericPair
-          label="Contrast"
-          value={activeGrade.contrast ?? 0}
-          min={-1}
-          max={1}
-          step={0.02}
-          onChange={(contrast) => updateChannelGrade({ contrast })}
-        />
+          return (
+            <>
+              {strengthMeta && (
+                <SliderNumericPair
+                  label={strengthMeta.label}
+                  value={activeGrade.strength ?? 1}
+                  min={0}
+                  max={strengthMeta.max}
+                  step={strengthMeta.step}
+                  unit="x"
+                  onChange={(strength) => updateChannelGrade({ strength })}
+                />
+              )}
 
-        <SliderNumericPair
-          label="Hue"
-          value={activeGrade.hueDeg ?? 0}
-          min={-180}
-          max={180}
-          step={1}
-          unit="°"
-          onChange={(hueDeg) => updateChannelGrade({ hueDeg })}
-        />
+              {selectedChannel === 'normalMap' && (
+                <p className="text-[10px] leading-snug text-slate-600 dark:text-[#9CB0A3]">
+                  Scales surface depth directly on the 3D shader without altering the normal map’s blue-violet vector colors.
+                </p>
+              )}
 
-        <SliderNumericPair
-          label="Saturation"
-          value={activeGrade.saturation ?? 0}
-          min={-1}
-          max={1}
-          step={0.02}
-          onChange={(saturation) => updateChannelGrade({ saturation })}
-        />
+              {selectedChannel !== 'normalMap' && (
+                <>
+                  <SliderNumericPair
+                    label="Brightness"
+                    value={activeGrade.brightness ?? 0}
+                    min={-1}
+                    max={1}
+                    step={0.02}
+                    onChange={(brightness) => updateChannelGrade({ brightness })}
+                  />
+
+                  <SliderNumericPair
+                    label="Contrast"
+                    value={activeGrade.contrast ?? 0}
+                    min={-1}
+                    max={1}
+                    step={0.02}
+                    onChange={(contrast) => updateChannelGrade({ contrast })}
+                  />
+                </>
+              )}
+
+              {isColorCh && (
+                <>
+                  <SliderNumericPair
+                    label="Hue"
+                    value={activeGrade.hueDeg ?? 0}
+                    min={-180}
+                    max={180}
+                    step={1}
+                    unit="°"
+                    onChange={(hueDeg) => updateChannelGrade({ hueDeg })}
+                  />
+
+                  <SliderNumericPair
+                    label="Saturation"
+                    value={activeGrade.saturation ?? 0}
+                    min={-1}
+                    max={1}
+                    step={0.02}
+                    onChange={(saturation) => updateChannelGrade({ saturation })}
+                  />
+                </>
+              )}
+            </>
+          );
+        })()}
       </div>
+
+      {/* Character-only Painted Backlit SSS Glow (ears, snout, fingers) */}
+      {sceneItem.kind === 'character' && (() => {
+        const sss = sceneItem.sssPaint;
+        const maskKeys = Object.keys(sss?.masks ?? {});
+        const hasMask = maskKeys.length > 0;
+        const isPaintingThis = Boolean(sssPaintSession && sssPaintSession.itemId === sceneItem.id);
+        const sssEnabled = Boolean(sss?.enabled);
+        const sssStrength = sss?.strength ?? 1.25;
+        const sssTint = sss?.tint ?? '#FF7442';
+
+        const updateSss = (patch: Partial<NonNullable<StorySceneItem['sssPaint']>>) => {
+          onUpdateSceneItem(sceneItem.id, {
+            sssPaint: {
+              enabled: sss?.enabled ?? true,
+              strength: sss?.strength ?? 1.25,
+              tint: sss?.tint ?? '#FF7442',
+              masks: sss?.masks ?? {},
+              ...patch,
+            },
+          });
+        };
+
+        return (
+          <div className="p-2.5 rounded-xl bg-[#D1E2CE]/75 dark:bg-[#0F1C14] border-2 border-[#365B43] space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <Sun size={12} className="text-[#F97316] shrink-0" />
+                <span className="text-[11px] font-black uppercase tracking-wider text-emerald-900 dark:text-[#F3C454] truncate">
+                  Translucent Glow (SSS)
+                </span>
+                {hasMask && (
+                  <span
+                    className="w-2 h-2 rounded-full bg-[#F97316] shrink-0"
+                    title="Painted translucent area active"
+                  />
+                )}
+              </div>
+              <label className="inline-flex items-center gap-1 text-[10px] font-bold text-slate-700 dark:text-[#C4D6CA] cursor-pointer shrink-0">
+                <input
+                  type="checkbox"
+                  checked={sssEnabled}
+                  onChange={(e) => updateSss({ enabled: e.target.checked })}
+                  className="accent-[#F97316]"
+                />
+                <span>On</span>
+              </label>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              {onChangeSssPaintSession && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (isPaintingThis) {
+                      onChangeSssPaintSession(null);
+                    } else {
+                      if (!sssEnabled) {
+                        updateSss({ enabled: true });
+                      }
+                      onChangeSssPaintSession({
+                        itemId: sceneItem.id,
+                        mode: 'paint',
+                        radius: 0.08,
+                        symmetry: true,
+                        showMask: true,
+                      });
+                    }
+                  }}
+                  className={`flex-1 py-1.5 px-2.5 rounded-lg text-[10.5px] font-extrabold inline-flex items-center justify-center gap-1.5 border transition-colors ${
+                    isPaintingThis
+                      ? 'bg-[#F97316] text-white border-[#EA580C]'
+                      : 'bg-[#15251B] text-[#F3C454] border-[#365B43] hover:border-[#F97316]'
+                  }`}
+                >
+                  <Paintbrush size={11} />
+                  <span>{isPaintingThis ? 'Done Painting' : 'Paint Ears / Skin'}</span>
+                </button>
+              )}
+              {hasMask && (
+                <button
+                  type="button"
+                  onClick={() => updateSss({ masks: {} })}
+                  title="Clear painted SSS mask"
+                  className={`px-2 py-1.5 rounded-lg text-[10px] font-extrabold inline-flex items-center gap-1 ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_DARK}`}
+                >
+                  <Trash2 size={10} />
+                  <span>Clear</span>
+                </button>
+              )}
+            </div>
+
+            <SliderNumericPair
+              label="Backlight Strength"
+              value={sssStrength}
+              min={0}
+              max={2.5}
+              step={0.05}
+              unit="x"
+              onChange={(strength) => updateSss({ strength, enabled: strength > 0.01 })}
+            />
+
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-bold text-slate-700 dark:text-[#C4D6CA]">
+                Glow Tint
+              </span>
+              <div className="flex items-center gap-1.5">
+                {SSS_PAINT_TINT_SWATCHES.map((sw) => {
+                  const active = sssTint.toLowerCase() === sw.hex.toLowerCase();
+                  return (
+                    <button
+                      key={sw.hex}
+                      type="button"
+                      title={sw.label}
+                      onClick={() => updateSss({ tint: sw.hex })}
+                      style={{ backgroundColor: sw.hex }}
+                      className={`w-4 h-4 rounded-full border transition-transform ${
+                        active
+                          ? 'border-white scale-110 ring-1 ring-[#F97316]'
+                          : 'border-black/40 opacity-85 hover:opacity-100'
+                      }`}
+                    />
+                  );
+                })}
+                <input
+                  type="color"
+                  value={sssTint}
+                  onChange={(e) => updateSss({ tint: e.target.value })}
+                  title="Custom SSS glow tint"
+                  className="w-5 h-5 rounded cursor-pointer bg-transparent border-0 p-0"
+                />
+              </div>
+            </div>
+
+            {!hasMask && (
+              <p className="text-[9.5px] leading-snug text-slate-600 dark:text-[#9CB0A3]">
+                Brush directly onto ears, snout, or thin edges so sunlight glows softly through them from behind. Moves with animation at near-zero GPU cost.
+              </p>
+            )}
+          </div>
+        );
+      })()}
     </div>
   );
 };

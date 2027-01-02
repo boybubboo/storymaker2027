@@ -2,13 +2,12 @@ import React from 'react';
 import { Eraser, Lock, Paintbrush, Plus, RotateCcw, Route, Trash2, Unlock } from 'lucide-react';
 import type {
   DirtAndRoadConfig,
-  DirtNoiseKind,
   RoadBorderScatterKind,
   RoadObjectPlacement,
   RoadSpline,
-  RoadSurfaceTextureStyle,
   RoadsideSceneryKind,
   RoadsideScenerySlot,
+  TerrainTexturePaletteSettings,
 } from '../../../types/maker';
 import {
   applyRoadSplineToTerrain,
@@ -17,12 +16,14 @@ import {
   createInitialTerrain,
   rebuildPaintedRoadsOnTerrain,
   resolveRoadsideScenery,
+  resolveTexturePaletteSettings,
 } from '../../../utils/terrain';
 import { publishGuidanceFromControlEvent } from '../../../utils/storage/editorPrefs';
 import { FieldLabel } from '../../ui/MakerUI';
 import { ScenerySectionHeader } from '../SceneryDetailedIcons';
 import { RoadCrossSectionPreview } from '../RoadCrossSectionPreview';
 import type { WorldInspectorPanelContext } from './worldInspectorShared';
+import { UnifiedGroundDirtEditor } from './UnifiedGroundDirtEditor';
 
 export const WorldRoadsDomainPanel: React.FC<WorldInspectorPanelContext> = ({
   store,
@@ -87,6 +88,54 @@ export const WorldRoadsDomainPanel: React.FC<WorldInspectorPanelContext> = ({
         };
       },
       recordUndo
+    );
+  };
+
+  const pal = resolveTexturePaletteSettings(terrain.texturePaletteSettings);
+
+  const patchTexturePalette = (
+    label: string,
+    updater: (cur: TerrainTexturePaletteSettings) => TerrainTexturePaletteSettings,
+    recordUndo = false
+  ) => {
+    store.updateLevel(
+      label,
+      (lvl) => {
+        const base = lvl.terrain ?? createInitialTerrain();
+        const curPal = resolveTexturePaletteSettings(base.texturePaletteSettings);
+        return {
+          ...lvl,
+          terrain: {
+            ...base,
+            texturePaletteSettings: updater(curPal),
+          },
+        };
+      },
+      recordUndo
+    );
+  };
+
+  const applyGroundDirtPreset = (
+    label: string,
+    dirtPatch: Partial<DirtAndRoadConfig>,
+    paletteUpdater: (cur: TerrainTexturePaletteSettings) => TerrainTexturePaletteSettings
+  ) => {
+    store.updateLevel(
+      label,
+      (lvl) => {
+        const base = lvl.terrain ?? createInitialTerrain();
+        const prevCfg = base.dirtAndRoadConfig ?? createDefaultDirtAndRoadConfig();
+        const curPal = resolveTexturePaletteSettings(base.texturePaletteSettings);
+        return {
+          ...lvl,
+          terrain: {
+            ...base,
+            dirtAndRoadConfig: { ...prevCfg, ...dirtPatch },
+            texturePaletteSettings: paletteUpdater(curPal),
+          },
+        };
+      },
+      true
     );
   };
 
@@ -467,14 +516,6 @@ export const WorldRoadsDomainPanel: React.FC<WorldInspectorPanelContext> = ({
     },
   ];
 
-  const surfaceStyles: { id: RoadSurfaceTextureStyle; label: string }[] = [
-    { id: 'smooth', label: 'Smooth' },
-    { id: 'grooved', label: 'Grooved' },
-    { id: 'bumpy', label: 'Bumpy' },
-    { id: 'puddles', label: 'Puddles' },
-    { id: 'rocky', label: 'Rocky' },
-  ];
-
   const roadsideKindOptions: { value: RoadsideSceneryKind; label: string }[] = [
     { value: 'weeds', label: 'Weeds' },
     { value: 'grass', label: 'Long Grass' },
@@ -490,7 +531,6 @@ export const WorldRoadsDomainPanel: React.FC<WorldInspectorPanelContext> = ({
   ];
 
   const lockDepthOn = dc.lockRoadDepth !== false;
-  const activeSurfaceStyle: RoadSurfaceTextureStyle = dc.surfaceTextureStyle ?? 'grooved';
   const roadPuddlesOn = dc.roadPuddleObjectsEnabled !== false;
   const roadPebblesOn = dc.roadPebblesEnabled !== false;
   const roadGrassOn = dc.roadGrassClumpsEnabled !== false;
@@ -834,154 +874,14 @@ export const WorldRoadsDomainPanel: React.FC<WorldInspectorPanelContext> = ({
       {/* STEP 3: SURFACE & COLOR */}
       <div className="p-3 rounded-2xl bg-slate-100 dark:bg-[#1F2430] space-y-2.5">
         <ScenerySectionHeader title="3. Surface & Color" accentColor="#D99B26" />
-
-        <div className="grid grid-cols-3 gap-1.5">
-          <label className="flex items-center justify-between px-2 py-1.5 rounded-xl bg-white dark:bg-[#171A23] text-[10px] font-semibold">
-            <span>Hero</span>
-            <input
-              type="color"
-              value={dc.heroColor}
-              onChange={(e) => patchDirt('dirt hero color', { heroColor: e.target.value })}
-              className="w-5 h-5 rounded border-0 bg-transparent cursor-pointer"
-            />
-          </label>
-          <label className="flex items-center justify-between px-2 py-1.5 rounded-xl bg-white dark:bg-[#171A23] text-[10px] font-semibold">
-            <span>Deep</span>
-            <input
-              type="color"
-              value={dc.secondaryColor}
-              onChange={(e) => patchDirt('dirt deep color', { secondaryColor: e.target.value })}
-              className="w-5 h-5 rounded border-0 bg-transparent cursor-pointer"
-            />
-          </label>
-          <label className="flex items-center justify-between px-2 py-1.5 rounded-xl bg-white dark:bg-[#171A23] text-[10px] font-semibold">
-            <span>Shore</span>
-            <input
-              type="color"
-              value={dc.shoreEarthColor ?? '#5C3E2B'}
-              onChange={(e) => patchDirt('dirt shore color', { shoreEarthColor: e.target.value })}
-              className="w-5 h-5 rounded border-0 bg-transparent cursor-pointer"
-            />
-          </label>
-        </div>
-
-        <div className="p-2 rounded-xl bg-white/70 dark:bg-[#171A23]/80 space-y-1.5">
-          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-            Color Altitude Mix
-          </div>
-          {(
-            [
-              { key: 'heroAltitudeMix', label: 'Hero Altitude', fallback: 0.55 },
-              { key: 'secondaryAltitudeMix', label: 'Deep Altitude', fallback: 0.45 },
-              { key: 'shoreAltitudeMix', label: 'Shore Altitude', fallback: 0.35 },
-            ] as const
-          ).map((s) => {
-            const val = typeof dc[s.key] === 'number' ? (dc[s.key] as number) : s.fallback;
-            return (
-              <label key={s.key} className="block space-y-0.5">
-                <div className="flex justify-between text-[10px] font-semibold">
-                  <span>{s.label}</span>
-                  <span className="tabular-nums text-slate-500">{Math.round(val * 100)}%</span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={1}
-                  step={0.05}
-                  value={val}
-                  onChange={(e) => patchDirt(`adjust ${s.label}`, { [s.key]: Number(e.target.value) })}
-                  className="w-full accent-[#C2854E]"
-                />
-              </label>
-            );
-          })}
-        </div>
-
-        <label className="block space-y-0.5">
-          <div className="flex justify-between text-[11px] font-semibold">
-            <span>Color Edge Line</span>
-            <span className="tabular-nums text-slate-500">
-              {(dc.edgeRoughness ?? 0.62) < 0.25
-                ? 'Smooth'
-                : (dc.edgeRoughness ?? 0.62) > 0.72
-                ? 'Fine Debris'
-                : 'Natural'}{' '}
-              ({Math.round((dc.edgeRoughness ?? 0.62) * 100)}%)
-            </span>
-          </div>
-          <input
-            type="range"
-            min={0}
-            max={1}
-            step={0.05}
-            value={dc.edgeRoughness ?? 0.62}
-            onChange={(e) => patchDirt('adjust edge roughness', { edgeRoughness: Number(e.target.value) })}
-            className="w-full accent-[#C2854E]"
-          />
-          <div className="flex justify-between text-[9px] text-slate-400">
-            <span>Smooth</span>
-            <span>Fine Rough Debris</span>
-          </div>
-        </label>
-
-        <div className="space-y-1">
-          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-            Texture Style (Surface Only)
-          </div>
-          <div className="grid grid-cols-5 gap-1">
-            {surfaceStyles.map((st) => (
-              <button
-                key={st.id}
-                type="button"
-                onClick={() => patchDirt(`road texture ${st.label}`, { surfaceTextureStyle: st.id }, true)}
-                className={`py-1.5 rounded-lg text-[9.5px] font-bold border transition ${
-                  activeSurfaceStyle === st.id
-                    ? 'bg-[#C2854E] border-[#C2854E] text-white'
-                    : 'bg-white dark:bg-[#171A23] border-transparent text-slate-600 dark:text-slate-300'
-                }`}
-              >
-                {st.label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <select
-          value={dc.noiseKind}
-          onChange={(e) => patchDirt('dirt noise kind', { noiseKind: e.target.value as DirtNoiseKind }, true)}
-          className="w-full px-2.5 py-1.5 rounded-xl bg-white dark:bg-[#171A23] text-xs font-semibold"
-        >
-          <option value="fineLoam">Grain: Fine Loam Soil</option>
-          <option value="crackedEarth">Grain: Cracked Dry Earth</option>
-          <option value="rockyGritty">Grain: Rocky Gritty Grit</option>
-          <option value="patchy">Grain: Patchy Wild Trail</option>
-        </select>
-
-        {[
-          { key: 'noiseContrast', label: 'Color Mix Contrast', min: 0, max: 1, fallback: 0.56 },
-          { key: 'bumpStrength', label: 'Soil & Pebble Relief', min: 0, max: 1, fallback: 0.65 },
-          { key: 'degradeAmount', label: 'Ground Weathering', min: 0, max: 1, fallback: 0.34 },
-        ].map((s) => {
-          const raw = (dc as unknown as Record<string, number | undefined>)[s.key];
-          const val = typeof raw === 'number' ? raw : s.fallback;
-          return (
-            <label key={s.key} className="block space-y-0.5">
-              <div className="flex justify-between text-[11px] font-semibold">
-                <span>{s.label}</span>
-                <span className="tabular-nums text-slate-500">{Math.round(val * 100)}%</span>
-              </div>
-              <input
-                type="range"
-                min={s.min}
-                max={s.max}
-                step={0.05}
-                value={val}
-                onChange={(e) => patchDirt(`adjust ${s.label}`, { [s.key]: Number(e.target.value) })}
-                className="w-full accent-[#C2854E]"
-              />
-            </label>
-          );
-        })}
+        <UnifiedGroundDirtEditor
+          dc={dc}
+          pal={pal}
+          mode="paths"
+          onPatchDirt={patchDirt}
+          onPatchTexturePalette={patchTexturePalette}
+          onApplyPreset={applyGroundDirtPreset}
+        />
       </div>
 
       {/* STEP 4: EDGE PLANTS & STONES */}

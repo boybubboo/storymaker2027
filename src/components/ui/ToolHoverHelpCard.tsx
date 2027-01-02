@@ -38,6 +38,8 @@ const ACCENT_STYLES: Record<
   },
 };
 
+const SHOW_TIPS_SYNC_EVENT = 'storymaker:show-tips-sync';
+
 export function useShowTipsPreference(storageKey: string, defaultValue = true) {
   const [showTips, setShowTipsState] = useState<boolean>(() => {
     try {
@@ -58,11 +60,51 @@ export function useShowTipsPreference(storageKey: string, defaultValue = true) {
     }
   }, [storageKey, showTips]);
 
-  const toggleShowTips = useCallback(() => {
-    setShowTipsState((prev) => !prev);
-  }, []);
+  useEffect(() => {
+    const onSync = (e: Event) => {
+      const detail = (e as CustomEvent<{ storageKey: string; value: boolean }>).detail;
+      if (detail && detail.storageKey === storageKey) {
+        setShowTipsState(detail.value);
+      }
+    };
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== storageKey || e.newValue === null) return;
+      setShowTipsState(e.newValue === '1' || e.newValue === 'true');
+    };
+    window.addEventListener(SHOW_TIPS_SYNC_EVENT, onSync);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener(SHOW_TIPS_SYNC_EVENT, onSync);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, [storageKey]);
 
-  return { showTips, setShowTips: setShowTipsState, toggleShowTips };
+  const setShowTips = useCallback(
+    (nextOrUpdater: boolean | ((prev: boolean) => boolean)) => {
+      setShowTipsState((prev) => {
+        const next =
+          typeof nextOrUpdater === 'function' ? nextOrUpdater(prev) : nextOrUpdater;
+        try {
+          window.localStorage.setItem(storageKey, next ? '1' : '0');
+        } catch {
+          // ignore storage errors
+        }
+        window.dispatchEvent(
+          new CustomEvent(SHOW_TIPS_SYNC_EVENT, {
+            detail: { storageKey, value: next },
+          })
+        );
+        return next;
+      });
+    },
+    [storageKey]
+  );
+
+  const toggleShowTips = useCallback(() => {
+    setShowTips((prev) => !prev);
+  }, [setShowTips]);
+
+  return { showTips, setShowTips, toggleShowTips };
 }
 
 export const ToolHoverHelpCard: React.FC<{

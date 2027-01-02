@@ -567,7 +567,7 @@ export const WorldGrassDomainPanel: React.FC<WorldInspectorPanelContext> = ({
 
   const handleClearGrassHighlight = () => {
     store.updateLevel(
-      'clear orange grass highlight',
+      'clear isolated grass area',
       (lvl) => ({
         ...lvl,
         terrain: clearSelectedGrassMask(lvl.terrain ?? createInitialTerrain()),
@@ -718,18 +718,19 @@ export const WorldGrassDomainPanel: React.FC<WorldInspectorPanelContext> = ({
         inspectLabel={inspectLabel}
       />
 
-      {/* Orange Isolate Banner (ONLY visible when cells are actually isolated) */}
+      {/* Subtle active indicator row when editing an isolated grass area */}
       {hasGrassHighlight && (
-        <div className="px-2.5 py-1.5 rounded-xl border flex items-center justify-between gap-2 bg-amber-500/12 border-amber-500/60 text-amber-900 dark:text-amber-100">
-          <span className="text-[10px] font-bold truncate">
-            Editing {highlightedGrassCellCount} isolated cells live
+        <div className="px-2.5 py-1.5 rounded-xl border flex items-center justify-between gap-2 bg-slate-100/80 dark:bg-[#1A202C] border-slate-300/60 dark:border-white/10 text-slate-800 dark:text-slate-100">
+          <span className="flex items-center gap-1.5 text-[10px] font-bold truncate">
+            <span className="w-2 h-2 rounded-full bg-[#F97316] shrink-0" />
+            <span className="truncate">Editing {highlightedGrassCellCount} isolated cells</span>
           </span>
           <button
             type="button"
             onClick={handleClearGrassHighlight}
-            className="px-2 py-0.5 rounded-md bg-amber-500 hover:bg-amber-600 text-slate-950 text-[9.5px] font-extrabold shrink-0 transition"
+            className="px-2 py-0.5 rounded-md bg-slate-200 hover:bg-slate-300 dark:bg-white/10 dark:hover:bg-white/20 text-slate-800 dark:text-slate-100 text-[9.5px] font-bold shrink-0 transition"
           >
-            Done
+            Clear
           </button>
         </div>
       )}

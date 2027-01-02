@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { StoryOrthoViewLockMode } from '../../types/story';
-import { ChevronUp, Eraser, Pause, Play, RotateCcw, X } from 'lucide-react';
+import { ChevronUp, CircleDot, Droplets, Eraser, FlipHorizontal2, Info, Paintbrush, Pause, Play, Redo2, RotateCcw, Sun, X } from 'lucide-react';
 import {
   brushRadiusToSliderPos,
   classifySceneryBrushPreviewMode,
@@ -12,6 +12,7 @@ import {
   type SceneryPreviewMode,
 } from '../../three/world/sceneryStrokePreview';
 import {
+  createDefaultMushroomScatterConfig,
   getActiveFlowerVariantKeys,
   getActivePlantVariantKeys,
   resolveFloraScatterSettings,
@@ -48,6 +49,8 @@ import {
   type StoryFps,
   type StoryLeftTab,
   type StoryLightItem,
+  type StoryLightKind,
+  type StoryLightRole,
   type StoryLookSettings,
   type StoryMotionChainStep,
   type StorySceneItem,
@@ -91,6 +94,7 @@ import type {
   GeoloStoneKind,
   GeoloStoneSurface,
   PaintedWaterStroke,
+  StorySssPaintSession,
 } from '../../types/maker';
 import { StoryLeftPanel } from '../story/StoryLeftPanel';
 import type { StoryLookSubTab } from '../story/leftPanel/StoryLeftLookTab';
@@ -170,6 +174,12 @@ import { getAssetBlob } from '../../utils/vaults/assetVault';
 import { buildCharacterArchive, saveBlobToDesktop } from '../../utils/storage/makerArchive';
 import type { JawCalibrationPreviewState } from '../story/rightPanel/StoryJawCalibrationBar';
 import { StoryRightPanel } from '../story/StoryRightPanel';
+import {
+  buildStudioLightForRole,
+  detectNextMissingLightRole,
+  findLightByRole,
+  getLightRoleLabel,
+} from '../story/storyLightHelpers';
 import {
   StoryTimeline,
   type StorySeamLoopWindow,
@@ -319,7 +329,9 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
   );
   const [lookSubTab, setLookSubTab] = useState<StoryLookSubTab>('scenery');
   const [sceneryTool, setSceneryTool] = useState<ViewportTool>('move');
+  const [sssPaintSession, setSssPaintSession] = useState<StorySssPaintSession | null>(null);
   const [sceneryBrush, setSceneryBrush] = useState<TerrainBrush>('raiseGround');
+  const lastPaintBrushByDomainRef = useRef<Partial<Record<StorySceneryDomainId, TerrainBrush>>>({});
   const [sceneryBrushRadius, setSceneryBrushRadius] = useState<number>(8);
   const [sceneryBuildShape, setSceneryBuildShape] = useState<BuildingShapeId>('wallCube');
   const [sceneryBuildMaterial, setSceneryBuildMaterial] =
@@ -381,6 +393,9 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
     selectedTriangles: 0,
     vramMb: 0,
     cpuPct: 0,
+    jsPct: 0,
+    submitPct: 0,
+    frameMs: 0,
   });
 
   const [isPlaying, setIsPlaying] = useState(false);
@@ -497,6 +512,7 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
                   ...w,
                   look: curScene.look,
                   studioCamera: curScene.studioCamera,
+                  studioHomeCamera: curScene.studioHomeCamera,
                   worldImported: curScene.worldImported,
                   activeCameraId: curScene.activeCameraId,
                   updatedAt: nowIso,
@@ -536,6 +552,7 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
               items: snappedItems,
               look: targetWorld.look ? { ...targetWorld.look } : curScene.look,
               studioCamera: targetWorld.studioCamera ?? curScene.studioCamera,
+              studioHomeCamera: targetWorld.studioHomeCamera,
               worldImported:
                 targetWorld.worldImported !== undefined
                   ? targetWorld.worldImported
@@ -659,6 +676,7 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
                   ...w,
                   look: curScene.look,
                   studioCamera: curScene.studioCamera,
+                  studioHomeCamera: curScene.studioHomeCamera,
                   worldImported: curScene.worldImported,
                   activeCameraId: curScene.activeCameraId,
                 }
@@ -702,6 +720,9 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
               worldImported: shouldActivate ? true : curScene.worldImported,
               items: snappedItems,
               studioCamera: isNigelGlade ? NIGEL_STUDIO_CAMERA : curScene.studioCamera,
+              studioHomeCamera: shouldActivate
+                ? existingWorld?.studioHomeCamera
+                : curScene.studioHomeCamera,
             },
             updatedAt: nowIso,
           };
@@ -2068,6 +2089,18 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
 
   const sceneryEraseActive = sceneryBrushActive && (sceneryEraseLock || sceneryAltHeld);
 
+  // Exit SSS painting cleanly on Escape
+  useEffect(() => {
+    if (!sssPaintSession) return;
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape' && !ev.defaultPrevented) {
+        setSssPaintSession(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [sssPaintSession]);
+
   // Track Alt (contextual erase) and Esc (disarm when idle) cleanly while a Scenery brush is armed
   useEffect(() => {
     if (!sceneryBrushActive) {
@@ -2501,40 +2534,87 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
     [handleUpdateSceneItem, sceneState.items]
   );
 
+  const resolveDefaultLightTargetItem = useCallback(
+    (explicitTargetId?: string | null): StorySceneItem | null => {
+      if (explicitTargetId !== undefined) {
+        return explicitTargetId
+          ? sceneState.items.find((i) => i.id === explicitTargetId) ?? null
+          : null;
+      }
+      const selectedTarget = sceneState.items.find(
+        (i) => i.id === selectedIds[0] && (i.kind === 'character' || i.kind === 'object')
+      );
+      if (selectedTarget) return selectedTarget;
+      const selectedLight = sceneState.lights.find((l) => l.id === selectedIds[0]);
+      if (selectedLight?.assignedItemId) {
+        const linked = sceneState.items.find((i) => i.id === selectedLight.assignedItemId);
+        if (linked) return linked;
+      }
+      return activeCharacter;
+    },
+    [activeCharacter, sceneState.items, sceneState.lights, selectedIds]
+  );
+
   const handleAddLight = useCallback(
-    (kind: 'directional' | 'point' = 'point') => {
+    (
+      kindOrOpts?:
+        | StoryLightKind
+        | {
+            role?: StoryLightRole;
+            kind?: StoryLightKind;
+            targetItemId?: string | null;
+          }
+    ) => {
+      const explicitKind = typeof kindOrOpts === 'string' ? kindOrOpts : kindOrOpts?.kind;
+      const isSun = explicitKind === 'directional';
       const hasCanonicalSun = sceneState.lights.some((l) => l.id === 'light_key_sun');
       const hasAnySun = sceneState.lights.some((l) => l.kind === 'directional');
-      const isSun = kind === 'directional';
       const newId = isSun && !hasCanonicalSun ? 'light_key_sun' : `light_${uid()}`;
       const idx = sceneState.lights.length + 1;
-      const newLight: StoryLightItem = isSun
-        ? {
-            id: newId,
-            name: hasAnySun ? `Sun Light ${idx}` : 'Key Sun Light',
-            kind: 'directional',
-            color: '#FFF5E0',
-            intensity: 1.75,
-            softness: 0.45,
-            castShadow: true,
-            position: [6, 10, 7],
-            target: [0, 0.8, 0],
-            visible: true,
-            locked: false,
-          }
-        : {
-            id: newId,
-            name: `Studio Light ${idx}`,
-            kind: 'point',
-            color: '#FFF2C8',
-            intensity: 1.4,
-            softness: 0.55,
-            castShadow: false,
-            position: [2.2, 2.8, 2.4],
-            target: [0, 0.85, 0],
-            visible: true,
-            locked: false,
-          };
+      const optsObj = typeof kindOrOpts === 'object' ? kindOrOpts : undefined;
+
+      let newLight: StoryLightItem;
+      let actionLabel = 'Add Studio Light';
+
+      if (isSun) {
+        newLight = {
+          id: newId,
+          name: hasAnySun ? `Sun Light ${idx}` : 'Key Sun Light',
+          kind: 'directional',
+          role: optsObj?.role ?? 'key',
+          color: '#FFF5E0',
+          intensity: 1.75,
+          softness: 0.45,
+          castShadow: true,
+          position: [6, 10, 7],
+          target: [0, 0.8, 0],
+          visible: true,
+          locked: false,
+        };
+        actionLabel = 'Add Key Sun Light';
+      } else {
+        const targetItem = resolveDefaultLightTargetItem(optsObj?.targetItemId);
+        const role =
+          optsObj?.role ??
+          detectNextMissingLightRole(sceneState.lights, {
+            targetCharId: targetItem?.id ?? null,
+            worldId: sceneState.activeStoryWorldId,
+          });
+        const existingOnTarget = targetItem
+          ? sceneState.lights.filter((l) => l.assignedItemId === targetItem.id)
+          : sceneState.lights;
+        newLight = buildStudioLightForRole({
+          id: newId,
+          role,
+          existingCount: sceneState.lights.length,
+          targetItem,
+          worldId: sceneState.activeStoryWorldId,
+          kindOverride: explicitKind,
+          existingLightsOnTarget: existingOnTarget,
+        });
+        actionLabel = `Add ${getLightRoleLabel(role)} Light`;
+      }
+
       updateStoryScene(
         (prev) => {
           const taggedLight: StoryLightItem = prev.activeStoryWorldId
@@ -2545,13 +2625,45 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
             lights: isSun ? [taggedLight, ...prev.lights] : [...prev.lights, taggedLight],
           };
         },
-        { label: isSun ? 'Add Key Sun Light' : 'Add Studio Light' }
+        { label: actionLabel }
       );
       setSelectedIds([newId]);
       setModifyContext({ kind: 'light', lightId: newId });
       setLeftTab('scene');
     },
-    [sceneState.lights, updateStoryScene]
+    [
+      resolveDefaultLightTargetItem,
+      sceneState.activeStoryWorldId,
+      sceneState.lights,
+      updateStoryScene,
+    ]
+  );
+
+  const handleFindOrAddLightRole = useCallback(
+    (role: StoryLightRole, targetCharId?: string | null) => {
+      const targetItem = resolveDefaultLightTargetItem(targetCharId);
+      const existing = findLightByRole(sceneState.lights, role, {
+        targetCharId: targetItem?.id ?? null,
+        worldId: sceneState.activeStoryWorldId,
+      });
+      if (existing) {
+        if (!existing.visible) {
+          handleUpdateLight(existing.id, { visible: true });
+        }
+        setSelectedIds([existing.id]);
+        setModifyContext({ kind: 'light', lightId: existing.id });
+        setLeftTab('scene');
+        return;
+      }
+      handleAddLight({ role, targetItemId: targetItem?.id ?? null });
+    },
+    [
+      handleAddLight,
+      handleUpdateLight,
+      resolveDefaultLightTargetItem,
+      sceneState.activeStoryWorldId,
+      sceneState.lights,
+    ]
   );
 
   const handleUpdateStudioCamera = useCallback(
@@ -2594,6 +2706,49 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
       return { ...prev, studioCamera: undefined };
     }, false);
   }, [updateStoryScene]);
+
+  const handleSetStudioHome = useCallback(() => {
+    if (sceneState.activeCameraId !== 'studio') return;
+    const pose =
+      viewportActionsRef.current?.getStudioCameraPose() ??
+      viewportActionsRef.current?.getCameraPose() ??
+      sceneState.studioCamera;
+    if (!pose) return;
+    const savedPose = {
+      position: [...pose.position] as [number, number, number],
+      target: [...pose.target] as [number, number, number],
+      fov: pose.fov ?? 45,
+    };
+    updateStoryScene((prev) => ({
+      ...prev,
+      studioHomeCamera: savedPose,
+    }), true);
+  }, [sceneState.activeCameraId, sceneState.studioCamera, updateStoryScene]);
+
+  const handleGoStudioHome = useCallback(() => {
+    const homePose = sceneState.studioHomeCamera;
+    if (!homePose) return;
+    const exactHome = {
+      position: [...homePose.position] as [number, number, number],
+      target: [...homePose.target] as [number, number, number],
+      fov: homePose.fov ?? 45,
+    };
+    setActiveViewAngle(null);
+    setOrthoLockMode('off');
+    viewportActionsRef.current?.goToStudioCameraPose(exactHome);
+    if (sceneState.activeCameraId !== 'studio') {
+      handleSelectActiveCamera('studio');
+    }
+    updateStoryScene((prev) => ({
+      ...prev,
+      studioCamera: exactHome,
+    }), false);
+  }, [
+    handleSelectActiveCamera,
+    sceneState.activeCameraId,
+    sceneState.studioHomeCamera,
+    updateStoryScene,
+  ]);
 
   const handleAddCamera = useCallback(() => {
     const pose =
@@ -5644,8 +5799,11 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
     );
   }, [sceneState.worldImported, currentLevel, updateStoryScene]);
 
-  const handleEditCharacterFromStory = useCallback(() => {
-    const targetChar = activeCharacter;
+  const handleEditCharacterFromStory = useCallback((charId?: string) => {
+    const targetChar =
+      (charId
+        ? sceneState.items.find((i) => i.id === charId && i.kind === 'character')
+        : null) ?? activeCharacter;
     if (!targetChar) return;
     const actor = targetChar.actorTarget;
     if (actor?.kind === 'monsterBlueprint') {
@@ -5675,7 +5833,7 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
       entityId,
       defaultPresetId: 'stylizedHumanoid',
     });
-  }, [activeCharacter, currentLevel, currentProject, store]);
+  }, [activeCharacter, currentLevel, currentProject, sceneState.items, store]);
 
   return (
     <StoryToolHelpProvider>
@@ -5755,54 +5913,14 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
           }}
           onFocusSelected={() => viewportActionsRef.current?.focusSelected()}
           hasSelection={selectedIds.length > 0}
-          onAddCamera={handleAddCamera}
           cameras={sceneState.cameras}
           activeCameraId={sceneState.activeCameraId}
           onSelectCamera={handleSelectActiveCamera}
           studioCameraMoved={isStudioCameraMoved}
           onResetStudioCamera={handleResetStudioCamera}
-          worldImported={sceneState.worldImported}
-          onToggleWorldImport={() => handleToggleWorldSet(!sceneState.worldImported)}
-          onEditWorldFromStory={() => {
-            if (activeSceneryDomain) {
-              setLeftTabAndOpen('look');
-              setLookSubTab('scenery');
-            } else {
-              handleSelectSceneryDomain('mountains');
-            }
-          }}
-          onEditCharacterFromStory={handleEditCharacterFromStory}
-          selectedCharacterLabel={activeCharacter?.name ?? null}
-          canEditSelectedCharacter={Boolean(activeCharacter)}
-          onStartNewStory={() => {
-            store.startNewStory();
-            setSelectedIds([]);
-            setModifyContext(null);
-          }}
-          onStartGladeStory={() => {
-            store.startNewGladeStory();
-          }}
-          onLoadSavedDefaultScene={() => {
-            void store.loadDefaultSceneNow({ preferLocalFolder: true, allowPermissionPrompt: true }).then((res) => {
-              if (!res.ok) {
-                window.dispatchEvent(
-                  new CustomEvent('storymaker:open-load-save', {
-                    detail: { category: 'defaultScene' },
-                  })
-                );
-              }
-            });
-          }}
-          onStartBlankStory={() => {
-            store.loadNativeBlankScene();
-          }}
-          onOpenDefaultSceneSettings={() => {
-            window.dispatchEvent(
-              new CustomEvent('storymaker:open-load-save', {
-                detail: { category: 'defaultScene' },
-              })
-            );
-          }}
+          hasStudioHome={Boolean(sceneState.studioHomeCamera)}
+          onGoStudioHome={handleGoStudioHome}
+          onSetStudioHome={handleSetStudioHome}
           showGrid={sceneState.showGrid}
           onToggleGrid={() =>
             updateStoryScene((prev) => ({ ...prev, showGrid: !prev.showGrid }))
@@ -5926,10 +6044,13 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
               onDeleteHeroSetPiece={handleDeleteHeroSetPiece}
               onAttachPropToParent={handleAttachPropToParent}
               onAddLight={handleAddLight}
+              onFindOrAddLightRole={handleFindOrAddLightRole}
               onAddLightShaft={handleAddStandaloneLightShaft}
               onAddCamera={handleAddCamera}
               onSwitchToCamera={handleSelectActiveCamera}
               onResetStudioCamera={handleResetStudioCamera}
+              onGoStudioHome={handleGoStudioHome}
+              onSetStudioHome={handleSetStudioHome}
               switchLiveOnAdd={switchLiveOnAdd}
               onToggleSwitchLiveOnAdd={handleToggleSwitchLiveOnAdd}
               onSelectAsset={(asset) => setModifyContext({ kind: 'asset', asset })}
@@ -6822,9 +6943,208 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
             onEraseMossLichenAt={(pt, rad, rec) => store.eraseMossLichenAt(pt, rad, rec)}
             onSceneryDragPreviewChange={setSceneryDragPreview}
             onSceneryEraseTargetCountChange={setSceneryEraseTargetCount}
+            sssPaintSession={sssPaintSession}
           />
-          {activeSceneryDomain && sceneState.worldImported && !isPreviewMode && (() => {
-            const isErasingUi = sceneryEraseActive || isEraseTerrainBrush(sceneryBrush);
+          {sssPaintSession && !isPreviewMode && (() => {
+            const targetItem = sceneState.items.find((x) => x.id === sssPaintSession.itemId);
+            const hasMask = Object.keys(targetItem?.sssPaint?.masks ?? {}).length > 0;
+            const mode = sssPaintSession.mode;
+            const isErasing = mode === 'erase';
+            const isSoftening = mode === 'soften';
+            const SSS_MIN_R = 0.003;
+            const SSS_MAX_R = 0.35;
+            const sssSliderT = Math.pow(
+              Math.max(0, Math.min(1, (sssPaintSession.radius - SSS_MIN_R) / (SSS_MAX_R - SSS_MIN_R))),
+              1 / 2.2
+            );
+            const sssSizeLabel =
+              sssPaintSession.radius < 0.01
+                ? `${Math.round(sssPaintSession.radius * 1000)} mm`
+                : sssPaintSession.radius < 0.03
+                ? `${(sssPaintSession.radius * 100).toFixed(1)} cm`
+                : `${Math.round(sssPaintSession.radius * 100)} cm`;
+            return (
+              <div className="pointer-events-none absolute inset-x-0 bottom-3 z-30 flex justify-center px-3">
+                <div
+                  className={`pointer-events-auto flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border shadow-lg transition-colors ${
+                    isErasing
+                      ? 'bg-[#2B1719] border-[#F2545B]/60 text-[#FFE8EA]'
+                      : isSoftening
+                      ? 'bg-[#12222C] border-[#38BDF8]/60 text-[#E6F6FF]'
+                      : 'bg-[#E7ECE5] dark:bg-[#161A17] border-[#BAC4BB] dark:border-[#2C352F] text-slate-900 dark:text-[#F0F2EF]'
+                  }`}
+                >
+                  <span className="flex items-center gap-1.5 text-[10.5px] font-bold tracking-wide whitespace-nowrap pr-1">
+                    <Sun
+                      size={12}
+                      className={
+                        isErasing ? 'text-[#FF8C92]' : isSoftening ? 'text-[#7DD3FC]' : 'text-[#F97316]'
+                      }
+                    />
+                    <span
+                      className={
+                        isErasing
+                          ? 'text-[#FF8C92]'
+                          : isSoftening
+                          ? 'text-[#7DD3FC]'
+                          : 'text-[#EA580C] dark:text-[#FB923C]'
+                      }
+                    >
+                      {isErasing ? 'Erasing SSS' : isSoftening ? 'Softening SSS' : 'Painting SSS'}
+                    </span>
+                  </span>
+
+                  <span className="h-4 w-px bg-black/15 dark:bg-white/15 shrink-0" aria-hidden="true" />
+
+                  <button
+                    type="button"
+                    onClick={() => setSssPaintSession({ ...sssPaintSession, mode: 'paint' })}
+                    className={`px-2 py-1 rounded-lg border text-[10px] font-bold flex items-center gap-1 whitespace-nowrap transition-colors ${
+                      mode === 'paint'
+                        ? 'bg-[#F97316] text-white border-[#EA580C]'
+                        : 'bg-[#D3DDD1] dark:bg-[#1E2420] border-[#BAC4BB] dark:border-[#2C352F] text-slate-700 dark:text-[#C5D1C8]'
+                    }`}
+                  >
+                    <Paintbrush size={11} />
+                    <span>Brush</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setSssPaintSession({ ...sssPaintSession, mode: 'soften' })}
+                    title="Soften & feather painted SSS edges (brush across sharp transitions)"
+                    className={`px-2 py-1 rounded-lg border text-[10px] font-bold flex items-center gap-1 whitespace-nowrap transition-colors ${
+                      isSoftening
+                        ? 'bg-[#0284C7] text-white border-[#38BDF8]'
+                        : 'bg-[#D3DDD1] dark:bg-[#1E2420] border-[#BAC4BB] dark:border-[#2C352F] text-slate-700 dark:text-[#C5D1C8]'
+                    }`}
+                  >
+                    <Droplets size={11} />
+                    <span>Soften</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setSssPaintSession({ ...sssPaintSession, mode: 'erase' })}
+                    title="Erase painted translucency (or hold Alt while brushing)"
+                    className={`px-2 py-1 rounded-lg border text-[10px] font-bold flex items-center gap-1 whitespace-nowrap transition-colors ${
+                      isErasing
+                        ? 'bg-[#F2545B] text-white border-[#FF858B]'
+                        : 'bg-[#D3DDD1] dark:bg-[#1E2420] border-[#BAC4BB] dark:border-[#2C352F] text-slate-700 dark:text-[#C5D1C8]'
+                    }`}
+                  >
+                    <Eraser size={11} />
+                    <span>Erase</span>
+                  </button>
+
+                  <label className="flex items-center gap-1.5 px-1 text-[10px] font-semibold text-slate-600 dark:text-[#A4B3A8]">
+                    <span>Size</span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={1}
+                      step={0.01}
+                      value={sssSliderT}
+                      onChange={(e) => {
+                        const t = Number(e.target.value);
+                        const nextRadius = Number(
+                          (SSS_MIN_R + (SSS_MAX_R - SSS_MIN_R) * Math.pow(t, 2.2)).toFixed(4)
+                        );
+                        setSssPaintSession({ ...sssPaintSession, radius: nextRadius });
+                      }}
+                      className={`w-24 ${
+                        isErasing ? 'accent-[#F2545B]' : isSoftening ? 'accent-[#38BDF8]' : 'accent-[#F97316]'
+                      }`}
+                    />
+                    <span className="font-mono min-w-[3.1rem] text-right">
+                      {sssSizeLabel}
+                    </span>
+                  </label>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSssPaintSession({ ...sssPaintSession, symmetry: !sssPaintSession.symmetry })
+                    }
+                    title="Mirror strokes left-to-right (paint both ears at once)"
+                    className={`px-2 py-1 rounded-lg border text-[10px] font-bold flex items-center gap-1 whitespace-nowrap transition-colors ${
+                      sssPaintSession.symmetry
+                        ? 'bg-[#F3C454] text-[#171C18] border-[#C99B2E]'
+                        : 'bg-[#D3DDD1] dark:bg-[#1E2420] border-[#BAC4BB] dark:border-[#2C352F] text-slate-700 dark:text-[#C5D1C8]'
+                    }`}
+                  >
+                    <FlipHorizontal2 size={11} />
+                    <span>L/R</span>
+                  </button>
+
+                  <label
+                    title="Show or hide the orange painted area indicator on the mesh"
+                    className="inline-flex items-center gap-1 px-1.5 py-1 rounded-lg border border-[#BAC4BB] dark:border-[#2C352F] bg-[#D3DDD1] dark:bg-[#1E2420] text-[10px] font-bold text-slate-700 dark:text-[#C5D1C8] cursor-pointer whitespace-nowrap select-none"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={sssPaintSession.showMask !== false}
+                      onChange={(e) =>
+                        setSssPaintSession({ ...sssPaintSession, showMask: e.target.checked })
+                      }
+                      className="w-3 h-3 accent-[#F97316] cursor-pointer"
+                    />
+                    <span className="text-[#EA580C] dark:text-[#FB923C]">Mask</span>
+                  </label>
+
+                  {hasMask && targetItem && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleUpdateSceneItem(targetItem.id, {
+                          sssPaint: {
+                            enabled: targetItem.sssPaint?.enabled ?? true,
+                            strength: targetItem.sssPaint?.strength ?? 1.25,
+                            tint: targetItem.sssPaint?.tint ?? '#FF7442',
+                            masks: {},
+                          },
+                        })
+                      }
+                      title="Clear painted SSS area on this character"
+                      className="px-1.5 py-1 rounded-lg border border-[#BAC4BB] dark:border-[#2C352F] bg-[#D3DDD1] dark:bg-[#1E2420] text-slate-700 dark:text-[#C5D1C8] text-[10px] font-bold flex items-center gap-0.5 whitespace-nowrap"
+                    >
+                      <X size={11} />
+                      <span>Clear</span>
+                    </button>
+                  )}
+
+                  <span className="h-4 w-px bg-black/15 dark:bg-white/15 shrink-0" aria-hidden="true" />
+
+                  <button
+                    type="button"
+                    disabled={!store.canUndo}
+                    onClick={handleStoryUndo}
+                    title="Undo last stroke"
+                    className="px-2 py-1 rounded-lg border text-[10px] font-bold disabled:opacity-40 flex items-center gap-1 bg-[#D3DDD1] dark:bg-[#1E2420] border-[#BAC4BB] dark:border-[#2C352F] text-slate-700 dark:text-[#C5D1C8]"
+                  >
+                    <RotateCcw size={11} />
+                    <span>Undo</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setSssPaintSession(null)}
+                    title="Finish painting SSS (Esc)"
+                    className="px-2.5 py-1 rounded-lg bg-[#5A8770] text-[#F4F7F4] border border-[#3F6351] hover:bg-[#4F7963] text-[10px] font-bold whitespace-nowrap"
+                  >
+                    Done (Esc)
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
+          {!sssPaintSession && activeSceneryDomain && sceneState.worldImported && !isPreviewMode && (() => {
+            const isIsolateBrushActive =
+              sceneryBrush === 'selectTexture' ||
+              sceneryBrush === 'selectWater' ||
+              sceneryBrush === 'selectGrass';
+            const isErasingUi =
+              !isIsolateBrushActive && (sceneryEraseActive || isEraseTerrainBrush(sceneryBrush));
             const actionInfo = describeSceneryBrushAction(
               activeSceneryDomain,
               sceneryBrush,
@@ -6835,21 +7155,196 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
               sceneryBrush,
               sceneryEraseActive
             );
+            const floraCfgNow = resolveFloraScatterSettings(
+              currentLevel?.terrain?.floraScatterSettings
+            );
             const previewKind = classifySceneryBrushPreviewMode(
               sceneryBrush,
               currentLevel?.terrain?.floraScatterSettings
             );
             const showRadiusSlider = previewKind !== 'dot';
+
+            // Remember the last active painting brush per domain so Brush returns right where you left off
+            if (!isIsolateBrushActive && !isEraseTerrainBrush(sceneryBrush)) {
+              lastPaintBrushByDomainRef.current[activeSceneryDomain] = sceneryBrush;
+            }
+
+            // Determine whether the active domain/brush supports Dot (1x1) placement
+            const dotTargetKind: 'trees' | 'mushrooms' | 'plants' | 'rocks' | null =
+              sceneryBrush === 'scatterTree' || sceneryBrush === 'eraseTrees'
+                ? 'trees'
+                : sceneryBrush === 'scatterMushroom'
+                ? 'mushrooms'
+                : sceneryBrush === 'scatterFlower' ||
+                  sceneryBrush === 'scatterPlant' ||
+                  sceneryBrush === 'scatterCustom' ||
+                  sceneryBrush === 'eraseFlora'
+                ? 'plants'
+                : sceneryBrush === 'scatterRock' || sceneryBrush === 'eraseRocks'
+                ? 'rocks'
+                : null;
+            const isDotModeActive =
+              dotTargetKind === 'trees'
+                ? (floraCfgNow.treePlacementMode ?? 'brush') === 'dot'
+                : dotTargetKind === 'mushrooms'
+                ? (floraCfgNow.mushrooms?.placementMode ?? 'dot') === 'dot'
+                : dotTargetKind === 'plants'
+                ? (floraCfgNow.plantPlacementMode ?? 'brush') === 'dot'
+                : dotTargetKind === 'rocks'
+                ? (floraCfgNow.rockPlacementMode ?? 'brush') === 'dot'
+                : false;
+
+            const setDotPlacementMode = (mode: 'brush' | 'dot') => {
+              if (!dotTargetKind) return;
+              setSceneryEraseLock(false);
+              setSceneryTool('terrain');
+              if (isEraseTerrainBrush(sceneryBrush)) {
+                const fallbackPaint =
+                  dotTargetKind === 'trees'
+                    ? 'scatterTree'
+                    : dotTargetKind === 'rocks'
+                    ? 'scatterRock'
+                    : dotTargetKind === 'mushrooms'
+                    ? 'scatterMushroom'
+                    : 'scatterFlower';
+                setSceneryBrush(lastPaintBrushByDomainRef.current[activeSceneryDomain] ?? fallbackPaint);
+              }
+              store.updateLevel(
+                `set ${dotTargetKind} placement ${mode}`,
+                (lvl) => {
+                  const base = lvl.terrain ?? createInitialTerrain();
+                  const curFlora = resolveFloraScatterSettings(base.floraScatterSettings);
+                  const nextFlora =
+                    dotTargetKind === 'trees'
+                      ? { ...curFlora, treePlacementMode: mode }
+                      : dotTargetKind === 'rocks'
+                      ? { ...curFlora, rockPlacementMode: mode }
+                      : dotTargetKind === 'mushrooms'
+                      ? {
+                          ...curFlora,
+                          mushrooms: {
+                            ...(curFlora.mushrooms ?? createDefaultMushroomScatterConfig()),
+                            placementMode: mode,
+                          },
+                        }
+                      : { ...curFlora, plantPlacementMode: mode };
+                  return {
+                    ...lvl,
+                    terrain: {
+                      ...base,
+                      floraScatterSettings: nextFlora,
+                    },
+                  };
+                },
+                true
+              );
+            };
+
+            const defaultBrushForDomain = (): TerrainBrush => {
+              const saved = lastPaintBrushByDomainRef.current[activeSceneryDomain];
+              if (
+                saved &&
+                saved !== 'selectTexture' &&
+                saved !== 'selectWater' &&
+                saved !== 'selectGrass' &&
+                !isEraseTerrainBrush(saved)
+              ) {
+                return saved;
+              }
+              if (activeSceneryDomain === 'water') return 'paintWaterLake';
+              if (activeSceneryDomain === 'grass') return 'paintGrass';
+              if (activeSceneryDomain === 'dirtRoads') return 'paintRoad';
+              if (activeSceneryDomain === 'flora') return 'scatterTree';
+              return 'raiseGround';
+            };
+
+            const isolateBrushForDomain: TerrainBrush | null =
+              activeSceneryDomain === 'mountains'
+                ? 'selectTexture'
+                : activeSceneryDomain === 'water'
+                ? 'selectWater'
+                : activeSceneryDomain === 'grass'
+                ? 'selectGrass'
+                : null;
+
+            const hasWaterSel = Boolean(
+              (currentLevel?.terrain?.selectedWaterMask ?? []).some((v) => v > 0.1) ||
+                (currentLevel?.terrain?.paintedWaterStrokes ?? []).some((s) => s.highlighted) ||
+                (currentLevel?.terrain?.waterBodies ?? []).some((wb) => wb.highlighted)
+            );
+            const hasGrassSel = Boolean(
+              (currentLevel?.terrain?.selectedGrassMask ?? []).some((v) => v > 0.1)
+            );
+            const hasTexSel = Boolean(
+              (currentLevel?.terrain?.selectedTextureMask ?? []).some((v) => v > 0.05)
+            );
+            const hasIsolatedForDomain =
+              activeSceneryDomain === 'water'
+                ? hasWaterSel
+                : activeSceneryDomain === 'grass'
+                ? hasGrassSel
+                : activeSceneryDomain === 'mountains'
+                ? hasTexSel
+                : false;
+
+            const handleDockBrush = () => {
+              setSceneryEraseLock(false);
+              setSceneryTool('terrain');
+              const target = defaultBrushForDomain();
+              setSceneryBrush(target);
+              if (dotTargetKind && isDotModeActive) {
+                setDotPlacementMode('brush');
+              }
+            };
+
+            const handleDockErase = () => {
+              setSceneryTool('terrain');
+              if (activeSceneryDomain === 'water') {
+                setSceneryEraseLock(false);
+                setSceneryBrush('eraseWater');
+              } else if (activeSceneryDomain === 'grass') {
+                setSceneryEraseLock(false);
+                setSceneryBrush('paintGrassErase');
+              } else if (sceneryBrush === 'scatterRock' || sceneryBrush === 'eraseRocks') {
+                setSceneryEraseLock(false);
+                setSceneryBrush('eraseRocks');
+              } else if (sceneryBrush === 'scatterTree' || sceneryBrush === 'eraseTrees') {
+                setSceneryEraseLock(false);
+                setSceneryBrush('eraseTrees');
+              } else if (
+                sceneryBrush === 'scatterFlower' ||
+                sceneryBrush === 'scatterPlant' ||
+                sceneryBrush === 'scatterMushroom' ||
+                sceneryBrush === 'scatterCustom' ||
+                sceneryBrush === 'eraseFlora'
+              ) {
+                setSceneryEraseLock(false);
+                setSceneryBrush('eraseFlora');
+              } else if (sceneryBrush === 'paintMossLichen' || sceneryBrush === 'eraseMossLichen') {
+                setSceneryEraseLock(false);
+                setSceneryBrush('eraseMossLichen');
+              } else if (
+                sceneryBrush === 'paintVines' ||
+                sceneryBrush === 'paintRoots' ||
+                sceneryBrush === 'eraseVines'
+              ) {
+                setSceneryEraseLock(false);
+                setSceneryBrush('eraseVines');
+              } else {
+                setSceneryEraseLock((v) => !v);
+              }
+            };
+
             return (
               <div className="pointer-events-none absolute inset-x-0 bottom-3 z-30 flex justify-center px-3">
                 <div
-                  className={`pointer-events-auto flex items-center gap-2.5 px-3 py-1.5 rounded-xl border shadow-lg transition-colors ${
+                  className={`pointer-events-auto flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border shadow-lg transition-colors ${
                     isErasingUi
                       ? 'bg-[#2B1719] border-[#F2545B]/60 text-[#FFE8EA]'
                       : 'bg-[#E7ECE5] dark:bg-[#161A17] border-[#BAC4BB] dark:border-[#2C352F] text-slate-900 dark:text-[#F0F2EF]'
                   }`}
                 >
-                  <span className="flex items-center gap-1.5 text-[11px] font-bold tracking-wide whitespace-nowrap">
+                  <span className="flex items-center gap-1.5 text-[10.5px] font-bold tracking-wide whitespace-nowrap pr-1">
                     <span
                       className="w-2 h-2 rounded-full shrink-0"
                       style={{ backgroundColor: dotColor }}
@@ -6858,6 +7353,8 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
                       className={
                         isErasingUi
                           ? 'text-[#FF8C92]'
+                          : isIsolateBrushActive
+                          ? 'text-[#FB923C]'
                           : 'text-[#3F6351] dark:text-[#98C4AD]'
                       }
                     >
@@ -6869,15 +7366,70 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
                       </span>
                     )}
                   </span>
+
                   {sceneryDragPreview?.dragging ? (
                     <span className="text-[10px] font-semibold opacity-85 whitespace-nowrap">
                       {actionInfo.releaseHint} · Esc cancels
                     </span>
                   ) : (
                     <>
+                      <span className="h-4 w-px bg-black/15 dark:bg-white/15 shrink-0" aria-hidden="true" />
+
+                      {/* BRUSH */}
+                      <button
+                        type="button"
+                        onClick={handleDockBrush}
+                        className={`px-2 py-1 rounded-lg border text-[10px] font-bold flex items-center gap-1 whitespace-nowrap transition-colors ${
+                          sceneryTool === 'terrain' &&
+                          !isErasingUi &&
+                          !isIsolateBrushActive &&
+                          !(dotTargetKind && isDotModeActive)
+                            ? activeSceneryDomain === 'water'
+                              ? 'bg-[#0EA5E9] text-white border-[#0284C7]'
+                              : 'bg-[#2BB673] text-[#0D1A12] border-[#208A56]'
+                            : 'bg-[#D3DDD1] dark:bg-[#1E2420] border-[#BAC4BB] dark:border-[#2C352F] text-slate-700 dark:text-[#C5D1C8] hover:text-slate-900 dark:hover:text-white'
+                        }`}
+                      >
+                        <Paintbrush size={11} />
+                        <span>Brush</span>
+                      </button>
+
+                      {/* DOT (shown automatically for plants, flowers, mushrooms, trees, rocks) */}
+                      {dotTargetKind && (
+                        <button
+                          type="button"
+                          onClick={() => setDotPlacementMode(isDotModeActive ? 'brush' : 'dot')}
+                          title="Place one single item dead-center per click"
+                          className={`px-2 py-1 rounded-lg border text-[10px] font-bold flex items-center gap-1 whitespace-nowrap transition-colors ${
+                            sceneryTool === 'terrain' && !isErasingUi && isDotModeActive
+                              ? 'bg-[#F3C454] text-[#171C18] border-[#C99B2E]'
+                              : 'bg-[#D3DDD1] dark:bg-[#1E2420] border-[#BAC4BB] dark:border-[#2C352F] text-slate-700 dark:text-[#C5D1C8] hover:text-slate-900 dark:hover:text-white'
+                          }`}
+                        >
+                          <CircleDot size={11} />
+                          <span>Dot</span>
+                        </button>
+                      )}
+
+                      {/* ERASE */}
+                      <button
+                        type="button"
+                        onClick={handleDockErase}
+                        title="Erase painted area or items (or hold Alt while brushing)"
+                        className={`px-2 py-1 rounded-lg border text-[10px] font-bold flex items-center gap-1 whitespace-nowrap transition-colors ${
+                          isErasingUi
+                            ? 'bg-[#F2545B] text-white border-[#FF858B]'
+                            : 'bg-[#D3DDD1] dark:bg-[#1E2420] border-[#BAC4BB] dark:border-[#2C352F] text-slate-700 dark:text-[#C5D1C8] hover:text-slate-900 dark:hover:text-white'
+                        }`}
+                      >
+                        <Eraser size={11} />
+                        <span>{sceneryAltHeld ? 'Erasing' : 'Erase'}</span>
+                      </button>
+
+                      {/* SIZE */}
                       {showRadiusSlider && (
                         <label
-                          className={`flex items-center gap-1.5 text-[10px] font-semibold ${
+                          className={`flex items-center gap-1.5 px-1 text-[10px] font-semibold ${
                             isErasingUi
                               ? 'text-[#F5B4B8]'
                               : 'text-slate-600 dark:text-[#A4B3A8]'
@@ -6895,158 +7447,92 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
                                 sliderPosToBrushRadius(Number(e.target.value), 24)
                               )
                             }
-                            className={`w-20 ${isErasingUi ? 'accent-[#F2545B]' : 'accent-[#5A8770]'}`}
+                            className={`w-20 ${isErasingUi ? 'accent-[#F2545B]' : isIsolateBrushActive ? 'accent-[#F97316]' : 'accent-[#5A8770]'}`}
                           />
                           <span className="font-mono min-w-[2.4rem] text-right">
                             {formatBrushRadiusLabel(sceneryBrushRadius)}
                           </span>
                         </label>
                       )}
-                      {activeSceneryDomain === 'water' || activeSceneryDomain === 'grass' ? (
-                        <>
+
+                      {/* ISOLATE + info hover tooltip (available on terrain, grass, and water) */}
+                      {isolateBrushForDomain && (
+                        <div className="relative flex items-center gap-1 group">
                           <button
                             type="button"
                             onClick={() => {
                               setSceneryEraseLock(false);
                               setSceneryTool('terrain');
-                              if (activeSceneryDomain === 'water') {
-                                if (sceneryBrush !== 'carveRiver' && sceneryBrush !== 'paintWaterLake') {
-                                  setSceneryBrush('paintWaterLake');
-                                }
-                              } else {
-                                setSceneryBrush('paintGrass');
-                              }
+                              setSceneryBrush(isolateBrushForDomain);
                             }}
-                            className={`px-2.5 py-1 rounded-lg border text-[10px] font-bold whitespace-nowrap transition-colors ${
-                              sceneryTool === 'terrain' &&
-                              !isErasingUi &&
-                              sceneryBrush !== 'selectWater' &&
-                              sceneryBrush !== 'selectGrass'
-                                ? activeSceneryDomain === 'water'
-                                  ? 'bg-[#0EA5E9] text-white border-[#0284C7]'
-                                  : 'bg-[#2BB673] text-[#0D1A12] border-[#208A56]'
-                                : 'bg-[#D3DDD1] dark:bg-[#1E2420] border-[#BAC4BB] dark:border-[#2C352F] text-slate-700 dark:text-[#C5D1C8]'
-                            }`}
-                          >
-                            Brush
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSceneryEraseLock(false);
-                              setSceneryTool('terrain');
-                              setSceneryBrush(
-                                activeSceneryDomain === 'water' ? 'eraseWater' : 'paintGrassErase'
-                              );
-                            }}
-                            className={`px-2.5 py-1 rounded-lg border text-[10px] font-bold flex items-center gap-1 whitespace-nowrap transition-colors ${
-                              isErasingUi ||
-                              sceneryBrush === 'eraseWater' ||
-                              sceneryBrush === 'paintGrassErase'
-                                ? 'bg-[#F2545B] text-white border-[#FF858B]'
-                                : 'bg-[#D3DDD1] dark:bg-[#1E2420] border-[#BAC4BB] dark:border-[#2C352F] text-slate-700 dark:text-[#C5D1C8]'
-                            }`}
-                          >
-                            <Eraser size={11} />
-                            <span>Erase</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSceneryEraseLock(false);
-                              setSceneryTool('terrain');
-                              setSceneryBrush(
-                                activeSceneryDomain === 'water' ? 'selectWater' : 'selectGrass'
-                              );
-                            }}
-                            className={`px-2.5 py-1 rounded-lg border text-[10px] font-bold whitespace-nowrap transition-colors ${
-                              sceneryBrush === 'selectWater' || sceneryBrush === 'selectGrass'
+                            className={`px-2 py-1 rounded-lg border text-[10px] font-bold flex items-center gap-1 whitespace-nowrap transition-colors ${
+                              isIsolateBrushActive
                                 ? 'bg-[#F97316] text-white border-[#EA580C]'
-                                : 'bg-[#D3DDD1] dark:bg-[#1E2420] border-[#BAC4BB] dark:border-[#2C352F] text-slate-700 dark:text-[#C5D1C8]'
+                                : 'bg-[#D3DDD1] dark:bg-[#1E2420] border-[#BAC4BB] dark:border-[#2C352F] text-slate-700 dark:text-[#C5D1C8] hover:text-slate-900 dark:hover:text-white'
                             }`}
                           >
-                            Isolate
+                            <span>Isolate</span>
+                            <Info size={11} className={isIsolateBrushActive ? 'text-white/90' : 'opacity-70'} />
                           </button>
-                      {(() => {
-                        const hasWaterSel = Boolean(
-                          (currentLevel?.terrain?.selectedWaterMask ?? []).some((v) => v > 0.1) ||
-                            (currentLevel?.terrain?.paintedWaterStrokes ?? []).some((s) => s.highlighted) ||
-                            (currentLevel?.terrain?.waterBodies ?? []).some((wb) => wb.highlighted)
-                        );
-                        const hasGrassSel = Boolean(
-                          (currentLevel?.terrain?.selectedGrassMask ?? []).some((v) => v > 0.1)
-                        );
-                        const hasTexSel = Boolean(
-                          (currentLevel?.terrain?.selectedTextureMask ?? []).some((v) => v > 0.05)
-                        );
-                        const showClearSel =
-                          activeSceneryDomain === 'water'
-                            ? hasWaterSel
-                            : activeSceneryDomain === 'grass'
-                            ? hasGrassSel
-                            : activeSceneryDomain === 'mountains'
-                            ? hasTexSel
-                            : false;
-                        if (!showClearSel) return null;
-                        return (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              store.updateLevel(
-                                `clear ${activeSceneryDomain} selection`,
-                                (lvl) => {
-                                  const t = lvl.terrain ?? createInitialTerrain();
-                                  return {
-                                    ...lvl,
-                                    terrain:
-                                      activeSceneryDomain === 'water'
-                                        ? clearSelectedWaterMask(t)
-                                        : activeSceneryDomain === 'grass'
-                                        ? clearSelectedGrassMask(t)
-                                        : clearSelectedTextureMask(t),
-                                  };
-                                },
-                                true
-                              );
-                            }}
-                            title="Clear orange isolated selection (sliders return to global)"
-                            className="px-2 py-1 rounded-lg border border-[#F97316] bg-[#F97316]/20 hover:bg-[#F97316] text-[#FDBA74] hover:text-white text-[10px] font-bold flex items-center gap-1 whitespace-nowrap transition-colors"
-                          >
-                            <X size={11} />
-                            <span>Clear Selection</span>
-                          </button>
-                        );
-                      })()}
-                        </>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => setSceneryEraseLock((v) => !v)}
-                          title="Toggle contextual erase mode (or hold Alt while brushing)"
-                          className={`px-2 py-1 rounded-lg border text-[10px] font-bold flex items-center gap-1 whitespace-nowrap transition-colors ${
-                            isErasingUi
-                              ? 'bg-[#F2545B] text-white border-[#FF858B]'
-                              : 'bg-[#D3DDD1] dark:bg-[#1E2420] border-[#BAC4BB] dark:border-[#2C352F] text-slate-700 dark:text-[#C5D1C8] hover:text-slate-900 dark:hover:text-white'
-                          }`}
-                        >
-                          <Eraser size={11} />
-                          <span>{sceneryAltHeld ? 'Erasing (Alt)' : sceneryEraseLock ? 'Erase On' : 'Erase (Alt)'}</span>
-                        </button>
+                          <div className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-60 p-2.5 rounded-xl bg-[#161A17] border border-white/15 shadow-xl text-[10.5px] leading-snug text-[#E7ECE5] z-50">
+                            Paint over only the areas you want to control with the sliders. A small orange dot marks the active control panel, and a bright orange outline shows the isolated edge.
+                          </div>
+                          {hasIsolatedForDomain && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                store.updateLevel(
+                                  `clear ${activeSceneryDomain} isolation`,
+                                  (lvl) => {
+                                    const t = lvl.terrain ?? createInitialTerrain();
+                                    return {
+                                      ...lvl,
+                                      terrain:
+                                        activeSceneryDomain === 'water'
+                                          ? clearSelectedWaterMask(t)
+                                          : activeSceneryDomain === 'grass'
+                                          ? clearSelectedGrassMask(t)
+                                          : clearSelectedTextureMask(t),
+                                    };
+                                  },
+                                  true
+                                );
+                              }}
+                              title="Clear isolated area (sliders return to global)"
+                              className="px-1.5 py-1 rounded-lg border border-[#BAC4BB] dark:border-[#2C352F] bg-[#D3DDD1] dark:bg-[#1E2420] hover:bg-[#c6d3c4] dark:hover:bg-[#2a332d] text-slate-700 dark:text-[#C5D1C8] text-[10px] font-bold flex items-center gap-0.5 whitespace-nowrap transition-colors"
+                            >
+                              <X size={11} />
+                              <span>Clear</span>
+                            </button>
+                          )}
+                        </div>
                       )}
+
+                      <span className="h-4 w-px bg-black/15 dark:bg-white/15 shrink-0" aria-hidden="true" />
+
+                      {/* UNDO / REDO */}
                       <button
                         type="button"
                         disabled={!store.canUndo}
                         onClick={handleStoryUndo}
                         title="Undo last stroke"
-                        className={`px-2 py-1 rounded-lg border text-[10px] font-bold disabled:opacity-40 flex items-center gap-1 ${
-                          isErasingUi
-                            ? 'bg-[#3D2023] border-[#F2545B]/40 text-[#FFD6D9] hover:text-white'
-                            : 'bg-[#D3DDD1] dark:bg-[#1E2420] border-[#BAC4BB] dark:border-[#2C352F] text-slate-700 dark:text-[#C5D1C8] hover:text-slate-900 dark:hover:text-white'
-                        }`}
+                        className="px-2 py-1 rounded-lg border text-[10px] font-bold disabled:opacity-40 flex items-center gap-1 bg-[#D3DDD1] dark:bg-[#1E2420] border-[#BAC4BB] dark:border-[#2C352F] text-slate-700 dark:text-[#C5D1C8] hover:text-slate-900 dark:hover:text-white"
                       >
                         <RotateCcw size={11} />
-                        Undo
+                        <span>Undo</span>
                       </button>
+                      <button
+                        type="button"
+                        disabled={!store.canRedo}
+                        onClick={handleStoryRedo}
+                        title="Redo stroke"
+                        className="p-1 rounded-lg border text-[10px] font-bold disabled:opacity-40 flex items-center bg-[#D3DDD1] dark:bg-[#1E2420] border-[#BAC4BB] dark:border-[#2C352F] text-slate-700 dark:text-[#C5D1C8] hover:text-slate-900 dark:hover:text-white"
+                        aria-label="Redo"
+                      >
+                        <Redo2 size={11} />
+                      </button>
+
+                      {/* DONE */}
                       <button
                         type="button"
                         onClick={() => {
@@ -7445,6 +7931,7 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
               onSaveCharacterDefaults={handleSaveCharacterDefaults}
               onDownloadCharacter={handleDownloadCompleteCharacter}
               onRevertCharacterToZero={handleRevertCharacterToZero}
+              onEditCharacterFromStory={handleEditCharacterFromStory}
               getSavedCharacterDefaultInfo={(charItem) => {
                 const linkedAssetId = resolveLinkedCustomAssetId(
                   charItem.actorTarget,
@@ -7643,6 +8130,8 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
               inspectItemPbrMaterials={(itemId: string) =>
                 viewportActionsRef.current?.inspectItemPbrMaterials(itemId) ?? []
               }
+              sssPaintSession={sssPaintSession}
+              onChangeSssPaintSession={setSssPaintSession}
               storyboardShots={storyboardDraft.shots}
               isPreviewingStoryboardShot={isPreviewingStoryboardShot}
               loopStoryboardShotPreview={loopStoryboardShotPreview}

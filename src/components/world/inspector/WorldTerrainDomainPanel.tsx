@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
-import { ChevronDown, ChevronRight, Eraser } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { ChevronDown, ChevronRight, Droplets, Eraser } from 'lucide-react';
 import type {
+  DirtAndRoadConfig,
   GrassFieldConfig,
   TerrainBrush,
   TerrainBrushEdgeStyle,
@@ -8,11 +9,16 @@ import type {
   TerrainTexturePaletteSettings,
   TerrainTextureSlotId,
 } from '../../../types/maker';
+import {
+  getTerrainSlotThumbnailUrl,
+  subscribeTerrainThumbnailUpdates,
+} from '../../../three/rendering/proceduralTextures';
 import { resolveGrassConfig } from '../../../three/world/stylizedGrassSystem';
 import { publishGuidanceFromControlEvent } from '../../../utils/storage/editorPrefs';
 import {
   applySelectedTextureElevation,
   clearSelectedTextureMask,
+  createDefaultDirtAndRoadConfig,
   createInitialTerrain,
   resolveTexturePaletteSettings,
   selectAllTickedTextureCells,
@@ -71,6 +77,36 @@ export const WorldTerrainDomainPanel: React.FC<WorldTerrainDomainPanelProps> = (
   const { currentLevel } = store;
   const [edgeStyleOpen, setEdgeStyleOpen] = useState(false);
   const [highlightToolsOpen, setHighlightToolsOpen] = useState(false);
+  const [thumbTick, setThumbTick] = useState(0);
+
+  useEffect(() => {
+    return subscribeTerrainThumbnailUpdates(() => {
+      setThumbTick((n) => n + 1);
+    });
+  }, []);
+
+  const currentDirtTextureId = currentLevel?.terrain?.dirtAndRoadConfig?.dirtTextureId;
+  const slotThumbs = useMemo(() => {
+    const slots: TerrainTextureSlotId[] = [
+      'grass',
+      'dirt',
+      'soil',
+      'sand',
+      'rocks',
+      'snow',
+      'cracks',
+      'pebbles',
+      'moss',
+      'leaves',
+    ];
+    const map: Partial<Record<TerrainTextureSlotId, string>> = {};
+    for (const slot of slots) {
+      map[slot] = getTerrainSlotThumbnailUrl(slot, currentDirtTextureId, 64);
+    }
+    return map;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentDirtTextureId, thumbTick]);
+
   if (!currentLevel) return null;
 
   const grassCfg = resolveGrassConfig(currentLevel.grass);
@@ -85,6 +121,56 @@ export const WorldTerrainDomainPanel: React.FC<WorldTerrainDomainPanelProps> = (
         },
       }),
       recordUndo
+    );
+  };
+
+  const dirtCfg: DirtAndRoadConfig = terrain.dirtAndRoadConfig ?? createDefaultDirtAndRoadConfig();
+  const patchDirtConfig = (
+    label: string,
+    patch: Partial<DirtAndRoadConfig>,
+    recordUndo = false
+  ) => {
+    store.updateLevel(
+      label,
+      (lvl) => {
+        const base = lvl.terrain ?? createInitialTerrain();
+        const curDirt = base.dirtAndRoadConfig ?? createDefaultDirtAndRoadConfig();
+        return {
+          ...lvl,
+          terrain: {
+            ...base,
+            dirtAndRoadConfig: {
+              ...curDirt,
+              ...patch,
+            },
+          },
+        };
+      },
+      recordUndo
+    );
+  };
+
+  const applyGroundDirtPreset = (
+    label: string,
+    dirtPatch: Partial<DirtAndRoadConfig>,
+    paletteUpdater: (cur: TerrainTexturePaletteSettings) => TerrainTexturePaletteSettings
+  ) => {
+    store.updateLevel(
+      label,
+      (lvl) => {
+        const base = lvl.terrain ?? createInitialTerrain();
+        const curDirt = base.dirtAndRoadConfig ?? createDefaultDirtAndRoadConfig();
+        const curPal = resolveTexturePaletteSettings(base.texturePaletteSettings);
+        return {
+          ...lvl,
+          terrain: {
+            ...base,
+            dirtAndRoadConfig: { ...curDirt, ...dirtPatch },
+            texturePaletteSettings: paletteUpdater(curPal),
+          },
+        };
+      },
+      true
     );
   };
 
@@ -166,7 +252,7 @@ export const WorldTerrainDomainPanel: React.FC<WorldTerrainDomainPanelProps> = (
 
   const handleClearOrangeHighlight = () => {
     store.updateLevel(
-      'clear highlighted texture selection',
+      'clear isolated texture selection',
       (lvl) => {
         const base = lvl.terrain ?? createInitialTerrain();
         return {
@@ -349,10 +435,25 @@ export const WorldTerrainDomainPanel: React.FC<WorldTerrainDomainPanelProps> = (
       id: 'paintDirt',
       slotId: 'dirt',
       label: 'DIRT',
-      subtitle: 'Natural Brown Earth',
+      subtitle:
+        dirtCfg.dirtTextureId === 'forestGround'
+          ? 'Forest Ground'
+          : dirtCfg.dirtTextureId === 'wetMud'
+          ? 'Wet Slick Mud'
+          : dirtCfg.dirtTextureId === 'crackedEarth'
+          ? 'Cracked Clay Earth'
+          : dirtCfg.dirtTextureId === 'rockySoil'
+          ? 'Rocky Gravel Soil'
+          : dirtCfg.dirtTextureId === 'farmSoil'
+          ? 'Rich Garden Soil'
+          : dirtCfg.dirtTextureId === 'countryTrail'
+          ? 'Sunlit Story Trail'
+          : dirtCfg.dirtTextureId === 'fallenLeaves'
+          ? 'Leaves & Humus'
+          : 'Deep Rocky Loam',
       texKind: 'dirt',
       tipTitle: 'Paint Dirt',
-      tipDesc: 'Paints warm natural brown **DIRT** for clearings, trails, and riverbanks. Tick the top-right box to target **DIRT** with **SELECT TEXTURE**!',
+      tipDesc: 'Paints textured **DEEP ROCKY LOAM** dirt for clearings, trails, and riverbanks — or pick from 8 ground textures below without repainting. Tick the top-right box to target **DIRT** with **SELECT TEXTURE**!',
     },
     {
       id: 'paintClumpyDirt',
@@ -794,48 +895,116 @@ export const WorldTerrainDomainPanel: React.FC<WorldTerrainDomainPanelProps> = (
               }
             />
 
-            <div className="grid grid-cols-2 gap-2">
-              {textureBrushes.map((t) => {
-                const active = activeTool === 'terrain' && brush === t.id;
-                const isTicked = Boolean(pal.tickedTextures[t.slotId]);
-                return (
+            {(() => {
+              const moistureTintOn = pal.atmosphereMoistureTint !== false;
+              return (
+                <>
                   <SkeuoHoverTip
-                    key={t.id}
-                    title={t.tipTitle}
-                    description={t.tipDesc}
+                    title="Atmosphere Moisture Tint"
+                    description="Blends live glade humidity, cool mossy shade, warm sunlight, and damp hollow sheen directly across your painted ground surfaces."
+                    tip="Turn off anytime to inspect pure, untinted surface paint."
                     placement="left"
                   >
-                    <div className="relative">
-                      <button
-                        type="button"
-                        data-testid={`texture-brush-${t.id}`}
-                        onClick={() => {
-                          setTool('terrain');
-                          setBrush(t.id);
-                          selectSingleTickedTexture(t.slotId, true);
-                        }}
-                        className={`w-full p-2.5 pr-7 rounded-2xl border-[3px] flex items-center gap-2 text-left transition-all active:translate-y-[1px] ${
-                          active
-                            ? 'bg-[#F3C454] border-[#254230] text-[#171C18] shadow-[inset_0_2px_0_rgba(255,255,255,0.75),0_4px_0_rgba(10,20,14,0.45)]'
-                            : isTicked
-                            ? 'bg-[#E6F0E4] dark:bg-[#1E2E22] border-[#FF8C24] text-slate-900 dark:text-[#F7F3E9] shadow-[inset_0_1px_0_rgba(255,255,255,0.18),0_3px_0_rgba(10,20,14,0.35)]'
-                            : 'bg-[#E6F0E4] dark:bg-[#182C20] border-[#365B43] text-slate-900 dark:text-[#F7F3E9] hover:border-[#F3C454] shadow-[inset_0_1px_0_rgba(255,255,255,0.18),0_3px_0_rgba(10,20,14,0.35)]'
+                    <button
+                      type="button"
+                      data-testid="atmosphere-moisture-tint-toggle"
+                      aria-pressed={moistureTintOn}
+                      onClick={() =>
+                        patchTexturePalette(
+                          moistureTintOn
+                            ? 'disable atmosphere moisture tint'
+                            : 'enable atmosphere moisture tint',
+                          (cur) => ({ ...cur, atmosphereMoistureTint: !moistureTintOn }),
+                          true
+                        )
+                      }
+                      className={`w-full px-3 py-2 rounded-xl border-2 flex items-center justify-between gap-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F3C454] ${
+                        moistureTintOn
+                          ? 'bg-[#1D3B2B] border-[#2BB673] text-[#F6F2E7]'
+                          : 'bg-[#E6F0E4] dark:bg-[#182C20] border-[#365B43] text-slate-800 dark:text-[#DCE8DF] hover:border-[#F3C454]'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <Droplets
+                          size={15}
+                          className={moistureTintOn ? 'text-[#5EEAD4] shrink-0' : 'text-slate-500 dark:text-[#9CB0A3] shrink-0'}
+                        />
+                        <span className="text-[11px] font-display font-black tracking-wide whitespace-nowrap truncate">
+                          Atmosphere Moisture Tint
+                        </span>
+                      </span>
+                      <span
+                        className={`text-[10.5px] font-extrabold uppercase tracking-wider whitespace-nowrap shrink-0 ${
+                          moistureTintOn
+                            ? 'text-[#6EE7B7]'
+                            : 'text-slate-500 dark:text-[#9CB0A3]'
                         }`}
                       >
-                        <DrawnTextureBrushIcon texture={t.texKind} size={40} className="shrink-0" />
-                        <div className="min-w-0">
-                          <div className="text-xs font-display font-black uppercase tracking-wide leading-tight">
-                            {t.label}
-                          </div>
-                          <div
-                            className={`text-[10px] font-extrabold leading-tight mt-0.5 ${
-                              active ? 'text-[#254230]' : 'text-[#3C5C47] dark:text-[#9CB0A3]'
-                            }`}
-                          >
-                            {t.subtitle}
-                          </div>
-                        </div>
-                      </button>
+                        {moistureTintOn ? 'On' : 'Off'}
+                      </span>
+                    </button>
+                  </SkeuoHoverTip>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    {textureBrushes.map((t) => {
+                      const active = activeTool === 'terrain' && brush === t.id;
+                      const isTicked = Boolean(pal.tickedTextures[t.slotId]);
+                      const thumbUrl = slotThumbs[t.slotId];
+                      return (
+                        <SkeuoHoverTip
+                          key={t.id}
+                          title={t.tipTitle}
+                          description={t.tipDesc}
+                          placement="left"
+                        >
+                          <div className="relative">
+                            <button
+                              type="button"
+                              data-testid={`texture-brush-${t.id}`}
+                              onClick={() => {
+                                setTool('terrain');
+                                setBrush(t.id);
+                                selectSingleTickedTexture(t.slotId, true);
+                              }}
+                              className={`w-full p-2.5 pr-7 rounded-2xl border-[3px] flex items-center gap-2 text-left transition-all active:translate-y-[1px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F3C454] ${
+                                active
+                                  ? 'bg-[#F3C454] border-[#254230] text-[#171C18] shadow-[inset_0_2px_0_rgba(255,255,255,0.75),0_4px_0_rgba(10,20,14,0.45)]'
+                                  : isTicked
+                                  ? 'bg-[#E6F0E4] dark:bg-[#1E2E22] border-[#FF8C24] text-slate-900 dark:text-[#F7F3E9] shadow-[inset_0_1px_0_rgba(255,255,255,0.18),0_3px_0_rgba(10,20,14,0.35)]'
+                                  : 'bg-[#E6F0E4] dark:bg-[#182C20] border-[#365B43] text-slate-900 dark:text-[#F7F3E9] hover:border-[#F3C454] shadow-[inset_0_1px_0_rgba(255,255,255,0.18),0_3px_0_rgba(10,20,14,0.35)]'
+                              }`}
+                            >
+                              {thumbUrl ? (
+                                <span className="relative w-10 h-10 rounded-xl shrink-0 overflow-hidden border border-black/30 bg-[#2A1C11] shadow-[inset_0_1px_0_rgba(255,255,255,0.28)]">
+                                  <img
+                                    src={thumbUrl}
+                                    alt=""
+                                    aria-hidden="true"
+                                    className="w-full h-full object-cover block"
+                                  />
+                                  {moistureTintOn && (
+                                    <span
+                                      aria-hidden="true"
+                                      className="absolute inset-0 pointer-events-none bg-gradient-to-br from-[#FDE68A]/20 via-transparent to-[#1B4332]/36 mix-blend-soft-light"
+                                    />
+                                  )}
+                                </span>
+                              ) : (
+                                <DrawnTextureBrushIcon texture={t.texKind} size={40} className="shrink-0" />
+                              )}
+                              <div className="min-w-0">
+                                <div className="text-xs font-display font-black uppercase tracking-wide leading-tight">
+                                  {t.label}
+                                </div>
+                                <div
+                                  className={`text-[10px] font-extrabold leading-tight mt-0.5 truncate ${
+                                    active ? 'text-[#254230]' : 'text-[#3C5C47] dark:text-[#9CB0A3]'
+                                  }`}
+                                >
+                                  {t.subtitle}
+                                </div>
+                              </div>
+                            </button>
 
                       <button
                         type="button"
@@ -859,6 +1028,9 @@ export const WorldTerrainDomainPanel: React.FC<WorldTerrainDomainPanelProps> = (
                 );
               })}
             </div>
+                </>
+              );
+            })()}
 
             <div className="pt-2 border-t-2 border-[#365B43]/50 space-y-2.5">
               <label className="block space-y-0.5">
@@ -997,114 +1169,64 @@ export const WorldTerrainDomainPanel: React.FC<WorldTerrainDomainPanelProps> = (
             </div>
           </div>
 
-          {/* Collapsible Advanced: Highlight & Adjust Texture Altitude */}
+          {/* Collapsible Advanced: Adjust Isolated Painted Area */}
           {(() => {
-            const isHighlightExpanded =
-              highlightToolsOpen ||
+            const isIsolateActive =
               highlightedCellCount > 0 ||
               (activeTool === 'terrain' && brush === 'selectTexture');
+            const isPanelExpanded = highlightToolsOpen || isIsolateActive;
             return (
-              <div className="rounded-2xl bg-[#D1E2CE] dark:bg-[#0F1C14] border-2 border-[#FF8C24]/80 overflow-hidden">
+              <div className="rounded-2xl bg-[#D1E2CE] dark:bg-[#0F1C14] border-2 border-[#365B43] overflow-hidden">
                 <button
                   type="button"
                   onClick={() => setHighlightToolsOpen((v) => !v)}
-                  aria-expanded={isHighlightExpanded}
+                  aria-expanded={isPanelExpanded}
                   className="w-full px-3 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-black/5 dark:hover:bg-white/5 transition-colors"
                 >
                   <span className="flex items-center gap-1.5 min-w-0">
-                    {isHighlightExpanded ? (
-                      <ChevronDown size={14} className="text-[#FF8C24] shrink-0" />
+                    {isPanelExpanded ? (
+                      <ChevronDown size={14} className="text-[#3C5C47] dark:text-[#9CB0A3] shrink-0" />
                     ) : (
-                      <ChevronRight size={14} className="text-[#FF8C24] shrink-0" />
+                      <ChevronRight size={14} className="text-[#3C5C47] dark:text-[#9CB0A3] shrink-0" />
                     )}
-                    <span className="text-[11.5px] font-display font-black uppercase tracking-[0.06em] text-slate-900 dark:text-[#FFF4E6] truncate">
+                    <span className="text-[11.5px] font-display font-black uppercase tracking-[0.06em] text-slate-900 dark:text-[#EFE9DB] truncate">
                       Raise / Blend Painted Area
                     </span>
+                    {isIsolateActive && (
+                      <span
+                        className="w-2 h-2 rounded-full bg-[#F97316] shrink-0"
+                        title="Active for isolated area"
+                      />
+                    )}
                   </span>
-                  <span className="px-2 py-0.5 rounded-lg bg-[#FF8C24]/20 border border-[#FF8C24]/60 text-[9.5px] font-black uppercase text-[#D97706] dark:text-[#FFB366] shrink-0">
-                    {highlightedCellCount > 0 ? `${highlightedCellCount} Active` : 'Advanced'}
+                  <span className="text-[9.5px] font-bold uppercase text-[#3C5C47] dark:text-[#9CB0A3] shrink-0">
+                    {highlightedCellCount > 0 ? `${highlightedCellCount} Active` : 'Controls'}
                   </span>
                 </button>
 
-                {isHighlightExpanded && (
-                  <div className="px-3 pb-3 pt-1 space-y-2.5 border-t border-[#FF8C24]/30">
-                    <div className="space-y-2">
-                      <SkeuoHoverTip
-                        title="Highlight Texture Brush"
-                        description="1. Tick the **CHECKBOX** in the top-right corner of any texture above (like **SNOW**, **ROCKS**, or **GRASS**). 2. Pick **HIGHLIGHT TEXTURE** and brush over that area to highlight it in **SHADED ORANGE**. 3. Use the altitude and smoothing sliders below to adjust ONLY that highlighted area."
-                        placement="left"
-                      >
-                        <button
-                          type="button"
-                          data-testid="texture-brush-selectTexture"
-                          onClick={() => {
-                            setTool('terrain');
-                            setBrush('selectTexture');
-                          }}
-                          className={`w-full p-2.5 rounded-2xl border-[3px] flex items-center gap-2.5 text-left transition-all active:translate-y-[1px] ${
-                            activeTool === 'terrain' && brush === 'selectTexture'
-                              ? 'bg-[#FF8C24] border-[#3B1D06] text-[#17110B] shadow-[inset_0_2px_0_rgba(255,255,255,0.75),0_4px_0_rgba(10,20,14,0.45)]'
-                              : 'bg-[#2A1C11] border-[#FF8C24] text-[#FFF4E6] hover:bg-[#382516] shadow-[inset_0_1px_0_rgba(255,255,255,0.2),0_3px_0_rgba(10,20,14,0.4)]'
-                          }`}
-                        >
-                          <DrawnTextureBrushIcon texture="selectTexture" size={40} className="shrink-0" />
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center justify-between gap-1">
-                              <span className="text-xs font-display font-black uppercase tracking-wide leading-tight">
-                                HIGHLIGHT TEXTURE
-                              </span>
-                              <span
-                                className={`px-1.5 py-0.5 rounded-md text-[9px] font-black uppercase ${
-                                  activeTool === 'terrain' && brush === 'selectTexture'
-                                    ? 'bg-[#3B1D06] text-[#FFD099]'
-                                    : 'bg-[#FF8C24]/25 text-[#FFB366]'
-                                }`}
-                              >
-                                Shaded Orange
-                              </span>
-                            </div>
-                            <div
-                              className={`text-[10px] font-extrabold leading-tight mt-0.5 ${
-                                activeTool === 'terrain' && brush === 'selectTexture'
-                                  ? 'text-[#3B1D06]'
-                                  : 'text-[#F5CBA7]'
-                              }`}
-                            >
-                              Brush over ticked texture ({Object.entries(pal.tickedTextures).filter(([, v]) => Boolean(v)).map(([k]) => k.toUpperCase()).join(', ') || activeSlot.toUpperCase()}) to highlight &amp; adjust
-                            </div>
-                          </div>
-                        </button>
-                      </SkeuoHoverTip>
-
-                      <div className="grid grid-cols-2 gap-1.5">
-                        <button
-                          type="button"
-                          onClick={handleSelectAllTickedOnLand}
-                          className="py-1.5 px-2 rounded-xl border-2 border-[#FF8C24]/70 bg-[#2A1C11] hover:bg-[#3A2617] text-[#FFD099] text-[10px] font-black uppercase tracking-wide transition-colors"
-                          title="Highlight every painted cell matching your ticked texture in shaded orange"
-                        >
-                          Highlight All Ticked
-                        </button>
+                {isPanelExpanded && (
+                  <div className="px-3 pb-3 pt-2 space-y-2.5 border-t border-[#365B43]/30">
+                    {highlightedCellCount > 0 && (
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="flex items-center gap-1.5 text-[10px] font-bold text-[#3C5C47] dark:text-[#9CB0A3]">
+                          <span className="w-2 h-2 rounded-full bg-[#F97316] shrink-0" />
+                          <span>{highlightedCellCount} isolated cells active</span>
+                        </span>
                         <button
                           type="button"
                           onClick={handleClearOrangeHighlight}
-                          disabled={highlightedCellCount === 0}
-                          className={`py-1.5 px-2 rounded-xl border-2 text-[10px] font-black uppercase tracking-wide transition-colors ${
-                            highlightedCellCount > 0
-                              ? 'border-[#FF8C24] bg-[#FF8C24] hover:bg-[#F97316] text-[#17110B]'
-                              : 'border-[#365B43]/40 bg-[#E6F0E4]/40 dark:bg-[#182C20]/40 text-slate-400 dark:text-[#667A6E] cursor-not-allowed'
-                          }`}
-                          title="Clear the orange highlight overlay from the terrain"
+                          className="py-1 px-2 rounded-lg border border-[#365B43]/60 bg-[#E6F0E4] dark:bg-[#1B2F23] hover:bg-[#d5e5d2] dark:hover:bg-[#243d2e] text-slate-800 dark:text-[#EFE9DB] text-[10px] font-bold transition-colors"
+                          title="Clear the isolated area and return sliders to normal"
                         >
-                          Clear Orange{highlightedCellCount > 0 ? ` (${highlightedCellCount})` : ''}
+                          Clear
                         </button>
                       </div>
-                    </div>
+                    )}
 
                     <label className="block space-y-0.5">
                       <div className="flex justify-between text-[11px] font-extrabold text-slate-800 dark:text-[#EFE9DB]">
-                        <span>Highlighted Texture Altitude</span>
-                        <span className="tabular-nums text-[#D97706] dark:text-[#FFB366]">
+                        <span>Painted Area Altitude</span>
+                        <span className="tabular-nums text-[#3C5C47] dark:text-[#9AD4B4]">
                           {pal.selectedElevationOffset > 0 ? '+' : ''}
                           {pal.selectedElevationOffset.toFixed(2)}m
                         </span>
@@ -1126,14 +1248,14 @@ export const WorldTerrainDomainPanel: React.FC<WorldTerrainDomainPanelProps> = (
                             true
                           )
                         }
-                        className="w-full accent-[#FF8C24]"
+                        className="w-full accent-[#2BB673]"
                       />
                     </label>
 
                     <label className="block space-y-0.5">
                       <div className="flex justify-between text-[11px] font-extrabold text-slate-800 dark:text-[#EFE9DB]">
                         <span>Texture Top Elevation</span>
-                        <span className="tabular-nums text-[#D97706] dark:text-[#FFB366]">
+                        <span className="tabular-nums text-[#3C5C47] dark:text-[#9AD4B4]">
                           {pal.selectedTopElevationOffset > 0 ? '+' : ''}
                           {pal.selectedTopElevationOffset.toFixed(2)}m
                         </span>
@@ -1156,14 +1278,14 @@ export const WorldTerrainDomainPanel: React.FC<WorldTerrainDomainPanelProps> = (
                             true
                           )
                         }
-                        className="w-full accent-[#FF8C24]"
+                        className="w-full accent-[#2BB673]"
                       />
                     </label>
 
                     <label className="block space-y-0.5">
                       <div className="flex justify-between text-[11px] font-extrabold text-slate-800 dark:text-[#EFE9DB]">
                         <span>Texture Bottom Elevation</span>
-                        <span className="tabular-nums text-[#D97706] dark:text-[#FFB366]">
+                        <span className="tabular-nums text-[#3C5C47] dark:text-[#9AD4B4]">
                           {pal.selectedBottomElevationOffset > 0 ? '+' : ''}
                           {pal.selectedBottomElevationOffset.toFixed(2)}m
                         </span>
@@ -1186,7 +1308,7 @@ export const WorldTerrainDomainPanel: React.FC<WorldTerrainDomainPanelProps> = (
                             true
                           )
                         }
-                        className="w-full accent-[#FF8C24]"
+                        className="w-full accent-[#2BB673]"
                       />
                     </label>
 
@@ -1218,7 +1340,7 @@ export const WorldTerrainDomainPanel: React.FC<WorldTerrainDomainPanelProps> = (
                             true
                           )
                         }
-                        className="w-full accent-[#FF8C24]"
+                        className="w-full accent-[#2BB673]"
                       />
                     </label>
 
@@ -1259,9 +1381,17 @@ export const WorldTerrainDomainPanel: React.FC<WorldTerrainDomainPanelProps> = (
             activeSlot={activeSlot}
             activeTextureLabel={activeTextureEntry.label}
             pal={pal}
+            dirtCfg={dirtCfg}
             grassCfg={grassCfg}
+            patchDirtConfig={patchDirtConfig}
             patchTexturePalette={patchTexturePalette}
+            onApplyGroundDirtPreset={applyGroundDirtPreset}
             patchGrassEdge={patchGrassEdge}
+            onSelectGroundDirtSlot={() => {
+              setTool('terrain');
+              setBrush('paintDirt');
+              selectSingleTickedTexture('dirt', true);
+            }}
           />
         </div>
       ) : terrainModeTab === 'caves' ? (

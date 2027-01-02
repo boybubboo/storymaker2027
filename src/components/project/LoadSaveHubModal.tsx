@@ -7,7 +7,9 @@ import {
   CloudSun,
   Download,
   FileArchive,
+  FilePlus2,
   FolderOpen,
+  Globe,
   HardDrive,
   Layers,
   Map as MapIcon,
@@ -1931,6 +1933,63 @@ export const LoadSaveHubModal: React.FC<LoadSaveHubModalProps> = ({
 
               return (
                 <div className="space-y-3">
+                  {/* Row 0: Start New Story */}
+                  <section className="rounded-xl border border-[#DEC37E]/40 bg-[#DEC37E]/10 dark:bg-[#171B19] p-4 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className="flex items-center gap-2">
+                        <div className="w-8 h-8 rounded-lg bg-[#DEC37E]/20 flex items-center justify-center shrink-0">
+                          <FilePlus2 size={15} className="text-[#8F7023] dark:text-[#DEC37E]" />
+                        </div>
+                        <div>
+                          <h3 className="text-xs font-extrabold tracking-tight text-slate-900 dark:text-slate-100">
+                            Start New Story
+                          </h3>
+                          <p className="text-[11px] text-slate-600 dark:text-[#949BB0]">
+                            Begin a fresh story stage and timeline from scratch or a preset world.
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          store.startNewStory();
+                          onClose();
+                        }}
+                        className="px-3 py-2 rounded-xl bg-[#2D5540] hover:bg-[#35634B] text-[#F5F7F2] text-left transition-colors"
+                      >
+                        <div className="text-xs font-extrabold">New Story</div>
+                        <div className="text-[10px] text-[#DCE6DF]/85">Fresh stage &amp; grass terrain</div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          store.startNewGladeStory();
+                          onClose();
+                        }}
+                        className="px-3 py-2 rounded-xl border border-[#DEC37E]/45 bg-[#DEC37E]/15 hover:bg-[#DEC37E]/25 text-left transition-colors"
+                      >
+                        <div className="flex items-center gap-1.5 text-xs font-extrabold text-slate-900 dark:text-[#F6E6B7]">
+                          <Globe size={12} />
+                          <span>Forest Glade Stage</span>
+                        </div>
+                        <div className="text-[10px] text-slate-600 dark:text-[#B8C4B9]">Mossy log, rock, oaks &amp; brook</div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          store.loadNativeBlankScene();
+                          onClose();
+                        }}
+                        className="px-3 py-2 rounded-xl bg-white dark:bg-[#1F2430] hover:bg-slate-100 dark:hover:bg-[#272D3C] border border-slate-200/80 dark:border-white/[0.08] text-left transition-colors"
+                      >
+                        <div className="text-xs font-extrabold text-slate-900 dark:text-slate-100">Blank Scene</div>
+                        <div className="text-[10px] text-slate-500 dark:text-[#949BB0]">Clean empty stage &amp; timeline</div>
+                      </button>
+                    </div>
+                  </section>
+
                   {/* Row 1: Local Default Folder */}
                   <section className="rounded-xl border border-slate-200/80 dark:border-white/[0.08] bg-white dark:bg-[#171A23] p-4 space-y-2.5">
                     <div className="flex items-start justify-between gap-3 flex-wrap">

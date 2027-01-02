@@ -53,6 +53,7 @@ import type {
   StorySceneState,
   StorySpeechTrackClip,
   StorySpringBoneChain,
+  StorySssPaintSession,
   StoryStageSenseOverride,
   StoryStoryboardShot,
   StoryTransformTool,
@@ -262,6 +263,7 @@ interface StoryRightPanelProps {
   onSaveCharacterDefaults?: (itemId: string) => void;
   onDownloadCharacter?: (charItemId: string) => Promise<boolean>;
   onRevertCharacterToZero?: (itemId: string) => void;
+  onEditCharacterFromStory?: (charId: string) => void;
   getSavedCharacterDefaultInfo?: (charItem: StorySceneItem) => {
     hasDefault: boolean;
     savedDate: string | null;
@@ -433,6 +435,8 @@ interface StoryRightPanelProps {
   onOpenPinPathPlanner?: (charId: string, targetPropId?: string | null) => void;
   inspectItemPbrChannels?: (itemId: string) => StoryPbrChannelPreview[];
   inspectItemPbrMaterials?: (itemId: string) => StoryPbrMaterialSlot[];
+  sssPaintSession?: StorySssPaintSession | null;
+  onChangeSssPaintSession?: (session: StorySssPaintSession | null) => void;
   storyboardShots?: StoryStoryboardShot[];
   isPreviewingStoryboardShot?: boolean;
   loopStoryboardShotPreview?: boolean;
@@ -652,6 +656,7 @@ export const StoryRightPanel: React.FC<StoryRightPanelProps> = ({
   onSaveCharacterDefaults,
   onDownloadCharacter,
   onRevertCharacterToZero,
+  onEditCharacterFromStory,
   getSavedCharacterDefaultInfo,
   onUpdateHandPose,
   onToggleLimbPin,
@@ -728,6 +733,8 @@ export const StoryRightPanel: React.FC<StoryRightPanelProps> = ({
   onOpenPinPathPlanner,
   inspectItemPbrChannels,
   inspectItemPbrMaterials,
+  sssPaintSession,
+  onChangeSssPaintSession,
   storyboardShots = [],
   isPreviewingStoryboardShot = false,
   loopStoryboardShotPreview = false,
@@ -908,6 +915,11 @@ export const StoryRightPanel: React.FC<StoryRightPanelProps> = ({
 
   const nonAudioTargets = useMemo(
     () => sceneState.items.filter((i) => i.kind !== 'audio'),
+    [sceneState.items]
+  );
+
+  const lightTargetItems = useMemo(
+    () => sceneState.items.filter((i) => i.kind === 'character' || i.kind === 'object'),
     [sceneState.items]
   );
 
@@ -1574,6 +1586,9 @@ export const StoryRightPanel: React.FC<StoryRightPanelProps> = ({
                   onOpenPinPathPlanner={onOpenPinPathPlanner}
                   inspectItemPbrChannels={inspectItemPbrChannels}
                   inspectItemPbrMaterials={inspectItemPbrMaterials}
+                  sssPaintSession={sssPaintSession}
+                  onChangeSssPaintSession={onChangeSssPaintSession}
+                  onEditCharacterFromStory={onEditCharacterFromStory}
                 />
                 {onAddLightShaftForCharacter &&
                   onUpdateLightShaft &&
@@ -1720,6 +1735,8 @@ export const StoryRightPanel: React.FC<StoryRightPanelProps> = ({
                 onOpenPinPathPlanner={onOpenPinPathPlanner}
                 inspectItemPbrChannels={inspectItemPbrChannels}
                 inspectItemPbrMaterials={inspectItemPbrMaterials}
+                sssPaintSession={sssPaintSession}
+                onChangeSssPaintSession={onChangeSssPaintSession}
               />
             )}
           </>
@@ -1973,7 +1990,8 @@ export const StoryRightPanel: React.FC<StoryRightPanelProps> = ({
         {!faceStudioActive && resolvedContext?.kind === 'light' && sceneLight && (
           <StoryRightLightSection
             sceneLight={sceneLight}
-            characterItems={characters}
+            characterItems={lightTargetItems}
+            allLights={sceneState.lights}
             soloLightId={sceneState.look.soloLightId ?? null}
             onToggleSoloLight={
               onUpdateLook

@@ -1825,6 +1825,7 @@ export function updateIslandTerrainGeometryInPlace(
   handles.chunkedTerrain.updateFromTerrain(terrain, brushArea, worldMapContext);
   handles.updateWorldMapUniforms?.(worldMapContext);
   handles.updateProceduralUniforms?.(terrain.proceduralConfig);
+  handles.updateDirtUniforms?.(terrain.dirtAndRoadConfig);
   handles.updateTexturePaletteUniforms?.(terrain.texturePaletteSettings);
   handles.updateWaterShorelineUniforms?.(terrain.waterMakerConfig);
 

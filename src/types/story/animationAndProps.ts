@@ -18,6 +18,9 @@ export interface StoryViewportStats {
   selectedTriangles: number;
   vramMb: number;
   cpuPct: number;
+  jsPct?: number;
+  submitPct?: number;
+  frameMs?: number;
 }
 
 export type StoryCurveInterpolation = 'linear' | 'smooth' | 'snappy' | 'stepped';

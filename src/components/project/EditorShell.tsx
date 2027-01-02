@@ -3,6 +3,7 @@ import {
   Box,
   CloudSun,
   Film,
+  HelpCircle,
   Layers,
   Menu,
   Mountain,
@@ -55,6 +56,7 @@ import {
   useHasEmbeddedAiPanel,
 } from '../../ai/studioBridge';
 import { useHintsEnabled } from '../../utils/storage/editorPrefs';
+import { useShowTipsPreference } from '../ui/ToolHoverHelpCard';
 import { useIsPhoneViewport } from '../../hooks/useIsPhoneViewport';
 import {
   onEditorProfilerRender,
@@ -103,6 +105,7 @@ export const EditorShell: React.FC<{ store: MakerStore }> = ({ store }) => {
   const [showingSaveCharacter, setShowingSaveCharacter] = useState(false);
   const [loadSaveHubCategory, setLoadSaveHubCategory] = useState<LoadSaveHubCategory | null>(null);
   const [hintsEnabled, setHintsEnabled] = useHintsEnabled();
+  const { showTips, setShowTips } = useShowTipsPreference('story_mode_show_tips', true);
   const aiPanelState = useContextualAiPanelState();
   const hasEmbeddedAiPanel = useHasEmbeddedAiPanel();
   const [syncSpinning, setSyncSpinning] = useState(false);
@@ -901,6 +904,19 @@ export const EditorShell: React.FC<{ store: MakerStore }> = ({ store }) => {
                 type="checkbox"
                 checked={hintsEnabled}
                 onChange={(e) => setHintsEnabled(e.target.checked)}
+                className="accent-[#DEC37E] w-4 h-4"
+              />
+            </label>
+
+            <label className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-[#E7ECE5] dark:bg-[#161A17] border border-[#BAC4BB] dark:border-[#2C352F] cursor-pointer">
+              <span className="flex items-center gap-2 text-xs font-bold">
+                <HelpCircle size={13} className="text-[#DEC37E] shrink-0" />
+                <span>Hover Tool Tips</span>
+              </span>
+              <input
+                type="checkbox"
+                checked={showTips}
+                onChange={(e) => setShowTips(e.target.checked)}
                 className="accent-[#DEC37E] w-4 h-4"
               />
             </label>

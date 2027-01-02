@@ -540,6 +540,8 @@ export interface TerrainTexturePaletteSettings {
   selectedEdgeBlend: number;
   /** 0..1 environment & neighbor awareness (protects competing textures, steep slopes & water edges) */
   selectedEnvironmentGuard: number;
+  /** Links terrain surface color & micro-roughness to live glade atmosphere, sun warmth & local moisture (default true) */
+  atmosphereMoistureTint?: boolean;
 
   snow: {
     finish: number; // 0 (powder) .. 0.5 (melted specular) .. 1 (icy crust)
@@ -1466,6 +1468,15 @@ export interface CaveGrotto {
   tunnelNodes?: CaveTunnelNode[];
 }
 
+export type GroundTexturePresetId =
+  | 'deepRockyLoam'
+  | 'forestGround'
+  | 'farmSoil'
+  | 'wetMud'
+  | 'crackedEarth'
+  | 'rockySoil'
+  | 'countryTrail'
+  | 'fallenLeaves';
 export type DirtNoiseKind = 'fineLoam' | 'crackedEarth' | 'rockyGritty' | 'patchy';
 export type RoadSurfaceTextureStyle = 'smooth' | 'grooved' | 'bumpy' | 'puddles' | 'rocky';
 export type RoadObjectPlacement = 'random' | 'middle';
@@ -1529,6 +1540,8 @@ export interface DirtAndRoadConfig {
   edgeRoughness?: number;
   /** Primary road surface texture style (shader surface relief & pattern) */
   surfaceTextureStyle?: RoadSurfaceTextureStyle;
+  /** 512px procedural ground surface texture slice used for dirt & ground soil */
+  dirtTextureId?: GroundTexturePresetId;
   noiseKind: DirtNoiseKind;
   noiseContrast: number; // 0..1
   bumpStrength: number; // 0..1

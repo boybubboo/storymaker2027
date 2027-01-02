@@ -40,32 +40,63 @@ export interface StoryCameraItem {
   lookAtOffsetY?: number;
 }
 
+export type StoryLightKind = 'directional' | 'point' | 'spot' | 'panel';
+
+export type StoryLightRole = 'key' | 'fill' | 'rim' | 'back' | 'accent';
+
+export type StoryLightSide = 'free' | 'left' | 'right';
+
+export type StoryLightBodyPart =
+  | 'body'
+  | 'head'
+  | 'chest'
+  | 'hips'
+  | 'leftHand'
+  | 'rightHand'
+  | 'feet';
+
 export interface StoryLightItem {
   id: string;
   /** Optional StoryWorldLocation.id this light belongs to (undefined = primary world) */
   worldId?: string;
   name: string;
-  kind: 'directional' | 'point';
+  kind: StoryLightKind;
+  /** Studio lighting role (used for auto-discovery & automatic placement) */
+  role?: StoryLightRole;
   color: string;
   intensity: number;
-  softness: number; // 0..1
+  softness: number; // 0..1 (penumbra for Spot, shadow blur for Directional/Point)
   castShadow: boolean;
   position: [number, number, number];
   target: [number, number, number];
   visible: boolean;
   locked?: boolean;
-  /** Optional scene character/item ID this light follows & orbits */
+  /** Optional scene character/item ID this light follows & points toward */
   assignedItemId?: string | null;
+  /** Specific body part on the assigned character to track & point at */
+  targetBodyPart?: StoryLightBodyPart;
+  /** Vertical aim offset (meters) on top of the resolved body part / target */
+  aimOffsetY?: number;
+  /** Side constraint relative to the target character ('left' | 'right' | 'free') */
+  lightSide?: StoryLightSide;
   /** When true (and assignedItemId is set), isolate light strictly to that character with zero spill or shadows on others */
   isolateToTarget?: boolean;
-  /** Orbit azimuth angle around the assigned character (degrees, 0 = front, 90/270 = sides, 180 = behind) */
+  /** Orbit azimuth angle around the assigned character (degrees, 0 = front, 90 = left, 270 = right, 180 = behind) */
   orbitAzimuthDeg?: number;
   /** Orbit elevation angle around the assigned character (degrees, -25..85) */
   orbitElevationDeg?: number;
-  /** Distance from the assigned character center (meters) */
+  /** Distance from the assigned target body part (meters) */
   orbitDistance?: number;
-  /** Falloff range for point lights (meters) */
+  /** Falloff range for point and spot lights (meters) */
   falloffDistance?: number;
+  /** Falloff curve exponent for point and spot lights (0.5 = gentle, 2.0 = inverse-square) */
+  decay?: number;
+  /** Spotlight beam cone half-angle in degrees (10..78) */
+  spotAngleDeg?: number;
+  /** Panel / softbox width in meters (0.4..8.0) */
+  panelWidth?: number;
+  /** Panel / softbox height in meters (0.4..6.0) */
+  panelHeight?: number;
 }
 
 export type StoryRenderStyle = 'pbr' | 'matte' | 'stylized';

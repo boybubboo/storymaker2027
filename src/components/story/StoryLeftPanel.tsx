@@ -20,6 +20,8 @@ import type {
   StoryBeatMarker,
   StoryHandPose,
   StoryLeftTab,
+  StoryLightKind,
+  StoryLightRole,
   StoryLimbPinId,
   StoryLookSettings,
   StoryPinPathPlan,
@@ -113,11 +115,18 @@ interface StoryLeftPanelProps {
     parentItemId: string | null,
     attachJoint?: StoryAttachJoint
   ) => void;
-  onAddLight: (kind?: 'directional' | 'point') => void;
+  onAddLight: (
+    kindOrOpts?:
+      | StoryLightKind
+      | { role?: StoryLightRole; kind?: StoryLightKind; targetItemId?: string | null }
+  ) => void;
+  onFindOrAddLightRole?: (role: StoryLightRole, targetCharId?: string | null) => void;
   onAddLightShaft?: () => void;
   onAddCamera: () => void;
   onSwitchToCamera: (camId: string) => void;
   onResetStudioCamera?: () => void;
+  onGoStudioHome?: () => void;
+  onSetStudioHome?: () => void;
   switchLiveOnAdd?: boolean;
   onToggleSwitchLiveOnAdd?: () => void;
   onSelectAsset: (asset: StoryAssetPreviewTarget) => void;
@@ -322,10 +331,13 @@ export const StoryLeftPanel: React.FC<StoryLeftPanelProps> = ({
   onDeleteHeroSetPiece,
   onAttachPropToParent,
   onAddLight,
+  onFindOrAddLightRole,
   onAddLightShaft,
   onAddCamera,
   onSwitchToCamera,
   onResetStudioCamera,
+  onGoStudioHome,
+  onSetStudioHome,
   switchLiveOnAdd = false,
   onToggleSwitchLiveOnAdd,
   onSelectAsset,
@@ -718,10 +730,13 @@ export const StoryLeftPanel: React.FC<StoryLeftPanelProps> = ({
             onDeleteHeroSetPiece={onDeleteHeroSetPiece}
             onAttachPropToParent={onAttachPropToParent}
             onAddLight={onAddLight}
+            onFindOrAddLightRole={onFindOrAddLightRole}
             onAddLightShaft={onAddLightShaft}
             onAddCamera={onAddCamera}
             onSwitchToCamera={onSwitchToCamera}
             onResetStudioCamera={onResetStudioCamera}
+            onGoStudioHome={onGoStudioHome}
+            onSetStudioHome={onSetStudioHome}
             switchLiveOnAdd={switchLiveOnAdd}
             onToggleSwitchLiveOnAdd={onToggleSwitchLiveOnAdd}
             onAddBeatAtPlayhead={onAddBeatAtPlayhead}

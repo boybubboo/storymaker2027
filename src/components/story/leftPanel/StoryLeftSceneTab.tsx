@@ -17,18 +17,21 @@ import {
   Focus,
   FolderOpen,
   Footprints,
+  Home,
   Lightbulb,
   LightbulbOff,
   Link2,
   Loader2,
   Lock,
   Map as MapIcon,
+  MapPin,
   Mountain,
   Plus,
   RotateCcw,
   Scissors,
   Search,
   Sparkles,
+  Square,
   Sun,
   Trash2,
   TreePine,
@@ -42,11 +45,19 @@ import type {
   StoryAttachJoint,
   StoryBeatMarker,
   StoryLeftTab,
+  StoryLightKind,
+  StoryLightRole,
   StorySavedSetPreset,
   StorySceneItem,
   StorySceneState,
   StoryWorldLocation,
 } from '../../../types/maker';
+import {
+  findLightByRole,
+  getLightKindLabel,
+  getLightRoleLabel,
+  inferLightRole,
+} from '../storyLightHelpers';
 import { doesBelongToWorld, getActiveWorldId, getPrimaryWorldId } from '../storyWorldLocations';
 import {
   getHeroSetPiecesFromLevel,
@@ -105,11 +116,18 @@ export interface StoryLeftSceneTabProps {
     parentItemId: string | null,
     attachJoint?: StoryAttachJoint
   ) => void;
-  onAddLight: (kind?: 'directional' | 'point') => void;
+  onAddLight: (
+    kindOrOpts?:
+      | StoryLightKind
+      | { role?: StoryLightRole; kind?: StoryLightKind; targetItemId?: string | null }
+  ) => void;
+  onFindOrAddLightRole?: (role: StoryLightRole, targetCharId?: string | null) => void;
   onAddLightShaft?: () => void;
   onAddCamera: () => void;
   onSwitchToCamera: (camId: string) => void;
   onResetStudioCamera?: () => void;
+  onGoStudioHome?: () => void;
+  onSetStudioHome?: () => void;
   switchLiveOnAdd?: boolean;
   onToggleSwitchLiveOnAdd?: () => void;
   onAddBeatAtPlayhead: () => void;
@@ -148,10 +166,13 @@ export const StoryLeftSceneTab: React.FC<StoryLeftSceneTabProps> = ({
   onDeleteHeroSetPiece,
   onAttachPropToParent,
   onAddLight,
+  onFindOrAddLightRole,
   onAddLightShaft,
   onAddCamera,
   onSwitchToCamera,
   onResetStudioCamera,
+  onGoStudioHome,
+  onSetStudioHome,
   switchLiveOnAdd = false,
   onToggleSwitchLiveOnAdd,
   onAddBeatAtPlayhead,
@@ -1504,7 +1525,8 @@ export const StoryLeftSceneTab: React.FC<StoryLeftSceneTabProps> = ({
               )}
               <button
                 type="button"
-                onClick={() => onAddLight('point')}
+                onClick={() => onAddLight()}
+                title="Automatically detects the next missing studio role (Key, Rim, Fill, Back)"
                 className="text-[11px] font-extrabold text-[#2D4F3E] dark:text-[#8BB59D] hover:underline"
               >
                 + Light
@@ -1521,18 +1543,64 @@ export const StoryLeftSceneTab: React.FC<StoryLeftSceneTabProps> = ({
               )}
             </div>
           </div>
+          {onFindOrAddLightRole && (
+            <div className="grid grid-cols-4 gap-1 px-0.5">
+              {(['key', 'fill', 'rim', 'back'] as const).map((role) => {
+                const match = findLightByRole(lights, role, {
+                  worldId: resolvedActiveWorldId,
+                });
+                const isRoleSelected = Boolean(match && selectedIds.includes(match.id));
+                const roleLabel = getLightRoleLabel(role);
+                return (
+                  <button
+                    key={role}
+                    type="button"
+                    onClick={() => onFindOrAddLightRole(role)}
+                    title={
+                      match
+                        ? `Select ${match.name} (${getLightKindLabel(match.kind)})`
+                        : `Auto-create ${roleLabel} light for the active character`
+                    }
+                    className={`py-1 px-1.5 rounded-lg text-[10px] font-extrabold inline-flex items-center justify-center gap-1 ${EMBOSSED_TAB_BASE} ${
+                      isRoleSelected
+                        ? EMBOSSED_TAB_YELLOW
+                        : match
+                        ? EMBOSSED_TAB_GREEN
+                        : EMBOSSED_TAB_DARK
+                    }`}
+                  >
+                    <span>{match ? roleLabel : `+ ${roleLabel}`}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
           <div className="space-y-1.5">
-            {lights.map((l) =>
-              renderItemRow(
+            {lights.map((l) => {
+              const roleLabel = getLightRoleLabel(inferLightRole(l));
+              const kindLabel = getLightKindLabel(l.kind);
+              const assignedTarget = l.assignedItemId
+                ? sceneState.items.find((it) => it.id === l.assignedItemId)
+                : null;
+              const subText = `${kindLabel} · ${roleLabel} · ${l.intensity.toFixed(1)}${
+                assignedTarget ? ` · ${assignedTarget.name}` : ''
+              }`;
+              const iconNode =
+                l.kind === 'directional' ? (
+                  <Sun size={14} className="text-[#DEC37E]" />
+                ) : l.kind === 'spot' ? (
+                  <Focus size={14} style={{ color: l.color }} />
+                ) : l.kind === 'panel' ? (
+                  <Square size={14} style={{ color: l.color }} />
+                ) : (
+                  <Lightbulb size={14} style={{ color: l.color }} />
+                );
+              return renderItemRow(
                 l.id,
                 'light',
                 l.name,
-                `${l.kind === 'directional' ? 'Sun (Directional)' : 'Point'} · ${l.intensity.toFixed(1)}`,
-                l.kind === 'directional' ? (
-                  <Sun size={14} className="text-[#DEC37E]" />
-                ) : (
-                  <Lightbulb size={14} />
-                ),
+                subText,
+                iconNode,
                 l.visible,
                 Boolean(l.locked),
                 {
@@ -1540,8 +1608,8 @@ export const StoryLeftSceneTab: React.FC<StoryLeftSceneTabProps> = ({
                   isSolo: sceneState.look.soloLightId === l.id,
                   onToggleSolo: onToggleSoloLight ? () => onToggleSoloLight(l.id) : undefined,
                 }
-              )
-            )}
+              );
+            })}
             {lightShafts.map((s) => {
               const anchorName = s.anchorItemId
                 ? sceneState.items.find((i) => i.id === s.anchorItemId)?.name
@@ -1613,9 +1681,11 @@ export const StoryLeftSceneTab: React.FC<StoryLeftSceneTabProps> = ({
               <button
                 type="button"
                 onClick={onAddCamera}
-                className="text-[11px] font-extrabold text-[#2D4F3E] dark:text-[#8BB59D] hover:underline"
+                title="Add new Story Camera at current framing"
+                className="px-2 py-0.5 rounded-lg text-[10.5px] font-extrabold inline-flex items-center gap-1 bg-[#5A8770]/18 hover:bg-[#5A8770]/28 border border-[#5A8770]/60 text-[#2D4F3E] dark:text-[#8BB59D] transition-colors"
               >
-                + Add Camera
+                <Plus size={11} strokeWidth={2.7} />
+                <span>Add Camera</span>
               </button>
             </div>
           </div>
@@ -1649,16 +1719,18 @@ export const StoryLeftSceneTab: React.FC<StoryLeftSceneTabProps> = ({
 
           {(() => {
             const sc = sceneState.studioCamera;
+            const homeCam = sceneState.studioHomeCamera;
             const isStudioMoved = Boolean(
               sc &&
                 (Math.hypot(sc.position[0] - 4.8, sc.position[1] - 3.2, sc.position[2] - 6.2) > 0.08 ||
                   Math.hypot(sc.target[0], sc.target[1] - 0.85, sc.target[2]) > 0.08 ||
                   Math.abs((sc.fov ?? 45) - 45) > 0.5)
             );
+            const isStudioLive = sceneState.activeCameraId === 'studio';
             return (
               <div
                 className={`group/studio w-full rounded-xl border flex items-center justify-between gap-1 transition-colors ${
-                  sceneState.activeCameraId === 'studio'
+                  isStudioLive
                     ? 'bg-[#5A8770]/16 border-[#5A8770] shadow-[inset_3px_0_0_#5A8770]'
                     : 'bg-[#E7ECE5]/80 dark:bg-[#161A17] border-[#BAC4BB] dark:border-[#2C352F] hover:border-[#DEC37E]/65'
                 }`}
@@ -1672,27 +1744,57 @@ export const StoryLeftSceneTab: React.FC<StoryLeftSceneTabProps> = ({
                   <span className="text-xs font-extrabold truncate text-slate-900 dark:text-[#ECEFEA]">
                     Studio Orbit
                   </span>
-                  {sceneState.activeCameraId === 'studio' && (
+                  {isStudioLive && (
                     <span className="inline-flex items-center gap-1 px-1.5 py-[1px] rounded-full bg-[#5A8770]/20 border border-[#5A8770]/70 text-[10px] font-extrabold uppercase tracking-wider text-[#2D4F3E] dark:text-[#8BB59D] shrink-0">
                       <span className="w-1.5 h-1.5 rounded-full bg-[#5A8770]" />
                       Live
                     </span>
                   )}
                 </button>
-                {isStudioMoved && onResetStudioCamera && (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onResetStudioCamera();
-                    }}
-                    title="Reset Studio Orbit to default view"
-                    aria-label="Reset Studio Orbit to default view"
-                    className="mr-1.5 p-1 rounded-lg text-slate-500 dark:text-[#9AA39C] hover:text-slate-900 dark:hover:text-[#DEC37E] hover:bg-black/5 dark:hover:bg-white/10 opacity-0 group-hover/studio:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#DEC37E]/70 transition-opacity duration-150 shrink-0"
-                  >
-                    <RotateCcw size={12} />
-                  </button>
-                )}
+                <div className="flex items-center gap-0.5 pr-1 shrink-0">
+                  {homeCam && onGoStudioHome && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onGoStudioHome();
+                      }}
+                      title="Go to saved Studio Home framing"
+                      aria-label="Go to saved Studio Home framing"
+                      className="p-1 rounded-lg text-[#8C702D] dark:text-[#DEC37E] hover:bg-black/5 dark:hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#DEC37E]/70 transition-colors shrink-0"
+                    >
+                      <Home size={12} />
+                    </button>
+                  )}
+                  {isStudioLive && onSetStudioHome && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSetStudioHome();
+                      }}
+                      title="Set current Studio Orbit framing as Home"
+                      aria-label="Set current Studio Orbit framing as Home"
+                      className="p-1 rounded-lg text-slate-600 dark:text-[#C5CDC6] hover:text-slate-950 dark:hover:text-[#DEC37E] hover:bg-black/5 dark:hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#DEC37E]/70 transition-colors shrink-0"
+                    >
+                      <MapPin size={12} />
+                    </button>
+                  )}
+                  {isStudioMoved && onResetStudioCamera && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onResetStudioCamera();
+                      }}
+                      title="Reset Studio Orbit to default view"
+                      aria-label="Reset Studio Orbit to default view"
+                      className="p-1 rounded-lg text-slate-500 dark:text-[#9AA39C] hover:text-slate-900 dark:hover:text-[#DEC37E] hover:bg-black/5 dark:hover:bg-white/10 opacity-0 group-hover/studio:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#DEC37E]/70 transition-opacity duration-150 shrink-0"
+                    >
+                      <RotateCcw size={12} />
+                    </button>
+                  )}
+                </div>
               </div>
             );
           })()}

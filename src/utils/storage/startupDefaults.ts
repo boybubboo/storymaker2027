@@ -138,6 +138,7 @@ export function stripStorySceneToWorldOnly(source?: StorySceneState): StoryScene
     lights,
     activeCameraId: validCameraId,
     ...(source.studioCamera ? { studioCamera: source.studioCamera } : {}),
+    ...(source.studioHomeCamera ? { studioHomeCamera: source.studioHomeCamera } : {}),
     items: [base.items[0], ...sanitizedProps],
     worldImported: Boolean(source.worldImported),
     showGrid: source.showGrid,

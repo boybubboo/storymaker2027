@@ -1,19 +1,79 @@
 import * as THREE from 'three';
+import type { GroundTexturePresetId, TerrainTextureSlotId } from '../../types/maker';
+
+export const TERRAIN_TEX_LAYER = {
+  GRASS: 0,
+  DEEP_ROCKY_DIRT: 1,
+  FOREST_GROUND: 2,
+  FARM_SOIL: 3,
+  WET_MUD: 4,
+  CRACKED_EARTH: 5,
+  ROCKY_SOIL: 6,
+  COUNTRY_TRAIL: 7,
+  SAND: 8,
+  FALLEN_LEAVES: 9,
+  MOSS: 10,
+  RIVER_PEBBLES: 11,
+  ALPINE_ROCK: 12,
+  SNOW: 13,
+} as const;
+
+export const TERRAIN_ARRAY_TEX_SIZE = 512;
+export const TERRAIN_ARRAY_LAYER_COUNT = 14;
+
+export function resolveGroundTextureLayer(id?: GroundTexturePresetId): number {
+  switch (id) {
+    case 'forestGround':
+      return TERRAIN_TEX_LAYER.FOREST_GROUND;
+    case 'farmSoil':
+      return TERRAIN_TEX_LAYER.FARM_SOIL;
+    case 'wetMud':
+      return TERRAIN_TEX_LAYER.WET_MUD;
+    case 'crackedEarth':
+      return TERRAIN_TEX_LAYER.CRACKED_EARTH;
+    case 'rockySoil':
+      return TERRAIN_TEX_LAYER.ROCKY_SOIL;
+    case 'countryTrail':
+      return TERRAIN_TEX_LAYER.COUNTRY_TRAIL;
+    case 'fallenLeaves':
+      return TERRAIN_TEX_LAYER.FALLEN_LEAVES;
+    case 'deepRockyLoam':
+    default:
+      return TERRAIN_TEX_LAYER.DEEP_ROCKY_DIRT;
+  }
+}
 
 export interface TerrainTextureAtlas {
   grass: THREE.CanvasTexture;
   grassBump: THREE.CanvasTexture;
   sand: THREE.CanvasTexture;
+  sandBump: THREE.CanvasTexture;
   rock: THREE.CanvasTexture;
+  rockBump: THREE.CanvasTexture;
   snow: THREE.CanvasTexture;
+  snowBump: THREE.CanvasTexture;
   moss: THREE.CanvasTexture;
+  mossBump: THREE.CanvasTexture;
   cobble: THREE.CanvasTexture;
   riverbedPebbles: THREE.CanvasTexture;
   riverbedPebblesBump: THREE.CanvasTexture;
   dirt: THREE.CanvasTexture;
   dirtBump: THREE.CanvasTexture;
   leavesFloor: THREE.CanvasTexture;
+  leavesFloorBump: THREE.CanvasTexture;
   clumpyDirt: THREE.CanvasTexture;
+  forestGround: THREE.CanvasTexture;
+  forestGroundBump: THREE.CanvasTexture;
+  farmSoil: THREE.CanvasTexture;
+  farmSoilBump: THREE.CanvasTexture;
+  wetMud: THREE.CanvasTexture;
+  wetMudBump: THREE.CanvasTexture;
+  crackedEarth: THREE.CanvasTexture;
+  crackedEarthBump: THREE.CanvasTexture;
+  rockySoil: THREE.CanvasTexture;
+  rockySoilBump: THREE.CanvasTexture;
+  terrainColorArray: THREE.DataArrayTexture;
+  terrainBumpArray: THREE.DataArrayTexture;
   chamferedAshlarStone: THREE.CanvasTexture;
   oakBark: THREE.CanvasTexture;
   oakBarkBump: THREE.CanvasTexture;
@@ -337,105 +397,195 @@ function sampleSeamlessFbm(
   return norm > 0 ? sum / norm : 0.5;
 }
 
-function createMossTexture(): THREE.CanvasTexture {
-  const size = 256;
+function createMossTextures(): { map: THREE.CanvasTexture; bump: THREE.CanvasTexture } {
+  const size = 512;
   const [canvas, ctx] = makeTileCanvas(size);
+  const [bCanvas, bCtx] = makeTileCanvas(size);
   const rand = mulberry32(202);
   const img = ctx.createImageData(size, size);
   const data = img.data;
+  const bImg = bCtx.createImageData(size, size);
+  const bData = bImg.data;
 
-  // Continuous multi-octave velvety woodland moss carpet (zero circle stamps)
+  // Seamless 512x512 velvety bryophyte cushion carpet with deep shaded crevices
   for (let y = 0; y < size; y++) {
     const v = y / size;
     for (let x = 0; x < size; x++) {
       const u = x / size;
-      const macro = sampleSeamlessFbm(u, v, 2.3, 2, 4, false);
-      const cushion = sampleSeamlessFbm(u + 0.17, v - 0.23, 5.1, 5, 3, true);
+      const macro = sampleSeamlessFbm(u, v, 2.3, 3, 4, false);
+      const cushion = sampleSeamlessFbm(u + 0.17, v - 0.23, 5.1, 7, 3, true);
+      const fineTuft = sampleSeamlessFbm(u - 0.31, v + 0.19, 8.7, 16, 2, true);
       const grain = (rand() - 0.5) * 0.08;
-      const t = Math.max(0, Math.min(1, macro * 0.58 + cushion * 0.42 + grain));
+      const t = Math.max(0, Math.min(1, macro * 0.44 + cushion * 0.36 + fineTuft * 0.20 + grain));
 
-      const r = Math.round(68 + t * 62);
-      const g = Math.round(112 + t * 68);
-      const b = Math.round(52 + t * 38);
+      const r = Math.round(52 + t * 78);
+      const g = Math.round(88 + t * 92);
+      const b = Math.round(38 + t * 44);
       const idx = (y * size + x) * 4;
       data[idx] = r;
       data[idx + 1] = g;
       data[idx + 2] = b;
       data[idx + 3] = 255;
+
+      const bv = Math.max(0, Math.min(255, Math.round(36 + t * 185)));
+      bData[idx] = bv;
+      bData[idx + 1] = bv;
+      bData[idx + 2] = bv;
+      bData[idx + 3] = 255;
     }
   }
   ctx.putImageData(img, 0, 0);
+  bCtx.putImageData(bImg, 0, 0);
 
-  // Fine fibrous moss fronds & tiny lichen filaments
-  for (let i = 0; i < 420; i++) {
-    const x = rand() * size;
-    const y = rand() * size;
-    const len = 3 + rand() * 6;
-    const ang = rand() * Math.PI * 2;
-    ctx.strokeStyle = rand() > 0.45 ? 'rgba(164, 206, 112, 0.26)' : 'rgba(52, 88, 42, 0.24)';
-    ctx.lineWidth = 1.1;
-    drawWrappedBounds(size, x - len, x + len, y - len, y + len, (ox, oy) => {
+  // Soft cushion domes & dark damp spore pockets
+  for (let i = 0; i < 160; i++) {
+    const cx = rand() * size;
+    const cy = rand() * size;
+    const rad = 8 + rand() * 20;
+    const isCrevice = rand() < 0.32;
+    drawWrappedBounds(size, cx - rad - 2, cx + rad + 2, cy - rad - 2, cy + rad + 2, (ox, oy) => {
+      const cg = ctx.createRadialGradient(cx + ox, cy + oy, 1, cx + ox, cy + oy, rad);
+      if (isCrevice) {
+        cg.addColorStop(0, 'rgba(22, 42, 18, 0.48)');
+        cg.addColorStop(1, 'rgba(22, 42, 18, 0)');
+      } else {
+        cg.addColorStop(0, 'rgba(138, 184, 82, 0.34)');
+        cg.addColorStop(1, 'rgba(138, 184, 82, 0)');
+      }
+      ctx.fillStyle = cg;
       ctx.beginPath();
-      ctx.moveTo(x + ox, y + oy);
-      ctx.lineTo(x + ox + Math.cos(ang) * len, y + oy + Math.sin(ang) * len);
-      ctx.stroke();
+      ctx.arc(cx + ox, cy + oy, rad, 0, Math.PI * 2);
+      ctx.fill();
+
+      const bg = bCtx.createRadialGradient(cx + ox, cy + oy, 1, cx + ox, cy + oy, rad);
+      bg.addColorStop(0, isCrevice ? 'rgba(16, 16, 16, 0.56)' : 'rgba(228, 228, 228, 0.44)');
+      bg.addColorStop(1, isCrevice ? 'rgba(16, 16, 16, 0)' : 'rgba(228, 228, 228, 0)');
+      bCtx.fillStyle = bg;
+      bCtx.beginPath();
+      bCtx.arc(cx + ox, cy + oy, rad, 0, Math.PI * 2);
+      bCtx.fill();
     });
   }
 
-  return finishColorTexture(canvas);
+  // Tiny radial star-tuft moss rosettes & fine fibrous fronds
+  for (let i = 0; i < 680; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const arms = 4 + Math.floor(rand() * 3);
+    const baseAng = rand() * Math.PI * 2;
+    const len = 3.2 + rand() * 5.2;
+    const warmTip = rand() > 0.42;
+    ctx.strokeStyle = warmTip ? 'rgba(176, 214, 108, 0.44)' : 'rgba(42, 78, 32, 0.40)';
+    ctx.lineWidth = 1.05;
+    bCtx.strokeStyle = warmTip ? 'rgba(244, 244, 244, 0.46)' : 'rgba(54, 54, 54, 0.38)';
+    bCtx.lineWidth = 1.05;
+    drawWrappedBounds(size, x - len - 2, x + len + 2, y - len - 2, y + len + 2, (ox, oy) => {
+      for (let aIdx = 0; aIdx < arms; aIdx++) {
+        const ang = baseAng + (aIdx / arms) * Math.PI * 2 + (rand() - 0.5) * 0.35;
+        ctx.beginPath();
+        ctx.moveTo(x + ox, y + oy);
+        ctx.lineTo(x + ox + Math.cos(ang) * len, y + oy + Math.sin(ang) * len);
+        ctx.stroke();
+
+        bCtx.beginPath();
+        bCtx.moveTo(x + ox, y + oy);
+        bCtx.lineTo(x + ox + Math.cos(ang) * len, y + oy + Math.sin(ang) * len);
+        bCtx.stroke();
+      }
+    });
+  }
+
+  const map = finishColorTexture(canvas);
+  const bump = finishDataTexture(bCanvas);
+  map.anisotropy = 8;
+  bump.anisotropy = 8;
+  return { map, bump };
 }
 
-function createSandTexture(): THREE.CanvasTexture {
-  const size = 256;
+function createSandTextures(): { map: THREE.CanvasTexture; bump: THREE.CanvasTexture } {
+  const size = 512;
   const [canvas, ctx] = makeTileCanvas(size);
+  const [bCanvas, bCtx] = makeTileCanvas(size);
   const rand = mulberry32(303);
   const img = ctx.createImageData(size, size);
   const data = img.data;
+  const bImg = bCtx.createImageData(size, size);
+  const bData = bImg.data;
 
-  // Continuous riverbank alluvial silt & rich shore earth strata (zero circle stamps)
+  // Seamless 512x512 crisp wind-rippled quartz & shell sand with mineral grain
   for (let y = 0; y < size; y++) {
     const v = y / size;
     for (let x = 0; x < size; x++) {
       const u = x / size;
-      const strata = sampleSeamlessFbm(u, v, 3.7, 2, 4, false);
-      const ripple = Math.sin((v * 4 + u * 1 + strata * 0.45) * Math.PI * 2) * 0.5 + 0.5;
-      const grit = (rand() - 0.5) * 0.1;
-      const t = Math.max(0, Math.min(1, strata * 0.65 + ripple * 0.25 + grit + 0.05));
+      const macro = sampleSeamlessFbm(u, v, 3.7, 2, 4, false);
+      const warp = sampleSeamlessFbm(u + 0.23, v - 0.14, 7.1, 4, 3, false);
+      const ripple = Math.sin((v * 8 + u * 2 + macro * 1.15 + warp * 0.45) * Math.PI * 2) * 0.5 + 0.5;
+      const microCrest = Math.pow(ripple, 1.35);
+      const gritHash = ((Math.sin(x * 127.1 + y * 311.7) * 43758.5453) % 1 + 1) % 1;
+      const grainShade = (gritHash - 0.5) * 0.14 + (rand() - 0.5) * 0.06;
+      const t = Math.max(0, Math.min(1, macro * 0.34 + microCrest * 0.52 + grainShade + 0.07));
 
-      const r = Math.round(74 + t * 58);
-      const g = Math.round(50 + t * 42);
-      const b = Math.round(34 + t * 28);
+      const r = Math.round(182 + t * 62);
+      const g = Math.round(154 + t * 56);
+      const b = Math.round(108 + t * 44);
       const idx = (y * size + x) * 4;
-      data[idx] = r;
-      data[idx + 1] = g;
-      data[idx + 2] = b;
+      data[idx] = Math.min(255, r);
+      data[idx + 1] = Math.min(255, g);
+      data[idx + 2] = Math.min(255, b);
       data[idx + 3] = 255;
+
+      const bv = Math.max(0, Math.min(255, Math.round(52 + microCrest * 138 + (gritHash - 0.5) * 46)));
+      bData[idx] = bv;
+      bData[idx + 1] = bv;
+      bData[idx + 2] = bv;
+      bData[idx + 3] = 255;
     }
   }
   ctx.putImageData(img, 0, 0);
+  bCtx.putImageData(bImg, 0, 0);
 
-  // Small angular mineral stone chips & river gravel flecks
-  for (let i = 0; i < 520; i++) {
+  // Tiny pale shell fragments, quartz glints & dark mineral sand flecks
+  for (let i = 0; i < 950; i++) {
     const x = rand() * size;
     const y = rand() * size;
-    const sz = 1.2 + rand() * 2.2;
-    const ang = rand() * Math.PI * 2;
+    const rx = 0.8 + rand() * 1.9;
+    const ry = 0.6 + rand() * 1.4;
+    const ang = rand() * Math.PI;
     const pTone = rand();
-    ctx.fillStyle =
-      pTone > 0.68
-        ? 'rgba(162, 134, 108, 0.48)'
+    const fill =
+      pTone > 0.76
+        ? 'rgba(250, 242, 224, 0.54)'
         : pTone > 0.34
-        ? 'rgba(66, 44, 30, 0.44)'
-        : 'rgba(118, 98, 82, 0.42)';
-    ctx.beginPath();
-    ctx.moveTo(x + Math.cos(ang) * sz, y + Math.sin(ang) * sz);
-    ctx.lineTo(x + Math.cos(ang + 2.1) * sz * 0.85, y + Math.sin(ang + 2.1) * sz * 0.85);
-    ctx.lineTo(x + Math.cos(ang + 4.2) * sz * 0.9, y + Math.sin(ang + 4.2) * sz * 0.9);
-    ctx.closePath();
-    ctx.fill();
+        ? 'rgba(164, 134, 92, 0.44)'
+        : 'rgba(98, 74, 48, 0.46)';
+    const bShade = pTone > 0.76 ? 'rgba(245, 245, 245, 0.55)' : 'rgba(65, 65, 65, 0.42)';
+    const pad = 4;
+    drawWrappedBounds(size, x - pad, x + pad, y - pad, y + pad, (ox, oy) => {
+      ctx.save();
+      ctx.translate(x + ox, y + oy);
+      ctx.rotate(ang);
+      ctx.fillStyle = fill;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      bCtx.save();
+      bCtx.translate(x + ox, y + oy);
+      bCtx.rotate(ang);
+      bCtx.fillStyle = bShade;
+      bCtx.beginPath();
+      bCtx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+      bCtx.fill();
+      bCtx.restore();
+    });
   }
 
-  return finishColorTexture(canvas);
+  const map = finishColorTexture(canvas);
+  const bump = finishDataTexture(bCanvas);
+  map.anisotropy = 8;
+  bump.anisotropy = 8;
+  return { map, bump };
 }
 
 function createRockTexture(): THREE.CanvasTexture {
@@ -651,7 +801,9 @@ function createSnowTexture(): THREE.CanvasTexture {
  * luminance-derived bump heightmap, backed directly by `/assets/aistudio/image_75101fb7.png`
  * with an instant organic frame-0 fallback matching its gravel-and-stone mineral palette.
  */
-function createRiverbedPebblesTextures(): {
+function createRiverbedPebblesTextures(
+  onAsyncSliceUpdate?: (colorCanvas: HTMLCanvasElement, bumpCanvas: HTMLCanvasElement) => void
+): {
   map: THREE.CanvasTexture;
   bump: THREE.CanvasTexture;
 } {
@@ -792,6 +944,7 @@ function createRiverbedPebblesTextures(): {
         bCtx.putImageData(bumpImg, 0, 0);
         map.needsUpdate = true;
         bump.needsUpdate = true;
+        onAsyncSliceUpdate?.(canvas, bumpCanvas);
       } catch {
         // Keep procedural organic gravel fallback if canvas readback is unavailable
       }
@@ -1313,68 +1466,150 @@ function createDirtTrailTexture(): THREE.CanvasTexture {
   return finishColorTexture(canvas);
 }
 
-function createLeavesFloorTexture(): THREE.CanvasTexture {
-  const size = 256;
+function createLeavesFloorTextures(): { map: THREE.CanvasTexture; bump: THREE.CanvasTexture } {
+  const size = 512;
   const [canvas, ctx] = makeTileCanvas(size);
+  const [bCanvas, bCtx] = makeTileCanvas(size);
   const rand = mulberry32(1313);
 
-  // Rich forest humus underlayment
-  ctx.fillStyle = '#4B3624';
-  ctx.fillRect(0, 0, size, size);
+  // Seamless 512x512 dark woodland humus underlayment + bump
+  const imgData = ctx.createImageData(size, size);
+  const data = imgData.data;
+  const bDataImg = bCtx.createImageData(size, size);
+  const bData = bDataImg.data;
+  for (let y = 0; y < size; y++) {
+    const v = y / size;
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      const n1 = sampleSeamlessFbm(u, v, 13.1, 3, 4, false);
+      const n2 = sampleSeamlessFbm(u + 0.27, v - 0.19, 29.3, 12, 2, true);
+      const t = Math.max(0, Math.min(1, n1 * 0.64 + n2 * 0.36));
+      const idx = (y * size + x) * 4;
+      data[idx] = Math.round(44 + t * 42);
+      data[idx + 1] = Math.round(30 + t * 28);
+      data[idx + 2] = Math.round(18 + t * 18);
+      data[idx + 3] = 255;
+      const bv = Math.round(34 + t * 68);
+      bData[idx] = bv;
+      bData[idx + 1] = bv;
+      bData[idx + 2] = bv;
+      bData[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(imgData, 0, 0);
+  bCtx.putImageData(bDataImg, 0, 0);
 
-  for (let i = 0; i < 85; i++) {
-    const x = rand() * size;
-    const y = rand() * size;
-    const r = 14 + rand() * 24;
-    ctx.fillStyle = rand() > 0.5 ? 'rgba(84, 58, 34, 0.35)' : 'rgba(56, 40, 26, 0.35)';
-    drawWrappedBounds(size, x - r, x + r, y - r, y + r, (ox, oy) => {
-      ctx.beginPath();
-      ctx.arc(x + ox, y + oy, r, 0, Math.PI * 2);
-      ctx.fill();
-    });
+  const drawFallenLeaf = (
+    target: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    len: number,
+    wid: number,
+    ang: number,
+    fill: string,
+    vein?: string,
+    isOak?: boolean
+  ) => {
+    target.save();
+    target.translate(cx, cy);
+    target.rotate(ang);
+    target.beginPath();
+    if (isOak) {
+      target.moveTo(-len * 0.55, 0);
+      target.bezierCurveTo(-len * 0.36, -wid * 0.42, -len * 0.18, -wid * 0.85, -len * 0.04, -wid * 0.45);
+      target.bezierCurveTo(len * 0.08, -wid * 0.96, len * 0.26, -wid * 0.88, len * 0.32, -wid * 0.44);
+      target.bezierCurveTo(len * 0.44, -wid * 0.58, len * 0.54, -wid * 0.18, len * 0.55, 0);
+      target.bezierCurveTo(len * 0.54, wid * 0.18, len * 0.44, wid * 0.58, len * 0.32, wid * 0.44);
+      target.bezierCurveTo(len * 0.26, wid * 0.88, len * 0.08, wid * 0.96, -len * 0.04, wid * 0.45);
+      target.bezierCurveTo(-len * 0.18, wid * 0.85, -len * 0.36, wid * 0.42, -len * 0.55, 0);
+    } else {
+      target.moveTo(-len * 0.56, 0);
+      target.quadraticCurveTo(-len * 0.1, -wid * 0.86, len * 0.54, 0);
+      target.quadraticCurveTo(-len * 0.1, wid * 0.86, -len * 0.56, 0);
+    }
+    target.closePath();
+    target.fillStyle = fill;
+    target.fill();
+    if (vein) {
+      target.strokeStyle = vein;
+      target.lineWidth = 0.9;
+      target.beginPath();
+      target.moveTo(-len * 0.56, 0);
+      target.lineTo(len * 0.42, 0);
+      target.moveTo(-len * 0.16, 0);
+      target.lineTo(len * 0.04, -wid * 0.42);
+      target.moveTo(-len * 0.16, 0);
+      target.lineTo(len * 0.04, wid * 0.42);
+      target.moveTo(len * 0.08, 0);
+      target.lineTo(len * 0.24, -wid * 0.34);
+      target.moveTo(len * 0.08, 0);
+      target.lineTo(len * 0.24, wid * 0.34);
+      target.stroke();
+    }
+    target.restore();
+  };
+
+  // Multi-layered woodland fallen leaves (deep damp brown bottom -> warm russet/ochre top)
+  const leafPalette = [
+    '#6E3E20',
+    '#8A4D24',
+    '#A85E29',
+    '#C47A30',
+    '#D49B3E',
+    '#784228',
+    '#5C632E',
+    '#9B4124',
+  ];
+  for (let pass = 0; pass < 3; pass++) {
+    const count = pass === 0 ? 220 : pass === 1 ? 240 : 210;
+    const bBase = pass === 0 ? 110 : pass === 1 ? 168 : 222;
+    for (let i = 0; i < count; i++) {
+      const x = rand() * size;
+      const y = rand() * size;
+      const len = (pass === 2 ? 12 : 10) + rand() * 14;
+      const wid = len * (0.46 + rand() * 0.22);
+      const ang = rand() * Math.PI * 2;
+      const col = leafPalette[Math.floor(rand() * leafPalette.length)];
+      const isOak = rand() > 0.48;
+      const pad = len * 0.72 + 4;
+      const bv = Math.min(255, Math.round(bBase + (rand() - 0.5) * 36));
+      drawWrappedBounds(size, x - pad, x + pad, y - pad, y + pad, (ox, oy) => {
+        drawFallenLeaf(ctx, x + ox + 1.8, y + oy + 2.2, len, wid, ang, 'rgba(18, 10, 5, 0.38)', undefined, isOak);
+        drawFallenLeaf(ctx, x + ox, y + oy, len, wid, ang, col, 'rgba(245, 224, 178, 0.24)', isOak);
+        drawFallenLeaf(bCtx, x + ox, y + oy, len, wid, ang, `rgb(${bv},${bv},${bv})`, 'rgba(255,255,255,0.34)', isOak);
+      });
+    }
   }
 
-  // Scattered fallen autumn & woodland oak leaves
-  const leafColors = ['#9A5B2C', '#B77234', '#7C4D2B', '#C98A3E', '#5D6E32', '#8B4527'];
-  for (let i = 0; i < 360; i++) {
+  // Scattered broken forest twigs & acorns slivers
+  for (let i = 0; i < 65; i++) {
     const x = rand() * size;
     const y = rand() * size;
-    const rx = 3.2 + rand() * 5.2;
-    const ry = 1.6 + rand() * 2.8;
+    const len = 10 + rand() * 24;
     const ang = rand() * Math.PI * 2;
-    const col = leafColors[Math.floor(rand() * leafColors.length)];
-    const pad = Math.max(rx, ry) + 2;
+    const pad = len + 3;
     drawWrappedBounds(size, x - pad, x + pad, y - pad, y + pad, (ox, oy) => {
-      ctx.save();
-      ctx.translate(x + ox, y + oy);
-      ctx.rotate(ang);
-      ctx.fillStyle = 'rgba(24, 16, 10, 0.28)';
+      ctx.strokeStyle = 'rgba(54, 34, 18, 0.76)';
+      ctx.lineWidth = 1.6 + rand() * 1.4;
       ctx.beginPath();
-      ctx.ellipse(1.2, 1.4, rx, ry, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = col;
-      ctx.beginPath();
-      ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
+      ctx.moveTo(x + ox, y + oy);
+      ctx.lineTo(x + ox + Math.cos(ang) * len, y + oy + Math.sin(ang) * len);
+      ctx.stroke();
+
+      bCtx.strokeStyle = 'rgba(240, 240, 240, 0.72)';
+      bCtx.lineWidth = ctx.lineWidth;
+      bCtx.beginPath();
+      bCtx.moveTo(x + ox, y + oy);
+      bCtx.lineTo(x + ox + Math.cos(ang) * len, y + oy + Math.sin(ang) * len);
+      bCtx.stroke();
     });
   }
 
-  // Crisp small twigs
-  for (let i = 0; i < 32; i++) {
-    const x = rand() * size;
-    const y = rand() * size;
-    const len = 8 + rand() * 14;
-    const ang = rand() * Math.PI * 2;
-    ctx.strokeStyle = 'rgba(64, 42, 24, 0.58)';
-    ctx.lineWidth = 1.3;
-    ctx.beginPath();
-    ctx.moveTo(x, y);
-    ctx.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
-    ctx.stroke();
-  }
-
-  return finishColorTexture(canvas);
+  const map = finishColorTexture(canvas);
+  const bump = finishDataTexture(bCanvas);
+  map.anisotropy = 8;
+  bump.anisotropy = 8;
+  return { map, bump };
 }
 
 function createClumpyDirtTextures(): { map: THREE.CanvasTexture; bump: THREE.CanvasTexture } {
@@ -1602,6 +1837,506 @@ function createClumpyDirtTextures(): { map: THREE.CanvasTexture; bump: THREE.Can
     map: finishColorTexture(canvas),
     bump: finishDataTexture(bumpCanvas),
   };
+}
+
+function createForestGroundTextures(): { map: THREE.CanvasTexture; bump: THREE.CanvasTexture } {
+  const size = 512;
+  const [canvas, ctx] = makeTileCanvas(size);
+  const [bCanvas, bCtx] = makeTileCanvas(size);
+  const rand = mulberry32(2411);
+
+  const img = ctx.createImageData(size, size);
+  const data = img.data;
+  const bImg = bCtx.createImageData(size, size);
+  const bData = bImg.data;
+
+  // Damp peat-rich woodland humus base with mossy patches & decomposed bark pockets
+  for (let py = 0; py < size; py++) {
+    const v = py / size;
+    for (let px = 0; px < size; px++) {
+      const u = px / size;
+      const macro = sampleSeamlessFbm(u, v, 24.1, 2, 4, false);
+      const mid = sampleSeamlessFbm(u + 0.19, v - 0.27, 41.7, 6, 3, true);
+      const fine = sampleSeamlessFbm(u - 0.33, v + 0.41, 63.3, 18, 2, false);
+      const mossMix = Math.max(0, macro * 0.65 + mid * 0.35 - 0.62) * 2.4;
+      const h = Math.max(0, Math.min(1, macro * 0.42 + mid * 0.38 + fine * 0.20));
+
+      const r = Math.round(42 + h * 46 - mossMix * 8);
+      const g = Math.round(31 + h * 34 + mossMix * 24);
+      const b = Math.round(20 + h * 22 - mossMix * 6);
+      const idx = (py * size + px) * 4;
+      data[idx] = Math.max(18, Math.min(132, r));
+      data[idx + 1] = Math.max(16, Math.min(120, g));
+      data[idx + 2] = Math.max(10, Math.min(84, b));
+      data[idx + 3] = 255;
+
+      const bv = Math.max(0, Math.min(255, Math.round(36 + h * 155)));
+      bData[idx] = bv;
+      bData[idx + 1] = bv;
+      bData[idx + 2] = bv;
+      bData[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  bCtx.putImageData(bImg, 0, 0);
+
+  // Criss-crossing dry brown pine needles & woodland duff carpet (4 layers)
+  for (let i = 0; i < 1650; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const len = 8 + rand() * 16;
+    const ang = rand() * Math.PI * 2;
+    const tone = rand();
+    const cFill =
+      tone > 0.72
+        ? 'rgba(154, 102, 54, 0.56)'
+        : tone > 0.42
+        ? 'rgba(116, 74, 39, 0.54)'
+        : tone > 0.16
+        ? 'rgba(72, 46, 26, 0.56)'
+        : 'rgba(84, 106, 48, 0.44)';
+    const bv = tone > 0.42 ? 198 : 138;
+    const pad = len + 3;
+    drawWrappedBounds(size, x - pad, x + pad, y - pad, y + pad, (ox, oy) => {
+      ctx.strokeStyle = cFill;
+      ctx.lineWidth = 1.0 + rand() * 0.9;
+      ctx.beginPath();
+      ctx.moveTo(x + ox, y + oy);
+      ctx.lineTo(x + ox + Math.cos(ang) * len, y + oy + Math.sin(ang) * len);
+      ctx.stroke();
+
+      bCtx.strokeStyle = `rgba(${bv},${bv},${bv},0.52)`;
+      bCtx.lineWidth = ctx.lineWidth;
+      bCtx.beginPath();
+      bCtx.moveTo(x + ox, y + oy);
+      bCtx.lineTo(x + ox + Math.cos(ang) * len, y + oy + Math.sin(ang) * len);
+      bCtx.stroke();
+    });
+  }
+
+  // Bark flakes, cone scales & woodland pebbles
+  for (let i = 0; i < 180; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const rx = 2.5 + rand() * 5.8;
+    const ry = 1.2 + rand() * 3.0;
+    const ang = rand() * Math.PI * 2;
+    const pad = Math.max(rx, ry) + 3;
+    const darkBark = rand() > 0.45;
+    drawWrappedBounds(size, x - pad, x + pad, y - pad, y + pad, (ox, oy) => {
+      ctx.save();
+      ctx.translate(x + ox, y + oy);
+      ctx.rotate(ang);
+      ctx.fillStyle = darkBark ? 'rgba(68, 42, 24, 0.72)' : 'rgba(138, 96, 62, 0.62)';
+      ctx.fillRect(-rx, -ry, rx * 2, ry * 2);
+      ctx.restore();
+
+      bCtx.save();
+      bCtx.translate(x + ox, y + oy);
+      bCtx.rotate(ang);
+      bCtx.fillStyle = 'rgba(218, 218, 218, 0.68)';
+      bCtx.fillRect(-rx, -ry, rx * 2, ry * 2);
+      bCtx.restore();
+    });
+  }
+
+  const map = finishColorTexture(canvas);
+  const bump = finishDataTexture(bCanvas);
+  map.anisotropy = 8;
+  bump.anisotropy = 8;
+  return { map, bump };
+}
+
+function createFarmSoilTextures(): { map: THREE.CanvasTexture; bump: THREE.CanvasTexture } {
+  const size = 512;
+  const [canvas, ctx] = makeTileCanvas(size);
+  const [bCanvas, bCtx] = makeTileCanvas(size);
+  const rand = mulberry32(2517);
+
+  const img = ctx.createImageData(size, size);
+  const data = img.data;
+  const bImg = bCtx.createImageData(size, size);
+  const bData = bImg.data;
+
+  // Aerated dark loamy garden soil with crumbly micro-aggregates
+  for (let py = 0; py < size; py++) {
+    const v = py / size;
+    for (let px = 0; px < size; px++) {
+      const u = px / size;
+      const macro = sampleSeamlessFbm(u, v, 25.2, 3, 4, false);
+      const clod = sampleSeamlessFbm(u + 0.14, v - 0.37, 52.3, 12, 3, true);
+      const crumb = sampleSeamlessFbm(u - 0.29, v + 0.22, 74.9, 26, 2, false);
+      const h = Math.max(0, Math.min(1, macro * 0.36 + clod * 0.38 + crumb * 0.26));
+
+      const r = Math.round(38 + h * 58);
+      const g = Math.round(25 + h * 41);
+      const b = Math.round(16 + h * 28);
+      const idx = (py * size + px) * 4;
+      data[idx] = r;
+      data[idx + 1] = g;
+      data[idx + 2] = b;
+      data[idx + 3] = 255;
+
+      const bv = Math.max(0, Math.min(255, Math.round(28 + h * 196)));
+      bData[idx] = bv;
+      bData[idx + 1] = bv;
+      bData[idx + 2] = bv;
+      bData[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  bCtx.putImageData(bImg, 0, 0);
+
+  // Soft organic loam crumbs & tiny white calcite/mineral specks
+  for (let i = 0; i < 620; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const rx = 1.4 + rand() * 4.4;
+    const ry = 1.2 + rand() * 3.8;
+    const ang = rand() * Math.PI * 2;
+    const light = rand() > 0.42;
+    const col = light ? 'rgba(96, 66, 42, 0.56)' : 'rgba(28, 17, 10, 0.58)';
+    const bShade = light ? 204 : 42;
+    const pad = Math.max(rx, ry) + 2;
+    drawWrappedBounds(size, x - pad, x + pad, y - pad, y + pad, (ox, oy) => {
+      ctx.save();
+      ctx.translate(x + ox, y + oy);
+      ctx.rotate(ang);
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      bCtx.save();
+      bCtx.translate(x + ox, y + oy);
+      bCtx.rotate(ang);
+      bCtx.fillStyle = `rgba(${bShade},${bShade},${bShade},0.58)`;
+      bCtx.beginPath();
+      bCtx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+      bCtx.fill();
+      bCtx.restore();
+    });
+  }
+
+  const map = finishColorTexture(canvas);
+  const bump = finishDataTexture(bCanvas);
+  map.anisotropy = 8;
+  bump.anisotropy = 8;
+  return { map, bump };
+}
+
+function createWetMudTextures(): { map: THREE.CanvasTexture; bump: THREE.CanvasTexture } {
+  const size = 512;
+  const [canvas, ctx] = makeTileCanvas(size);
+  const [bCanvas, bCtx] = makeTileCanvas(size);
+  const rand = mulberry32(2623);
+
+  const img = ctx.createImageData(size, size);
+  const data = img.data;
+  const bImg = bCtx.createImageData(size, size);
+  const bData = bImg.data;
+
+  // Slick alluvial wet chocolate mud with glossy viscous swirl ridges
+  for (let py = 0; py < size; py++) {
+    const v = py / size;
+    for (let px = 0; px < size; px++) {
+      const u = px / size;
+      const flow = sampleSeamlessFbm(u, v, 26.2, 2, 4, false);
+      const ridge = sampleSeamlessFbm(u + flow * 0.22, v - flow * 0.18, 49.4, 5, 3, true);
+      const silt = sampleSeamlessFbm(u - 0.11, v + 0.31, 88.1, 14, 2, false);
+      const h = Math.max(0, Math.min(1, flow * 0.44 + ridge * 0.42 + silt * 0.14));
+
+      const r = Math.round(28 + h * 54);
+      const g = Math.round(19 + h * 39);
+      const b = Math.round(13 + h * 27);
+      const idx = (py * size + px) * 4;
+      data[idx] = r;
+      data[idx + 1] = g;
+      data[idx + 2] = b;
+      data[idx + 3] = 255;
+
+      const bv = Math.max(0, Math.min(255, Math.round(24 + h * 204)));
+      bData[idx] = bv;
+      bData[idx + 1] = bv;
+      bData[idx + 2] = bv;
+      bData[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  bCtx.putImageData(bImg, 0, 0);
+
+  // Mud depressions, rain/boot pockmarks with raised squeezed rims
+  for (let i = 0; i < 85; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const rx = 7 + rand() * 19;
+    const ry = rx * (0.65 + rand() * 0.45);
+    const ang = rand() * Math.PI * 2;
+    const pad = rx + 5;
+    drawWrappedBounds(size, x - pad, x + pad, y - pad, y + pad, (ox, oy) => {
+      ctx.save();
+      ctx.translate(x + ox, y + oy);
+      ctx.rotate(ang);
+      const g = ctx.createRadialGradient(0, 0, 1, 0, 0, rx);
+      g.addColorStop(0, 'rgba(18, 11, 7, 0.56)');
+      g.addColorStop(0.76, 'rgba(42, 28, 19, 0.34)');
+      g.addColorStop(0.92, 'rgba(84, 62, 44, 0.28)');
+      g.addColorStop(1, 'rgba(84, 62, 44, 0)');
+      ctx.fillStyle = g;
+      ctx.scale(1, ry / rx);
+      ctx.beginPath();
+      ctx.arc(0, 0, rx, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      bCtx.save();
+      bCtx.translate(x + ox, y + oy);
+      bCtx.rotate(ang);
+      const bg = bCtx.createRadialGradient(0, 0, 1, 0, 0, rx);
+      bg.addColorStop(0, 'rgba(14, 14, 14, 0.72)');
+      bg.addColorStop(0.78, 'rgba(205, 205, 205, 0.46)');
+      bg.addColorStop(1, 'rgba(128, 128, 128, 0)');
+      bCtx.fillStyle = bg;
+      bCtx.scale(1, ry / rx);
+      bCtx.beginPath();
+      bCtx.arc(0, 0, rx, 0, Math.PI * 2);
+      bCtx.fill();
+      bCtx.restore();
+    });
+  }
+
+  const map = finishColorTexture(canvas);
+  const bump = finishDataTexture(bCanvas);
+  map.anisotropy = 8;
+  bump.anisotropy = 8;
+  return { map, bump };
+}
+
+function createCrackedEarthTextures(): { map: THREE.CanvasTexture; bump: THREE.CanvasTexture } {
+  const size = 512;
+  const [canvas, ctx] = makeTileCanvas(size);
+  const [bCanvas, bCtx] = makeTileCanvas(size);
+  const rand = mulberry32(2731);
+
+  // Build seamless periodic 8x8 Voronoi jittered seed grid for authentic polygonal clay plates
+  const cells = 8;
+  const seedX = new Float32Array(cells * cells);
+  const seedY = new Float32Array(cells * cells);
+  const plateShade = new Float32Array(cells * cells);
+  for (let cy = 0; cy < cells; cy++) {
+    for (let cx = 0; cx < cells; cx++) {
+      const i = cy * cells + cx;
+      seedX[i] = cx + 0.16 + rand() * 0.68;
+      seedY[i] = cy + 0.16 + rand() * 0.68;
+      plateShade[i] = (rand() - 0.5) * 0.18;
+    }
+  }
+
+  const img = ctx.createImageData(size, size);
+  const data = img.data;
+  const bImg = bCtx.createImageData(size, size);
+  const bData = bImg.data;
+
+  for (let py = 0; py < size; py++) {
+    const v = py / size;
+    const gy = v * cells;
+    const cy0 = Math.floor(gy);
+    for (let px = 0; px < size; px++) {
+      const u = px / size;
+      const gx = u * cells;
+      const cx0 = Math.floor(gx);
+      const warpX = (sampleSeamlessFbm(u, v, 27.1, 4, 3, false) - 0.5) * 0.24;
+      const warpY = (sampleSeamlessFbm(u + 0.37, v + 0.19, 41.3, 4, 3, false) - 0.5) * 0.24;
+      const qx = gx + warpX;
+      const qy = gy + warpY;
+
+      let d1 = 99;
+      let d2 = 99;
+      let bestIdx = 0;
+      for (let dy = -1; dy <= 1; dy++) {
+        const ny = (cy0 + dy + cells) % cells;
+        const shiftY = Math.floor((cy0 + dy) / cells) * cells - (cy0 + dy < 0 && cy0 + dy > -cells ? cells : 0);
+        const wrapYOff = cy0 + dy < 0 ? -cells : cy0 + dy >= cells ? cells : 0;
+        for (let dx = -1; dx <= 1; dx++) {
+          const nx = (cx0 + dx + cells) % cells;
+          const wrapXOff = cx0 + dx < 0 ? -cells : cx0 + dx >= cells ? cells : 0;
+          const ci = ny * cells + nx;
+          const sx = seedX[ci] + wrapXOff + shiftY * 0;
+          const sy = seedY[ci] + wrapYOff;
+          const d = Math.hypot(qx - sx, qy - sy);
+          if (d < d1) {
+            d2 = d1;
+            d1 = d;
+            bestIdx = ci;
+          } else if (d < d2) {
+            d2 = d;
+          }
+        }
+      }
+
+      // Edge distance between nearest & second-nearest Voronoi cell -> sharp desiccation cracks
+      const edgeGap = Math.max(0, d2 - d1);
+      const crackT = Math.min(1, edgeGap / 0.095);
+      const curlHighlight = edgeGap >= 0.085 && edgeGap < 0.18 ? (1 - Math.abs(edgeGap - 0.13) / 0.05) * 0.18 : 0;
+      const fineGrit = sampleSeamlessFbm(u, v, 53.7, 18, 2, false);
+      const sandSpeck = ((Math.sin(px * 127.1 + py * 311.7) * 43758.5453) % 1 + 1) % 1;
+      const plateT = Math.max(0, Math.min(1, 0.56 + plateShade[bestIdx] + (fineGrit - 0.5) * 0.22 + (sandSpeck - 0.5) * 0.1 + curlHighlight));
+      const plateLum = (0.28 + plateT * 0.72) * (0.14 + crackT * 0.86);
+
+      const r = Math.max(14, Math.min(185, Math.round(plateLum * 126)));
+      const g = Math.max(10, Math.min(148, Math.round(plateLum * 92)));
+      const b = Math.max(7, Math.min(116, Math.round(plateLum * 66)));
+
+      const idx = (py * size + px) * 4;
+      data[idx] = r;
+      data[idx + 1] = g;
+      data[idx + 2] = b;
+      data[idx + 3] = 255;
+
+      const plateBump = 110 + crackT * 108 + (fineGrit - 0.5) * 32 + curlHighlight * 90;
+      const bv = Math.max(0, Math.min(255, Math.round(crackT < 0.45 ? crackT * 50 : plateBump)));
+      bData[idx] = bv;
+      bData[idx + 1] = bv;
+      bData[idx + 2] = bv;
+      bData[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  bCtx.putImageData(bImg, 0, 0);
+
+  // Dusty gritty mineral particles scattered on the dry baked clay plates
+  for (let i = 0; i < 380; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const r = 0.8 + rand() * 1.8;
+    ctx.fillStyle = rand() > 0.5 ? 'rgba(176, 146, 114, 0.42)' : 'rgba(54, 36, 22, 0.44)';
+    ctx.fillRect(x, y, r, r);
+  }
+
+  const map = finishColorTexture(canvas);
+  const bump = finishDataTexture(bCanvas);
+  map.anisotropy = 8;
+  bump.anisotropy = 8;
+  return { map, bump };
+}
+
+function createRockySoilTextures(): { map: THREE.CanvasTexture; bump: THREE.CanvasTexture } {
+  const size = 512;
+  const [canvas, ctx] = makeTileCanvas(size);
+  const [bCanvas, bCtx] = makeTileCanvas(size);
+  const rand = mulberry32(2839);
+
+  const img = ctx.createImageData(size, size);
+  const data = img.data;
+  const bImg = bCtx.createImageData(size, size);
+  const bData = bImg.data;
+
+  // Coarse gritty dark umber earth matrix
+  for (let py = 0; py < size; py++) {
+    const v = py / size;
+    for (let px = 0; px < size; px++) {
+      const u = px / size;
+      const n1 = sampleSeamlessFbm(u, v, 28.4, 3, 4, false);
+      const n2 = sampleSeamlessFbm(u + 0.22, v - 0.14, 44.1, 11, 3, true);
+      const grit = ((Math.sin(px * 91.7 + py * 217.3) * 43758.5453) % 1 + 1) % 1;
+      const h = Math.max(0, Math.min(1, n1 * 0.45 + n2 * 0.40 + (grit - 0.5) * 0.15));
+
+      const r = Math.round(40 + h * 54);
+      const g = Math.round(28 + h * 40);
+      const b = Math.round(19 + h * 28);
+      const idx = (py * size + px) * 4;
+      data[idx] = r;
+      data[idx + 1] = g;
+      data[idx + 2] = b;
+      data[idx + 3] = 255;
+
+      const bv = Math.max(0, Math.min(255, Math.round(32 + h * 116)));
+      bData[idx] = bv;
+      bData[idx + 1] = bv;
+      bData[idx + 2] = bv;
+      bData[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  bCtx.putImageData(bImg, 0, 0);
+
+  const drawRockChip = (cx: number, cy: number, rx: number, ry: number, rot: number, tone: number, bumpV: number) => {
+    const sides = 5 + Math.floor(rand() * 2);
+    const pts: Array<[number, number]> = [];
+    for (let s = 0; s < sides; s++) {
+      const a = (s / sides) * Math.PI * 2 + (rand() - 0.5) * 0.28;
+      const rr = 0.72 + rand() * 0.42;
+      const lx = Math.cos(a) * rx * rr;
+      const ly = Math.sin(a) * ry * rr;
+      pts.push([cx + lx * Math.cos(rot) - ly * Math.sin(rot), cy + lx * Math.sin(rot) + ly * Math.cos(rot)]);
+    }
+    const pad = Math.max(rx, ry) * 1.4 + 3;
+    const warm = Math.round((rand() - 0.45) * 24);
+    const fill = `rgb(${Math.min(220, tone + warm)}, ${Math.min(220, tone + Math.round(warm * 0.4))}, ${Math.max(20, tone - Math.round(warm * 0.4) + 2)})`;
+    drawWrappedBounds(size, cx - pad, cx + pad, cy - pad, cy + pad, (ox, oy) => {
+      // Dark socket crevice around rock
+      ctx.fillStyle = 'rgba(16, 10, 6, 0.62)';
+      ctx.beginPath();
+      pts.forEach(([px2, py2], idx2) => (idx2 === 0 ? ctx.moveTo(px2 + ox + 1.4, py2 + oy + 1.6) : ctx.lineTo(px2 + ox + 1.4, py2 + oy + 1.6)));
+      ctx.closePath();
+      ctx.fill();
+
+      // Faceted stone chunk
+      ctx.fillStyle = fill;
+      ctx.beginPath();
+      pts.forEach(([px2, py2], idx2) => (idx2 === 0 ? ctx.moveTo(px2 + ox, py2 + oy) : ctx.lineTo(px2 + ox, py2 + oy)));
+      ctx.closePath();
+      ctx.fill();
+
+      // Crisp mineral edge bevel
+      ctx.strokeStyle = 'rgba(220, 212, 198, 0.28)';
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+
+      bCtx.fillStyle = `rgb(${bumpV},${bumpV},${bumpV})`;
+      bCtx.beginPath();
+      pts.forEach(([px2, py2], idx2) => (idx2 === 0 ? bCtx.moveTo(px2 + ox, py2 + oy) : bCtx.lineTo(px2 + ox, py2 + oy)));
+      bCtx.closePath();
+      bCtx.fill();
+    });
+  };
+
+  // Fine gravel scree
+  for (let i = 0; i < 620; i++) {
+    drawRockChip(rand() * size, rand() * size, 1.8 + rand() * 3.6, 1.4 + rand() * 3.0, rand() * Math.PI, Math.round(68 + rand() * 68), Math.round(140 + rand() * 58));
+  }
+  // Bold angular rocks & basalt/slate chunks embedded in dirt
+  for (let i = 0; i < 150; i++) {
+    drawRockChip(rand() * size, rand() * size, 5.2 + rand() * 11.5, 4.0 + rand() * 9.0, rand() * Math.PI, Math.round(78 + rand() * 88), Math.round(186 + rand() * 64));
+  }
+
+  const map = finishColorTexture(canvas);
+  const bump = finishDataTexture(bCanvas);
+  map.anisotropy = 8;
+  bump.anisotropy = 8;
+  return { map, bump };
+}
+
+function deriveBumpFromCanvas(sourceCanvas: HTMLCanvasElement, contrast = 1.5, bias = -32): THREE.CanvasTexture {
+  const size = sourceCanvas.width;
+  const [bCanvas, bCtx] = makeTileCanvas(size);
+  const sCtx = sourceCanvas.getContext('2d')!;
+  const px = sCtx.getImageData(0, 0, size, size).data;
+  const bImg = bCtx.createImageData(size, size);
+  const bData = bImg.data;
+  for (let i = 0; i < px.length; i += 4) {
+    const lum = 0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2];
+    const bv = Math.max(0, Math.min(255, Math.round((lum + bias) * contrast)));
+    bData[i] = bv;
+    bData[i + 1] = bv;
+    bData[i + 2] = bv;
+    bData[i + 3] = 255;
+  }
+  bCtx.putImageData(bImg, 0, 0);
+  const bump = finishDataTexture(bCanvas);
+  bump.anisotropy = 8;
+  return bump;
 }
 
 function createChamferedAshlarStoneTexture(): THREE.CanvasTexture {
@@ -2408,11 +3143,101 @@ function createWoodRingsTexture(): THREE.CanvasTexture {
   return finishColorTexture(canvas);
 }
 
+function copyCanvasToArraySlice(
+  canvas: HTMLCanvasElement,
+  dst: Uint8Array,
+  layerIndex: number,
+  targetSize = TERRAIN_ARRAY_TEX_SIZE
+): void {
+  const sliceByteSize = targetSize * targetSize * 4;
+  const offset = layerIndex * sliceByteSize;
+  let srcCanvas = canvas;
+  if (canvas.width !== targetSize || canvas.height !== targetSize) {
+    const [tmp, tmpCtx] = makeTileCanvas(targetSize);
+    tmpCtx.drawImage(canvas, 0, 0, targetSize, targetSize);
+    srcCanvas = tmp;
+  }
+  const ctx = srcCanvas.getContext('2d');
+  if (!ctx) return;
+  const px = ctx.getImageData(0, 0, targetSize, targetSize).data;
+  dst.set(px, offset);
+}
+
 export function getTerrainTextureAtlas(): TerrainTextureAtlas {
   if (!cachedAtlas) {
+    const texSize = TERRAIN_ARRAY_TEX_SIZE;
+    const layerCount = TERRAIN_ARRAY_LAYER_COUNT;
+    const colorArrayData = new Uint8Array(texSize * texSize * layerCount * 4);
+    const bumpArrayData = new Uint8Array(texSize * texSize * layerCount * 4);
+
+    const terrainColorArray = new THREE.DataArrayTexture(colorArrayData, texSize, texSize, layerCount);
+    terrainColorArray.format = THREE.RGBAFormat;
+    terrainColorArray.type = THREE.UnsignedByteType;
+    terrainColorArray.colorSpace = THREE.SRGBColorSpace;
+    terrainColorArray.wrapS = THREE.RepeatWrapping;
+    terrainColorArray.wrapT = THREE.RepeatWrapping;
+    terrainColorArray.generateMipmaps = true;
+    terrainColorArray.minFilter = THREE.LinearMipmapLinearFilter;
+    terrainColorArray.magFilter = THREE.LinearFilter;
+    terrainColorArray.anisotropy = 8;
+
+    const terrainBumpArray = new THREE.DataArrayTexture(bumpArrayData, texSize, texSize, layerCount);
+    terrainBumpArray.format = THREE.RGBAFormat;
+    terrainBumpArray.type = THREE.UnsignedByteType;
+    terrainBumpArray.colorSpace = THREE.NoColorSpace;
+    terrainBumpArray.wrapS = THREE.RepeatWrapping;
+    terrainBumpArray.wrapT = THREE.RepeatWrapping;
+    terrainBumpArray.generateMipmaps = true;
+    terrainBumpArray.minFilter = THREE.LinearMipmapLinearFilter;
+    terrainBumpArray.magFilter = THREE.LinearFilter;
+    terrainBumpArray.anisotropy = 8;
+
     const grassTex = createGrassTextures();
-    const riverbedTex = createRiverbedPebblesTextures();
+    const sandTex = createSandTextures();
+    const rockMap = createRockTexture();
+    const rockBump = deriveBumpFromCanvas(rockMap.image as HTMLCanvasElement, 1.45, -36);
+    const snowMap = createSnowTexture();
+    const snowBump = deriveBumpFromCanvas(snowMap.image as HTMLCanvasElement, 2.2, -165);
+    const mossTex = createMossTextures();
+    const dirtTrailMap = createDirtTrailTexture();
+    const dirtTrailBump = deriveBumpFromCanvas(dirtTrailMap.image as HTMLCanvasElement, 1.55, -52);
+    const leavesTex = createLeavesFloorTextures();
     const clumpyDirtTex = createClumpyDirtTextures();
+    const forestGroundTex = createForestGroundTextures();
+    const farmSoilTex = createFarmSoilTextures();
+    const wetMudTex = createWetMudTextures();
+    const crackedEarthTex = createCrackedEarthTextures();
+    const rockySoilTex = createRockySoilTextures();
+    const riverbedTex = createRiverbedPebblesTextures((asyncColorCanvas, asyncBumpCanvas) => {
+      copyCanvasToArraySlice(asyncColorCanvas, colorArrayData, TERRAIN_TEX_LAYER.RIVER_PEBBLES);
+      copyCanvasToArraySlice(asyncBumpCanvas, bumpArrayData, TERRAIN_TEX_LAYER.RIVER_PEBBLES);
+      terrainColorArray.needsUpdate = true;
+      terrainBumpArray.needsUpdate = true;
+      invalidateTerrainLayerThumbnail(TERRAIN_TEX_LAYER.RIVER_PEBBLES);
+    });
+
+    const packPair = (layer: number, colorTex: THREE.CanvasTexture, bumpTex: THREE.CanvasTexture) => {
+      copyCanvasToArraySlice(colorTex.image as HTMLCanvasElement, colorArrayData, layer);
+      copyCanvasToArraySlice(bumpTex.image as HTMLCanvasElement, bumpArrayData, layer);
+    };
+
+    packPair(TERRAIN_TEX_LAYER.GRASS, grassTex.map, grassTex.bump);
+    packPair(TERRAIN_TEX_LAYER.DEEP_ROCKY_DIRT, clumpyDirtTex.map, clumpyDirtTex.bump);
+    packPair(TERRAIN_TEX_LAYER.FOREST_GROUND, forestGroundTex.map, forestGroundTex.bump);
+    packPair(TERRAIN_TEX_LAYER.FARM_SOIL, farmSoilTex.map, farmSoilTex.bump);
+    packPair(TERRAIN_TEX_LAYER.WET_MUD, wetMudTex.map, wetMudTex.bump);
+    packPair(TERRAIN_TEX_LAYER.CRACKED_EARTH, crackedEarthTex.map, crackedEarthTex.bump);
+    packPair(TERRAIN_TEX_LAYER.ROCKY_SOIL, rockySoilTex.map, rockySoilTex.bump);
+    packPair(TERRAIN_TEX_LAYER.COUNTRY_TRAIL, dirtTrailMap, dirtTrailBump);
+    packPair(TERRAIN_TEX_LAYER.SAND, sandTex.map, sandTex.bump);
+    packPair(TERRAIN_TEX_LAYER.FALLEN_LEAVES, leavesTex.map, leavesTex.bump);
+    packPair(TERRAIN_TEX_LAYER.MOSS, mossTex.map, mossTex.bump);
+    packPair(TERRAIN_TEX_LAYER.RIVER_PEBBLES, riverbedTex.map, riverbedTex.bump);
+    packPair(TERRAIN_TEX_LAYER.ALPINE_ROCK, rockMap, rockBump);
+    packPair(TERRAIN_TEX_LAYER.SNOW, snowMap, snowBump);
+    terrainColorArray.needsUpdate = true;
+    terrainBumpArray.needsUpdate = true;
+
     const oakBark = createOakBarkTextures();
     const pineBark = createPineBarkTextures();
     const birchBark = createBirchBarkTextures();
@@ -2423,17 +3248,34 @@ export function getTerrainTextureAtlas(): TerrainTextureAtlas {
     cachedAtlas = {
       grass: grassTex.map,
       grassBump: grassTex.bump,
-      sand: createSandTexture(),
-      rock: createRockTexture(),
-      snow: createSnowTexture(),
-      moss: createMossTexture(),
+      sand: sandTex.map,
+      sandBump: sandTex.bump,
+      rock: rockMap,
+      rockBump,
+      snow: snowMap,
+      snowBump,
+      moss: mossTex.map,
+      mossBump: mossTex.bump,
       cobble: createCobbleTexture(),
       riverbedPebbles: riverbedTex.map,
       riverbedPebblesBump: riverbedTex.bump,
-      dirt: createDirtTrailTexture(),
+      dirt: dirtTrailMap,
       dirtBump: clumpyDirtTex.bump,
-      leavesFloor: createLeavesFloorTexture(),
+      leavesFloor: leavesTex.map,
+      leavesFloorBump: leavesTex.bump,
       clumpyDirt: clumpyDirtTex.map,
+      forestGround: forestGroundTex.map,
+      forestGroundBump: forestGroundTex.bump,
+      farmSoil: farmSoilTex.map,
+      farmSoilBump: farmSoilTex.bump,
+      wetMud: wetMudTex.map,
+      wetMudBump: wetMudTex.bump,
+      crackedEarth: crackedEarthTex.map,
+      crackedEarthBump: crackedEarthTex.bump,
+      rockySoil: rockySoilTex.map,
+      rockySoilBump: rockySoilTex.bump,
+      terrainColorArray,
+      terrainBumpArray,
       chamferedAshlarStone: createChamferedAshlarStoneTexture(),
       oakBark: oakBark.map,
       oakBarkBump: oakBark.bump,
@@ -2460,4 +3302,152 @@ export function getTerrainTextureAtlas(): TerrainTextureAtlas {
     };
   }
   return cachedAtlas;
+}
+
+const terrainLayerThumbCache = new Map<string, string>();
+const terrainThumbListeners = new Set<() => void>();
+
+function invalidateTerrainLayerThumbnail(layerIndex: number): void {
+  const prefix = `${layerIndex}:`;
+  for (const key of terrainLayerThumbCache.keys()) {
+    if (key.startsWith(prefix)) {
+      terrainLayerThumbCache.delete(key);
+    }
+  }
+  terrainThumbListeners.forEach((cb) => {
+    try {
+      cb();
+    } catch {
+      // Ignore subscriber errors
+    }
+  });
+}
+
+export function subscribeTerrainThumbnailUpdates(cb: () => void): () => void {
+  terrainThumbListeners.add(cb);
+  return () => {
+    terrainThumbListeners.delete(cb);
+  };
+}
+
+export function resolveTerrainSlotLayer(
+  slotId: TerrainTextureSlotId,
+  dirtTextureId?: GroundTexturePresetId
+): number {
+  switch (slotId) {
+    case 'grass':
+      return TERRAIN_TEX_LAYER.GRASS;
+    case 'dirt':
+      return resolveGroundTextureLayer(dirtTextureId);
+    case 'soil':
+      return TERRAIN_TEX_LAYER.FARM_SOIL;
+    case 'sand':
+      return TERRAIN_TEX_LAYER.SAND;
+    case 'rocks':
+      return TERRAIN_TEX_LAYER.ALPINE_ROCK;
+    case 'snow':
+      return TERRAIN_TEX_LAYER.SNOW;
+    case 'cracks':
+      return TERRAIN_TEX_LAYER.CRACKED_EARTH;
+    case 'pebbles':
+      return TERRAIN_TEX_LAYER.RIVER_PEBBLES;
+    case 'moss':
+      return TERRAIN_TEX_LAYER.MOSS;
+    case 'leaves':
+      return TERRAIN_TEX_LAYER.FALLEN_LEAVES;
+    default:
+      return TERRAIN_TEX_LAYER.DEEP_ROCKY_DIRT;
+  }
+}
+
+/**
+ * Renders a crisp, warm-lit miniature swatch directly from the live 512x512 procedural terrain
+ * color + bump arrays so UI brush cards and preset chips show real surface grain, cracks & grit.
+ */
+export function getTerrainLayerThumbnailUrl(layerIndex: number, size = 64): string {
+  if (typeof document === 'undefined') return '';
+  const safeLayer = Math.max(0, Math.min(TERRAIN_ARRAY_LAYER_COUNT - 1, layerIndex | 0));
+  const safeSize = Math.max(24, Math.min(128, size | 0));
+  const key = `${safeLayer}:${safeSize}`;
+  const cached = terrainLayerThumbCache.get(key);
+  if (cached) return cached;
+
+  const atlas = getTerrainTextureAtlas();
+  const colorData = atlas.terrainColorArray.image?.data as Uint8Array | undefined;
+  const bumpData = atlas.terrainBumpArray.image?.data as Uint8Array | undefined;
+  if (!colorData || !bumpData) return '';
+
+  const texSize = TERRAIN_ARRAY_TEX_SIZE;
+  const sliceStride = texSize * texSize * 4;
+  const baseOffset = safeLayer * sliceStride;
+  if (baseOffset + sliceStride > colorData.length || baseOffset + sliceStride > bumpData.length) {
+    return '';
+  }
+
+  const [canvas, ctx] = makeTileCanvas(safeSize);
+  const imgData = ctx.createImageData(safeSize, safeSize);
+  const out = imgData.data;
+
+  // Sample a 340x340 crop with 2x2 sub-texel averaging so clods, cracks & grit read sharply at 40-64px
+  const cropSpan = 340;
+  const step = cropSpan / safeSize;
+  const lx = -0.58;
+  const ly = -0.62;
+  const lz = 0.52;
+
+  for (let y = 0; y < safeSize; y++) {
+    const sy0 = Math.floor(y * step);
+    const sy1 = Math.min(texSize - 1, Math.floor((y + 0.5) * step));
+    for (let x = 0; x < safeSize; x++) {
+      const sx0 = Math.floor(x * step);
+      const sx1 = Math.min(texSize - 1, Math.floor((x + 0.5) * step));
+
+      const i00 = baseOffset + (sy0 * texSize + sx0) * 4;
+      const i10 = baseOffset + (sy0 * texSize + sx1) * 4;
+      const i01 = baseOffset + (sy1 * texSize + sx0) * 4;
+      const i11 = baseOffset + (sy1 * texSize + sx1) * 4;
+
+      const rAvg = (colorData[i00] + colorData[i10] + colorData[i01] + colorData[i11]) * 0.25;
+      const gAvg = (colorData[i00 + 1] + colorData[i10 + 1] + colorData[i01 + 1] + colorData[i11 + 1]) * 0.25;
+      const bAvg = (colorData[i00 + 2] + colorData[i10 + 2] + colorData[i01 + 2] + colorData[i11 + 2]) * 0.25;
+
+      // Directional micro-relief shading from 512px bump heightmap
+      const sxL = (sx0 - 2 + texSize) % texSize;
+      const sxR = (sx0 + 2) % texSize;
+      const syU = (sy0 - 2 + texSize) % texSize;
+      const syD = (sy0 + 2) % texSize;
+      const hL = bumpData[baseOffset + (sy0 * texSize + sxL) * 4] / 255;
+      const hR = bumpData[baseOffset + (sy0 * texSize + sxR) * 4] / 255;
+      const hU = bumpData[baseOffset + (syU * texSize + sx0) * 4] / 255;
+      const hD = bumpData[baseOffset + (syD * texSize + sx0) * 4] / 255;
+
+      const nx = (hL - hR) * 2.4;
+      const ny = (hU - hD) * 2.4;
+      const nLen = Math.hypot(nx, ny, 1);
+      const ndl = Math.max(0.45, Math.min(1.42, ((nx / nLen) * lx + (ny / nLen) * ly + (1 / nLen) * lz) * 1.48));
+
+      const p = (y * safeSize + x) * 4;
+      out[p] = Math.min(255, Math.max(0, Math.round(rAvg * ndl)));
+      out[p + 1] = Math.min(255, Math.max(0, Math.round(gAvg * ndl)));
+      out[p + 2] = Math.min(255, Math.max(0, Math.round(bAvg * ndl)));
+      out[p + 3] = 255;
+    }
+  }
+
+  ctx.putImageData(imgData, 0, 0);
+  const url = canvas.toDataURL('image/png');
+  terrainLayerThumbCache.set(key, url);
+  return url;
+}
+
+export function getGroundPresetThumbnailUrl(presetId: GroundTexturePresetId, size = 64): string {
+  return getTerrainLayerThumbnailUrl(resolveGroundTextureLayer(presetId), size);
+}
+
+export function getTerrainSlotThumbnailUrl(
+  slotId: TerrainTextureSlotId,
+  dirtTextureId?: GroundTexturePresetId,
+  size = 64
+): string {
+  return getTerrainLayerThumbnailUrl(resolveTerrainSlotLayer(slotId, dirtTextureId), size);
 }

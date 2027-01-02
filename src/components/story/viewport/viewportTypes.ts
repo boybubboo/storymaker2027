@@ -24,6 +24,7 @@ import type {
   StoryPuppetPartId,
   StorySceneItem,
   StorySceneState,
+  StorySssPaintSession,
   StoryStoryboardShot,
   StoryTransformTool,
   StoryViewAngle,
@@ -104,6 +105,11 @@ export interface StoryViewportActions {
     fov: number;
   } | null;
   resetStudioCamera: () => void;
+  goToStudioCameraPose: (pose: {
+    position: [number, number, number];
+    target: [number, number, number];
+    fov: number;
+  }) => void;
   clearCameraPoseOverride: () => void;
   measureItemBounds: (itemId: string) => {
     min: [number, number, number];
@@ -255,6 +261,7 @@ export interface StoryViewport3DProps {
   onUserOrbitStart?: () => void;
   onStatsChange?: (stats: StoryViewportStats) => void;
   viewportStats?: StoryViewportStats;
+  sssPaintSession?: StorySssPaintSession | null;
   selectedCharacterName?: string;
   selectedPuppetPart?: StoryPuppetPartId | null;
   onSelectPuppetPart?: (part: StoryPuppetPartId | null, itemId?: string) => void;

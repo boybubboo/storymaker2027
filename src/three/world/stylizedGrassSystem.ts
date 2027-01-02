@@ -1909,6 +1909,13 @@ export class StylizedGrassSystem {
   private _windPhase = 0;
   private _flutterPhase = 0;
   private readonly _tileBox = new THREE.Box3();
+  private readonly _lastCullProjScreen = new THREE.Matrix4();
+  private _lastCullValid = false;
+  private _lastCullCamX = 0;
+  private _lastCullCamY = 0;
+  private _lastCullCamZ = 0;
+  private _lastCullViewDist = -1;
+  private _lastCullVisibleCount = 0;
 
   private worldMapCtx?: GrassWorldMapMaskContext;
   private excludeRects?: GrassExclusionRect[];
@@ -2328,6 +2335,7 @@ export class StylizedGrassSystem {
   }
 
   private recomputeChunkBounds(brushArea?: TerrainBrushArea): void {
+    this._lastCullValid = false;
     const worldRadius = this.terrainWorldRadius;
     const texSize = this.terrainTexSize;
     const gridMax = texSize - 1;
@@ -2557,6 +2565,7 @@ export class StylizedGrassSystem {
     const clamped = THREE.MathUtils.clamp(scale, 0.52, 1.0);
     if (Math.abs(clamped - this.dynamicViewScale) < 0.02) return;
     this.dynamicViewScale = clamped;
+    this._lastCullValid = false;
     const vd = this.baseViewDist * clamped;
     this.viewDist = vd;
     this.nearEnd = vd * 0.64;
@@ -2574,6 +2583,19 @@ export class StylizedGrassSystem {
     elapsedTime: number,
     heroPosition?: THREE.Vector3 | null
   ): void {
+    const hasActiveTrail = this.activeTrailIndices.length > 0;
+    const heroMoved =
+      this.config.interactiveParting &&
+      Boolean(heroPosition) &&
+      (!this.hasPrevHero ||
+        (heroPosition!.x - this.prevHeroX) ** 2 + (heroPosition!.z - this.prevHeroZ) ** 2 > 0.0002);
+    if (!hasActiveTrail && !this.pendingTrailUpload && !heroMoved) {
+      if (!this.config.interactiveParting || !heroPosition) {
+        this.hasPrevHero = false;
+      }
+      return;
+    }
+
     const dt = Math.min(0.1, Math.max(0, elapsedTime - this.trailDecayAccum));
     let dirty = false;
 
@@ -2769,138 +2791,170 @@ export class StylizedGrassSystem {
       camera.projectionMatrix,
       camera.matrixWorldInverse
     );
-    const camWithDepth = camera as THREE.PerspectiveCamera & { reversedDepth?: boolean };
-    this._frustum.setFromProjectionMatrix(
-      this._projScreenMatrix,
-      camera.coordinateSystem,
-      camWithDepth.reversedDepth
-    );
 
     const camX = camera.position.x;
+    const camY = camera.position.y;
     const camZ = camera.position.z;
-    const snapCol = Math.floor((camX - this.worldGridOrigin) / GRASS_CHUNK_SIZE);
-    const snapRow = Math.floor((camZ - this.worldGridOrigin) / GRASS_CHUNK_SIZE);
 
-    const maxDistCutoff = this.viewDist + 5.0;
-    const nearCutoff = this.nearEnd + 5.0;
-    const farMinCutoff = Math.max(0, this.farStart - 5.0);
-    const padXZ = 1.25;
-
-    let visibleNearChunks = 0;
-    let visibleFarChunks = 0;
-    let culledChunks = 0;
-
-    for (let i = 0; i < this.floatingTiles.length; i++) {
-      const tile = this.floatingTiles[i];
-      const gx = snapCol + tile.ox;
-      const gz = snapRow + tile.oz;
-
-      if (gx < 0 || gx >= this.worldGridCols || gz < 0 || gz >= this.worldGridCols) {
-        tile.nearMesh.visible = false;
-        tile.farMesh.visible = false;
-        culledChunks++;
-        continue;
-      }
-
-      const cellIdx = gz * this.worldGridCols + gx;
-      if (this.worldCellHasGrass[cellIdx] === 0) {
-        tile.nearMesh.visible = false;
-        tile.farMesh.visible = false;
-        culledChunks++;
-        continue;
-      }
-
-      const minX = this.worldGridOrigin + gx * GRASS_CHUNK_SIZE;
-      const minZ = this.worldGridOrigin + gz * GRASS_CHUNK_SIZE;
-      const maxX = minX + GRASS_CHUNK_SIZE;
-      const maxZ = minZ + GRASS_CHUNK_SIZE;
-
-      const closestX = camX < minX ? minX : camX > maxX ? maxX : camX;
-      const closestZ = camZ < minZ ? minZ : camZ > maxZ ? maxZ : camZ;
-      const minDistXZ = Math.hypot(camX - closestX, camZ - closestZ);
-
-      if (minDistXZ > maxDistCutoff) {
-        tile.nearMesh.visible = false;
-        tile.farMesh.visible = false;
-        culledChunks++;
-        continue;
-      }
-
-      this._tileBox.min.set(minX - padXZ, this.worldCellMinY[cellIdx], minZ - padXZ);
-      this._tileBox.max.set(maxX + padXZ, this.worldCellMaxY[cellIdx], maxZ + padXZ);
-      if (!this._frustum.intersectsBox(this._tileBox)) {
-        tile.nearMesh.visible = false;
-        tile.farMesh.visible = false;
-        culledChunks++;
-        continue;
-      }
-
-      if (
-        this.isChunkOccludedByTerrain(
-          camX,
-          camera.position.y,
-          camZ,
-          minX,
-          minZ,
-          maxX,
-          maxZ,
-          this.worldCellMaxY[cellIdx],
-          minDistXZ
-        )
-      ) {
-        tile.nearMesh.visible = false;
-        tile.farMesh.visible = false;
-        culledChunks++;
-        continue;
-      }
-
-      const farX = Math.abs(camX - minX) > Math.abs(camX - maxX) ? minX : maxX;
-      const farZ = Math.abs(camZ - minZ) > Math.abs(camZ - maxZ) ? minZ : maxZ;
-      const maxDistXZ = Math.hypot(camX - farX, camZ - farZ);
-
-      const showNear = minDistXZ <= nearCutoff;
-      const showFar = maxDistXZ >= farMinCutoff && minDistXZ <= maxDistCutoff;
-
-      if (showNear) {
-        if (tile.lastNearX !== minX || tile.lastNearZ !== minZ) {
-          tile.nearMesh.position.set(minX, 0, minZ);
-          tile.nearMesh.updateMatrix();
-          tile.nearMesh.updateMatrixWorld(true);
-          tile.lastNearX = minX;
-          tile.lastNearZ = minZ;
+    // Skip expensive frustum + 18-sample hill-horizon occlusion checks when the camera & view distance haven't changed.
+    let cullDirty =
+      !this._lastCullValid ||
+      Math.abs(this.viewDist - this._lastCullViewDist) > 0.05 ||
+      (camX - this._lastCullCamX) ** 2 +
+        (camY - this._lastCullCamY) ** 2 +
+        (camZ - this._lastCullCamZ) ** 2 >
+        0.0004;
+    if (!cullDirty) {
+      const a = this._projScreenMatrix.elements;
+      const b = this._lastCullProjScreen.elements;
+      for (let m = 0; m < 16; m++) {
+        if (Math.abs(a[m] - b[m]) > 1e-4) {
+          cullDirty = true;
+          break;
         }
-        tile.nearMesh.visible = true;
-        visibleNearChunks++;
-      } else {
-        tile.nearMesh.visible = false;
       }
-
-      if (showFar) {
-        if (tile.lastFarX !== minX || tile.lastFarZ !== minZ) {
-          tile.farMesh.position.set(minX, 0, minZ);
-          tile.farMesh.updateMatrix();
-          tile.farMesh.updateMatrixWorld(true);
-          tile.lastFarX = minX;
-          tile.lastFarZ = minZ;
-        }
-        tile.farMesh.visible = true;
-        visibleFarChunks++;
-      } else {
-        tile.farMesh.visible = false;
-      }
-
-      if (!showNear && !showFar) culledChunks++;
     }
 
-    this.lastStats.grassChunks = this.grassWorldCells;
-    this.lastStats.visibleNearChunks = visibleNearChunks;
-    this.lastStats.visibleFarChunks = visibleFarChunks;
-    this.lastStats.culledChunks = culledChunks;
-    this.lastStats.activeInstances =
-      visibleNearChunks * this.nearInstancesPerChunk +
-      visibleFarChunks * this.farInstancesPerChunk;
+    if (cullDirty) {
+      this._lastCullValid = true;
+      this._lastCullCamX = camX;
+      this._lastCullCamY = camY;
+      this._lastCullCamZ = camZ;
+      this._lastCullViewDist = this.viewDist;
+      this._lastCullProjScreen.copy(this._projScreenMatrix);
 
-    if (visibleNearChunks === 0 && visibleFarChunks === 0) return;
+      const camWithDepth = camera as THREE.PerspectiveCamera & { reversedDepth?: boolean };
+      this._frustum.setFromProjectionMatrix(
+        this._projScreenMatrix,
+        camera.coordinateSystem,
+        camWithDepth.reversedDepth
+      );
+
+      const snapCol = Math.floor((camX - this.worldGridOrigin) / GRASS_CHUNK_SIZE);
+      const snapRow = Math.floor((camZ - this.worldGridOrigin) / GRASS_CHUNK_SIZE);
+
+      const maxDistCutoff = this.viewDist + 5.0;
+      const nearCutoff = this.nearEnd + 5.0;
+      const farMinCutoff = Math.max(0, this.farStart - 5.0);
+      const padXZ = 1.25;
+
+      let visibleNearChunks = 0;
+      let visibleFarChunks = 0;
+      let culledChunks = 0;
+
+      for (let i = 0; i < this.floatingTiles.length; i++) {
+        const tile = this.floatingTiles[i];
+        const gx = snapCol + tile.ox;
+        const gz = snapRow + tile.oz;
+
+        if (gx < 0 || gx >= this.worldGridCols || gz < 0 || gz >= this.worldGridCols) {
+          tile.nearMesh.visible = false;
+          tile.farMesh.visible = false;
+          culledChunks++;
+          continue;
+        }
+
+        const cellIdx = gz * this.worldGridCols + gx;
+        if (this.worldCellHasGrass[cellIdx] === 0) {
+          tile.nearMesh.visible = false;
+          tile.farMesh.visible = false;
+          culledChunks++;
+          continue;
+        }
+
+        const minX = this.worldGridOrigin + gx * GRASS_CHUNK_SIZE;
+        const minZ = this.worldGridOrigin + gz * GRASS_CHUNK_SIZE;
+        const maxX = minX + GRASS_CHUNK_SIZE;
+        const maxZ = minZ + GRASS_CHUNK_SIZE;
+
+        const closestX = camX < minX ? minX : camX > maxX ? maxX : camX;
+        const closestZ = camZ < minZ ? minZ : camZ > maxZ ? maxZ : camZ;
+        const minDistXZ = Math.hypot(camX - closestX, camZ - closestZ);
+
+        if (minDistXZ > maxDistCutoff) {
+          tile.nearMesh.visible = false;
+          tile.farMesh.visible = false;
+          culledChunks++;
+          continue;
+        }
+
+        this._tileBox.min.set(minX - padXZ, this.worldCellMinY[cellIdx], minZ - padXZ);
+        this._tileBox.max.set(maxX + padXZ, this.worldCellMaxY[cellIdx], maxZ + padXZ);
+        if (!this._frustum.intersectsBox(this._tileBox)) {
+          tile.nearMesh.visible = false;
+          tile.farMesh.visible = false;
+          culledChunks++;
+          continue;
+        }
+
+        if (
+          this.isChunkOccludedByTerrain(
+            camX,
+            camY,
+            camZ,
+            minX,
+            minZ,
+            maxX,
+            maxZ,
+            this.worldCellMaxY[cellIdx],
+            minDistXZ
+          )
+        ) {
+          tile.nearMesh.visible = false;
+          tile.farMesh.visible = false;
+          culledChunks++;
+          continue;
+        }
+
+        const farX = Math.abs(camX - minX) > Math.abs(camX - maxX) ? minX : maxX;
+        const farZ = Math.abs(camZ - minZ) > Math.abs(camZ - maxZ) ? minZ : maxZ;
+        const maxDistXZ = Math.hypot(camX - farX, camZ - farZ);
+
+        const showNear = minDistXZ <= nearCutoff;
+        const showFar = maxDistXZ >= farMinCutoff && minDistXZ <= maxDistCutoff;
+
+        if (showNear) {
+          if (tile.lastNearX !== minX || tile.lastNearZ !== minZ) {
+            tile.nearMesh.position.set(minX, 0, minZ);
+            tile.nearMesh.updateMatrix();
+            tile.nearMesh.updateMatrixWorld(true);
+            tile.lastNearX = minX;
+            tile.lastNearZ = minZ;
+          }
+          tile.nearMesh.visible = true;
+          visibleNearChunks++;
+        } else {
+          tile.nearMesh.visible = false;
+        }
+
+        if (showFar) {
+          if (tile.lastFarX !== minX || tile.lastFarZ !== minZ) {
+            tile.farMesh.position.set(minX, 0, minZ);
+            tile.farMesh.updateMatrix();
+            tile.farMesh.updateMatrixWorld(true);
+            tile.lastFarX = minX;
+            tile.lastFarZ = minZ;
+          }
+          tile.farMesh.visible = true;
+          visibleFarChunks++;
+        } else {
+          tile.farMesh.visible = false;
+        }
+
+        if (!showNear && !showFar) culledChunks++;
+      }
+
+      this.lastStats.grassChunks = this.grassWorldCells;
+      this.lastStats.visibleNearChunks = visibleNearChunks;
+      this.lastStats.visibleFarChunks = visibleFarChunks;
+      this.lastStats.culledChunks = culledChunks;
+      this.lastStats.activeInstances =
+        visibleNearChunks * this.nearInstancesPerChunk +
+        visibleFarChunks * this.farInstancesPerChunk;
+      this._lastCullVisibleCount = visibleNearChunks + visibleFarChunks;
+    }
+
+    if (this._lastCullVisibleCount === 0) return;
 
     this._sunDir.copy(sun.position).sub(sun.target.position);
     if (this._sunDir.lengthSq() < 0.0001) {
@@ -2967,8 +3021,8 @@ export class StylizedGrassSystem {
       }
     };
 
-    if (visibleNearChunks > 0) applyUniforms(this.nearUniforms);
-    if (visibleFarChunks > 0) applyUniforms(this.farUniforms);
+    if (this.lastStats.visibleNearChunks > 0) applyUniforms(this.nearUniforms);
+    if (this.lastStats.visibleFarChunks > 0) applyUniforms(this.farUniforms);
 
     // Sync live hero position, wind speed, and sun lighting into all WeedsJS flora props!
     syncGrassEcosystemLiveUniforms({

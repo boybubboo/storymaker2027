@@ -4,18 +4,36 @@ import {
   ChevronDown,
   Eye,
   EyeOff,
+  Focus,
   Lightbulb,
   Lock,
+  Sparkles,
+  Square,
   Sun,
   Unlock,
   Video,
 } from 'lucide-react';
 import type {
   StoryCameraItem,
+  StoryLightBodyPart,
   StoryLightItem,
+  StoryLightKind,
+  StoryLightRole,
+  StoryLightSide,
   StorySceneItem,
   StorySceneState,
 } from '../../../types/maker';
+import {
+  buildStudioLightForRole,
+  clampAzimuthForSide,
+  computeCharacterOrbitWorldPosition,
+  getSideBoundsForRole,
+  inferLightRole,
+  mirrorAzimuthSide,
+  STORY_LIGHT_BODY_PARTS,
+  STORY_LIGHT_ROLE_ORDER,
+  STORY_LIGHT_ROLE_SPECS,
+} from '../storyLightHelpers';
 import {
   EMBOSSED_TAB_BASE,
   EMBOSSED_TAB_DARK,
@@ -27,20 +45,33 @@ import { SliderNumericPair, Vec3Inputs } from './StoryRightShared';
 interface StoryRightLightSectionProps {
   sceneLight: StoryLightItem;
   characterItems: StorySceneItem[];
+  allLights?: StoryLightItem[];
   soloLightId?: string | null;
   onToggleSoloLight?: (lightId: string) => void;
   onUpdateLight: (id: string, patch: Partial<StoryLightItem>) => void;
 }
 
-const LIGHT_ORBIT_PRESETS: Array<{
+const SIDE_AWARE_ORBIT_PRESETS: Array<{
   label: string;
-  azimuth: number;
+  leftAzimuth: number;
+  rightAzimuth: number;
   elevation: number;
 }> = [
-  { label: 'Back Rim', azimuth: 155, elevation: 30 },
-  { label: '3/4 Right', azimuth: 38, elevation: 42 },
-  { label: '3/4 Left', azimuth: 322, elevation: 42 },
-  { label: 'Top Hair', azimuth: 0, elevation: 75 },
+  { label: 'Front 3/4', leftAzimuth: 38, rightAzimuth: 322, elevation: 38 },
+  { label: 'Side Profile', leftAzimuth: 92, rightAzimuth: 268, elevation: 24 },
+  { label: 'Back Rim', leftAzimuth: 148, rightAzimuth: 212, elevation: 30 },
+  { label: 'Top Hair', leftAzimuth: 18, rightAzimuth: 342, elevation: 74 },
+];
+
+const LIGHT_TYPE_OPTIONS: Array<{
+  id: StoryLightKind;
+  label: string;
+  title: string;
+}> = [
+  { id: 'directional', label: 'Sun', title: 'Directional key sun light' },
+  { id: 'spot', label: 'Spot', title: 'Focused theatrical spotlight cone' },
+  { id: 'panel', label: 'Panel', title: 'Soft studio area panel (RectAreaLight)' },
+  { id: 'point', label: 'Point', title: '360° omnidirectional bulb' },
 ];
 
 const SUN_TIME_OF_DAY_PRESETS: Array<{
@@ -56,34 +87,44 @@ const SUN_TIME_OF_DAY_PRESETS: Array<{
   { label: 'Sunset', azimuth: 268, elevation: 10, color: '#FF8E52', intensity: 1.4 },
 ];
 
-const SUN_COLOR_SWATCHES: Array<{ hex: string; label: string }> = [
+const STUDIO_COLOR_SWATCHES: Array<{ hex: string; label: string }> = [
   { hex: '#FFF9EE', label: 'Daylight' },
-  { hex: '#FFEFC8', label: 'Warm Sun' },
-  { hex: '#FFCB7D', label: 'Golden' },
-  { hex: '#FF8F54', label: 'Sunset' },
-  { hex: '#D8E8FF', label: 'Overcast' },
+  { hex: '#FFF2D6', label: 'Warm Key' },
+  { hex: '#FFD986', label: 'Golden Rim' },
+  { hex: '#FF9A5C', label: 'Sunset' },
+  { hex: '#CFE3FF', label: 'Cool Fill' },
   { hex: '#9DC2FF', label: 'Moonlight' },
 ];
 
 export const StoryRightLightSection: React.FC<StoryRightLightSectionProps> = ({
   sceneLight,
   characterItems,
+  allLights = [],
   soloLightId = null,
   onToggleSoloLight,
   onUpdateLight,
 }) => {
   const assignedId = sceneLight.assignedItemId ?? null;
-  const isAssigned = Boolean(assignedId);
+  const assignedTarget = assignedId
+    ? characterItems.find((c) => c.id === assignedId) ?? null
+    : null;
+  const isAssigned = Boolean(assignedTarget);
+  const isCharacterTarget = assignedTarget?.kind === 'character';
   const isIsolated = Boolean(isAssigned && sceneLight.isolateToTarget);
   const isSolo = soloLightId === sceneLight.id;
   const [charLinkOpenForSun, setCharLinkOpenForSun] = useState(false);
-  const [sunCoordsOpen, setSunCoordsOpen] = useState(false);
+  const [coordsOpen, setCoordsOpen] = useState(false);
 
   const isSun = sceneLight.kind === 'directional';
+  const isSpot = sceneLight.kind === 'spot';
+  const isPanel = sceneLight.kind === 'panel';
+  const isPoint = sceneLight.kind === 'point';
+
+  const currentRole: StoryLightRole = inferLightRole(sceneLight);
+  const currentSide: StoryLightSide = sceneLight.lightSide ?? 'free';
+  const currentBodyPart: StoryLightBodyPart = sceneLight.targetBodyPart ?? 'head';
   const showCharLinkBody = !isSun || isAssigned || charLinkOpenForSun;
-  const assignedCharName = assignedId
-    ? characterItems.find((c) => c.id === assignedId)?.name ?? 'Character'
-    : 'Everyone';
+
   const dx = sceneLight.position[0] - sceneLight.target[0];
   const dy = sceneLight.position[1] - sceneLight.target[1];
   const dz = sceneLight.position[2] - sceneLight.target[2];
@@ -92,6 +133,87 @@ export const StoryRightLightSection: React.FC<StoryRightLightSectionProps> = ({
   const sunElevationDeg = Math.round(
     Math.max(8, Math.min(85, (Math.asin(Math.max(-1, Math.min(1, dy / sunDist))) * 180) / Math.PI))
   );
+
+  const characterChoices = characterItems.filter((i) => i.kind === 'character');
+  const propChoices = characterItems.filter((i) => i.kind === 'object');
+
+  const commitOrbitUpdate = (patch: Partial<StoryLightItem>) => {
+    if (!assignedTarget) {
+      onUpdateLight(sceneLight.id, patch);
+      return;
+    }
+    const nextSide = patch.lightSide ?? currentSide;
+    const rawAz = patch.orbitAzimuthDeg ?? sceneLight.orbitAzimuthDeg ?? 145;
+    const nextAz = clampAzimuthForSide(rawAz, nextSide);
+    const nextEl = patch.orbitElevationDeg ?? sceneLight.orbitElevationDeg ?? 30;
+    const nextDist = patch.orbitDistance ?? sceneLight.orbitDistance ?? 3.4;
+    const nextPart = patch.targetBodyPart ?? currentBodyPart;
+    const nextAimOffsetY = patch.aimOffsetY ?? sceneLight.aimOffsetY ?? 0;
+
+    const partSpec = STORY_LIGHT_BODY_PARTS.find((p) => p.id === nextPart);
+    const scaleY = Math.max(0.25, Math.abs(assignedTarget.scale[1] || 1));
+    const baseHeight =
+      assignedTarget.kind === 'character' ? (partSpec?.fallbackHeightFrac ?? 1.0) : 0.65;
+    const tgt: [number, number, number] = [
+      assignedTarget.position[0],
+      Number((assignedTarget.position[1] + baseHeight * scaleY + nextAimOffsetY).toFixed(2)),
+      assignedTarget.position[2],
+    ];
+    const pos = computeCharacterOrbitWorldPosition(
+      tgt,
+      assignedTarget.rotationDeg[1],
+      nextAz,
+      nextEl,
+      nextDist,
+      nextSide
+    );
+    onUpdateLight(sceneLight.id, {
+      ...patch,
+      orbitAzimuthDeg: Number(nextAz.toFixed(1)),
+      target: tgt,
+      position: pos,
+    });
+  };
+
+  const applyAutoPlaceForRole = (role: StoryLightRole) => {
+    const fallbackChar = assignedTarget ?? characterChoices[0] ?? null;
+    const others = allLights.filter((l) => l.id !== sceneLight.id);
+    const built = buildStudioLightForRole({
+      id: sceneLight.id,
+      role,
+      existingCount: others.length,
+      targetItem: fallbackChar,
+      worldId: sceneLight.worldId,
+      existingLightsOnTarget: fallbackChar
+        ? others.filter((l) => l.assignedItemId === fallbackChar.id)
+        : others,
+    });
+    const keepCustomName =
+      sceneLight.name.trim().length > 0 &&
+      !/^(Key|Fill|Rim|Back|Accent|Studio|Sun)\b/i.test(sceneLight.name.trim());
+    onUpdateLight(sceneLight.id, {
+      role: built.role,
+      kind: built.kind,
+      color: built.color,
+      intensity: built.intensity,
+      softness: built.softness,
+      castShadow: built.castShadow,
+      assignedItemId: built.assignedItemId,
+      targetBodyPart: built.targetBodyPart,
+      lightSide: built.lightSide,
+      orbitAzimuthDeg: built.orbitAzimuthDeg,
+      orbitElevationDeg: built.orbitElevationDeg,
+      orbitDistance: built.orbitDistance,
+      falloffDistance: built.falloffDistance,
+      decay: built.decay,
+      spotAngleDeg: built.spotAngleDeg,
+      panelWidth: built.panelWidth,
+      panelHeight: built.panelHeight,
+      position: built.position,
+      target: built.target,
+      ...(keepCustomName ? {} : { name: built.name }),
+    });
+  };
 
   const setSunDirection = (
     nextAzDeg: number,
@@ -113,14 +235,23 @@ export const StoryRightLightSection: React.FC<StoryRightLightSectionProps> = ({
     });
   };
 
+  const sideBounds = getSideBoundsForRole(currentSide);
+  const clampedOrbitAz = Math.round(
+    clampAzimuthForSide(sceneLight.orbitAzimuthDeg ?? 145, currentSide)
+  );
+
+  const renderHeaderIcon = () => {
+    if (isSun) return <Sun size={14} className="text-[#F3C454] shrink-0" />;
+    if (isSpot) return <Focus size={14} className="text-[#F3C454] shrink-0" />;
+    if (isPanel) return <Square size={13} className="text-[#F3C454] shrink-0" />;
+    return <Lightbulb size={13} className="text-[#F3C454] shrink-0" />;
+  };
+
   return (
     <div className="p-2.5 rounded-xl bg-[#D1E2CE]/75 dark:bg-[#0F1C14] border-2 border-[#365B43] space-y-2.5">
+      {/* Header Row */}
       <div className="flex items-center gap-1.5">
-        {isSun ? (
-          <Sun size={14} className="text-[#F3C454] shrink-0" />
-        ) : (
-          <Lightbulb size={13} className="text-[#F3C454] shrink-0" />
-        )}
+        {renderHeaderIcon()}
         <input
           type="text"
           value={sceneLight.name}
@@ -136,7 +267,7 @@ export const StoryRightLightSection: React.FC<StoryRightLightSectionProps> = ({
               }
               onToggleSoloLight(sceneLight.id);
             }}
-            title={isSolo ? 'Exit Solo (show all lights)' : 'Solo this light (turn all other lights off)'}
+            title={isSolo ? 'Exit Solo (show all lights)' : 'Solo this light (mute other lights)'}
             className={`px-2 py-1 rounded-lg text-[10px] font-black uppercase ${EMBOSSED_TAB_BASE} ${
               isSolo ? EMBOSSED_TAB_YELLOW : EMBOSSED_TAB_DARK
             }`}
@@ -197,51 +328,391 @@ export const StoryRightLightSection: React.FC<StoryRightLightSectionProps> = ({
         </div>
       )}
 
-      {/* Light Type Switcher: Sun (Directional) vs Point Light */}
+      {/* Studio Role & Auto-Place */}
+      <div className="space-y-1">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[10px] font-bold text-slate-600 dark:text-[#9CB0A3]">
+            Studio Role
+          </span>
+          <button
+            type="button"
+            onClick={() => applyAutoPlaceForRole(currentRole)}
+            title={`Auto-stage this light as a ${STORY_LIGHT_ROLE_SPECS[currentRole].label} (sets ideal type, side, angle, softness & intensity)`}
+            className="inline-flex items-center gap-1 text-[10px] font-extrabold text-[#2D4F3E] dark:text-[#DEC37E] hover:underline"
+          >
+            <Sparkles size={10} />
+            <span>Auto-Place {STORY_LIGHT_ROLE_SPECS[currentRole].shortLabel}</span>
+          </button>
+        </div>
+        <div className="grid grid-cols-5 gap-1">
+          {STORY_LIGHT_ROLE_ORDER.map((role) => {
+            const spec = STORY_LIGHT_ROLE_SPECS[role];
+            const active = currentRole === role;
+            return (
+              <button
+                key={role}
+                type="button"
+                onClick={() => onUpdateLight(sceneLight.id, { role })}
+                className={`py-1 px-1 rounded-lg text-[10px] font-extrabold ${EMBOSSED_TAB_BASE} ${
+                  active ? EMBOSSED_TAB_YELLOW : EMBOSSED_TAB_DARK
+                }`}
+              >
+                {spec.shortLabel}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Light Type Switcher: Sun / Spot / Panel / Point */}
       <div className="space-y-1">
         <span className="text-[10px] font-bold text-slate-600 dark:text-[#9CB0A3]">
           Light Type
         </span>
-        <div className="grid grid-cols-2 gap-1.5">
-          <button
-            type="button"
-            onClick={() => {
-              if (isSun) return;
-              const liftPos: [number, number, number] =
-                sceneLight.position[1] < 4 ? [6, 10, 7] : sceneLight.position;
-              const isGenericName = /^Studio Light \d+$/i.test(sceneLight.name.trim());
-              onUpdateLight(sceneLight.id, {
-                kind: 'directional',
-                castShadow: !isIsolated,
-                position: liftPos,
-                ...(isGenericName ? { name: 'Key Sun Light' } : {}),
-              });
-            }}
-            className={`py-1.5 px-2 rounded-lg text-[10.5px] font-black inline-flex items-center justify-center gap-1.5 ${EMBOSSED_TAB_BASE} ${
-              isSun ? EMBOSSED_TAB_YELLOW : EMBOSSED_TAB_DARK
-            }`}
-          >
-            <Sun size={11} />
-            <span>Sun (Directional)</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              if (!isSun) return;
-              onUpdateLight(sceneLight.id, {
-                kind: 'point',
-              });
-            }}
-            className={`py-1.5 px-2 rounded-lg text-[10.5px] font-black inline-flex items-center justify-center gap-1.5 ${EMBOSSED_TAB_BASE} ${
-              !isSun ? EMBOSSED_TAB_YELLOW : EMBOSSED_TAB_DARK
-            }`}
-          >
-            <Lightbulb size={11} />
-            <span>Point Light</span>
-          </button>
+        <div className="grid grid-cols-4 gap-1">
+          {LIGHT_TYPE_OPTIONS.map((opt) => {
+            const active = sceneLight.kind === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                title={opt.title}
+                onClick={() => {
+                  if (sceneLight.kind === opt.id) return;
+                  if (opt.id === 'directional') {
+                    const liftPos: [number, number, number] =
+                      sceneLight.position[1] < 4 ? [6, 10, 7] : sceneLight.position;
+                    onUpdateLight(sceneLight.id, {
+                      kind: 'directional',
+                      castShadow: !isIsolated,
+                      position: liftPos,
+                    });
+                  } else if (opt.id === 'spot') {
+                    onUpdateLight(sceneLight.id, {
+                      kind: 'spot',
+                      spotAngleDeg: sceneLight.spotAngleDeg ?? 36,
+                      falloffDistance: sceneLight.falloffDistance ?? 18,
+                      decay: sceneLight.decay ?? 1.35,
+                    });
+                  } else if (opt.id === 'panel') {
+                    onUpdateLight(sceneLight.id, {
+                      kind: 'panel',
+                      castShadow: false,
+                      panelWidth: sceneLight.panelWidth ?? 2.4,
+                      panelHeight: sceneLight.panelHeight ?? 1.6,
+                    });
+                  } else {
+                    onUpdateLight(sceneLight.id, {
+                      kind: 'point',
+                      falloffDistance: sceneLight.falloffDistance ?? 18,
+                      decay: sceneLight.decay ?? 1.4,
+                    });
+                  }
+                }}
+                className={`py-1.5 px-1 rounded-lg text-[10.5px] font-black inline-flex items-center justify-center gap-1 ${EMBOSSED_TAB_BASE} ${
+                  active ? EMBOSSED_TAB_YELLOW : EMBOSSED_TAB_DARK
+                }`}
+              >
+                {opt.id === 'directional' ? (
+                  <Sun size={10} />
+                ) : opt.id === 'spot' ? (
+                  <Focus size={10} />
+                ) : opt.id === 'panel' ? (
+                  <Square size={10} />
+                ) : (
+                  <Lightbulb size={10} />
+                )}
+                <span>{opt.label}</span>
+              </button>
+            );
+          })}
         </div>
       </div>
 
+      {/* Character & Body Part Focus + Side Lock */}
+      <div className="p-2 rounded-lg bg-[#C4D9C1]/70 dark:bg-[#132319] border border-[#365B43] space-y-2">
+        {isSun && !isAssigned ? (
+          <button
+            type="button"
+            onClick={() => setCharLinkOpenForSun((v) => !v)}
+            className="w-full flex items-center justify-between gap-2 text-left"
+          >
+            <span className="text-[10px] font-black uppercase tracking-wider text-emerald-900 dark:text-[#F3C454]">
+              Subject Focus &amp; Side
+            </span>
+            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-slate-600 dark:text-[#9CB0A3]">
+              <span>Everyone</span>
+              <ChevronDown
+                size={12}
+                className={`transition-transform ${showCharLinkBody ? 'rotate-180' : ''}`}
+              />
+            </span>
+          </button>
+        ) : (
+          <div className="text-[10px] font-black uppercase tracking-wider text-emerald-900 dark:text-[#F3C454]">
+            Subject Focus &amp; Side
+          </div>
+        )}
+
+        {showCharLinkBody && (
+          <>
+            <label className="block space-y-1 text-[10px] font-bold">
+              <span className="text-slate-600 dark:text-[#9CB0A3]">
+                Assign to Character or Prop
+              </span>
+              <select
+                value={assignedId ?? ''}
+                onChange={(e) => {
+                  const nextId = e.target.value || null;
+                  if (!nextId) {
+                    onUpdateLight(sceneLight.id, {
+                      assignedItemId: null,
+                      isolateToTarget: false,
+                    });
+                    return;
+                  }
+                  const nextTarget = characterItems.find((i) => i.id === nextId) ?? null;
+                  const roleSpec = STORY_LIGHT_ROLE_SPECS[currentRole];
+                  const nextSide = sceneLight.lightSide ?? roleSpec.side;
+                  const nextAz = clampAzimuthForSide(
+                    sceneLight.orbitAzimuthDeg ?? roleSpec.azimuthDeg,
+                    nextSide
+                  );
+                  const nextEl = sceneLight.orbitElevationDeg ?? roleSpec.elevationDeg;
+                  const nextDist = sceneLight.orbitDistance ?? roleSpec.distance;
+                  const nextPart: StoryLightBodyPart =
+                    nextTarget?.kind === 'character'
+                      ? sceneLight.targetBodyPart ?? roleSpec.targetBodyPart
+                      : 'body';
+                  const partSpec = STORY_LIGHT_BODY_PARTS.find((p) => p.id === nextPart);
+                  const scaleY = nextTarget ? Math.max(0.25, Math.abs(nextTarget.scale[1] || 1)) : 1;
+                  const tgt: [number, number, number] = nextTarget
+                    ? [
+                        nextTarget.position[0],
+                        Number(
+                          (
+                            nextTarget.position[1] +
+                            (nextTarget.kind === 'character'
+                              ? (partSpec?.fallbackHeightFrac ?? 1.0) * scaleY
+                              : 0.65 * scaleY)
+                          ).toFixed(2)
+                        ),
+                        nextTarget.position[2],
+                      ]
+                    : sceneLight.target;
+                  const pos = nextTarget
+                    ? computeCharacterOrbitWorldPosition(
+                        tgt,
+                        nextTarget.rotationDeg[1],
+                        nextAz,
+                        nextEl,
+                        nextDist,
+                        nextSide
+                      )
+                    : sceneLight.position;
+                  onUpdateLight(sceneLight.id, {
+                    assignedItemId: nextId,
+                    targetBodyPart: nextPart,
+                    lightSide: nextSide,
+                    orbitAzimuthDeg: Number(nextAz.toFixed(1)),
+                    orbitElevationDeg: nextEl,
+                    orbitDistance: nextDist,
+                    falloffDistance: sceneLight.falloffDistance ?? roleSpec.falloffDistance,
+                    target: tgt,
+                    position: pos,
+                  });
+                }}
+                className="w-full px-2 py-1.5 rounded-lg bg-[#E6F0E4] dark:bg-[#15251B] border border-[#365B43] text-xs font-bold focus:outline-none"
+              >
+                <option value="">Scene (Free Position)</option>
+                {characterChoices.length > 0 && (
+                  <optgroup label="Characters">
+                    {characterChoices.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {propChoices.length > 0 && (
+                  <optgroup label="Props &amp; Set">
+                    {propChoices.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+              </select>
+            </label>
+
+            {isAssigned && (
+              <>
+                {isCharacterTarget && (
+                  <div className="space-y-1">
+                    <span className="text-[10px] font-bold text-slate-600 dark:text-[#9CB0A3]">
+                      Focus Body Part (Live Tracking)
+                    </span>
+                    <div className="grid grid-cols-4 gap-1">
+                      {STORY_LIGHT_BODY_PARTS.map((part) => (
+                        <button
+                          key={part.id}
+                          type="button"
+                          onClick={() => commitOrbitUpdate({ targetBodyPart: part.id })}
+                          className={`py-1 px-1 rounded text-[9.5px] font-extrabold ${EMBOSSED_TAB_BASE} ${
+                            currentBodyPart === part.id ? EMBOSSED_TAB_YELLOW : EMBOSSED_TAB_DARK
+                          }`}
+                        >
+                          {part.shortLabel}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Light Side Assignment */}
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-bold text-slate-600 dark:text-[#9CB0A3]">
+                      Assigned Side
+                    </span>
+                    <span className="text-[9.5px] font-semibold text-emerald-900/75 dark:text-[#9CB0A3]">
+                      Stays focused on {isCharacterTarget ? STORY_LIGHT_BODY_PARTS.find((p) => p.id === currentBodyPart)?.shortLabel : 'object'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1">
+                    {(
+                      [
+                        { id: 'left', label: 'Left Side' },
+                        { id: 'right', label: 'Right Side' },
+                        { id: 'free', label: 'Free Orbit' },
+                      ] as const
+                    ).map((s) => (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onClick={() => {
+                          let nextAz = sceneLight.orbitAzimuthDeg ?? 145;
+                          if (
+                            (s.id === 'left' && currentSide === 'right') ||
+                            (s.id === 'right' && currentSide === 'left')
+                          ) {
+                            nextAz = mirrorAzimuthSide(nextAz);
+                          }
+                          commitOrbitUpdate({
+                            lightSide: s.id,
+                            orbitAzimuthDeg: clampAzimuthForSide(nextAz, s.id),
+                          });
+                        }}
+                        className={`py-1 px-1.5 rounded text-[10px] font-extrabold ${EMBOSSED_TAB_BASE} ${
+                          currentSide === s.id ? EMBOSSED_TAB_GREEN : EMBOSSED_TAB_DARK
+                        }`}
+                      >
+                        {s.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Side-respecting angle presets */}
+                <div className="grid grid-cols-2 gap-1">
+                  {SIDE_AWARE_ORBIT_PRESETS.map((preset) => {
+                    const useRight =
+                      currentSide === 'right' ||
+                      (currentSide === 'free' && (sceneLight.orbitAzimuthDeg ?? 145) > 180);
+                    const targetAz = useRight ? preset.rightAzimuth : preset.leftAzimuth;
+                    return (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        onClick={() =>
+                          commitOrbitUpdate({
+                            orbitAzimuthDeg: targetAz,
+                            orbitElevationDeg: preset.elevation,
+                          })
+                        }
+                        className={`py-1 rounded text-[10px] font-bold ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_DARK}`}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <SliderNumericPair
+                  label={currentSide === 'free' ? 'Orbit Angle' : `Side Angle (${currentSide === 'left' ? 'Left' : 'Right'})`}
+                  value={clampedOrbitAz}
+                  min={sideBounds.min}
+                  max={sideBounds.max}
+                  step={1}
+                  unit="°"
+                  onChange={(az) => commitOrbitUpdate({ orbitAzimuthDeg: az })}
+                />
+
+                <SliderNumericPair
+                  label="Height"
+                  value={sceneLight.orbitElevationDeg ?? 30}
+                  min={-25}
+                  max={85}
+                  step={1}
+                  unit="°"
+                  onChange={(orbitElevationDeg) => commitOrbitUpdate({ orbitElevationDeg })}
+                />
+
+                <SliderNumericPair
+                  label="Distance"
+                  value={sceneLight.orbitDistance ?? 3.4}
+                  min={0.6}
+                  max={18}
+                  step={0.1}
+                  unit="m"
+                  onChange={(orbitDistance) => commitOrbitUpdate({ orbitDistance })}
+                />
+
+                <SliderNumericPair
+                  label="Aim Y Offset"
+                  value={sceneLight.aimOffsetY ?? 0}
+                  min={-0.8}
+                  max={0.8}
+                  step={0.05}
+                  unit="m"
+                  onChange={(aimOffsetY) => commitOrbitUpdate({ aimOffsetY })}
+                />
+
+                {/* Isolation mode */}
+                <div className="grid grid-cols-2 gap-1.5 pt-0.5">
+                  <button
+                    type="button"
+                    onClick={() => onUpdateLight(sceneLight.id, { isolateToTarget: true })}
+                    className={`py-1.5 rounded-lg text-[10px] font-extrabold ${EMBOSSED_TAB_BASE} ${
+                      isIsolated ? EMBOSSED_TAB_YELLOW : EMBOSSED_TAB_DARK
+                    }`}
+                  >
+                    Only This Subject
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onUpdateLight(sceneLight.id, { isolateToTarget: false })}
+                    className={`py-1.5 rounded-lg text-[10px] font-extrabold ${EMBOSSED_TAB_BASE} ${
+                      !isIsolated ? EMBOSSED_TAB_GREEN : EMBOSSED_TAB_DARK
+                    }`}
+                  >
+                    Allow Spill
+                  </button>
+                </div>
+
+                {isIsolated && (
+                  <p className="text-[10px] leading-snug text-emerald-900/80 dark:text-[#9CB0A3]">
+                    Isolated to this character—no spill or shadows on other objects.
+                  </p>
+                )}
+              </>
+            )}
+          </>
+        )}
+      </div>
+
+      {/* Color & Studio Kelvin Swatches */}
       <div className="space-y-1.5">
         <div className="flex items-center justify-between gap-2">
           <span className="text-[11px] font-bold text-slate-700 dark:text-[#DCE8DC]">
@@ -259,27 +730,23 @@ export const StoryRightLightSection: React.FC<StoryRightLightSectionProps> = ({
             </span>
           </div>
         </div>
-        {isSun && (
-          <div className="grid grid-cols-6 gap-1">
-            {SUN_COLOR_SWATCHES.map((sw) => {
-              const active = sceneLight.color.toUpperCase() === sw.hex.toUpperCase();
-              return (
-                <button
-                  key={sw.hex}
-                  type="button"
-                  onClick={() => onUpdateLight(sceneLight.id, { color: sw.hex })}
-                  title={`${sw.label} (${sw.hex})`}
-                  className={`h-5 rounded-md border transition-transform hover:scale-105 ${
-                    active
-                      ? 'border-[#F3C454] ring-1 ring-[#F3C454]'
-                      : 'border-[#365B43]'
-                  }`}
-                  style={{ backgroundColor: sw.hex }}
-                />
-              );
-            })}
-          </div>
-        )}
+        <div className="grid grid-cols-6 gap-1">
+          {STUDIO_COLOR_SWATCHES.map((sw) => {
+            const active = sceneLight.color.toUpperCase() === sw.hex.toUpperCase();
+            return (
+              <button
+                key={sw.hex}
+                type="button"
+                onClick={() => onUpdateLight(sceneLight.id, { color: sw.hex })}
+                title={`${sw.label} (${sw.hex})`}
+                className={`h-5 rounded-md border transition-transform hover:scale-105 ${
+                  active ? 'border-[#F3C454] ring-1 ring-[#F3C454]' : 'border-[#365B43]'
+                }`}
+                style={{ backgroundColor: sw.hex }}
+              />
+            );
+          })}
+        </div>
       </div>
 
       {!isAssigned && isSun && (
@@ -333,222 +800,125 @@ export const StoryRightLightSection: React.FC<StoryRightLightSectionProps> = ({
         </div>
       )}
 
-      <SliderNumericPair
-        label="Intensity"
-        value={sceneLight.intensity}
-        min={0}
-        max={5}
-        step={0.05}
-        onChange={(intensity) => onUpdateLight(sceneLight.id, { intensity })}
-      />
-
-      <SliderNumericPair
-        label="Softness"
-        value={sceneLight.softness}
-        min={0}
-        max={1}
-        step={0.05}
-        onChange={(softness) => onUpdateLight(sceneLight.id, { softness })}
-      />
-
-      {sceneLight.kind === 'point' && (
+      {/* Photometric Output Controls */}
+      <div className="space-y-2">
         <SliderNumericPair
-          label="Falloff Range"
-          value={sceneLight.falloffDistance ?? 18}
-          min={1}
-          max={35}
-          step={0.5}
-          unit="m"
-          onChange={(falloffDistance) =>
-            onUpdateLight(sceneLight.id, { falloffDistance })
-          }
+          label="Intensity"
+          value={sceneLight.intensity}
+          min={0}
+          max={6}
+          step={0.05}
+          onChange={(intensity) => onUpdateLight(sceneLight.id, { intensity })}
         />
-      )}
 
-      <button
-        type="button"
-        onClick={() => onUpdateLight(sceneLight.id, { castShadow: !sceneLight.castShadow })}
-        disabled={isIsolated}
-        className={`w-full py-1.5 rounded-lg text-[11px] font-extrabold ${EMBOSSED_TAB_BASE} ${
-          isIsolated
-            ? 'opacity-50 cursor-not-allowed ' + EMBOSSED_TAB_DARK
-            : sceneLight.castShadow
-            ? EMBOSSED_TAB_GREEN
-            : EMBOSSED_TAB_DARK
-        }`}
-      >
-        Cast Shadow: {isIsolated ? 'Off (Isolated)' : sceneLight.castShadow ? 'On' : 'Off'}
-      </button>
+        {isSpot && (
+          <SliderNumericPair
+            label="Beam Angle"
+            value={sceneLight.spotAngleDeg ?? 36}
+            min={8}
+            max={78}
+            step={1}
+            unit="°"
+            onChange={(spotAngleDeg) => onUpdateLight(sceneLight.id, { spotAngleDeg })}
+          />
+        )}
 
-      <div className="p-2 rounded-lg bg-[#C4D9C1]/70 dark:bg-[#132319] border border-[#365B43] space-y-2">
-        {isSun && !isAssigned ? (
-          <button
-            type="button"
-            onClick={() => setCharLinkOpenForSun((v) => !v)}
-            className="w-full flex items-center justify-between gap-2 text-left"
-          >
-            <span className="text-[10px] font-black uppercase tracking-wider text-emerald-900 dark:text-[#F3C454]">
-              Character Link &amp; Isolation
-            </span>
-            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-slate-600 dark:text-[#9CB0A3]">
-              <span>{assignedCharName}</span>
-              <ChevronDown
-                size={12}
-                className={`transition-transform ${showCharLinkBody ? 'rotate-180' : ''}`}
-              />
-            </span>
-          </button>
-        ) : (
-          <div className="text-[10px] font-black uppercase tracking-wider text-emerald-900 dark:text-[#F3C454]">
-            Character Link &amp; Isolation
+        {isPanel && (
+          <div className="grid grid-cols-2 gap-2">
+            <SliderNumericPair
+              label="Panel Width"
+              value={sceneLight.panelWidth ?? 2.4}
+              min={0.4}
+              max={6}
+              step={0.1}
+              unit="m"
+              onChange={(panelWidth) => onUpdateLight(sceneLight.id, { panelWidth })}
+            />
+            <SliderNumericPair
+              label="Panel Height"
+              value={sceneLight.panelHeight ?? 1.6}
+              min={0.4}
+              max={5}
+              step={0.1}
+              unit="m"
+              onChange={(panelHeight) => onUpdateLight(sceneLight.id, { panelHeight })}
+            />
           </div>
         )}
 
-        {showCharLinkBody && (
+        {!isPanel && (
+          <SliderNumericPair
+            label={isSpot ? 'Beam Softness' : 'Softness'}
+            value={sceneLight.softness}
+            min={0}
+            max={1}
+            step={0.05}
+            onChange={(softness) => onUpdateLight(sceneLight.id, { softness })}
+          />
+        )}
+
+        {(isSpot || isPoint) && (
           <>
-            <label className="block space-y-1 text-[10px] font-bold">
-              <span className="text-slate-600 dark:text-[#9CB0A3]">Assign to Character</span>
-              <select
-                value={assignedId ?? ''}
-                onChange={(e) => {
-                  const nextId = e.target.value || null;
-                  if (!nextId) {
-                    onUpdateLight(sceneLight.id, {
-                      assignedItemId: null,
-                      isolateToTarget: false,
-                    });
-                  } else {
-                    onUpdateLight(sceneLight.id, {
-                      assignedItemId: nextId,
-                      orbitAzimuthDeg: sceneLight.orbitAzimuthDeg ?? 145,
-                      orbitElevationDeg: sceneLight.orbitElevationDeg ?? 30,
-                      orbitDistance: sceneLight.orbitDistance ?? 3.4,
-                      falloffDistance: sceneLight.falloffDistance ?? 8,
-                    });
-                  }
-                }}
-                className="w-full px-2 py-1.5 rounded-lg bg-[#E6F0E4] dark:bg-[#15251B] border border-[#365B43] text-xs font-bold focus:outline-none"
-              >
-                <option value="">Scene (Everyone)</option>
-                {characterItems.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            {isAssigned && (
-              <>
-                <div className="grid grid-cols-2 gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onUpdateLight(sceneLight.id, { isolateToTarget: true })
-                    }
-                    className={`py-1.5 rounded-lg text-[10px] font-extrabold ${EMBOSSED_TAB_BASE} ${
-                      isIsolated ? EMBOSSED_TAB_YELLOW : EMBOSSED_TAB_DARK
-                    }`}
-                  >
-                    Only This Character
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onUpdateLight(sceneLight.id, { isolateToTarget: false })
-                    }
-                    className={`py-1.5 rounded-lg text-[10px] font-extrabold ${EMBOSSED_TAB_BASE} ${
-                      !isIsolated ? EMBOSSED_TAB_GREEN : EMBOSSED_TAB_DARK
-                    }`}
-                  >
-                    Allow Falloff
-                  </button>
-                </div>
-
-                {isIsolated && (
-                  <p className="text-[10px] leading-snug text-emerald-900/80 dark:text-[#9CB0A3]">
-                    Only affects this character—no spill or shadows on others.
-                  </p>
-                )}
-
-                <div className="grid grid-cols-2 gap-1">
-                  {LIGHT_ORBIT_PRESETS.map((preset) => (
-                    <button
-                      key={preset.label}
-                      type="button"
-                      onClick={() =>
-                        onUpdateLight(sceneLight.id, {
-                          orbitAzimuthDeg: preset.azimuth,
-                          orbitElevationDeg: preset.elevation,
-                        })
-                      }
-                      className={`py-1 rounded text-[10px] font-bold ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_DARK}`}
-                    >
-                      {preset.label}
-                    </button>
-                  ))}
-                </div>
-
-                <SliderNumericPair
-                  label="Orbit Angle"
-                  value={sceneLight.orbitAzimuthDeg ?? 145}
-                  min={0}
-                  max={360}
-                  step={1}
-                  unit="°"
-                  onChange={(orbitAzimuthDeg) =>
-                    onUpdateLight(sceneLight.id, { orbitAzimuthDeg })
-                  }
-                />
-
-                <SliderNumericPair
-                  label="Height"
-                  value={sceneLight.orbitElevationDeg ?? 30}
-                  min={-25}
-                  max={85}
-                  step={1}
-                  unit="°"
-                  onChange={(orbitElevationDeg) =>
-                    onUpdateLight(sceneLight.id, { orbitElevationDeg })
-                  }
-                />
-
-                <SliderNumericPair
-                  label="Distance"
-                  value={sceneLight.orbitDistance ?? 3.4}
-                  min={0.8}
-                  max={18}
-                  step={0.1}
-                  unit="m"
-                  onChange={(orbitDistance) =>
-                    onUpdateLight(sceneLight.id, { orbitDistance })
-                  }
-                />
-              </>
-            )}
+            <SliderNumericPair
+              label="Range"
+              value={sceneLight.falloffDistance ?? 18}
+              min={1}
+              max={35}
+              step={0.5}
+              unit="m"
+              onChange={(falloffDistance) =>
+                onUpdateLight(sceneLight.id, { falloffDistance })
+              }
+            />
+            <SliderNumericPair
+              label="Falloff Decay"
+              value={sceneLight.decay ?? 1.35}
+              min={0.5}
+              max={2.4}
+              step={0.05}
+              onChange={(decay) => onUpdateLight(sceneLight.id, { decay })}
+            />
           </>
         )}
+
+        <button
+          type="button"
+          onClick={() => onUpdateLight(sceneLight.id, { castShadow: !sceneLight.castShadow })}
+          disabled={isIsolated || isPanel}
+          className={`w-full py-1.5 rounded-lg text-[11px] font-extrabold ${EMBOSSED_TAB_BASE} ${
+            isIsolated || isPanel
+              ? 'opacity-55 cursor-not-allowed ' + EMBOSSED_TAB_DARK
+              : sceneLight.castShadow
+              ? EMBOSSED_TAB_GREEN
+              : EMBOSSED_TAB_DARK
+          }`}
+        >
+          {isPanel
+            ? 'Softbox Area (No Cast Shadows)'
+            : `Cast Shadow: ${isIsolated ? 'Off (Isolated)' : sceneLight.castShadow ? 'On' : 'Off'}`}
+        </button>
       </div>
 
-      {!isAssigned &&
-        (isSun ? (
-          <div className="p-2 rounded-lg bg-[#C4D9C1]/70 dark:bg-[#132319] border border-[#365B43] space-y-2">
-            <button
-              type="button"
-              onClick={() => setSunCoordsOpen((v) => !v)}
-              className="w-full flex items-center justify-between gap-2 text-left"
-            >
-              <span className="text-[10px] font-black uppercase tracking-wider text-emerald-900 dark:text-[#F3C454]">
-                Coordinates (X / Y / Z)
-              </span>
-              <ChevronDown
-                size={12}
-                className={`text-slate-600 dark:text-[#9CB0A3] transition-transform ${
-                  sunCoordsOpen ? 'rotate-180' : ''
-                }`}
-              />
-            </button>
-            {sunCoordsOpen && (
+      {/* World Position & Aim Target when unassigned */}
+      {!isAssigned && (
+        <div className="p-2 rounded-lg bg-[#C4D9C1]/70 dark:bg-[#132319] border border-[#365B43] space-y-2">
+          <button
+            type="button"
+            onClick={() => setCoordsOpen((v) => !v)}
+            className="w-full flex items-center justify-between gap-2 text-left"
+          >
+            <span className="text-[10px] font-black uppercase tracking-wider text-emerald-900 dark:text-[#F3C454]">
+              Position &amp; Aim (World)
+            </span>
+            <ChevronDown
+              size={12}
+              className={`text-slate-600 dark:text-[#9CB0A3] transition-transform ${
+                coordsOpen ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
+          {coordsOpen && (
+            <div className="space-y-2">
               <Vec3Inputs
                 label="Position"
                 value={sceneLight.position}
@@ -560,21 +930,18 @@ export const StoryRightLightSection: React.FC<StoryRightLightSectionProps> = ({
                 }
                 onChange={(position) => onUpdateLight(sceneLight.id, { position })}
               />
-            )}
-          </div>
-        ) : (
-          <Vec3Inputs
-            label="Position"
-            value={sceneLight.position}
-            step={0.25}
-            onSnapToGround={() =>
-              onUpdateLight(sceneLight.id, {
-                position: [sceneLight.position[0], 0.5, sceneLight.position[2]],
-              })
-            }
-            onChange={(position) => onUpdateLight(sceneLight.id, { position })}
-          />
-        ))}
+              {!isPoint && (
+                <Vec3Inputs
+                  label="Point At (Target)"
+                  value={sceneLight.target}
+                  step={0.2}
+                  onChange={(target) => onUpdateLight(sceneLight.id, { target })}
+                />
+              )}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 };

@@ -94,6 +94,7 @@ import {
   setLivingSceneSnapshot,
   syncDragonflyLivingUniforms,
 } from '../../three/island/livingSceneControls';
+import { getTerrainTextureAtlas } from '../../three/rendering/proceduralTextures';
 import type { ComputedAtmosphere, FishFoodPellet, FishHazardPoint, WorldMapRenderContext } from '../../three/island/types';
 import {
   PostProcessingPipeline,
@@ -195,6 +196,7 @@ import {
   type StoryCameraItem,
   type StoryFaceHeadPose,
   type StoryLightItem,
+  type StoryLightKind,
   type StoryLimbPinId,
   type StoryLightShaft,
   type StoryMaterialFinish,
@@ -289,7 +291,11 @@ import type {
 } from '../../three/facialRig/gnmFaceTracker';
 import {
   applyStoryCharacterCinemaPhysicalProps,
+  extractStorySssPaintMasks,
+  stampSssMaskOnMesh,
   syncStoryCharacterIsolatedLights,
+  syncStoryCharacterSssLights,
+  syncStoryCharacterSssPaint,
   syncStoryCinemaMaterialUniforms,
   upgradeStoryCharacterCinemaMaterials,
   type StoryIsolatedLightInput,
@@ -473,9 +479,15 @@ import {
   estimateTextureBytes,
   PUPPET_ROLE_FALLBACKS,
   resolveCharacterBoneNode,
+  resolveLightTargetWorldPos,
   resolvePuppetPartBoneNode,
   updateOrthoCameraFrustum,
+  type StorySceneThreeLight,
 } from './viewport/viewportSceneHelpers';
+import {
+  clampAzimuthForSide,
+  computeCharacterOrbitWorldPosition,
+} from './storyLightHelpers';
 import {
   applyMaterialLookOverrides,
   buildChannelPreviewsForMaterials,
@@ -583,6 +595,7 @@ const _storyIsoLightsByChar = new Map<string, StoryIsolatedLightInput[]>();
 const _storyEmptyIsoLights: readonly StoryIsolatedLightInput[] = [];
 const _storyIsoTempColor = new THREE.Color();
 const _storyBlackColor = new THREE.Color(0, 0, 0);
+const _storyLightTargetScratch = new THREE.Vector3();
 const _storyGrassSunScratch = new THREE.DirectionalLight('#FFF5E0', 1.8);
 const _storyCullFrustum = new THREE.Frustum();
 const _storyCullProjScreen = new THREE.Matrix4();
@@ -882,9 +895,12 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
   onEraseMossLichenAt,
   onSceneryDragPreviewChange,
   onSceneryEraseTargetCountChange,
+  sssPaintSession,
 }) => {
   const { hoverBind } = useStoryToolHelp();
   const mountRef = useRef<HTMLDivElement | null>(null);
+  const sssCursorRingRef = useRef<HTMLDivElement | null>(null);
+  const lastSssCursorPosRef = useRef<{ clientX: number; clientY: number; refDist: number; fov: number } | null>(null);
   const [viewportSize, setViewportSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
   const [marionetteHoverLabel, setMarionetteHoverLabel] = useState<string | null>(null);
   const [marionetteDraggingPart, setMarionetteDraggingPart] = useState<StoryPuppetPartId | null>(null);
@@ -1076,6 +1092,7 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
     onEraseMossLichenAt,
     onSceneryDragPreviewChange,
     onSceneryEraseTargetCountChange,
+    sssPaintSession,
   });
 
   stateRef.current = {
@@ -1198,6 +1215,7 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
     onEraseMossLichenAt,
     onSceneryDragPreviewChange,
     onSceneryEraseTargetCountChange,
+    sssPaintSession,
   };
 
   useEffect(() => {
@@ -1230,7 +1248,44 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
     currentLevel?.terrain?.floraScatterSettings,
     currentLevel?.grass,
     onSceneryEraseTargetCountChange,
+    sssPaintSession,
   ]);
+
+  // Keep the SSS brush cursor ring immediately in sync when size, mode, or active state changes
+  useEffect(() => {
+    const ringEl = sssCursorRingRef.current;
+    if (!ringEl) return;
+    if (!sssPaintSession || isPreviewMode) {
+      ringEl.style.display = 'none';
+      lastSssCursorPosRef.current = null;
+      return;
+    }
+    const last = lastSssCursorPosRef.current;
+    const mountEl = mountRef.current;
+    if (!last || !mountEl) return;
+    const rect = mountEl.getBoundingClientRect();
+    const vFovRad = THREE.MathUtils.degToRad(last.fov || 45);
+    const pxPerMeter = rect.height / (2 * Math.max(0.2, last.refDist) * Math.tan(vFovRad * 0.5));
+    const pxDiam = THREE.MathUtils.clamp(sssPaintSession.radius * 2 * pxPerMeter, 6, 280);
+    const mode = sssPaintSession.mode;
+    ringEl.style.width = `${pxDiam}px`;
+    ringEl.style.height = `${pxDiam}px`;
+    ringEl.style.borderWidth = pxDiam < 11 ? '1.5px' : '2px';
+    ringEl.style.transform = `translate(${last.clientX - rect.left - pxDiam * 0.5}px, ${last.clientY - rect.top - pxDiam * 0.5}px)`;
+    ringEl.style.borderColor =
+      mode === 'erase' ? '#F2545B' : mode === 'soften' ? '#38BDF8' : '#FB923C';
+    ringEl.style.backgroundColor =
+      mode === 'erase'
+        ? 'rgba(242, 84, 91, 0.14)'
+        : mode === 'soften'
+        ? 'rgba(56, 189, 248, 0.14)'
+        : 'rgba(249, 115, 22, 0.14)';
+    const dot = ringEl.firstElementChild as HTMLElement | null;
+    if (dot) {
+      dot.style.backgroundColor =
+        mode === 'erase' ? '#FF8C92' : mode === 'soften' ? '#7DD3FC' : '#FB923C';
+    }
+  }, [sssPaintSession, isPreviewMode]);
 
   const [liveDirectorHudState, setLiveDirectorHudState] = useState<{
     promptText: string;
@@ -1649,6 +1704,7 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
         standingHipsLocalY?: number;
         lastAutoTravel?: [number, number];
         lastMatSig: string;
+        lastSssSig?: string;
         localCollisionBounds?: {
           sig: string;
           center: THREE.Vector3;
@@ -1678,11 +1734,14 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
       string,
       {
         group: THREE.Group;
-        light: THREE.DirectionalLight | THREE.PointLight;
+        light: StorySceneThreeLight;
         bulbMat: THREE.MeshBasicMaterial;
         ringMat: THREE.MeshBasicMaterial;
         fixtureVisuals: THREE.Group;
-        kind: 'directional' | 'point';
+        kind: StoryLightKind;
+        spotConeMesh?: THREE.Mesh;
+        panelVisualGroup?: THREE.Group;
+        panelFaceMat?: THREE.MeshBasicMaterial;
       }
     >;
     cameraGroups: Map<string, THREE.Group>;
@@ -2203,7 +2262,7 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
             Number(tgt.y.toFixed(3)),
             Number(tgt.z.toFixed(3)),
           ],
-          fov: Math.round(fov),
+          fov: Number(fov.toFixed(2)),
         };
       },
       resetStudioCamera: () => {
@@ -2212,6 +2271,7 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
         refs.studioOrbitPose.position.set(4.8, 3.2, 6.2);
         refs.studioOrbitPose.target.set(0, 0.85, 0);
         refs.studioOrbitPose.fov = 45;
+        refs.userAdjustedCamOverride = null;
         if (
           stateRef.current.sceneState.activeCameraId === 'studio' &&
           refs.activeCameraIdApplied === 'studio'
@@ -2220,6 +2280,25 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
           refs.camera.updateProjectionMatrix();
           refs.camGoalTarget = new THREE.Vector3(0, 0.85, 0);
           refs.camGoalPos = new THREE.Vector3(4.8, 3.2, 6.2);
+          refs.camGoalDist = null;
+        }
+      },
+      goToStudioCameraPose: (pose) => {
+        const refs = stageRef.current;
+        if (!refs) return;
+        const safeFov = clampNum(pose.fov ?? 45, 18, 100);
+        refs.studioOrbitPose.position.set(pose.position[0], pose.position[1], pose.position[2]);
+        refs.studioOrbitPose.target.set(pose.target[0], pose.target[1], pose.target[2]);
+        refs.studioOrbitPose.fov = safeFov;
+        refs.userAdjustedCamOverride = null;
+        if (
+          stateRef.current.sceneState.activeCameraId === 'studio' &&
+          refs.activeCameraIdApplied === 'studio'
+        ) {
+          refs.camera.fov = safeFov;
+          refs.camera.updateProjectionMatrix();
+          refs.camGoalTarget = new THREE.Vector3(pose.target[0], pose.target[1], pose.target[2]);
+          refs.camGoalPos = new THREE.Vector3(pose.position[0], pose.position[1], pose.position[2]);
           refs.camGoalDist = null;
         }
       },
@@ -3256,6 +3335,7 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
           standingHipsLocalY?: number;
           lastAutoTravel?: [number, number];
           lastMatSig: string;
+          lastSssSig?: string;
         }
       >(),
       secondaryStates: new Map<
@@ -3284,11 +3364,14 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
         string,
         {
           group: THREE.Group;
-          light: THREE.DirectionalLight | THREE.PointLight;
+          light: StorySceneThreeLight;
           bulbMat: THREE.MeshBasicMaterial;
           ringMat: THREE.MeshBasicMaterial;
           fixtureVisuals: THREE.Group;
-          kind: 'directional' | 'point';
+          kind: StoryLightKind;
+          spotConeMesh?: THREE.Mesh;
+          panelVisualGroup?: THREE.Group;
+          panelFaceMat?: THREE.MeshBasicMaterial;
         }
       >(),
       cameraGroups: new Map<string, THREE.Group>(),
@@ -6187,24 +6270,55 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
         if (sceneLight?.assignedItemId) {
           const targetEntry = refs.itemGroups.get(sceneLight.assignedItemId);
           if (targetEntry) {
-            const scaleY = Math.max(0.25, Math.abs(targetEntry.group.scale.y || 1));
-            const dx = obj.position.x - targetEntry.group.position.x;
-            const dy = obj.position.y - (targetEntry.group.position.y + 1.0 * scaleY);
-            const dz = obj.position.z - targetEntry.group.position.z;
-            const dist = Math.max(0.8, Math.min(18, Math.hypot(dx, dy, dz)));
+            resolveLightTargetWorldPos(
+              targetEntry,
+              sceneLight.targetBodyPart,
+              sceneLight.aimOffsetY,
+              _storyLightTargetScratch
+            );
+            const dx = obj.position.x - _storyLightTargetScratch.x;
+            const dy = obj.position.y - _storyLightTargetScratch.y;
+            const dz = obj.position.z - _storyLightTargetScratch.z;
+            const dist = Math.max(0.6, Math.min(18, Math.hypot(dx, dy, dz)));
             const elDeg = THREE.MathUtils.clamp(
               THREE.MathUtils.radToDeg(Math.asin(THREE.MathUtils.clamp(dy / dist, -1, 1))),
               -25,
               85
             );
             const worldAzDeg = THREE.MathUtils.radToDeg(Math.atan2(dx, dz));
-            const relAzDeg =
+            const rawRelAzDeg =
               (((worldAzDeg - THREE.MathUtils.radToDeg(targetEntry.group.rotation.y)) % 360) +
                 360) %
               360;
+            const clampedAzDeg = clampAzimuthForSide(rawRelAzDeg, sceneLight.lightSide);
+            let finalPos = nextPos;
+            if (
+              sceneLight.lightSide &&
+              sceneLight.lightSide !== 'free' &&
+              Math.abs(clampedAzDeg - rawRelAzDeg) > 0.5
+            ) {
+              finalPos = computeCharacterOrbitWorldPosition(
+                [
+                  _storyLightTargetScratch.x,
+                  _storyLightTargetScratch.y,
+                  _storyLightTargetScratch.z,
+                ],
+                THREE.MathUtils.radToDeg(targetEntry.group.rotation.y),
+                clampedAzDeg,
+                elDeg,
+                dist,
+                sceneLight.lightSide
+              );
+              obj.position.set(finalPos[0], finalPos[1], finalPos[2]);
+            }
             cur.onUpdateLight(lightId, {
-              position: nextPos,
-              orbitAzimuthDeg: round1(relAzDeg),
+              position: finalPos,
+              target: [
+                round2(_storyLightTargetScratch.x),
+                round2(_storyLightTargetScratch.y),
+                round2(_storyLightTargetScratch.z),
+              ],
+              orbitAzimuthDeg: round1(clampedAzDeg),
               orbitElevationDeg: round1(elDeg),
               orbitDistance: round2(dist),
             });
@@ -6352,6 +6466,132 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
     let storyMossErasing = false;
     let storyMossEraseRadius = 0.8;
     let storyMossLastEraseMs = 0;
+    let storySssPainting: { itemId: string; dirty: boolean } | null = null;
+    const storySssRaycaster = new THREE.Raycaster();
+    const storySssNdc = new THREE.Vector2();
+
+    const sssTmpWorldPos = new THREE.Vector3();
+    const hideSssCursorRing = () => {
+      const ringEl = sssCursorRingRef.current;
+      if (ringEl) ringEl.style.display = 'none';
+    };
+
+    const updateSssCursorRing = (
+      clientX: number,
+      clientY: number,
+      itemId: string,
+      radius: number,
+      mode: 'paint' | 'soften' | 'erase',
+      hitPoint?: THREE.Vector3 | null
+    ) => {
+      const ringEl = sssCursorRingRef.current;
+      const mountEl = mountRef.current;
+      if (!ringEl || !mountEl) return;
+      const rect = mountEl.getBoundingClientRect();
+      if (
+        rect.width <= 0 ||
+        rect.height <= 0 ||
+        clientX < rect.left ||
+        clientX > rect.right ||
+        clientY < rect.top ||
+        clientY > rect.bottom
+      ) {
+        ringEl.style.display = 'none';
+        return;
+      }
+      let refDist = 3.2;
+      if (hitPoint) {
+        refDist = refs.camera.position.distanceTo(hitPoint);
+      } else {
+        const entry = refs.itemGroups.get(itemId);
+        if (entry) {
+          entry.group.getWorldPosition(sssTmpWorldPos);
+          sssTmpWorldPos.y += 1.1;
+          refDist = refs.camera.position.distanceTo(sssTmpWorldPos);
+        }
+      }
+      refDist = Math.max(0.2, refDist);
+      const fov = (refs.camera as THREE.PerspectiveCamera).fov || 45;
+      lastSssCursorPosRef.current = { clientX, clientY, refDist, fov };
+      const vFovRad = THREE.MathUtils.degToRad(fov);
+      const pxPerMeter = rect.height / (2 * refDist * Math.tan(vFovRad * 0.5));
+      const pxDiam = THREE.MathUtils.clamp(radius * 2 * pxPerMeter, 6, 280);
+      ringEl.style.display = 'flex';
+      ringEl.style.width = `${pxDiam}px`;
+      ringEl.style.height = `${pxDiam}px`;
+      ringEl.style.borderWidth = pxDiam < 11 ? '1.5px' : '2px';
+      ringEl.style.transform = `translate(${clientX - rect.left - pxDiam * 0.5}px, ${clientY - rect.top - pxDiam * 0.5}px)`;
+      ringEl.style.borderColor =
+        mode === 'erase' ? '#F2545B' : mode === 'soften' ? '#38BDF8' : '#FB923C';
+      ringEl.style.backgroundColor =
+        mode === 'erase'
+          ? 'rgba(242, 84, 91, 0.14)'
+          : mode === 'soften'
+          ? 'rgba(56, 189, 248, 0.14)'
+          : 'rgba(249, 115, 22, 0.14)';
+      const dot = ringEl.firstElementChild as HTMLElement | null;
+      if (dot) {
+        dot.style.backgroundColor =
+          mode === 'erase' ? '#FF8C92' : mode === 'soften' ? '#7DD3FC' : '#FB923C';
+      }
+    };
+
+    const applyStorySssPaintAtClient = (
+      clientX: number,
+      clientY: number,
+      itemId: string,
+      radius: number,
+      mode: 'paint' | 'soften' | 'erase',
+      symmetry: boolean
+    ): THREE.Vector3 | null => {
+      const entry = refs.itemGroups.get(itemId);
+      if (!entry || !entry.group.visible) return null;
+      const rect = renderer.domElement.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return null;
+      storySssNdc.set(
+        ((clientX - rect.left) / rect.width) * 2 - 1,
+        -((clientY - rect.top) / rect.height) * 2 + 1
+      );
+      storySssRaycaster.setFromCamera(storySssNdc, refs.camera);
+      const hits = storySssRaycaster.intersectObject(entry.group, true);
+      for (const h of hits) {
+        const mesh = h.object as THREE.Mesh;
+        if (
+          !mesh.isMesh ||
+          !mesh.visible ||
+          !mesh.geometry ||
+          mesh.userData?.isStorySssOverlay ||
+          mesh.userData?.noVertexPaint ||
+          mesh.userData?.isHelper ||
+          mesh.userData?.isGizmo
+        ) {
+          continue;
+        }
+        const mat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+        if (
+          mat &&
+          (mat as THREE.MeshBasicMaterial).isMeshBasicMaterial &&
+          mat.depthWrite === false
+        ) {
+          continue;
+        }
+        const faceIdx = h.face ? h.face.a : -1;
+        const changed = stampSssMaskOnMesh(
+          mesh,
+          faceIdx,
+          h.point,
+          radius,
+          mode,
+          symmetry,
+          mode === 'soften' ? 0.65 : mode === 'erase' ? 0.55 : 0.48
+        );
+        if (changed && storySssPainting) {
+          storySssPainting.dirty = true;
+        }
+        return h.point;
+      }
+      return null;
+    };
 
     const raycastStoryMossSurface = (
       clientX: number,
@@ -6585,6 +6825,34 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
         ev.preventDefault();
         cur.onHeadPuppetViewportClick?.('stop');
         return;
+      }
+
+      // Live 3D Character SSS Translucency Painting (ears, snout, fingers — zero extra texture cost)
+      if (
+        ev.button === 0 &&
+        cur.sssPaintSession &&
+        !cur.isPreviewMode &&
+        !hasOrbitMod &&
+        !wantsPan
+      ) {
+        const sess = cur.sssPaintSession;
+        const effMode = ev.altKey ? 'erase' : sess.mode;
+        const hitChar = applyStorySssPaintAtClient(
+          ev.clientX,
+          ev.clientY,
+          sess.itemId,
+          sess.radius,
+          effMode,
+          sess.symmetry
+        );
+        if (hitChar) {
+          storySssPainting = { itemId: sess.itemId, dirty: true };
+          refs.gizmoDragging = true;
+          if (refs.controls) refs.controls.enabled = false;
+          ev.stopPropagation();
+          ev.preventDefault();
+          return;
+        }
       }
 
       // Live 3D Scenery Brushing with Cast Ghost-Lock (ignores characters/props while sculpting/painting)
@@ -7156,6 +7424,52 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
 
     const onWindowPointerMove = (ev: PointerEvent) => {
       const curMove = stateRef.current;
+      if (curMove.sssPaintSession && !curMove.isPreviewMode) {
+        const sess = curMove.sssPaintSession;
+        const effMode = ev.altKey ? 'erase' : sess.mode;
+        if (storySssPainting) {
+          const hitPt = applyStorySssPaintAtClient(
+            ev.clientX,
+            ev.clientY,
+            storySssPainting.itemId,
+            sess.radius,
+            effMode,
+            sess.symmetry
+          );
+          updateSssCursorRing(ev.clientX, ev.clientY, sess.itemId, sess.radius, effMode, hitPt);
+          return;
+        }
+        // Lightweight hover ring sizing using character bounding depth (raycast on hover only hits target group)
+        let hoverHitPt: THREE.Vector3 | null = null;
+        const entry = refs.itemGroups.get(sess.itemId);
+        const rect = renderer.domElement.getBoundingClientRect();
+        if (entry && entry.group.visible && rect.width > 0 && rect.height > 0) {
+          storySssNdc.set(
+            ((ev.clientX - rect.left) / rect.width) * 2 - 1,
+            -((ev.clientY - rect.top) / rect.height) * 2 + 1
+          );
+          storySssRaycaster.setFromCamera(storySssNdc, refs.camera);
+          const hits = storySssRaycaster.intersectObject(entry.group, true);
+          for (const h of hits) {
+            const hm = h.object as THREE.Mesh;
+            if (
+              !hm.isMesh ||
+              !hm.visible ||
+              hm.userData?.isStorySssOverlay ||
+              hm.userData?.noVertexPaint ||
+              hm.userData?.isHelper ||
+              hm.userData?.isGizmo
+            ) {
+              continue;
+            }
+            hoverHitPt = h.point;
+            break;
+          }
+        }
+        updateSssCursorRing(ev.clientX, ev.clientY, sess.itemId, sess.radius, effMode, hoverHitPt);
+      } else if (sssCursorRingRef.current && sssCursorRingRef.current.style.display !== 'none') {
+        hideSssCursorRing();
+      }
       if (curMove.sceneryBrushActive && curMove.sceneState.worldImported && !curMove.isPreviewMode) {
         sceneryAltKeyHeld = ev.altKey;
         const isErasingHover = Boolean(curMove.sceneryEraseActive || ev.altKey);
@@ -7738,6 +8052,29 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
     };
 
     const finishDotDrag = () => {
+      if (storySssPainting) {
+        const curEnd = stateRef.current;
+        const { itemId, dirty } = storySssPainting;
+        storySssPainting = null;
+        refs.gizmoDragging = false;
+        if (refs.controls) refs.controls.enabled = true;
+        if (dirty) {
+          const entry = refs.itemGroups.get(itemId);
+          const itemDef = curEnd.sceneState.items.find((x) => x.id === itemId);
+          if (entry && itemDef) {
+            const masks = extractStorySssPaintMasks(entry.group);
+            const nextSss = {
+              enabled: itemDef.sssPaint?.enabled ?? true,
+              strength: itemDef.sssPaint?.strength ?? 1.25,
+              tint: itemDef.sssPaint?.tint ?? '#FF7442',
+              masks,
+            };
+            entry.lastSssSig = JSON.stringify(masks);
+            curEnd.onUpdateSceneItem(itemId, { sssPaint: nextSss });
+          }
+        }
+        return;
+      }
       if (storyLiveMossStroke || storyMossErasing) {
         const curEnd = stateRef.current;
         const finished = storyLiveMossStroke;
@@ -8418,6 +8755,7 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
       domEl.addEventListener('pointerup', onPointerUp);
       domEl.addEventListener('dblclick', onDoubleClick);
       domEl.addEventListener('wheel', onViewportWheel, { passive: true });
+      domEl.addEventListener('pointerleave', hideSssCursorRing);
       window.addEventListener('pointermove', onWindowPointerMove);
       window.addEventListener('pointerup', finishDotDrag);
       window.addEventListener('keydown', onSceneryModKeyChange, true);
@@ -8441,6 +8779,7 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
       domEl.removeEventListener('pointerup', onPointerUp);
       domEl.removeEventListener('dblclick', onDoubleClick);
       domEl.removeEventListener('wheel', onViewportWheel);
+      domEl.removeEventListener('pointerleave', hideSssCursorRing);
       window.removeEventListener('pointermove', onWindowPointerMove);
       window.removeEventListener('pointerup', finishDotDrag);
       window.removeEventListener('keydown', onSceneryModKeyChange, true);
@@ -8619,9 +8958,25 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
     let frameId = 0;
     let lastTime = performance.now();
     let lastStatsEmitMs = 0;
+    let lastHeavyStatsMs = 0;
     let lastStatsSelKey = '';
-    let cpuWorkAccMs = 0;
+    let lastStatsItemsCount = -1;
+    let lastStatsWorldImported = false;
+    let cachedTotalTris = 0;
+    let cachedVramBytes = 0;
+    const telemetrySeenGeos = new Set<THREE.BufferGeometry>();
+    const telemetrySeenTexs = new Set<THREE.Texture>();
+    let jsWorkAccMs = 0;
+    let submitWorkAccMs = 0;
+    let frameCountAcc = 0;
     let cpuWindowStartMs = lastTime;
+    let lastStageSenseOverridesRef: unknown = undefined;
+    let lastStageSenseOverridesStr = '';
+    let lastPinPlanRef: unknown = undefined;
+    let lastPinFastSig = '';
+    let lastShadowDigest = '';
+    let lastShadowRefreshMs = 0;
+    let lastShadowHadDynamic = true;
     let govFrames = 0;
     let govWindowStartMs = lastTime;
     let govLowStreak = 0;
@@ -8662,99 +9017,125 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
     const emitTelemetryIfDue = (cur: typeof stateRef.current, nowMs: number) => {
       if (!cur.onStatsChange) return;
       const selKey = cur.selectedIds.join(',');
-      if (nowMs - lastStatsEmitMs < 450 && selKey === lastStatsSelKey) return;
+      const emitDue = nowMs - lastStatsEmitMs >= 450;
+      const selChanged = selKey !== lastStatsSelKey;
+      if (!emitDue && !selChanged) return;
 
-      const gizmoHelper = refs.transformControls?.getHelper();
-      let totalTriangles = 0;
-      const seenGeos = new Set<THREE.BufferGeometry>();
-      const seenTexs = new Set<THREE.Texture>();
-      let vramBytes = 0;
+      const itemsCount = cur.sceneState.items.length;
+      const worldImported = Boolean(cur.sceneState.worldImported);
+      const needsHeavyScan =
+        selChanged ||
+        itemsCount !== lastStatsItemsCount ||
+        worldImported !== lastStatsWorldImported ||
+        nowMs - lastHeavyStatsMs >= 1800 ||
+        lastHeavyStatsMs === 0;
 
-      // Visible scene triangles (excluding editor gizmos/helpers)
-      _traverseStack.length = 0;
-      _traverseStack.push(scene);
-      while (_traverseStack.length > 0) {
-        const obj = _traverseStack.pop()!;
-        if (
-          obj === gizmoHelper ||
-          obj === refs.selectionBox ||
-          obj === refs.gridHelper ||
-          obj === refs.originMarker ||
-          obj === refs.jointIndicator ||
-          obj === refs.boneProxy ||
-          obj === refs.shaftProxy ||
-          obj === refs.customShaftRig?.handlesGroup ||
-          obj === refs.customShaftRig?.previewGroup ||
-          obj === refs.pinRig.root ||
-          obj === refs.designerStageVisuals.root
-        ) {
-          continue;
-        }
-        if ((obj as THREE.Mesh).isMesh) {
-          const mesh = obj as THREE.Mesh;
-          if (mesh.geometry) {
-            vramBytes += estimateGeometryBytes(mesh.geometry, seenGeos);
+      if (needsHeavyScan) {
+        const gizmoHelper = refs.transformControls?.getHelper();
+        let totalTriangles = 0;
+        let vramBytes = 0;
+        telemetrySeenGeos.clear();
+        telemetrySeenTexs.clear();
+
+        // Single-pass traversal: count VRAM across scene meshes and triangles only for visible non-helper branches
+        const stack: Array<{ obj: THREE.Object3D; vis: boolean }> = [{ obj: scene, vis: true }];
+        while (stack.length > 0) {
+          const entry = stack.pop()!;
+          const obj = entry.obj;
+          if (
+            obj === gizmoHelper ||
+            obj === refs.selectionBox ||
+            obj === refs.gridHelper ||
+            obj === refs.originMarker ||
+            obj === refs.jointIndicator ||
+            obj === refs.boneProxy ||
+            obj === refs.shaftProxy ||
+            obj === refs.customShaftRig?.handlesGroup ||
+            obj === refs.customShaftRig?.previewGroup ||
+            obj === refs.pinRig.root ||
+            obj === refs.designerStageVisuals.root
+          ) {
+            continue;
           }
-          const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-          for (let mIdx = 0; mIdx < mats.length; mIdx++) {
-            const mat = mats[mIdx] as unknown as Record<string, unknown> | null | undefined;
-            if (!mat) continue;
-            for (let kIdx = 0; kIdx < TEXTURE_MATERIAL_KEYS.length; kIdx++) {
-              const t = mat[TEXTURE_MATERIAL_KEYS[kIdx]] as THREE.Texture | undefined;
-              if (t && (t as unknown as { isTexture?: boolean }).isTexture) {
-                vramBytes += estimateTextureBytes(t, seenTexs);
+          const isTriExcluded =
+            obj === refs.poseAssistVisuals.root ||
+            obj === refs.marionetteOverlay.root ||
+            obj === refs.bodyCollisionVisuals.root;
+          const nextVis = entry.vis && obj.visible && !isTriExcluded;
+          if ((obj as THREE.Mesh).isMesh) {
+            const mesh = obj as THREE.Mesh;
+            if (nextVis) {
+              totalTriangles += countMeshTriangles(mesh);
+            }
+            if (mesh.geometry) {
+              vramBytes += estimateGeometryBytes(mesh.geometry, telemetrySeenGeos);
+            }
+            const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+            for (let mIdx = 0; mIdx < mats.length; mIdx++) {
+              const mat = mats[mIdx] as unknown as Record<string, unknown> | null | undefined;
+              if (!mat) continue;
+              for (let kIdx = 0; kIdx < TEXTURE_MATERIAL_KEYS.length; kIdx++) {
+                const t = mat[TEXTURE_MATERIAL_KEYS[kIdx]] as THREE.Texture | undefined;
+                if (t && (t as unknown as { isTexture?: boolean }).isTexture) {
+                  vramBytes += estimateTextureBytes(t, telemetrySeenTexs);
+                }
               }
             }
           }
+          const children = obj.children;
+          for (let i = 0; i < children.length; i++) {
+            stack.push({ obj: children[i], vis: nextVis });
+          }
         }
-        const children = obj.children;
-        for (let i = 0; i < children.length; i++) {
-          _traverseStack.push(children[i]);
-        }
-      }
 
-      // Count visible scene triangles cleanly (pruning hidden branches)
-      _traverseStack.length = 0;
-      _traverseStack.push(scene);
-      while (_traverseStack.length > 0) {
-        const obj = _traverseStack.pop()!;
-        if (
-          !obj.visible ||
-          obj === gizmoHelper ||
-          obj === refs.selectionBox ||
-          obj === refs.gridHelper ||
-          obj === refs.originMarker ||
-          obj === refs.jointIndicator ||
-          obj === refs.boneProxy ||
-          obj === refs.shaftProxy ||
-          obj === refs.customShaftRig?.handlesGroup ||
-          obj === refs.customShaftRig?.previewGroup ||
-          obj === refs.pinRig.root ||
-          obj === refs.poseAssistVisuals.root ||
-          obj === refs.marionetteOverlay.root ||
-          obj === refs.bodyCollisionVisuals.root ||
-          obj === refs.designerStageVisuals.root
-        ) {
-          continue;
+        // Include shared WebGPU/TSL terrain DataArrayTextures (missed by classic mat.* slot scanning)
+        if (worldImported) {
+          try {
+            const atlas = getTerrainTextureAtlas();
+            if (atlas.terrainColorArray) {
+              vramBytes += estimateTextureBytes(atlas.terrainColorArray, telemetrySeenTexs);
+            }
+            if (atlas.terrainBumpArray) {
+              vramBytes += estimateTextureBytes(atlas.terrainBumpArray, telemetrySeenTexs);
+            }
+          } catch {
+            // ignore if atlas unavailable
+          }
         }
-        if ((obj as THREE.Mesh).isMesh) {
-          totalTriangles += countMeshTriangles(obj as THREE.Mesh);
-        }
-        const children = obj.children;
-        for (let i = 0; i < children.length; i++) {
-          _traverseStack.push(children[i]);
-        }
-      }
 
-      if (scene.environment && (scene.environment as unknown as { isTexture?: boolean }).isTexture) {
-        vramBytes += estimateTextureBytes(scene.environment, seenTexs);
-      }
-      if (scene.background && (scene.background as unknown as { isTexture?: boolean }).isTexture) {
-        vramBytes += estimateTextureBytes(scene.background as THREE.Texture, seenTexs);
-      }
-      const domEl = refs.renderer.domElement;
-      if (domEl && domEl.width > 0 && domEl.height > 0) {
-        vramBytes += domEl.width * domEl.height * 8;
+        if (scene.environment && (scene.environment as unknown as { isTexture?: boolean }).isTexture) {
+          vramBytes += estimateTextureBytes(scene.environment, telemetrySeenTexs);
+        }
+        if (scene.background && (scene.background as unknown as { isTexture?: boolean }).isTexture) {
+          vramBytes += estimateTextureBytes(scene.background as THREE.Texture, telemetrySeenTexs);
+        }
+
+        // Include shadow map allocations for active shadow-casting lights
+        for (const lEntry of refs.lightGroups.values()) {
+          const lt = lEntry.light as THREE.Light & {
+            castShadow?: boolean;
+            shadow?: { mapSize?: { x: number; y: number } };
+          };
+          if (lt.castShadow && lt.shadow?.mapSize) {
+            const sx = lt.shadow.mapSize.x || 1024;
+            const sy = lt.shadow.mapSize.y || 1024;
+            const faces = lEntry.light instanceof THREE.PointLight ? 6 : 1;
+            vramBytes += sx * sy * 4 * faces;
+          }
+        }
+
+        // Main framebuffer + estimated post-processing HDR/depth/blur render targets
+        const domEl = refs.renderer.domElement;
+        if (domEl && domEl.width > 0 && domEl.height > 0) {
+          const rtMultiplier = refs.postPipeline ? 28 : 8;
+          vramBytes += domEl.width * domEl.height * rtMultiplier;
+        }
+
+        cachedTotalTris = totalTriangles;
+        cachedVramBytes = vramBytes;
+        lastHeavyStatsMs = nowMs;
+        lastStatsItemsCount = itemsCount;
+        lastStatsWorldImported = worldImported;
       }
 
       let selectedTriangles = 0;
@@ -8770,23 +9151,34 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
       }
 
       const elapsedWindow = Math.max(1, nowMs - cpuWindowStartMs);
-      const cpuPct =
-        nowMs - lastStatsEmitMs >= 450
-          ? Math.min(100, Math.max(0, Math.round((cpuWorkAccMs / elapsedWindow) * 100)))
-          : Math.min(100, Math.max(0, Math.round((cpuWorkAccMs / elapsedWindow) * 100)));
+      const jsPct = Math.min(100, Math.max(0, Math.round((jsWorkAccMs / elapsedWindow) * 100)));
+      const submitPct = Math.min(
+        100,
+        Math.max(0, Math.round((submitWorkAccMs / elapsedWindow) * 100))
+      );
+      const cpuPct = Math.min(100, jsPct + submitPct);
+      const frameMs =
+        frameCountAcc > 0
+          ? Math.round(((jsWorkAccMs + submitWorkAccMs) / frameCountAcc) * 10) / 10
+          : 0;
 
-      if (nowMs - lastStatsEmitMs >= 450) {
-        cpuWorkAccMs = 0;
+      if (emitDue) {
+        jsWorkAccMs = 0;
+        submitWorkAccMs = 0;
+        frameCountAcc = 0;
         cpuWindowStartMs = nowMs;
         lastStatsEmitMs = nowMs;
       }
       lastStatsSelKey = selKey;
 
       cur.onStatsChange({
-        totalTriangles,
+        totalTriangles: cachedTotalTris,
         selectedTriangles,
-        vramMb: Math.round((vramBytes / (1024 * 1024)) * 10) / 10,
+        vramMb: Math.round((cachedVramBytes / (1024 * 1024)) * 10) / 10,
         cpuPct,
+        jsPct,
+        submitPct,
+        frameMs,
       });
     };
 
@@ -9578,30 +9970,95 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
               .lerp(_storyCloudCol.set('#6E88B5'), wAtmo.stormVal * 0.45)
               .lerp(_storyCloudCol.set('#5C7CC2'), wAtmo.nightFactor * 0.68);
           }
-          lEntry.light.intensity =
+          const rawIntensity =
             !effectiveVisible || isIsolated || mutedBySolo
               ? 0
-              : (lDef.kind === 'point' ? lDef.intensity * 3.2 : lDef.intensity) *
-                  contrastScale *
-                  weatherLightScale +
-                (lDef.kind === 'directional' && !isSoloed ? wFlash * 2.4 : 0);
-          const nextCastShadow =
-            !effectiveVisible || isIsolated || mutedBySolo ? false : lDef.castShadow;
-          if (nextCastShadow && !lEntry.light.castShadow) {
-            lEntry.light.shadow.needsUpdate = true;
+              : lDef.kind === 'point'
+              ? lDef.intensity * 3.2
+              : lDef.kind === 'spot'
+              ? lDef.intensity * 3.0
+              : lDef.kind === 'panel'
+              ? lDef.intensity * 1.45
+              : lDef.intensity;
+          lEntry.light.intensity =
+            rawIntensity * contrastScale * weatherLightScale +
+            (lDef.kind === 'directional' && !isSoloed ? wFlash * 2.4 : 0);
+          if (!(lEntry.light instanceof THREE.RectAreaLight)) {
+            const nextCastShadow =
+              !effectiveVisible || isIsolated || mutedBySolo
+                ? false
+                : lDef.castShadow;
+            if (nextCastShadow && !lEntry.light.castShadow) {
+              lEntry.light.shadow.needsUpdate = true;
+            }
+            lEntry.light.castShadow = nextCastShadow;
           }
-          lEntry.light.castShadow = nextCastShadow;
           if (lEntry.light instanceof THREE.PointLight) {
             const ptDist = Math.max(1, lDef.falloffDistance ?? 18);
             lEntry.light.distance = ptDist;
+            lEntry.light.decay = THREE.MathUtils.clamp(lDef.decay ?? 1.4, 0.5, 2.4);
+            lEntry.light.shadow.radius = 1 + (lDef.softness ?? 0.5) * 4;
             lEntry.light.shadow.bias = -0.0008;
             lEntry.light.shadow.normalBias = 0.03;
             if (Math.abs(lEntry.light.shadow.camera.far - ptDist) > 0.5) {
               lEntry.light.shadow.camera.far = Math.max(6, ptDist);
               lEntry.light.shadow.camera.updateProjectionMatrix();
             }
-          }
-          if (lEntry.light instanceof THREE.DirectionalLight) {
+          } else if (lEntry.light instanceof THREE.SpotLight) {
+            const spotDist = Math.max(1, lDef.falloffDistance ?? 18);
+            const angleRad = THREE.MathUtils.degToRad(
+              THREE.MathUtils.clamp(lDef.spotAngleDeg ?? 36, 8, 78)
+            );
+            const penumbra = THREE.MathUtils.clamp(lDef.softness ?? 0.45, 0, 1);
+            lEntry.light.distance = spotDist;
+            lEntry.light.decay = THREE.MathUtils.clamp(lDef.decay ?? 1.35, 0.5, 2.4);
+            lEntry.light.angle = angleRad;
+            lEntry.light.penumbra = penumbra;
+            lEntry.light.shadow.radius = 1 + penumbra * 5;
+            lEntry.light.shadow.bias = -0.0005;
+            lEntry.light.shadow.normalBias = 0.025;
+            if (Math.abs(lEntry.light.shadow.camera.far - spotDist) > 0.5) {
+              lEntry.light.shadow.camera.far = Math.max(10, spotDist);
+              lEntry.light.shadow.camera.updateProjectionMatrix();
+            }
+            if (lEntry.light.shadow.mapSize.x !== targetShadowRes) {
+              lEntry.light.shadow.map?.dispose();
+              lEntry.light.shadow.map = null;
+              lEntry.light.shadow.mapSize.set(targetShadowRes, targetShadowRes);
+              lEntry.light.shadow.needsUpdate = true;
+            }
+            if (lEntry.spotConeMesh) {
+              const coneLen = 1.45;
+              const coneRadius = Math.tan(angleRad) * coneLen;
+              lEntry.spotConeMesh.scale.set(coneRadius, coneRadius, coneLen);
+              const coneMat = lEntry.spotConeMesh.material as THREE.MeshBasicMaterial;
+              coneMat.color.set(lDef.color);
+            }
+            if (!isLinked) {
+              lEntry.light.target.position.set(lDef.target[0], lDef.target[1], lDef.target[2]);
+              lEntry.light.target.updateMatrixWorld();
+              lEntry.fixtureVisuals.lookAt(lDef.target[0], lDef.target[1], lDef.target[2]);
+            }
+          } else if (lEntry.light instanceof THREE.RectAreaLight) {
+            const pw = THREE.MathUtils.clamp(lDef.panelWidth ?? 2.4, 0.3, 8.0);
+            const ph = THREE.MathUtils.clamp(lDef.panelHeight ?? 1.6, 0.3, 6.0);
+            lEntry.light.width = pw;
+            lEntry.light.height = ph;
+            if (lEntry.panelVisualGroup) {
+              lEntry.panelVisualGroup.scale.set(
+                Math.min(pw, 2.8) * 0.45,
+                Math.min(ph, 2.4) * 0.45,
+                1
+              );
+            }
+            if (lEntry.panelFaceMat) {
+              lEntry.panelFaceMat.color.set(lDef.color);
+            }
+            if (!isLinked) {
+              lEntry.light.lookAt(lDef.target[0], lDef.target[1], lDef.target[2]);
+              lEntry.fixtureVisuals.lookAt(lDef.target[0], lDef.target[1], lDef.target[2]);
+            }
+          } else if (lEntry.light instanceof THREE.DirectionalLight) {
             if (!isLinked) {
               lEntry.light.target.position.set(lDef.target[0], lDef.target[1], lDef.target[2]);
               lEntry.light.target.updateMatrixWorld();
@@ -9754,6 +10211,20 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
             if (entry.lastMatSig !== cinemaMatSig) {
               applyStoryCharacterCinemaPhysicalProps(entry.group, cinema);
               entry.lastMatSig = cinemaMatSig;
+            }
+            const isSssPreview = Boolean(
+              cur.sssPaintSession &&
+                cur.sssPaintSession.itemId === item.id &&
+                cur.sssPaintSession.showMask !== false &&
+                !cur.isPreviewMode
+            );
+            const sssMaskSig = item.sssPaint?.masks ? JSON.stringify(item.sssPaint.masks) : '';
+            const needsMaskUpload =
+              entry.lastSssSig !== sssMaskSig &&
+              !(storySssPainting && storySssPainting.itemId === item.id);
+            syncStoryCharacterSssPaint(entry.group, item.sssPaint, isSssPreview, needsMaskUpload);
+            if (needsMaskUpload) {
+              entry.lastSssSig = sssMaskSig;
             }
           }
 
@@ -15195,44 +15666,20 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
             clampNum(activePlan.startTimeNorm, 0, 0.85),
             cur.sceneState.duration
           );
-          const pathSig = JSON.stringify([
-            startTransform.position,
-            startTransform.rotationDeg[1],
-            activePlan.inputMode ?? 'pinPath',
-            activePlan.quickMoveDistanceMeters ?? 2.2,
-            activePlan.quickMoveEndTurnDeg ?? 0,
-            activePlan.walkDirection ?? 'forward',
-            activePlan.redTargetPos,
-            activePlan.redTargetYawDeg,
-            activePlan.greenYawOffsetDeg,
-            activePlan.greenLocalOffset,
-            activePlan.anchorPart,
-            activePlan.endAction,
-            activePlan.waypoints,
-            activePlan.stepOverItemIds ?? [],
-            activePlan.obstacleActionMode ?? 'stepOver',
-            activePlan.obstacleModeOverrides ?? null,
-            activePlan.obstacleLeadFootOverrides ?? null,
-            obstacleCapabilities,
-            activePlan.obstacleClearance ?? 0.16,
-            activePlan.stepOverLiftScale ?? 1.0,
-            activePlan.stepOverStrideMargin ?? 0.2,
-            activePlan.approachDistance,
-            activePlan.backupBeforeSit,
-            activePlan.seatHeightFineTune,
-            activePlan.locomotionStyle,
-            activePlan.speedMultiplier,
-            activePlan.throwTargetPos ?? null,
-            activePlan.throwDistance ?? 4.5,
-            activePlan.throwArcHeightDeg ?? 32,
-            activePlan.actionHand ?? 'right',
-            activePlan.verticalConnector ?? null,
-            targetBounds?.center ?? null,
-            stepOverObstacles.map((o) => o.center),
-          ]);
+          let obsCenterSig = '';
+          for (let oi = 0; oi < stepOverObstacles.length; oi++) {
+            const oc = stepOverObstacles[oi].center;
+            obsCenterSig += `${oc[0].toFixed(2)},${oc[1].toFixed(2)},${oc[2].toFixed(2)};`;
+          }
+          const tbc = targetBounds?.center;
+          const pinFastSig = `${startTransform.position[0].toFixed(2)},${startTransform.position[1].toFixed(2)},${startTransform.position[2].toFixed(2)}|${startTransform.rotationDeg[1].toFixed(1)}|${tbc ? `${tbc[0].toFixed(2)},${tbc[1].toFixed(2)},${tbc[2].toFixed(2)}` : ''}|${obsCenterSig}|${cur.sceneState.duration.toFixed(2)}`;
+          const pinNeedsRebuild =
+            activePlan !== lastPinPlanRef || pinFastSig !== lastPinFastSig;
 
-          if (refs.pinRig.lastPathSig !== pathSig) {
-            refs.pinRig.lastPathSig = pathSig;
+          if (pinNeedsRebuild) {
+            lastPinPlanRef = activePlan;
+            lastPinFastSig = pinFastSig;
+            refs.pinRig.lastPathSig = pinFastSig;
             const computed = computePinPathPlanPreview({
               plan: activePlan,
               startPos: startTransform.position,
@@ -15587,8 +16034,8 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
             camera.position.y = THREE.MathUtils.damp(camera.position.y, refs.camGoalPos.y, lambda, dt);
             camera.position.z = THREE.MathUtils.damp(camera.position.z, refs.camGoalPos.z, lambda, dt);
             if (
-              camera.position.distanceTo(refs.camGoalPos) < 0.02 &&
-              refs.controls.target.distanceTo(refs.camGoalTarget) < 0.02
+              camera.position.distanceTo(refs.camGoalPos) < 0.004 &&
+              refs.controls.target.distanceTo(refs.camGoalTarget) < 0.004
             ) {
               camera.position.copy(refs.camGoalPos);
               refs.controls.target.copy(refs.camGoalTarget);
@@ -15789,6 +16236,8 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
         for (const list of _storyIsoLightsByChar.values()) {
           list.length = 0;
         }
+        const _storySssSceneLights: StoryIsolatedLightInput[] = [];
+        const _storySssTempColor = new THREE.Color();
         for (const lDef of cur.sceneState.lights) {
           const lEntry = refs.lightGroups.get(lDef.id);
           if (!lEntry) continue;
@@ -15804,12 +16253,19 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
           let tgtZ = lDef.target[2];
 
           if (targetEntry) {
-            const scaleY = Math.max(0.25, Math.abs(targetEntry.group.scale.y || 1));
-            tgtX = targetEntry.group.position.x;
-            tgtY = targetEntry.group.position.y + 1.0 * scaleY;
-            tgtZ = targetEntry.group.position.z;
+            resolveLightTargetWorldPos(
+              targetEntry,
+              lDef.targetBodyPart,
+              lDef.aimOffsetY,
+              _storyLightTargetScratch
+            );
+            tgtX = _storyLightTargetScratch.x;
+            tgtY = _storyLightTargetScratch.y;
+            tgtZ = _storyLightTargetScratch.z;
+
+            const safeOrbitAz = clampAzimuthForSide(lDef.orbitAzimuthDeg ?? 145, lDef.lightSide);
             const azRad = THREE.MathUtils.degToRad(
-              (lDef.orbitAzimuthDeg ?? 145) + THREE.MathUtils.radToDeg(targetEntry.group.rotation.y)
+              safeOrbitAz + THREE.MathUtils.radToDeg(targetEntry.group.rotation.y)
             );
             const elRad = THREE.MathUtils.degToRad(lDef.orbitElevationDeg ?? 30);
             const dist = Math.max(0.5, lDef.orbitDistance ?? 3.4);
@@ -15826,17 +16282,63 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
               posZ = lEntry.group.position.z;
             }
             lEntry.fixtureVisuals.lookAt(tgtX, tgtY, tgtZ);
-            if (lEntry.light instanceof THREE.DirectionalLight) {
+            if (
+              lEntry.light instanceof THREE.DirectionalLight ||
+              lEntry.light instanceof THREE.SpotLight
+            ) {
               lEntry.light.target.position.set(tgtX, tgtY, tgtZ);
               lEntry.light.target.updateMatrixWorld();
+            } else if (lEntry.light instanceof THREE.RectAreaLight) {
+              lEntry.light.lookAt(tgtX, tgtY, tgtZ);
             }
+          } else if (refs.gizmoDragging && cur.selectedIds[0] === lDef.id) {
+            posX = lEntry.group.position.x;
+            posY = lEntry.group.position.y;
+            posZ = lEntry.group.position.z;
           }
 
           const belongsToWorldIso =
             doesBelongToWorld(lDef.worldId, activeStoryWorldId, primaryStoryWorldId) ||
             (!hasExplicitActiveWorldLights && lDef.kind === 'directional' && !lDef.worldId);
           const mutedBySolo = Boolean(soloLightId && soloLightId !== lDef.id);
-          const effectiveVisible = belongsToWorldIso && (lDef.visible || Boolean(soloLightId && soloLightId === lDef.id));
+          const effectiveVisible =
+            belongsToWorldIso && (lDef.visible || Boolean(soloLightId && soloLightId === lDef.id));
+
+          // Feed every active (or solo'd) scene light into painted SSS translucency
+          if (effectiveVisible && !mutedBySolo) {
+            _storySssTempColor.set(lDef.color);
+            const sssInt =
+              lDef.kind === 'directional'
+                ? Math.max(0.25, lDef.intensity * 0.65)
+                : lDef.kind === 'spot'
+                ? Math.max(0.4, lDef.intensity * 0.9)
+                : lDef.kind === 'panel'
+                ? Math.max(0.35, lDef.intensity * 0.75)
+                : Math.max(0.35, lDef.intensity * 0.85);
+            if (sssInt > 0.01 && _storySssSceneLights.length < 4) {
+              const isSpot = lDef.kind === 'spot';
+              const isPanel = lDef.kind === 'panel';
+              const spotAngleRad = THREE.MathUtils.degToRad(
+                THREE.MathUtils.clamp(lDef.spotAngleDeg ?? 36, 8, 78)
+              );
+              const soft = THREE.MathUtils.clamp(lDef.softness ?? 0.45, 0, 1);
+              _storySssSceneLights.push({
+                isDirectional: lDef.kind === 'directional',
+                isSpot,
+                isPanel,
+                position: [posX, posY, posZ],
+                dirToLight: [posX - tgtX, posY - tgtY, posZ - tgtZ],
+                colorR: _storySssTempColor.r * sssInt,
+                colorG: _storySssTempColor.g * sssInt,
+                colorB: _storySssTempColor.b * sssInt,
+                falloffDist: Math.max(4.0, (lDef.falloffDistance ?? 18) * 1.35),
+                decay: THREE.MathUtils.clamp(lDef.decay ?? 1.1, 0.4, 2.0),
+                spotCosOuter: Math.cos(spotAngleRad),
+                spotCosInner: Math.cos(spotAngleRad * (1 - soft * 0.9)),
+              });
+            }
+          }
+
           if (
             effectiveVisible &&
             lDef.isolateToTarget &&
@@ -15850,6 +16352,10 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
             const isoIntensity =
               lDef.kind === 'directional'
                 ? lDef.intensity * look.contrast
+                : lDef.kind === 'panel'
+                ? lDef.intensity * 1.1
+                : lDef.kind === 'spot'
+                ? lDef.intensity * 1.18
                 : lDef.intensity * 1.05;
             if (isoIntensity > 0.001) {
               let bucket = _storyIsoLightsByChar.get(lDef.assignedItemId);
@@ -15857,17 +16363,40 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
                 bucket = [];
                 _storyIsoLightsByChar.set(lDef.assignedItemId, bucket);
               }
+              const isSpot = lDef.kind === 'spot';
+              const isPanel = lDef.kind === 'panel';
+              const spotAngleRad = THREE.MathUtils.degToRad(
+                THREE.MathUtils.clamp(lDef.spotAngleDeg ?? 36, 8, 78)
+              );
+              const soft = THREE.MathUtils.clamp(lDef.softness ?? 0.45, 0, 1);
               bucket.push({
                 isDirectional: lDef.kind === 'directional',
+                isSpot,
+                isPanel,
                 position: [posX, posY, posZ],
                 dirToLight: [posX - tgtX, posY - tgtY, posZ - tgtZ],
                 colorR: _storyIsoTempColor.r * isoIntensity,
                 colorG: _storyIsoTempColor.g * isoIntensity,
                 colorB: _storyIsoTempColor.b * isoIntensity,
-                falloffDist: Math.max(0.5, lDef.falloffDistance ?? 8),
+                falloffDist: Math.max(0.5, lDef.falloffDistance ?? 12),
+                decay: THREE.MathUtils.clamp(lDef.decay ?? 1.4, 0.5, 2.4),
+                spotCosOuter: Math.cos(spotAngleRad),
+                spotCosInner: Math.cos(spotAngleRad * (1 - soft * 0.92)),
               });
             }
           }
+        }
+        // Include built-in Rim Backlight if active/solo'd and room remains
+        if (allowRimLight && refs.rimLight.intensity > 0.01 && _storySssSceneLights.length < 4) {
+          _storySssSceneLights.push({
+            isDirectional: true,
+            position: [0, 0, 0],
+            dirToLight: [_storyRimDir.x, _storyRimDir.y, _storyRimDir.z],
+            colorR: refs.rimLight.color.r * Math.min(2.0, refs.rimLight.intensity * 0.85),
+            colorG: refs.rimLight.color.g * Math.min(2.0, refs.rimLight.intensity * 0.85),
+            colorB: refs.rimLight.color.b * Math.min(2.0, refs.rimLight.intensity * 0.85),
+            falloffDist: 50,
+          });
         }
         for (const [itemId, entry] of refs.itemGroups) {
           if (entry.kind === 'character') {
@@ -15875,6 +16404,7 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
               entry.group,
               _storyIsoLightsByChar.get(itemId) ?? _storyEmptyIsoLights
             );
+            syncStoryCharacterSssLights(entry.group, _storySssSceneLights);
           }
         }
 
@@ -15996,8 +16526,8 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
             updateRiverFishAnimations(
               wh.riverFish,
               effElapsedSec,
-              undefined,
-              undefined,
+              camera.position.x,
+              camera.position.z,
               storyFishFoodPelletsRef.current,
               hazards,
               storyLivingCtrl.fishSpeed,
@@ -16202,7 +16732,64 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
           };
         }
 
+        // Smart per-light shadow caching for WebGPURenderer (ShadowBaseNode honors shadow.autoUpdate / shadow.needsUpdate).
+        // When scene lights, transforms, and actors are idle, skip redundant shadow-map redraws each frame.
+        const goboActiveNow = Boolean(cinema.canopyGoboEnabled);
+        const liveMoveActiveNow =
+          !cur.isPreviewMode &&
+          Boolean(cur.liveDirector && cur.liveDirector.mode !== 'off');
+        const dynamicShadowsThisFrame =
+          isOffline ||
+          cur.isPlaying ||
+          refs.gizmoDragging ||
+          goboActiveNow ||
+          liveMoveActiveNow;
+
+        let shadowDigest = '';
+        if (!dynamicShadowsThisFrame) {
+          shadowDigest = `${cur.sceneState.items.length}|${cur.sceneState.lights.length}|${cur.sceneState.worldImported ? 1 : 0}|`;
+          for (const lEntry of refs.lightGroups.values()) {
+            const lp = lEntry.light.position;
+            const lt = lEntry.light as THREE.DirectionalLight;
+            const tgt = lt.target?.position;
+            shadowDigest += `${lt.castShadow ? 1 : 0}:${lp.x.toFixed(1)},${lp.y.toFixed(1)},${lp.z.toFixed(1)}${tgt ? `>${tgt.x.toFixed(1)},${tgt.y.toFixed(1)},${tgt.z.toFixed(1)}` : ''};`;
+          }
+          for (const itEntry of refs.itemGroups.values()) {
+            if (!itEntry.group.visible) continue;
+            const ip = itEntry.group.position;
+            const ir = itEntry.group.rotation;
+            shadowDigest += `${ip.x.toFixed(2)},${ip.y.toFixed(2)},${ip.z.toFixed(2)},${ir.y.toFixed(2)};`;
+          }
+        }
+        const needShadowRefresh =
+          dynamicShadowsThisFrame ||
+          lastShadowHadDynamic ||
+          shadowDigest !== lastShadowDigest ||
+          now - lastShadowRefreshMs >= 750;
+        lastShadowHadDynamic = dynamicShadowsThisFrame;
+        if (needShadowRefresh) {
+          lastShadowDigest = shadowDigest;
+          lastShadowRefreshMs = now;
+        }
+        for (const lEntry of refs.lightGroups.values()) {
+          const lt = lEntry.light as THREE.Light & {
+            castShadow?: boolean;
+            shadow?: { autoUpdate?: boolean; needsUpdate?: boolean };
+          };
+          if (lt.castShadow && lt.shadow) {
+            lt.shadow.autoUpdate = false;
+            if (needShadowRefresh) {
+              lt.shadow.needsUpdate = true;
+            }
+          }
+        }
+
+        let renderSubmitStartMs = 0;
+        let renderSubmitMs = 0;
         try {
+          if (!isOffline) {
+            renderSubmitStartMs = performance.now();
+          }
           if (usePost && refs.postPipeline) {
             let focusDist = cameraDofWanted
               ? activeCamDef?.dofFocusDistance ?? 0
@@ -16427,6 +17014,9 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
           } else {
             refs.renderer.render(scene, liveViewCam);
           }
+          if (!isOffline && renderSubmitStartMs > 0) {
+            renderSubmitMs = performance.now() - renderSubmitStartMs;
+          }
         } finally {
           if (restoreOfflineOverlays) {
             restoreOfflineOverlays();
@@ -16450,8 +17040,11 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
             refs.stageSenseVisuals.root.visible = false;
           } else {
             const camKey = `${Math.round(camera.position.x * 2)},${Math.round(camera.position.y * 2)},${Math.round(camera.position.z * 2)}`;
-            const ovKeys = ssCfg.overrides ? JSON.stringify(ssCfg.overrides) : '';
-            const ssSig = `${ssCfg.filterMode}|${liveDirNeedsScan ? 1 : 0}|${ssCfg.scanRadiusMeters}|${cur.sceneState.worldImported ? 1 : 0}|${cur.currentLevel?.id ?? ''}|${cur.sceneState.items.length}|${refs.worldHandles?.harvestableScatter?.length ?? 0}|${camKey}|${ovKeys}`;
+            if (ssCfg.overrides !== lastStageSenseOverridesRef) {
+              lastStageSenseOverridesRef = ssCfg.overrides;
+              lastStageSenseOverridesStr = ssCfg.overrides ? JSON.stringify(ssCfg.overrides) : '';
+            }
+            const ssSig = `${ssCfg.filterMode}|${liveDirNeedsScan ? 1 : 0}|${ssCfg.scanRadiusMeters}|${cur.sceneState.worldImported ? 1 : 0}|${cur.currentLevel?.id ?? ''}|${cur.sceneState.items.length}|${refs.worldHandles?.harvestableScatter?.length ?? 0}|${camKey}|${lastStageSenseOverridesStr}`;
             if (ssSig !== refs.lastStageSenseSig && now - refs.lastStageSenseScanMs > 280) {
               refs.lastStageSenseSig = ssSig;
               refs.runStageSenseScan(false);
@@ -16468,7 +17061,11 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
             }
           }
 
-          cpuWorkAccMs += performance.now() - now;
+          const totalFrameWorkMs = Math.max(0, performance.now() - now);
+          const pureJsMs = Math.max(0, totalFrameWorkMs - renderSubmitMs);
+          jsWorkAccMs += pureJsMs;
+          submitWorkAccMs += renderSubmitMs;
+          frameCountAcc++;
           emitTelemetryIfDue(cur, now);
           // Adaptive live grass view-distance governor (never affects resolution or offline renders)
           if (
@@ -16956,7 +17553,10 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
         if (refs.transformControls.object === entry.group) {
           refs.transformControls.detach();
         }
-        if (entry.light instanceof THREE.DirectionalLight) {
+        if (
+          entry.light instanceof THREE.DirectionalLight ||
+          entry.light instanceof THREE.SpotLight
+        ) {
           refs.lightsContainer.remove(entry.light.target);
         }
         refs.lightsContainer.remove(entry.group);
@@ -16970,13 +17570,19 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
         built.group.userData.storyLightId = lDef.id;
         built.group.position.set(lDef.position[0], lDef.position[1], lDef.position[2]);
         refs.lightsContainer.add(built.group);
-        if (built.light instanceof THREE.DirectionalLight) {
+        if (
+          built.light instanceof THREE.DirectionalLight ||
+          built.light instanceof THREE.SpotLight
+        ) {
           refs.lightsContainer.add(built.light.target);
           built.light.target.position.set(lDef.target[0], lDef.target[1], lDef.target[2]);
           built.light.target.updateMatrixWorld();
           built.fixtureVisuals.lookAt(lDef.target[0], lDef.target[1], lDef.target[2]);
+        } else if (built.light instanceof THREE.RectAreaLight) {
+          built.light.lookAt(lDef.target[0], lDef.target[1], lDef.target[2]);
+          built.fixtureVisuals.lookAt(lDef.target[0], lDef.target[1], lDef.target[2]);
         }
-        refs.lightGroups.set(lDef.id, { ...built, kind: lDef.kind });
+        refs.lightGroups.set(lDef.id, built);
       }
     }
   }, [sceneState.lights]);
@@ -17315,6 +17921,12 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
               applySculptDataToObject(built.instance.group, effectiveSculpt);
             }
             root.add(built.instance.group);
+            if (built.instance.group.userData.__storySssPaintBundle) {
+              root.userData.__storySssPaintBundle = built.instance.group.userData.__storySssPaintBundle;
+            }
+            if (built.instance.group.userData.__storyIsoLightsBundle) {
+              root.userData.__storyIsoLightsBundle = built.instance.group.userData.__storyIsoLightsBundle;
+            }
           }
         } else if (item.kind === 'object') {
           let objMesh: THREE.Object3D | null = null;
@@ -17559,6 +18171,73 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
           // ignore if superseded by another rapid slider edit
         });
       }
+      return;
+    }
+
+    const prevDirt = prevLvl?.terrain?.dirtAndRoadConfig;
+    const nextDirt = currentLevel?.terrain?.dirtAndRoadConfig;
+    const dirtGeometryOrScatterSame =
+      prevDirt === nextDirt ||
+      (prevDirt !== undefined &&
+        nextDirt !== undefined &&
+        prevDirt.defaultRoadWidth === nextDirt.defaultRoadWidth &&
+        prevDirt.defaultRoadRecess === nextDirt.defaultRoadRecess &&
+        prevDirt.defaultRoadBankAngle === nextDirt.defaultRoadBankAngle &&
+        prevDirt.lockRoadDepth === nextDirt.lockRoadDepth &&
+        prevDirt.roadRutDepth === nextDirt.roadRutDepth &&
+        prevDirt.roadCenterCrown === nextDirt.roadCenterCrown &&
+        prevDirt.roadPuddleObjectsEnabled === nextDirt.roadPuddleObjectsEnabled &&
+        prevDirt.puddleDensity === nextDirt.puddleDensity &&
+        prevDirt.puddleScale === nextDirt.puddleScale &&
+        prevDirt.roadPebblesEnabled === nextDirt.roadPebblesEnabled &&
+        prevDirt.pebblePlacement === nextDirt.pebblePlacement &&
+        prevDirt.pebbleDensity === nextDirt.pebbleDensity &&
+        prevDirt.pebbleSpread === nextDirt.pebbleSpread &&
+        prevDirt.pebbleShapeRandomness === nextDirt.pebbleShapeRandomness &&
+        prevDirt.pebbleColor === nextDirt.pebbleColor &&
+        prevDirt.pebbleHueVariance === nextDirt.pebbleHueVariance &&
+        prevDirt.roadGrassClumpsEnabled === nextDirt.roadGrassClumpsEnabled &&
+        prevDirt.roadGrassPlacement === nextDirt.roadGrassPlacement &&
+        prevDirt.roadGrassDensity === nextDirt.roadGrassDensity &&
+        prevDirt.roadGrassSpread === nextDirt.roadGrassSpread &&
+        prevDirt.roadGrassShapeRandomness === nextDirt.roadGrassShapeRandomness &&
+        prevDirt.roadGrassColor === nextDirt.roadGrassColor &&
+        prevDirt.roadGrassHueVariance === nextDirt.roadGrassHueVariance &&
+        prevDirt.roadsideScenery === nextDirt.roadsideScenery);
+
+    const isDirtOrPaletteUniformOnly = Boolean(
+      sceneState.worldImported &&
+        currentLevel &&
+        prevLvl &&
+        refs.worldHandles &&
+        prevStoryWorldSyncKeyRef.current === nextSyncKey &&
+        prevLvl.id === currentLevel.id &&
+        prevLvl.entities === currentLevel.entities &&
+        prevLvl.visualStyle === currentLevel.visualStyle &&
+        prevLvl.grass === currentLevel.grass &&
+        prevLvl.sky === currentLevel.sky &&
+        prevLvl.weather === currentLevel.weather &&
+        prevLvl.terrain?.revision === currentLevel.terrain?.revision &&
+        prevLvl.terrain?.heights === currentLevel.terrain?.heights &&
+        prevLvl.terrain?.layers === currentLevel.terrain?.layers &&
+        prevLvl.terrain?.scatter === currentLevel.terrain?.scatter &&
+        prevLvl.terrain?.waterMakerConfig === currentLevel.terrain?.waterMakerConfig &&
+        prevLvl.terrain?.waterBodies === currentLevel.terrain?.waterBodies &&
+        prevLvl.terrain?.caves === currentLevel.terrain?.caves &&
+        prevLvl.terrain?.roads === currentLevel.terrain?.roads &&
+        prevLvl.terrain?.paintedRoadStrokes === currentLevel.terrain?.paintedRoadStrokes &&
+        prevLvl.terrain?.mountainConfig === currentLevel.terrain?.mountainConfig &&
+        prevLvl.terrain?.surfaceVines === currentLevel.terrain?.surfaceVines &&
+        prevLvl.terrain?.mossLichenStrokes === currentLevel.terrain?.mossLichenStrokes &&
+        dirtGeometryOrScatterSame &&
+        (prevDirt !== nextDirt ||
+          prevLvl.terrain?.texturePaletteSettings !== currentLevel.terrain?.texturePaletteSettings)
+    );
+
+    if (isDirtOrPaletteUniformOnly && currentLevel?.terrain) {
+      prevStoryWorldLevelRef.current = currentLevel;
+      refs.worldHandles?.updateDirtUniforms?.(currentLevel.terrain.dirtAndRoadConfig);
+      refs.worldHandles?.updateTexturePaletteUniforms?.(currentLevel.terrain.texturePaletteSettings);
       return;
     }
 
@@ -17977,6 +18656,14 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
       }
     >
       <div ref={mountRef} className="w-full h-full" />
+      <div
+        ref={sssCursorRingRef}
+        aria-hidden="true"
+        style={{ display: 'none', left: 0, top: 0 }}
+        className="pointer-events-none absolute z-[12] rounded-full border-2 items-center justify-center shadow-[0_0_0_1px_rgba(0,0,0,0.45)]"
+      >
+        <span className="w-1 h-1 rounded-full bg-[#FB923C]" />
+      </div>
       {cinemaSettings.filmGrainEnabled &&
         cinemaSettings.filmGrainIntensity > 0.005 &&
         viewportSize.w > 0 &&
@@ -18132,9 +18819,14 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
                 <span className="text-[#F3D28B] font-black">{viewportStats.vramMb.toFixed(1)} MB</span>
               </span>
               <span className="text-white/30" aria-hidden="true">|</span>
-              <span>
-                <span className="text-[#C8D2CA] font-semibold mr-1">CPU:</span>
-                <span className="text-white font-black">{viewportStats.cpuPct}%</span>
+              <span
+                title={`Single-thread timing — JS logic: ${viewportStats.jsPct ?? viewportStats.cpuPct}%, GPU draw submit: ${viewportStats.submitPct ?? 0}% (${(viewportStats.frameMs ?? 0).toFixed(1)} ms/frame avg)`}
+              >
+                <span className="text-[#C8D2CA] font-semibold mr-1">JS:</span>
+                <span className="text-[#9AD4B4] font-black">{viewportStats.jsPct ?? viewportStats.cpuPct}%</span>
+                <span className="text-white/30 mx-1" aria-hidden="true">·</span>
+                <span className="text-[#C8D2CA] font-semibold mr-1">Draw:</span>
+                <span className="text-white font-black">{viewportStats.submitPct ?? 0}%</span>
               </span>
               <span className="text-white/30" aria-hidden="true">|</span>
               <span title={`Playhead Time: ${currentHudSec.toFixed(2)}s / ${sceneState.duration.toFixed(1)}s @ ${hudFps}fps`}>

@@ -666,7 +666,7 @@ export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
 
   const handleClearWaterHighlight = () => {
     store.updateLevel(
-      'clear orange water highlight',
+      'clear isolated water area',
       (lvl) => ({
         ...lvl,
         terrain: clearSelectedWaterMask(lvl.terrain ?? createInitialTerrain()),
@@ -1383,18 +1383,21 @@ export const WorldWaterDomainPanel: React.FC<WorldInspectorPanelContext> = ({
         </button>
       </div>
 
-      {/* Slim Contextual Live Target Strip (only when editing an isolated body) */}
+      {/* Subtle active indicator row when editing an isolated water body */}
       {hasWaterHighlight && (
-        <div className="px-2.5 py-1.5 rounded-xl border flex items-center justify-between gap-2 bg-amber-500/12 border-amber-500/60 text-amber-900 dark:text-amber-100">
-          <span className="text-[10px] font-bold truncate">
-            Editing {Math.max(highlightedStrokeCount + highlightedBodyCount, 1)} isolated body live
+        <div className="px-2.5 py-1.5 rounded-xl border flex items-center justify-between gap-2 bg-slate-100/80 dark:bg-[#1A202C] border-slate-300/60 dark:border-white/10 text-slate-800 dark:text-slate-100">
+          <span className="flex items-center gap-1.5 text-[10px] font-bold truncate">
+            <span className="w-2 h-2 rounded-full bg-[#F97316] shrink-0" />
+            <span className="truncate">
+              Editing {Math.max(highlightedStrokeCount + highlightedBodyCount, 1)} isolated {Math.max(highlightedStrokeCount + highlightedBodyCount, 1) === 1 ? 'area' : 'areas'}
+            </span>
           </span>
           <button
             type="button"
             onClick={handleClearWaterHighlight}
-            className="px-2 py-0.5 rounded-md bg-amber-500 hover:bg-amber-600 text-slate-950 text-[9.5px] font-extrabold shrink-0 transition"
+            className="px-2 py-0.5 rounded-md bg-slate-200 hover:bg-slate-300 dark:bg-white/10 dark:hover:bg-white/20 text-slate-800 dark:text-slate-100 text-[9.5px] font-bold shrink-0 transition"
           >
-            Done
+            Clear
           </button>
         </div>
       )}

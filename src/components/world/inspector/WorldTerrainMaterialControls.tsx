@@ -1,38 +1,69 @@
 import React from 'react';
 import type {
+  DirtAndRoadConfig,
   GrassFieldConfig,
   TerrainTexturePaletteSettings,
   TerrainTextureSlotId,
 } from '../../../types/maker';
 import { FieldLabel } from '../../ui/MakerUI';
+import { UnifiedGroundDirtEditor } from './UnifiedGroundDirtEditor';
 
 interface WorldTerrainMaterialControlsProps {
   activeSlot: TerrainTextureSlotId;
   activeTextureLabel: string;
   pal: TerrainTexturePaletteSettings;
+  dirtCfg: DirtAndRoadConfig;
   grassCfg: GrassFieldConfig;
+  patchDirtConfig: (label: string, patch: Partial<DirtAndRoadConfig>, recordUndo?: boolean) => void;
   patchTexturePalette: (
     label: string,
     updater: (cur: TerrainTexturePaletteSettings) => TerrainTexturePaletteSettings,
     recordUndo?: boolean
   ) => void;
+  onApplyGroundDirtPreset?: (
+    label: string,
+    dirtPatch: Partial<DirtAndRoadConfig>,
+    paletteUpdater: (cur: TerrainTexturePaletteSettings) => TerrainTexturePaletteSettings
+  ) => void;
   patchGrassEdge: (patch: Partial<GrassFieldConfig>, recordUndo?: boolean) => void;
+  onSelectGroundDirtSlot?: () => void;
 }
 
 export const WorldTerrainMaterialControls: React.FC<WorldTerrainMaterialControlsProps> = ({
   activeSlot,
   activeTextureLabel,
   pal,
+  dirtCfg,
   grassCfg,
+  patchDirtConfig,
   patchTexturePalette,
+  onApplyGroundDirtPreset,
   patchGrassEdge,
+  onSelectGroundDirtSlot,
 }) => (
   <div className="p-3 rounded-2xl bg-[#D1E2CE] dark:bg-[#0F1C14] border-2 border-[#365B43] space-y-2.5">
     <div className="flex items-center justify-between gap-2">
-      <FieldLabel text={`${activeTextureLabel} Up-Close Style & Feel`} />
-      <span className="text-[10px] font-black uppercase text-[#26734D] dark:text-[#F3C454]">
-        In-Game Detail
-      </span>
+      <FieldLabel
+        text={
+          activeSlot === 'dirt' || activeSlot === 'soil'
+            ? 'Existing Ground Dirt & Soil'
+            : `${activeTextureLabel} Up-Close Style & Feel`
+        }
+      />
+      {activeSlot !== 'dirt' && activeSlot !== 'soil' && onSelectGroundDirtSlot ? (
+        <button
+          type="button"
+          onClick={onSelectGroundDirtSlot}
+          className="text-[10px] font-black uppercase text-[#9A5B2C] dark:text-[#F3C454] hover:underline whitespace-nowrap shrink-0"
+          title="Restyle dirt already on the ground without repainting"
+        >
+          Style Ground Dirt
+        </button>
+      ) : (
+        <span className="text-[10px] font-black uppercase text-[#26734D] dark:text-[#F3C454] whitespace-nowrap shrink-0">
+          Live On Ground
+        </span>
+      )}
     </div>
 
     {activeSlot === 'snow' && (
@@ -527,154 +558,17 @@ export const WorldTerrainMaterialControls: React.FC<WorldTerrainMaterialControls
       </>
     )}
 
-    {activeSlot === 'soil' && (
-      <>
-        <label className="block space-y-0.5">
-          <div className="flex justify-between text-[11px] font-extrabold text-slate-800 dark:text-[#EFE9DB]">
-            <span>Soil Tone (Dark Garden Loam ↔ Rich Peat ↔ Red Clay)</span>
-            <span className="tabular-nums text-[#F3C454]">
-              {pal.soil.earthTone < 0.34
-                ? 'Dark Farm Loam'
-                : pal.soil.earthTone < 0.68
-                ? 'Rich Peat'
-                : 'Red Clay Loam'}
-            </span>
-          </div>
-          <input
-            type="range"
-            min={0}
-            max={1}
-            step={0.04}
-            value={pal.soil.earthTone}
-            onChange={(e) =>
-              patchTexturePalette('adjust soil tone', (cur) => ({
-                ...cur,
-                soil: { ...cur.soil, earthTone: Number(e.target.value) },
-              }))
-            }
-            className="w-full accent-[#F3C454]"
-          />
-        </label>
-        <label className="block space-y-0.5">
-          <div className="flex justify-between text-[11px] font-extrabold text-slate-800 dark:text-[#EFE9DB]">
-            <span>Tilled Field Clumps &amp; Furrows</span>
-            <span className="tabular-nums text-[#F3C454]">
-              {Math.round(pal.soil.clumpFurrow * 100)}%
-            </span>
-          </div>
-          <input
-            type="range"
-            min={0}
-            max={1}
-            step={0.04}
-            value={pal.soil.clumpFurrow}
-            onChange={(e) =>
-              patchTexturePalette('adjust soil clump furrow', (cur) => ({
-                ...cur,
-                soil: { ...cur.soil, clumpFurrow: Number(e.target.value) },
-              }))
-            }
-            className="w-full accent-[#F3C454]"
-          />
-        </label>
-        <label className="block space-y-0.5">
-          <div className="flex justify-between text-[11px] font-extrabold text-slate-800 dark:text-[#EFE9DB]">
-            <span>Up-Close Tactile Grit Bump</span>
-            <span className="tabular-nums text-[#F3C454]">
-              {Math.round(pal.soil.gritRelief * 100)}%
-            </span>
-          </div>
-          <input
-            type="range"
-            min={0}
-            max={1}
-            step={0.04}
-            value={pal.soil.gritRelief}
-            onChange={(e) =>
-              patchTexturePalette('adjust soil grit relief', (cur) => ({
-                ...cur,
-                soil: { ...cur.soil, gritRelief: Number(e.target.value) },
-              }))
-            }
-            className="w-full accent-[#F3C454]"
-          />
-        </label>
-      </>
-    )}
-
-    {activeSlot === 'dirt' && (
-      <>
-        <label className="block space-y-0.5">
-          <div className="flex justify-between text-[11px] font-extrabold text-slate-800 dark:text-[#EFE9DB]">
-            <span>Dirt Warmth (Golden Trail ↔ Rich Sienna ↔ Umber)</span>
-            <span className="tabular-nums text-[#F3C454]">
-              {pal.dirt.warmthTone < 0.34
-                ? 'Golden Trail'
-                : pal.dirt.warmthTone < 0.68
-                ? 'Rich Sienna'
-                : 'Deep Umber'}
-            </span>
-          </div>
-          <input
-            type="range"
-            min={0}
-            max={1}
-            step={0.04}
-            value={pal.dirt.warmthTone}
-            onChange={(e) =>
-              patchTexturePalette('adjust dirt warmth tone', (cur) => ({
-                ...cur,
-                dirt: { ...cur.dirt, warmthTone: Number(e.target.value) },
-              }))
-            }
-            className="w-full accent-[#F3C454]"
-          />
-        </label>
-        <label className="block space-y-0.5">
-          <div className="flex justify-between text-[11px] font-extrabold text-slate-800 dark:text-[#EFE9DB]">
-            <span>Embedded Trail Grit &amp; Small Stones</span>
-            <span className="tabular-nums text-[#F3C454]">
-              {Math.round(pal.dirt.trailGrit * 100)}%
-            </span>
-          </div>
-          <input
-            type="range"
-            min={0}
-            max={1}
-            step={0.04}
-            value={pal.dirt.trailGrit}
-            onChange={(e) =>
-              patchTexturePalette('adjust dirt trail grit', (cur) => ({
-                ...cur,
-                dirt: { ...cur.dirt, trailGrit: Number(e.target.value) },
-              }))
-            }
-            className="w-full accent-[#F3C454]"
-          />
-        </label>
-        <label className="block space-y-0.5">
-          <div className="flex justify-between text-[11px] font-extrabold text-slate-800 dark:text-[#EFE9DB]">
-            <span>Up-Close Tactile Bump</span>
-            <span className="tabular-nums text-[#F3C454]">
-              {Math.round(pal.dirt.bumpRelief * 100)}%
-            </span>
-          </div>
-          <input
-            type="range"
-            min={0}
-            max={1}
-            step={0.04}
-            value={pal.dirt.bumpRelief}
-            onChange={(e) =>
-              patchTexturePalette('adjust dirt bump relief', (cur) => ({
-                ...cur,
-                dirt: { ...cur.dirt, bumpRelief: Number(e.target.value) },
-              }))
-            }
-            className="w-full accent-[#F3C454]"
-          />
-        </label>
-      </>
+    {(activeSlot === 'soil' || activeSlot === 'dirt') && (
+      <UnifiedGroundDirtEditor
+        dc={dirtCfg}
+        pal={pal}
+        mode="terrain"
+        activeSlot={activeSlot}
+        atmosphereMoistureTint={pal.atmosphereMoistureTint !== false}
+        onPatchDirt={patchDirtConfig}
+        onPatchTexturePalette={patchTexturePalette}
+        onApplyPreset={onApplyGroundDirtPreset}
+      />
     )}
 
     {activeSlot === 'grass' && (
