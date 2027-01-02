@@ -9,6 +9,7 @@ import type {
   StoryPbrChannelGrade,
   StoryPbrChannelId,
   StorySssPaintSettings,
+  StorySurfaceMicroPaintSettings,
   StorySpeechTrackClip,
   StoryVoiceTake,
 } from './speechAndFace';
@@ -371,6 +372,8 @@ export interface StorySceneItem {
   pbrMaterialGrades?: Record<string, Partial<Record<StoryPbrChannelId, StoryPbrChannelGrade>>>;
   /** Painted backlit subsurface translucency (e.g. ears, snout, fingers) stored sparsely per mesh vertex. */
   sssPaint?: StorySssPaintSettings;
+  /** Non-destructive UV-painted matte roughness & high-frequency micro-fur normal detail layered over existing maps. */
+  surfaceMicroPaint?: StorySurfaceMicroPaintSettings;
   /** Parenting / Attach To (default / fallback when no timeline attachmentKeys exist) */
   parentItemId?: string | null;
   attachJoint?: StoryAttachJoint;

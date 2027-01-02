@@ -54,6 +54,7 @@ import type {
   StorySpeechTrackClip,
   StorySpringBoneChain,
   StorySssPaintSession,
+  StorySurfaceMicroPaintSession,
   StoryStageSenseOverride,
   StoryStoryboardShot,
   StoryTransformTool,
@@ -449,6 +450,8 @@ interface StoryRightPanelProps {
   inspectItemPbrMaterials?: (itemId: string) => StoryPbrMaterialSlot[];
   sssPaintSession?: StorySssPaintSession | null;
   onChangeSssPaintSession?: (session: StorySssPaintSession | null) => void;
+  surfaceMicroPaintSession?: StorySurfaceMicroPaintSession | null;
+  onChangeSurfaceMicroPaintSession?: (session: StorySurfaceMicroPaintSession | null) => void;
   storyboardShots?: StoryStoryboardShot[];
   isPreviewingStoryboardShot?: boolean;
   loopStoryboardShotPreview?: boolean;
@@ -747,6 +750,8 @@ export const StoryRightPanel: React.FC<StoryRightPanelProps> = ({
   inspectItemPbrMaterials,
   sssPaintSession,
   onChangeSssPaintSession,
+  surfaceMicroPaintSession,
+  onChangeSurfaceMicroPaintSession,
   storyboardShots = [],
   isPreviewingStoryboardShot = false,
   loopStoryboardShotPreview = false,
@@ -1600,6 +1605,8 @@ export const StoryRightPanel: React.FC<StoryRightPanelProps> = ({
                   inspectItemPbrMaterials={inspectItemPbrMaterials}
                   sssPaintSession={sssPaintSession}
                   onChangeSssPaintSession={onChangeSssPaintSession}
+                  surfaceMicroPaintSession={surfaceMicroPaintSession}
+                  onChangeSurfaceMicroPaintSession={onChangeSurfaceMicroPaintSession}
                   onEditCharacterFromStory={onEditCharacterFromStory}
                 />
                 {onAddLightShaftForCharacter &&
@@ -1749,6 +1756,8 @@ export const StoryRightPanel: React.FC<StoryRightPanelProps> = ({
                 inspectItemPbrMaterials={inspectItemPbrMaterials}
                 sssPaintSession={sssPaintSession}
                 onChangeSssPaintSession={onChangeSssPaintSession}
+                surfaceMicroPaintSession={surfaceMicroPaintSession}
+                onChangeSurfaceMicroPaintSession={onChangeSurfaceMicroPaintSession}
               />
             )}
           </>

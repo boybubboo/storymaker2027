@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { StoryOrthoViewLockMode } from '../../types/story';
-import { ChevronUp, CircleDot, Droplets, Eraser, FlipHorizontal2, Info, Paintbrush, Pause, Play, Redo2, RotateCcw, Sun, X } from 'lucide-react';
+import { ChevronUp, CircleDot, Droplets, Eraser, FlipHorizontal2, Info, Paintbrush, Pause, Play, Redo2, RotateCcw, Sparkles, Sun, X } from 'lucide-react';
 import {
   brushRadiusToSliderPos,
   classifySceneryBrushPreviewMode,
@@ -95,6 +95,7 @@ import type {
   GeoloStoneSurface,
   PaintedWaterStroke,
   StorySssPaintSession,
+  StorySurfaceMicroPaintSession,
 } from '../../types/maker';
 import { StoryLeftPanel } from '../story/StoryLeftPanel';
 import type { StoryLookSubTab } from '../story/leftPanel/StoryLeftLookTab';
@@ -331,7 +332,17 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
   );
   const [lookSubTab, setLookSubTab] = useState<StoryLookSubTab>('scenery');
   const [sceneryTool, setSceneryTool] = useState<ViewportTool>('move');
-  const [sssPaintSession, setSssPaintSession] = useState<StorySssPaintSession | null>(null);
+  const [sssPaintSession, setSssPaintSessionRaw] = useState<StorySssPaintSession | null>(null);
+  const [surfaceMicroPaintSession, setSurfaceMicroPaintSessionRaw] =
+    useState<StorySurfaceMicroPaintSession | null>(null);
+  const setSssPaintSession = useCallback((next: StorySssPaintSession | null) => {
+    if (next) setSurfaceMicroPaintSessionRaw(null);
+    setSssPaintSessionRaw(next);
+  }, []);
+  const setSurfaceMicroPaintSession = useCallback((next: StorySurfaceMicroPaintSession | null) => {
+    if (next) setSssPaintSessionRaw(null);
+    setSurfaceMicroPaintSessionRaw(next);
+  }, []);
   const [sceneryBrush, setSceneryBrush] = useState<TerrainBrush>('raiseGround');
   const lastPaintBrushByDomainRef = useRef<Partial<Record<StorySceneryDomainId, TerrainBrush>>>({});
   const [sceneryBrushRadius, setSceneryBrushRadius] = useState<number>(8);
@@ -366,6 +377,46 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
   const [viewportPreviewSource, setViewportPreviewSource] = useState<'main' | 'shot'>('main');
   const [marionetteMode, setMarionetteMode] = useState<boolean>(false);
   const [orthoLockMode, setOrthoLockMode] = useState<StoryOrthoViewLockMode>('off');
+  const [viewportNavSpeed, setViewportNavSpeedState] = useState<number>(() => {
+    try {
+      const raw = window.localStorage.getItem('storymaker:viewportNavSpeed');
+      const parsed = raw ? Number(raw) : NaN;
+      if (Number.isFinite(parsed) && parsed >= 0.1 && parsed <= 2.0) return parsed;
+    } catch {
+      // ignore storage errors
+    }
+    return 1.0;
+  });
+  const setViewportNavSpeed = useCallback((next: number) => {
+    const clamped = Math.max(0.1, Math.min(2.0, Math.round(next * 100) / 100));
+    setViewportNavSpeedState(clamped);
+    try {
+      window.localStorage.setItem('storymaker:viewportNavSpeed', String(clamped));
+    } catch {
+      // ignore
+    }
+  }, []);
+  const [orbitCharacterPivot, setOrbitCharacterPivotState] = useState<boolean>(() => {
+    try {
+      const raw = window.localStorage.getItem('storymaker:orbitCharacterPivot');
+      if (raw === '0' || raw === 'false') return false;
+      if (raw === '1' || raw === 'true') return true;
+    } catch {
+      // ignore
+    }
+    return true;
+  });
+  const toggleOrbitCharacterPivot = useCallback(() => {
+    setOrbitCharacterPivotState((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('storymaker:orbitCharacterPivot', next ? '1' : '0');
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
   const isPhone = useIsPhoneViewport();
   const [mobileTopMenuOpen, setMobileTopMenuOpen] = useState<boolean>(false);
   const [mobileLeftOpen, setMobileLeftOpen] = useState<boolean>(false);
@@ -2091,17 +2142,18 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
 
   const sceneryEraseActive = sceneryBrushActive && (sceneryEraseLock || sceneryAltHeld);
 
-  // Exit SSS painting cleanly on Escape
+  // Exit SSS or Surface Micro-Fur painting cleanly on Escape
   useEffect(() => {
-    if (!sssPaintSession) return;
+    if (!sssPaintSession && !surfaceMicroPaintSession) return;
     const onKeyDown = (ev: KeyboardEvent) => {
       if (ev.key === 'Escape' && !ev.defaultPrevented) {
-        setSssPaintSession(null);
+        setSssPaintSessionRaw(null);
+        setSurfaceMicroPaintSessionRaw(null);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [sssPaintSession]);
+  }, [sssPaintSession, surfaceMicroPaintSession]);
 
   // Track Alt (contextual erase) and Esc (disarm when idle) cleanly while a Scenery brush is armed
   useEffect(() => {
@@ -5915,6 +5967,15 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
           }}
           onFocusSelected={() => viewportActionsRef.current?.focusSelected()}
           hasSelection={selectedIds.length > 0}
+          viewportNavSpeed={viewportNavSpeed}
+          onChangeViewportNavSpeed={setViewportNavSpeed}
+          orbitCharacterPivot={orbitCharacterPivot}
+          onToggleOrbitCharacterPivot={toggleOrbitCharacterPivot}
+          selectedCharacterName={
+            activeCharacter && selectedIds.includes(activeCharacter.id)
+              ? activeCharacter.name
+              : undefined
+          }
           cameras={sceneState.cameras}
           activeCameraId={sceneState.activeCameraId}
           onSelectCamera={handleSelectActiveCamera}
@@ -6562,6 +6623,8 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
             smartSnapPinSurfaceConform={smartSnapPinSurfaceConform}
             orthoLockMode={orthoLockMode}
             onChangeOrthoLockMode={handleChangeOrthoLockMode}
+            viewportNavSpeed={viewportNavSpeed}
+            orbitCharacterPivot={orbitCharacterPivot}
             onSelectSmartSnapAnchor={handleSelectSmartSnapAnchor}
             onUpdateSmartSnapAnchorOffset={handleUpdateSmartSnapAnchorOffset}
             onToggleMarionetteMode={() => {
@@ -6948,7 +7011,255 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
             onSceneryDragPreviewChange={setSceneryDragPreview}
             onSceneryEraseTargetCountChange={setSceneryEraseTargetCount}
             sssPaintSession={sssPaintSession}
+            surfaceMicroPaintSession={surfaceMicroPaintSession}
           />
+          {surfaceMicroPaintSession && !isPreviewMode && (() => {
+            const targetItem = sceneState.items.find((x) => x.id === surfaceMicroPaintSession.itemId);
+            const hasMask = Object.keys(targetItem?.surfaceMicroPaint?.masks ?? {}).length > 0;
+            const mode = surfaceMicroPaintSession.mode;
+            const isErasing = mode === 'erase';
+            const isSoftening = mode === 'soften';
+            const isFurOnly = mode === 'fur';
+            const SMP_MIN_R = 0.004;
+            const SMP_MAX_R = 0.28;
+            const smpSliderT = Math.pow(
+              Math.max(
+                0,
+                Math.min(1, (surfaceMicroPaintSession.radius - SMP_MIN_R) / (SMP_MAX_R - SMP_MIN_R))
+              ),
+              1 / 2.2
+            );
+            const smpSizeLabel =
+              surfaceMicroPaintSession.radius < 0.01
+                ? `${Math.round(surfaceMicroPaintSession.radius * 1000)} mm`
+                : surfaceMicroPaintSession.radius < 0.03
+                ? `${(surfaceMicroPaintSession.radius * 100).toFixed(1)} cm`
+                : `${Math.round(surfaceMicroPaintSession.radius * 100)} cm`;
+            return (
+              <div className="pointer-events-none absolute inset-x-0 bottom-3 z-30 flex justify-center px-3">
+                <div
+                  className={`pointer-events-auto flex flex-wrap items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-xl border shadow-lg transition-colors ${
+                    isErasing
+                      ? 'bg-[#2B1719] border-[#F2545B]/60 text-[#FFE8EA]'
+                      : isSoftening
+                      ? 'bg-[#12222C] border-[#38BDF8]/60 text-[#E6F6FF]'
+                      : 'bg-[#E7ECE5] dark:bg-[#161A17] border-[#BAC4BB] dark:border-[#2C352F] text-slate-900 dark:text-[#F0F2EF]'
+                  }`}
+                >
+                  <span className="flex items-center gap-1.5 text-[10.5px] font-bold tracking-wide whitespace-nowrap pr-1">
+                    <Sparkles
+                      size={12}
+                      className={
+                        isErasing
+                          ? 'text-[#FF8C92]'
+                          : isSoftening
+                          ? 'text-[#7DD3FC]'
+                          : isFurOnly
+                          ? 'text-[#F3C454]'
+                          : 'text-[#2BB673]'
+                      }
+                    />
+                    <span
+                      className={
+                        isErasing
+                          ? 'text-[#FF8C92]'
+                          : isSoftening
+                          ? 'text-[#7DD3FC]'
+                          : isFurOnly
+                          ? 'text-[#C99B2E] dark:text-[#F3C454]'
+                          : 'text-[#1F8A56] dark:text-[#52D995]'
+                      }
+                    >
+                      {isErasing
+                        ? 'Erasing Surface'
+                        : isSoftening
+                        ? 'Softening Edge'
+                        : mode === 'matte'
+                        ? 'Painting Matte'
+                        : mode === 'fur'
+                        ? 'Painting Micro-Fur'
+                        : 'Matte + Micro-Fur'}
+                    </span>
+                  </span>
+
+                  <span className="h-4 w-px bg-black/15 dark:bg-white/15 shrink-0" aria-hidden="true" />
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSurfaceMicroPaintSession({ ...surfaceMicroPaintSession, mode: 'matteFur' })
+                    }
+                    title="Knock down shine AND paint soft UV micro-fur detail at once"
+                    className={`px-2 py-1 rounded-lg border text-[10px] font-bold flex items-center gap-1 whitespace-nowrap transition-colors ${
+                      mode === 'matteFur'
+                        ? 'bg-[#2BB673] text-[#0D1A13] border-[#52D995]'
+                        : 'bg-[#D3DDD1] dark:bg-[#1E2420] border-[#BAC4BB] dark:border-[#2C352F] text-slate-700 dark:text-[#C5D1C8]'
+                    }`}
+                  >
+                    <Paintbrush size={11} />
+                    <span>Matte + Fur</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSurfaceMicroPaintSession({ ...surfaceMicroPaintSession, mode: 'matte' })
+                    }
+                    title="Only knock down specular shine (keep smooth matte)"
+                    className={`px-2 py-1 rounded-lg border text-[10px] font-bold whitespace-nowrap transition-colors ${
+                      mode === 'matte'
+                        ? 'bg-[#2BB673] text-[#0D1A13] border-[#52D995]'
+                        : 'bg-[#D3DDD1] dark:bg-[#1E2420] border-[#BAC4BB] dark:border-[#2C352F] text-slate-700 dark:text-[#C5D1C8]'
+                    }`}
+                  >
+                    Matte
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSurfaceMicroPaintSession({ ...surfaceMicroPaintSession, mode: 'fur' })
+                    }
+                    title="Only paint UV micro-fur normal grain above existing normals"
+                    className={`px-2 py-1 rounded-lg border text-[10px] font-bold whitespace-nowrap transition-colors ${
+                      mode === 'fur'
+                        ? 'bg-[#F3C454] text-[#171C18] border-[#C99B2E]'
+                        : 'bg-[#D3DDD1] dark:bg-[#1E2420] border-[#BAC4BB] dark:border-[#2C352F] text-slate-700 dark:text-[#C5D1C8]'
+                    }`}
+                  >
+                    Fur Only
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSurfaceMicroPaintSession({ ...surfaceMicroPaintSession, mode: 'soften' })
+                    }
+                    title="Feather transitions smoothly between painted & unpainted skin"
+                    className={`px-2 py-1 rounded-lg border text-[10px] font-bold flex items-center gap-1 whitespace-nowrap transition-colors ${
+                      isSoftening
+                        ? 'bg-[#0284C7] text-white border-[#38BDF8]'
+                        : 'bg-[#D3DDD1] dark:bg-[#1E2420] border-[#BAC4BB] dark:border-[#2C352F] text-slate-700 dark:text-[#C5D1C8]'
+                    }`}
+                  >
+                    <Droplets size={11} />
+                    <span>Soften</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSurfaceMicroPaintSession({ ...surfaceMicroPaintSession, mode: 'erase' })
+                    }
+                    title="Restore original shine & normals (or hold Alt while brushing)"
+                    className={`px-2 py-1 rounded-lg border text-[10px] font-bold flex items-center gap-1 whitespace-nowrap transition-colors ${
+                      isErasing
+                        ? 'bg-[#F2545B] text-white border-[#FF858B]'
+                        : 'bg-[#D3DDD1] dark:bg-[#1E2420] border-[#BAC4BB] dark:border-[#2C352F] text-slate-700 dark:text-[#C5D1C8]'
+                    }`}
+                  >
+                    <Eraser size={11} />
+                    <span>Erase</span>
+                  </button>
+
+                  <label className="flex items-center gap-1.5 px-1 text-[10px] font-semibold text-slate-600 dark:text-[#A4B3A8]">
+                    <span>Size</span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={1}
+                      step={0.01}
+                      value={smpSliderT}
+                      onChange={(e) => {
+                        const t = Number(e.target.value);
+                        const nextRadius = Number(
+                          (SMP_MIN_R + (SMP_MAX_R - SMP_MIN_R) * Math.pow(t, 2.2)).toFixed(4)
+                        );
+                        setSurfaceMicroPaintSession({
+                          ...surfaceMicroPaintSession,
+                          radius: nextRadius,
+                        });
+                      }}
+                      className={`w-20 ${
+                        isErasing
+                          ? 'accent-[#F2545B]'
+                          : isSoftening
+                          ? 'accent-[#38BDF8]'
+                          : isFurOnly
+                          ? 'accent-[#F3C454]'
+                          : 'accent-[#2BB673]'
+                      }`}
+                    />
+                    <span className="font-mono min-w-[3.1rem] text-right">{smpSizeLabel}</span>
+                  </label>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSurfaceMicroPaintSession({
+                        ...surfaceMicroPaintSession,
+                        symmetry: !surfaceMicroPaintSession.symmetry,
+                      })
+                    }
+                    title="Mirror strokes left-to-right across the character's face & body"
+                    className={`px-2 py-1 rounded-lg border text-[10px] font-bold flex items-center gap-1 whitespace-nowrap transition-colors ${
+                      surfaceMicroPaintSession.symmetry
+                        ? 'bg-[#F3C454] text-[#171C18] border-[#C99B2E]'
+                        : 'bg-[#D3DDD1] dark:bg-[#1E2420] border-[#BAC4BB] dark:border-[#2C352F] text-slate-700 dark:text-[#C5D1C8]'
+                    }`}
+                  >
+                    <FlipHorizontal2 size={11} />
+                    <span>L/R</span>
+                  </button>
+
+                  {hasMask && targetItem && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleUpdateSceneItem(targetItem.id, {
+                          surfaceMicroPaint: {
+                            enabled: targetItem.surfaceMicroPaint?.enabled ?? true,
+                            preset: targetItem.surfaceMicroPaint?.preset ?? 'muzzleFuzz',
+                            tileScale: targetItem.surfaceMicroPaint?.tileScale ?? 34,
+                            microDepth: targetItem.surfaceMicroPaint?.microDepth ?? 0.85,
+                            matteTarget: targetItem.surfaceMicroPaint?.matteTarget ?? 0.94,
+                            masks: {},
+                          },
+                        })
+                      }
+                      title="Clear painted matte & micro-fur on this character"
+                      className="px-1.5 py-1 rounded-lg border border-[#BAC4BB] dark:border-[#2C352F] bg-[#D3DDD1] dark:bg-[#1E2420] text-slate-700 dark:text-[#C5D1C8] text-[10px] font-bold flex items-center gap-0.5 whitespace-nowrap"
+                    >
+                      <X size={11} />
+                      <span>Clear</span>
+                    </button>
+                  )}
+
+                  <span className="h-4 w-px bg-black/15 dark:bg-white/15 shrink-0" aria-hidden="true" />
+
+                  <button
+                    type="button"
+                    disabled={!store.canUndo}
+                    onClick={handleStoryUndo}
+                    title="Undo last stroke"
+                    className="px-2 py-1 rounded-lg border text-[10px] font-bold disabled:opacity-40 flex items-center gap-1 bg-[#D3DDD1] dark:bg-[#1E2420] border-[#BAC4BB] dark:border-[#2C352F] text-slate-700 dark:text-[#C5D1C8]"
+                  >
+                    <RotateCcw size={11} />
+                    <span>Undo</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setSurfaceMicroPaintSession(null)}
+                    title="Finish painting Matte & Micro-Fur (Esc)"
+                    className="px-2.5 py-1 rounded-lg bg-[#5A8770] text-[#F4F7F4] border border-[#3F6351] hover:bg-[#4F7963] text-[10px] font-bold whitespace-nowrap"
+                  >
+                    Done (Esc)
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
           {sssPaintSession && !isPreviewMode && (() => {
             const targetItem = sceneState.items.find((x) => x.id === sssPaintSession.itemId);
             const hasMask = Object.keys(targetItem?.sssPaint?.masks ?? {}).length > 0;
@@ -7142,7 +7453,7 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
               </div>
             );
           })()}
-          {!sssPaintSession && activeSceneryDomain && sceneState.worldImported && !isPreviewMode && (() => {
+          {!sssPaintSession && !surfaceMicroPaintSession && activeSceneryDomain && sceneState.worldImported && !isPreviewMode && (() => {
             const isIsolateBrushActive =
               sceneryBrush === 'selectTexture' ||
               sceneryBrush === 'selectWater' ||
@@ -8136,6 +8447,8 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
               }
               sssPaintSession={sssPaintSession}
               onChangeSssPaintSession={setSssPaintSession}
+              surfaceMicroPaintSession={surfaceMicroPaintSession}
+              onChangeSurfaceMicroPaintSession={setSurfaceMicroPaintSession}
               storyboardShots={storyboardDraft.shots}
               isPreviewingStoryboardShot={isPreviewingStoryboardShot}
               loopStoryboardShotPreview={loopStoryboardShotPreview}

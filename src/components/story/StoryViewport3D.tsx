@@ -514,6 +514,12 @@ import {
   getRawCustomTextureSync,
   loadCustomTextureToCache,
 } from '../../three/rendering/customTextureManager';
+import {
+  createDefaultSurfaceMicroPaintSettings,
+  extractSurfaceMicroPaintMasks,
+  stampSurfaceMicroPaintAtHit,
+  syncStorySurfaceMicroPaint,
+} from '../../three/story/storySurfaceMicroPaint';
 
 export type { StoryViewportActions };
 
@@ -874,6 +880,8 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
   smartSnapPinSurfaceConform = true,
   orthoLockMode = 'off',
   onChangeOrthoLockMode,
+  viewportNavSpeed = 1.0,
+  orbitCharacterPivot = true,
   onSelectSmartSnapAnchor,
   onUpdateSmartSnapAnchorOffset,
   marionetteFullBodyReach = true,
@@ -984,6 +992,7 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
   onSceneryDragPreviewChange,
   onSceneryEraseTargetCountChange,
   sssPaintSession,
+  surfaceMicroPaintSession,
 }) => {
   const { hoverBind } = useStoryToolHelp();
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -1090,6 +1099,8 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
     smartSnapPinSurfaceConform,
     orthoLockMode,
     onChangeOrthoLockMode,
+    viewportNavSpeed,
+    orbitCharacterPivot,
     onSelectSmartSnapAnchor,
     onUpdateSmartSnapAnchorOffset,
     showControllerDots,
@@ -1181,6 +1192,7 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
     onSceneryDragPreviewChange,
     onSceneryEraseTargetCountChange,
     sssPaintSession,
+    surfaceMicroPaintSession,
   });
 
   stateRef.current = {
@@ -1213,6 +1225,8 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
     smartSnapPinSurfaceConform,
     orthoLockMode,
     onChangeOrthoLockMode,
+    viewportNavSpeed,
+    orbitCharacterPivot,
     onSelectSmartSnapAnchor,
     onUpdateSmartSnapAnchorOffset,
     showControllerDots,
@@ -1304,6 +1318,7 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
     onSceneryDragPreviewChange,
     onSceneryEraseTargetCountChange,
     sssPaintSession,
+    surfaceMicroPaintSession,
   };
 
   useEffect(() => {
@@ -1337,13 +1352,15 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
     currentLevel?.grass,
     onSceneryEraseTargetCountChange,
     sssPaintSession,
+    surfaceMicroPaintSession,
   ]);
 
-  // Keep the SSS brush cursor ring immediately in sync when size, mode, or active state changes
+  // Keep the 3D brush cursor ring immediately in sync when size, mode, or active state changes (SSS or Surface Micro-Fur)
   useEffect(() => {
     const ringEl = sssCursorRingRef.current;
     if (!ringEl) return;
-    if (!sssPaintSession || isPreviewMode) {
+    const activeSession = surfaceMicroPaintSession ?? sssPaintSession;
+    if (!activeSession || isPreviewMode) {
       ringEl.style.display = 'none';
       lastSssCursorPosRef.current = null;
       return;
@@ -1354,26 +1371,50 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
     const rect = mountEl.getBoundingClientRect();
     const vFovRad = THREE.MathUtils.degToRad(last.fov || 45);
     const pxPerMeter = rect.height / (2 * Math.max(0.2, last.refDist) * Math.tan(vFovRad * 0.5));
-    const pxDiam = THREE.MathUtils.clamp(sssPaintSession.radius * 2 * pxPerMeter, 6, 280);
-    const mode = sssPaintSession.mode;
+    const pxDiam = THREE.MathUtils.clamp(activeSession.radius * 2 * pxPerMeter, 6, 280);
+    const mode = activeSession.mode;
+    const isSurfaceBrush = Boolean(surfaceMicroPaintSession);
     ringEl.style.width = `${pxDiam}px`;
     ringEl.style.height = `${pxDiam}px`;
     ringEl.style.borderWidth = pxDiam < 11 ? '1.5px' : '2px';
     ringEl.style.transform = `translate(${last.clientX - rect.left - pxDiam * 0.5}px, ${last.clientY - rect.top - pxDiam * 0.5}px)`;
-    ringEl.style.borderColor =
-      mode === 'erase' ? '#F2545B' : mode === 'soften' ? '#38BDF8' : '#FB923C';
-    ringEl.style.backgroundColor =
+    const borderHex =
+      mode === 'erase'
+        ? '#F2545B'
+        : mode === 'soften'
+        ? '#38BDF8'
+        : isSurfaceBrush
+        ? mode === 'fur'
+          ? '#F3C454'
+          : '#2BB673'
+        : '#FB923C';
+    const bgRgba =
       mode === 'erase'
         ? 'rgba(242, 84, 91, 0.14)'
         : mode === 'soften'
         ? 'rgba(56, 189, 248, 0.14)'
+        : isSurfaceBrush
+        ? mode === 'fur'
+          ? 'rgba(243, 196, 84, 0.14)'
+          : 'rgba(43, 182, 115, 0.14)'
         : 'rgba(249, 115, 22, 0.14)';
+    const dotHex =
+      mode === 'erase'
+        ? '#FF8C92'
+        : mode === 'soften'
+        ? '#7DD3FC'
+        : isSurfaceBrush
+        ? mode === 'fur'
+          ? '#F3C454'
+          : '#52D995'
+        : '#FB923C';
+    ringEl.style.borderColor = borderHex;
+    ringEl.style.backgroundColor = bgRgba;
     const dot = ringEl.firstElementChild as HTMLElement | null;
     if (dot) {
-      dot.style.backgroundColor =
-        mode === 'erase' ? '#FF8C92' : mode === 'soften' ? '#7DD3FC' : '#FB923C';
+      dot.style.backgroundColor = dotHex;
     }
-  }, [sssPaintSession, isPreviewMode]);
+  }, [sssPaintSession, surfaceMicroPaintSession, isPreviewMode]);
 
   const [liveDirectorHudState, setLiveDirectorHudState] = useState<{
     promptText: string;
@@ -1819,6 +1860,7 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
         lastAutoTravel?: [number, number];
         lastMatSig: string;
         lastSssSig?: string;
+        lastSurfaceMicroSig?: string;
         localCollisionBounds?: {
           sig: string;
           center: THREE.Vector3;
@@ -2314,9 +2356,11 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
       zoomBy: (factor: number) => {
         const refs = stageRef.current;
         if (!refs || stateRef.current.viewLocked || isActiveCameraLocked(stateRef.current)) return;
+        const navSpeed = THREE.MathUtils.clamp(stateRef.current.viewportNavSpeed ?? 1.0, 0.1, 2.0);
+        const effFactor = Math.pow(Math.max(0.2, factor), navSpeed);
         if (refs.orthoAppliedMode !== 'off') {
           refs.orthoCamera.zoom = THREE.MathUtils.clamp(
-            refs.orthoCamera.zoom / Math.max(0.2, factor),
+            refs.orthoCamera.zoom / effFactor,
             0.12,
             28
           );
@@ -2326,8 +2370,8 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
         }
         const target = refs.controls.target.clone();
         _arcDir.subVectors(refs.camera.position, target);
-        const curDist = Math.max(0.8, _arcDir.length());
-        const nextDist = THREE.MathUtils.clamp(curDist * factor, 1.0, 90);
+        const curDist = Math.max(0.28, _arcDir.length());
+        const nextDist = THREE.MathUtils.clamp(curDist * effFactor, 0.28, 90);
         _arcDir.normalize().multiplyScalar(nextDist);
         refs.camGoalTarget = target;
         refs.camGoalPos = target.clone().add(_arcDir);
@@ -3450,6 +3494,7 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
           lastAutoTravel?: [number, number];
           lastMatSig: string;
           lastSssSig?: string;
+          lastSurfaceMicroSig?: string;
         }
       >(),
       secondaryStates: new Map<
@@ -3677,8 +3722,21 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
     const getActiveViewportCamera = (): THREE.Camera =>
       refs.orthoAppliedMode !== 'off' ? refs.orthoCamera : refs.camera;
 
-    const syncModKeys = (ctrlIsHeld: boolean) => {
+    let altPrecisionHeld = false;
+    const applyControlsNavSpeed = () => {
+      if (!refs.controls) return;
+      const baseSpeed = THREE.MathUtils.clamp(stateRef.current.viewportNavSpeed ?? 1.0, 0.1, 2.0);
+      const effective = baseSpeed * (altPrecisionHeld ? 0.22 : 1.0);
+      refs.controls.rotateSpeed = effective;
+      refs.controls.zoomSpeed = 1.35 * effective;
+      refs.controls.panSpeed = effective;
+    };
+
+    const syncModKeys = (ctrlIsHeld: boolean, altIsHeld?: boolean) => {
       ctrlHeld = ctrlIsHeld;
+      if (typeof altIsHeld === 'boolean') {
+        altPrecisionHeld = altIsHeld;
+      }
       if (refs.controls) {
         const locked = Boolean(stateRef.current.viewLocked) || isActiveCameraLocked(stateRef.current);
         const orthoActive =
@@ -3689,14 +3747,15 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
         refs.controls.enableZoom = !locked;
         refs.controls.mouseButtons.LEFT =
           stateRef.current.panMode || orthoActive ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE;
+        applyControlsNavSpeed();
       }
       syncCursor(false);
     };
     refs.syncModKeys = syncModKeys;
 
-    const onKeyDown = (ev: KeyboardEvent) => syncModKeys(ev.ctrlKey);
-    const onKeyUp = (ev: KeyboardEvent) => syncModKeys(ev.ctrlKey);
-    const onBlur = () => syncModKeys(false);
+    const onKeyDown = (ev: KeyboardEvent) => syncModKeys(ev.ctrlKey, ev.altKey);
+    const onKeyUp = (ev: KeyboardEvent) => syncModKeys(ev.ctrlKey, ev.altKey);
+    const onBlur = () => syncModKeys(false, false);
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('blur', onBlur);
@@ -6581,6 +6640,7 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
     let storyMossEraseRadius = 0.8;
     let storyMossLastEraseMs = 0;
     let storySssPainting: { itemId: string; dirty: boolean } | null = null;
+    let storySurfaceMicroPainting: { itemId: string; dirty: boolean } | null = null;
     const storySssRaycaster = new THREE.Raycaster();
     const storySssNdc = new THREE.Vector2();
 
@@ -6595,7 +6655,7 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
       clientY: number,
       itemId: string,
       radius: number,
-      mode: 'paint' | 'soften' | 'erase',
+      mode: 'paint' | 'soften' | 'erase' | 'matteFur' | 'matte' | 'fur',
       hitPoint?: THREE.Vector3 | null
     ) => {
       const ringEl = sssCursorRingRef.current;
@@ -6636,17 +6696,37 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
       ringEl.style.borderWidth = pxDiam < 11 ? '1.5px' : '2px';
       ringEl.style.transform = `translate(${clientX - rect.left - pxDiam * 0.5}px, ${clientY - rect.top - pxDiam * 0.5}px)`;
       ringEl.style.borderColor =
-        mode === 'erase' ? '#F2545B' : mode === 'soften' ? '#38BDF8' : '#FB923C';
+        mode === 'erase'
+          ? '#F2545B'
+          : mode === 'soften'
+          ? '#38BDF8'
+          : mode === 'fur'
+          ? '#F3C454'
+          : mode === 'matteFur' || mode === 'matte'
+          ? '#2BB673'
+          : '#FB923C';
       ringEl.style.backgroundColor =
         mode === 'erase'
           ? 'rgba(242, 84, 91, 0.14)'
           : mode === 'soften'
           ? 'rgba(56, 189, 248, 0.14)'
+          : mode === 'fur'
+          ? 'rgba(243, 196, 84, 0.14)'
+          : mode === 'matteFur' || mode === 'matte'
+          ? 'rgba(43, 182, 115, 0.14)'
           : 'rgba(249, 115, 22, 0.14)';
       const dot = ringEl.firstElementChild as HTMLElement | null;
       if (dot) {
         dot.style.backgroundColor =
-          mode === 'erase' ? '#FF8C92' : mode === 'soften' ? '#7DD3FC' : '#FB923C';
+          mode === 'erase'
+            ? '#FF8C92'
+            : mode === 'soften'
+            ? '#7DD3FC'
+            : mode === 'fur'
+            ? '#F3C454'
+            : mode === 'matteFur' || mode === 'matte'
+            ? '#52D995'
+            : '#FB923C';
       }
     };
 
@@ -6701,6 +6781,66 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
         );
         if (changed && storySssPainting) {
           storySssPainting.dirty = true;
+        }
+        return h.point;
+      }
+      return null;
+    };
+
+    const applyStorySurfaceMicroPaintAtClient = (
+      clientX: number,
+      clientY: number,
+      itemId: string,
+      radius: number,
+      mode: 'matteFur' | 'matte' | 'fur' | 'soften' | 'erase',
+      symmetry: boolean,
+      flow: number
+    ): THREE.Vector3 | null => {
+      const entry = refs.itemGroups.get(itemId);
+      if (!entry || !entry.group.visible) return null;
+      const rect = renderer.domElement.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return null;
+      storySssNdc.set(
+        ((clientX - rect.left) / rect.width) * 2 - 1,
+        -((clientY - rect.top) / rect.height) * 2 + 1
+      );
+      storySssRaycaster.setFromCamera(storySssNdc, refs.camera);
+      const hits = storySssRaycaster.intersectObject(entry.group, true);
+      const curItem = stateRef.current.sceneState.items.find((x) => x.id === itemId);
+      const settings = curItem?.surfaceMicroPaint ?? createDefaultSurfaceMicroPaintSettings();
+      for (const h of hits) {
+        const mesh = h.object as THREE.Mesh;
+        if (
+          !mesh.isMesh ||
+          !mesh.visible ||
+          !mesh.geometry ||
+          !h.uv ||
+          mesh.userData?.isStorySssOverlay ||
+          mesh.userData?.noVertexPaint ||
+          mesh.userData?.isHelper ||
+          mesh.userData?.isGizmo
+        ) {
+          continue;
+        }
+        const mat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+        if (
+          mat &&
+          (mat as THREE.MeshBasicMaterial).isMeshBasicMaterial &&
+          mat.depthWrite === false
+        ) {
+          continue;
+        }
+        const changed = stampSurfaceMicroPaintAtHit({
+          characterRoot: entry.group,
+          hit: h,
+          worldRadius: radius,
+          mode,
+          symmetry,
+          flow,
+          settings,
+        });
+        if (changed && storySurfaceMicroPainting) {
+          storySurfaceMicroPainting.dirty = true;
         }
         return h.point;
       }
@@ -6925,6 +7065,8 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
       wasGizmoDown = refs.gizmoDragging;
       ctrlHeld = ev.ctrlKey;
       sceneryAltKeyHeld = ev.altKey;
+      altPrecisionHeld = ev.altKey;
+      applyControlsNavSpeed();
       const hasOrbitMod = ev.ctrlKey || ev.metaKey || ev.shiftKey;
       const wantsPan = stateRef.current.panMode || ev.ctrlKey;
       const cur = stateRef.current;
@@ -6939,6 +7081,35 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
         ev.preventDefault();
         cur.onHeadPuppetViewportClick?.('stop');
         return;
+      }
+
+      // Live 3D Character Matte & UV Micro-Fur Painting (knocks down shine + blends high-frequency micro-fur above sculpted normals)
+      if (
+        ev.button === 0 &&
+        cur.surfaceMicroPaintSession &&
+        !cur.isPreviewMode &&
+        !hasOrbitMod &&
+        !wantsPan
+      ) {
+        const sess = cur.surfaceMicroPaintSession;
+        const effMode = ev.altKey ? 'erase' : sess.mode;
+        const hitChar = applyStorySurfaceMicroPaintAtClient(
+          ev.clientX,
+          ev.clientY,
+          sess.itemId,
+          sess.radius,
+          effMode,
+          sess.symmetry,
+          sess.flow
+        );
+        if (hitChar) {
+          storySurfaceMicroPainting = { itemId: sess.itemId, dirty: true };
+          refs.gizmoDragging = true;
+          if (refs.controls) refs.controls.enabled = false;
+          ev.stopPropagation();
+          ev.preventDefault();
+          return;
+        }
       }
 
       // Live 3D Character SSS Translucency Painting (ears, snout, fingers — zero extra texture cost)
@@ -7538,7 +7709,50 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
 
     const onWindowPointerMove = (ev: PointerEvent) => {
       const curMove = stateRef.current;
-      if (curMove.sssPaintSession && !curMove.isPreviewMode) {
+      if (curMove.surfaceMicroPaintSession && !curMove.isPreviewMode) {
+        const sess = curMove.surfaceMicroPaintSession;
+        const effMode = ev.altKey ? 'erase' : sess.mode;
+        if (storySurfaceMicroPainting) {
+          const hitPt = applyStorySurfaceMicroPaintAtClient(
+            ev.clientX,
+            ev.clientY,
+            storySurfaceMicroPainting.itemId,
+            sess.radius,
+            effMode,
+            sess.symmetry,
+            sess.flow
+          );
+          updateSssCursorRing(ev.clientX, ev.clientY, sess.itemId, sess.radius, effMode, hitPt);
+          return;
+        }
+        let hoverHitPt: THREE.Vector3 | null = null;
+        const entry = refs.itemGroups.get(sess.itemId);
+        const rect = renderer.domElement.getBoundingClientRect();
+        if (entry && entry.group.visible && rect.width > 0 && rect.height > 0) {
+          storySssNdc.set(
+            ((ev.clientX - rect.left) / rect.width) * 2 - 1,
+            -((ev.clientY - rect.top) / rect.height) * 2 + 1
+          );
+          storySssRaycaster.setFromCamera(storySssNdc, refs.camera);
+          const hits = storySssRaycaster.intersectObject(entry.group, true);
+          for (const h of hits) {
+            const hm = h.object as THREE.Mesh;
+            if (
+              !hm.isMesh ||
+              !hm.visible ||
+              hm.userData?.isStorySssOverlay ||
+              hm.userData?.noVertexPaint ||
+              hm.userData?.isHelper ||
+              hm.userData?.isGizmo
+            ) {
+              continue;
+            }
+            hoverHitPt = h.point;
+            break;
+          }
+        }
+        updateSssCursorRing(ev.clientX, ev.clientY, sess.itemId, sess.radius, effMode, hoverHitPt);
+      } else if (curMove.sssPaintSession && !curMove.isPreviewMode) {
         const sess = curMove.sssPaintSession;
         const effMode = ev.altKey ? 'erase' : sess.mode;
         if (storySssPainting) {
@@ -8166,6 +8380,36 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
     };
 
     const finishDotDrag = () => {
+      if (storySurfaceMicroPainting) {
+        const curEnd = stateRef.current;
+        const { itemId, dirty } = storySurfaceMicroPainting;
+        storySurfaceMicroPainting = null;
+        refs.gizmoDragging = false;
+        if (refs.controls) refs.controls.enabled = true;
+        if (dirty) {
+          const entry = refs.itemGroups.get(itemId);
+          const itemDef = curEnd.sceneState.items.find((x) => x.id === itemId);
+          if (entry && itemDef) {
+            const masks = extractSurfaceMicroPaintMasks(entry.group);
+            const prev = itemDef.surfaceMicroPaint ?? createDefaultSurfaceMicroPaintSettings();
+            const nextSurface = {
+              ...prev,
+              enabled: true,
+              masks,
+            };
+            entry.lastSurfaceMicroSig = JSON.stringify({
+              e: nextSurface.enabled,
+              p: nextSurface.preset,
+              s: nextSurface.tileScale,
+              d: nextSurface.microDepth,
+              m: nextSurface.matteTarget,
+              k: Object.entries(masks).map(([k, v]) => `${k}:${v.length}:${v.slice(-16)}`),
+            });
+            curEnd.onUpdateSceneItem(itemId, { surfaceMicroPaint: nextSurface });
+          }
+        }
+        return;
+      }
       if (storySssPainting) {
         const curEnd = stateRef.current;
         const { itemId, dirty } = storySssPainting;
@@ -8850,7 +9094,7 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
       controls.target.copy(targetVec);
       controls.enableDamping = !isSoftwareGl;
       controls.dampingFactor = 0.08;
-      controls.minDistance = 0.8;
+      controls.minDistance = 0.28;
       controls.maxDistance = 120;
       controls.screenSpacePanning = true;
       const handleControlsStart = () => {
@@ -8865,9 +9109,19 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
       controls.addEventListener('start', handleControlsStart);
       controls.addEventListener('end', onControlsEnd);
 
+      const onViewportWheelCapture = (ev: WheelEvent) => {
+        if (altPrecisionHeld !== ev.altKey) {
+          altPrecisionHeld = ev.altKey;
+        }
+        applyControlsNavSpeed();
+      };
+      (domEl as HTMLElement & { __storyWheelCap?: (ev: WheelEvent) => void }).__storyWheelCap =
+        onViewportWheelCapture;
+
       domEl.addEventListener('pointerdown', onPointerDown, { capture: true });
       domEl.addEventListener('pointerup', onPointerUp);
       domEl.addEventListener('dblclick', onDoubleClick);
+      domEl.addEventListener('wheel', onViewportWheelCapture, { capture: true, passive: true });
       domEl.addEventListener('wheel', onViewportWheel, { passive: true });
       domEl.addEventListener('pointerleave', hideSssCursorRing);
       window.addEventListener('pointermove', onWindowPointerMove);
@@ -8888,10 +9142,16 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
     };
 
     const unbindDomControls = () => {
-      const domEl = refs.renderer.domElement;
+      const domEl = refs.renderer.domElement as HTMLElement & {
+        __storyWheelCap?: (ev: WheelEvent) => void;
+      };
       domEl.removeEventListener('pointerdown', onPointerDown, { capture: true });
       domEl.removeEventListener('pointerup', onPointerUp);
       domEl.removeEventListener('dblclick', onDoubleClick);
+      if (domEl.__storyWheelCap) {
+        domEl.removeEventListener('wheel', domEl.__storyWheelCap, true);
+        delete domEl.__storyWheelCap;
+      }
       domEl.removeEventListener('wheel', onViewportWheel);
       domEl.removeEventListener('pointerleave', hideSssCursorRing);
       window.removeEventListener('pointermove', onWindowPointerMove);
@@ -10357,6 +10617,25 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
             if (entry.lastMatSig !== cinemaMatSig) {
               applyStoryCharacterCinemaPhysicalProps(entry.group, cinema);
               entry.lastMatSig = cinemaMatSig;
+              entry.lastSurfaceMicroSig = '';
+            }
+            const smp = item.surfaceMicroPaint;
+            const smpSig = smp
+              ? JSON.stringify({
+                  e: smp.enabled,
+                  p: smp.preset,
+                  s: smp.tileScale,
+                  d: smp.microDepth,
+                  m: smp.matteTarget,
+                  k: Object.entries(smp.masks ?? {}).map(([k, v]) => `${k}:${v.length}:${v.slice(-16)}`),
+                })
+              : 'off';
+            if (
+              entry.lastSurfaceMicroSig !== smpSig &&
+              !(storySurfaceMicroPainting && storySurfaceMicroPainting.itemId === item.id)
+            ) {
+              syncStorySurfaceMicroPaint(entry.group, smp);
+              entry.lastSurfaceMicroSig = smpSig;
             }
             const isSssPreview = Boolean(
               cur.sssPaintSession &&
@@ -16524,6 +16803,136 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
           }
         }
 
+        // Locked-in Character Pivot Rotation: when enabled and a character is selected,
+        // orbiting & zooming lock cleanly onto the character's live world position (and return to normal on deselect).
+        const pivotCharId =
+          !isOffline &&
+          !isOrthoLive &&
+          cur.orbitCharacterPivot !== false &&
+          cur.sceneState.activeCameraId === 'studio' &&
+          !cur.viewLocked &&
+          !isActiveCameraLocked(cur)
+            ? cur.selectedIds.find((id) => {
+                const it = cur.sceneState.items.find((x) => x.id === id);
+                return it?.kind === 'character' && refs.itemGroups.has(id);
+              }) ?? null
+            : null;
+        const pivotState =
+          (refs as unknown as {
+            __charPivot?: {
+              charId: string | null;
+              lastAnchor: THREE.Vector3;
+              tmpAnchor: THREE.Vector3;
+              tmpHips: THREE.Vector3;
+              tmpHead: THREE.Vector3;
+              tmpDelta: THREE.Vector3;
+              glideRem: number;
+            };
+          }).__charPivot ??
+          ((refs as unknown as {
+            __charPivot: {
+              charId: string | null;
+              lastAnchor: THREE.Vector3;
+              tmpAnchor: THREE.Vector3;
+              tmpHips: THREE.Vector3;
+              tmpHead: THREE.Vector3;
+              tmpDelta: THREE.Vector3;
+              glideRem: number;
+            };
+          }).__charPivot = {
+            charId: null,
+            lastAnchor: new THREE.Vector3(),
+            tmpAnchor: new THREE.Vector3(),
+            tmpHips: new THREE.Vector3(),
+            tmpHead: new THREE.Vector3(),
+            tmpDelta: new THREE.Vector3(),
+            glideRem: 0,
+          });
+
+        if (!pivotCharId) {
+          if (pivotState.charId !== null) {
+            pivotState.charId = null;
+            pivotState.glideRem = 0;
+            refs.controls.zoomToCursor = true;
+          }
+        } else {
+          const pEntry = refs.itemGroups.get(pivotCharId);
+          if (pEntry) {
+            const pItem = cur.sceneState.items.find((x) => x.id === pivotCharId);
+            const scaleY = Math.max(0.35, Math.abs(pItem?.scale?.[1] ?? pEntry.group.scale.y ?? 1));
+            const hipsNode = resolveCharacterBoneNode(pEntry, 'hips');
+            const headNode = resolveCharacterBoneNode(pEntry, 'head');
+            if (hipsNode && headNode) {
+              hipsNode.getWorldPosition(pivotState.tmpHips);
+              headNode.getWorldPosition(pivotState.tmpHead);
+              pivotState.tmpAnchor.lerpVectors(pivotState.tmpHips, pivotState.tmpHead, 0.62);
+            } else if (headNode) {
+              headNode.getWorldPosition(pivotState.tmpAnchor);
+              pivotState.tmpAnchor.y -= 0.25 * scaleY;
+            } else {
+              pEntry.group.getWorldPosition(pivotState.tmpAnchor);
+              pivotState.tmpAnchor.y += 1.05 * scaleY;
+            }
+
+            refs.controls.zoomToCursor = false;
+
+            if (pivotState.charId !== pivotCharId) {
+              pivotState.charId = pivotCharId;
+              pivotState.lastAnchor.copy(pivotState.tmpAnchor);
+              pivotState.glideRem = 0.35;
+            } else if (!hasCamGoal) {
+              pivotState.tmpDelta.subVectors(pivotState.tmpAnchor, pivotState.lastAnchor);
+              if (pivotState.tmpDelta.lengthSq() > 1e-8) {
+                refs.controls.target.add(pivotState.tmpDelta);
+                camera.position.add(pivotState.tmpDelta);
+              }
+              pivotState.lastAnchor.copy(pivotState.tmpAnchor);
+
+              if (pivotState.glideRem > 0) {
+                const gl = 14;
+                refs.controls.target.x = THREE.MathUtils.damp(
+                  refs.controls.target.x,
+                  pivotState.tmpAnchor.x,
+                  gl,
+                  dt
+                );
+                refs.controls.target.y = THREE.MathUtils.damp(
+                  refs.controls.target.y,
+                  pivotState.tmpAnchor.y,
+                  gl,
+                  dt
+                );
+                refs.controls.target.z = THREE.MathUtils.damp(
+                  refs.controls.target.z,
+                  pivotState.tmpAnchor.z,
+                  gl,
+                  dt
+                );
+                pivotState.glideRem = Math.max(0, pivotState.glideRem - dt);
+              } else {
+                // Keep horizontal pivot locked tightly within character radius (allows subtle snout/head pan while preventing drift)
+                const offX = refs.controls.target.x - pivotState.tmpAnchor.x;
+                const offZ = refs.controls.target.z - pivotState.tmpAnchor.z;
+                const maxXz = 0.32 * scaleY;
+                const xzLen = Math.hypot(offX, offZ);
+                if (xzLen > maxXz) {
+                  const s = maxXz / xzLen;
+                  refs.controls.target.x = pivotState.tmpAnchor.x + offX * s;
+                  refs.controls.target.z = pivotState.tmpAnchor.z + offZ * s;
+                }
+                refs.controls.target.y = THREE.MathUtils.clamp(
+                  refs.controls.target.y,
+                  pivotState.tmpAnchor.y - 1.15 * scaleY,
+                  pivotState.tmpAnchor.y + 0.95 * scaleY
+                );
+              }
+            } else {
+              pivotState.lastAnchor.copy(pivotState.tmpAnchor);
+              pivotState.glideRem = 0;
+            }
+          }
+        }
+
         if (isOffline) {
           camera.updateMatrixWorld();
         } else if (hasCamGoal) {
@@ -17831,7 +18240,7 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
 
   useEffect(() => {
     stageRef.current?.syncModKeys(false);
-  }, [panMode, viewLocked, springBoneDrawMode, orthoLockMode]);
+  }, [panMode, viewLocked, springBoneDrawMode, orthoLockMode, viewportNavSpeed, orbitCharacterPivot]);
 
   useEffect(() => {
     stageRef.current?.applyOrthoMode(orthoLockMode);

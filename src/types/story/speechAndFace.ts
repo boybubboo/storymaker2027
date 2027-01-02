@@ -112,6 +112,43 @@ export interface StorySssPaintSession {
   showMask: boolean;
 }
 
+export type StoryMicroFurPresetId =
+  | 'muzzleFuzz'
+  | 'velvetFur'
+  | 'woodlandFur'
+  | 'softFelt'
+  | 'matteOnly';
+
+/**
+ * Non-destructive UV-painted Matte/Roughness + High-Frequency Micro-Fur Normal/Detail layer
+ * composited directly on top of a character's existing sculpted normal & roughness maps.
+ */
+export interface StorySurfaceMicroPaintSettings {
+  enabled: boolean;
+  /** Procedural micro-texture pattern blended above existing normalMap. */
+  preset: StoryMicroFurPresetId;
+  /** UV tiling density (8..64, default 28 — higher = finer close-up muzzle hairs). */
+  tileScale: number;
+  /** Micro-fur normal relief depth blended above existing normalMap (0..2.0, default 0.85). */
+  microDepth: number;
+  /** Target matte roughness where painted (0.65..1.0, default 0.94 = velvety matte). */
+  matteTarget: number;
+  /** Per-material-slot compact 512x512 PNG dataURL (R = Matte mask, G = Micro-Fur mask). */
+  masks: Record<string, string>;
+}
+
+/** Active live 3D Matte & Micro-Fur brush painting session driven by the viewport brush dock. */
+export interface StorySurfaceMicroPaintSession {
+  itemId: string;
+  mode: 'matteFur' | 'matte' | 'fur' | 'soften' | 'erase';
+  /** Brush radius in meters (0.004..0.28). */
+  radius: number;
+  /** Mirror strokes across the character's local X axis (paints both sides of a muzzle symmetrically). */
+  symmetry: boolean;
+  /** Brush flow / strength per dab (0.15..1.0). */
+  flow: number;
+}
+
 export interface StoryPbrChannelPreview {
   id: StoryPbrChannelId;
   label: string;

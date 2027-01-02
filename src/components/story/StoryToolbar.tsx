@@ -5,8 +5,10 @@ import {
   ChevronDown,
   Clapperboard,
   Compass,
+  Crosshair,
   Eye,
   Footprints,
+  Gauge,
   Grid3X3,
   Hand,
   Home,
@@ -61,6 +63,11 @@ interface StoryToolbarProps {
   onToggleOrthoLock?: () => void;
   onFocusSelected: () => void;
   hasSelection: boolean;
+  viewportNavSpeed?: number;
+  onChangeViewportNavSpeed?: (speed: number) => void;
+  orbitCharacterPivot?: boolean;
+  onToggleOrbitCharacterPivot?: () => void;
+  selectedCharacterName?: string;
   cameras: StoryCameraItem[];
   activeCameraId: string;
   onSelectCamera: (id: string) => void;
@@ -209,6 +216,11 @@ export const StoryToolbar: React.FC<StoryToolbarProps> = ({
   onToggleOrthoLock,
   onFocusSelected,
   hasSelection,
+  viewportNavSpeed = 1.0,
+  onChangeViewportNavSpeed,
+  orbitCharacterPivot = true,
+  onToggleOrbitCharacterPivot,
+  selectedCharacterName,
   cameras,
   activeCameraId,
   onSelectCamera,
@@ -428,6 +440,11 @@ export const StoryToolbar: React.FC<StoryToolbarProps> = ({
               )}
               {viewLocked && <Lock size={11} strokeWidth={2.6} />}
               {orthoLockMode !== 'off' && <Scan size={11} strokeWidth={2.6} />}
+              {Math.abs(viewportNavSpeed - 1) > 0.04 && (
+                <span className="text-[10px] font-mono font-black leading-none tabular-nums">
+                  {viewportNavSpeed.toFixed(2).replace(/0$/, '')}x
+                </span>
+              )}
               <ChevronDown size={11} strokeWidth={2.4} />
             </button>
             {!showTips && (
@@ -480,6 +497,27 @@ export const StoryToolbar: React.FC<StoryToolbarProps> = ({
           <SymbolButton helpId="zoomOut" label="Zoom Out" disabled={viewLocked} onClick={onZoomOut}>
             <ZoomOut size={14} strokeWidth={2.3} />
           </SymbolButton>
+          {onToggleOrbitCharacterPivot && (
+            <SymbolButton
+              label={
+                orbitCharacterPivot
+                  ? selectedCharacterName
+                    ? `Orbit Pivot Locked to ${selectedCharacterName} (deselect for free orbit)`
+                    : 'Orbit Pivot: Lock to Selected Character (On)'
+                  : 'Orbit Pivot: Free Scene Orbit (click to lock to selected character)'
+              }
+              active={orbitCharacterPivot && !viewLocked}
+              disabled={viewLocked}
+              onClick={onToggleOrbitCharacterPivot}
+            >
+              <span className="relative inline-flex items-center justify-center">
+                <Crosshair size={14} strokeWidth={2.3} />
+                {orbitCharacterPivot && selectedCharacterName && !viewLocked && (
+                  <span className="absolute -top-0.5 -right-1 w-1.5 h-1.5 rounded-full bg-[#2BB673]" />
+                )}
+              </span>
+            </SymbolButton>
+          )}
           <SymbolButton
             helpId="panMode"
             label={viewLocked ? 'View Locked (Pan Disabled)' : 'Pan View (or hold Ctrl + drag)'}
@@ -1171,6 +1209,99 @@ export const StoryToolbar: React.FC<StoryToolbarProps> = ({
                     {orthoLockMode !== 'off' ? orthoLockMode : 'Off'}
                   </span>
                 </button>
+              )}
+
+              {onToggleOrbitCharacterPivot && (
+                <button
+                  type="button"
+                  role="menuitemcheckbox"
+                  aria-checked={orbitCharacterPivot}
+                  onClick={onToggleOrbitCharacterPivot}
+                  className={`w-full px-2.5 py-2 rounded-lg border flex items-center justify-between gap-2 text-xs font-semibold transition-colors ${
+                    orbitCharacterPivot
+                      ? 'bg-[#2BB673]/15 border-[#2BB673]/55 text-slate-900 dark:text-zinc-100'
+                      : 'bg-black/[0.025] dark:bg-white/[0.03] border-transparent text-slate-700 dark:text-zinc-300 hover:bg-black/[0.06] dark:hover:bg-white/[0.06]'
+                  }`}
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <Crosshair
+                      size={13}
+                      strokeWidth={2.4}
+                      className={
+                        orbitCharacterPivot
+                          ? 'text-[#1F8A56] dark:text-[#52D995] shrink-0'
+                          : 'opacity-70 shrink-0'
+                      }
+                    />
+                    <span className="truncate">
+                      {orbitCharacterPivot && selectedCharacterName
+                        ? `Pivot: ${selectedCharacterName}`
+                        : 'Orbit Selected Character'}
+                    </span>
+                  </span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase shrink-0 ${
+                      orbitCharacterPivot
+                        ? 'bg-[#2BB673] text-[#0D1A13]'
+                        : 'bg-black/[0.06] dark:bg-white/[0.08] text-slate-500 dark:text-zinc-400'
+                    }`}
+                  >
+                    {orbitCharacterPivot ? 'On' : 'Off'}
+                  </span>
+                </button>
+              )}
+
+              {onChangeViewportNavSpeed && (
+                <div className="pt-2 border-t border-black/[0.08] dark:border-white/[0.08] space-y-1.5 px-0.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-[#8C702D] dark:text-[#DEC37E]">
+                      <Gauge size={11} strokeWidth={2.4} />
+                      <span>Orbit &amp; Zoom Speed</span>
+                    </span>
+                    <span className="text-[10.5px] font-mono font-bold text-slate-800 dark:text-zinc-100 tabular-nums">
+                      {viewportNavSpeed.toFixed(2)}x
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.1}
+                    max={2.0}
+                    step={0.05}
+                    value={viewportNavSpeed}
+                    onChange={(e) => onChangeViewportNavSpeed(Number(e.target.value))}
+                    aria-label="Orbit and zoom speed"
+                    className="w-full accent-[#DEC37E] cursor-pointer"
+                  />
+                  <div className="flex items-center gap-1">
+                    {(
+                      [
+                        { label: 'Micro', val: 0.2 },
+                        { label: 'Slow', val: 0.45 },
+                        { label: 'Normal', val: 1.0 },
+                        { label: 'Fast', val: 1.5 },
+                      ] as const
+                    ).map((p) => {
+                      const isCur = Math.abs(viewportNavSpeed - p.val) < 0.03;
+                      return (
+                        <button
+                          key={p.label}
+                          type="button"
+                          onClick={() => onChangeViewportNavSpeed(p.val)}
+                          className={`flex-1 py-0.5 rounded text-[10px] font-semibold border transition-colors ${
+                            isCur
+                              ? 'bg-[#DEC37E] text-[#1B1D19] border-[#9B854B]/75'
+                              : 'bg-black/[0.03] dark:bg-white/[0.04] border-black/[0.08] dark:border-white/[0.08] text-slate-600 dark:text-zinc-300 hover:bg-black/[0.07] dark:hover:bg-white/[0.08]'
+                          }`}
+                        >
+                          {p.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <p className="text-[9.5px] leading-snug text-slate-500 dark:text-zinc-400">
+                    Tip: Hold <strong className="font-bold text-slate-700 dark:text-zinc-200">Alt</strong> while orbiting or scrolling for instant micro-precision.
+                  </p>
+                </div>
               )}
             </div>
           </div>

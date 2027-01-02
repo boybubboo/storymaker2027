@@ -39,6 +39,7 @@ import {
   type StorySceneState,
   type StorySecondaryMotionSettings,
   type StorySssPaintSession,
+  type StorySurfaceMicroPaintSession,
 } from '../../../types/maker';
 import type { StoryTransformTool } from '../../../types/story';
 import {
@@ -149,6 +150,8 @@ interface StoryRightSceneItemSectionProps {
   inspectItemPbrMaterials?: (itemId: string) => StoryPbrMaterialSlot[];
   sssPaintSession?: StorySssPaintSession | null;
   onChangeSssPaintSession?: (session: StorySssPaintSession | null) => void;
+  surfaceMicroPaintSession?: StorySurfaceMicroPaintSession | null;
+  onChangeSurfaceMicroPaintSession?: (session: StorySurfaceMicroPaintSession | null) => void;
   onEditCharacterFromStory?: (charId: string) => void;
 }
 
@@ -287,6 +290,8 @@ export const StoryRightSceneItemSection: React.FC<StoryRightSceneItemSectionProp
   inspectItemPbrMaterials,
   sssPaintSession,
   onChangeSssPaintSession,
+  surfaceMicroPaintSession,
+  onChangeSurfaceMicroPaintSession,
   onEditCharacterFromStory,
 }) => {
   const [inspectorTab, setInspectorTab] = useState<'properties' | 'texture'>('properties');
@@ -366,6 +371,8 @@ export const StoryRightSceneItemSection: React.FC<StoryRightSceneItemSectionProp
           onUpdateSceneItem={onUpdateSceneItem}
           sssPaintSession={sssPaintSession}
           onChangeSssPaintSession={onChangeSssPaintSession}
+          surfaceMicroPaintSession={surfaceMicroPaintSession}
+          onChangeSurfaceMicroPaintSession={onChangeSurfaceMicroPaintSession}
         />
       ) : sceneItem.kind === 'object' ? (
         <StoryRightObjectSection

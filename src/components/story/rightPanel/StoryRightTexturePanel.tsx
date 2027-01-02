@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Layers, Paintbrush, RefreshCw, RotateCcw, Sun, Trash2 } from 'lucide-react';
+import { Layers, Paintbrush, RefreshCw, RotateCcw, Sparkles, Sun, Trash2 } from 'lucide-react';
 import type {
   StoryPbrChannelGrade,
   StoryPbrChannelId,
@@ -7,7 +7,12 @@ import type {
   StoryPbrMaterialSlot,
   StorySceneItem,
   StorySssPaintSession,
+  StorySurfaceMicroPaintSession,
 } from '../../../types/maker';
+import {
+  createDefaultSurfaceMicroPaintSettings,
+  MICRO_FUR_PRESET_OPTIONS,
+} from '../../../three/story/storySurfaceMicroPaint';
 import {
   EMBOSSED_TAB_BASE,
   EMBOSSED_TAB_DARK,
@@ -29,6 +34,8 @@ interface StoryRightTexturePanelProps {
   onUpdateSceneItem: (id: string, patch: Partial<StorySceneItem>) => void;
   sssPaintSession?: StorySssPaintSession | null;
   onChangeSssPaintSession?: (session: StorySssPaintSession | null) => void;
+  surfaceMicroPaintSession?: StorySurfaceMicroPaintSession | null;
+  onChangeSurfaceMicroPaintSession?: (session: StorySurfaceMicroPaintSession | null) => void;
 }
 
 const DEFAULT_CHANNEL_FALLBACK: StoryPbrChannelPreview[] = [
@@ -49,6 +56,8 @@ export const StoryRightTexturePanel: React.FC<StoryRightTexturePanelProps> = ({
   onUpdateSceneItem,
   sssPaintSession,
   onChangeSssPaintSession,
+  surfaceMicroPaintSession,
+  onChangeSurfaceMicroPaintSession,
 }) => {
   const [materialSlots, setMaterialSlots] = useState<StoryPbrMaterialSlot[]>([]);
   const [selectedSlotKey, setSelectedSlotKey] = useState<string>('__all__');
@@ -474,6 +483,167 @@ export const StoryRightTexturePanel: React.FC<StoryRightTexturePanelProps> = ({
           );
         })()}
       </div>
+
+      {/* Character-only Painted Matte & UV Micro-Fur Detail (above existing sculpted normals) */}
+      {sceneItem.kind === 'character' && (() => {
+        const smp = sceneItem.surfaceMicroPaint ?? createDefaultSurfaceMicroPaintSettings();
+        const maskKeys = Object.keys(smp.masks ?? {});
+        const hasMask = maskKeys.length > 0;
+        const isPaintingThis = Boolean(
+          surfaceMicroPaintSession && surfaceMicroPaintSession.itemId === sceneItem.id
+        );
+        const smpEnabled = Boolean(sceneItem.surfaceMicroPaint ? smp.enabled : false);
+        const isMatteOnlyPreset = smp.preset === 'matteOnly';
+
+        const updateSmp = (patch: Partial<NonNullable<StorySceneItem['surfaceMicroPaint']>>) => {
+          onUpdateSceneItem(sceneItem.id, {
+            surfaceMicroPaint: {
+              ...createDefaultSurfaceMicroPaintSettings(),
+              ...(sceneItem.surfaceMicroPaint ?? {}),
+              ...patch,
+            },
+          });
+        };
+
+        return (
+          <div className="p-2.5 rounded-xl bg-[#D1E2CE]/75 dark:bg-[#0F1C14] border-2 border-[#365B43] space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <Sparkles size={12} className="text-[#2BB673] shrink-0" />
+                <span className="text-[11px] font-black uppercase tracking-wider text-emerald-900 dark:text-[#F3C454] truncate">
+                  Matte &amp; Micro-Fur
+                </span>
+                {hasMask && (
+                  <span
+                    className="w-2 h-2 rounded-full bg-[#2BB673] shrink-0"
+                    title="Painted matte / micro-fur active"
+                  />
+                )}
+              </div>
+              <label className="inline-flex items-center gap-1 text-[10px] font-bold text-slate-700 dark:text-[#C4D6CA] cursor-pointer shrink-0">
+                <input
+                  type="checkbox"
+                  checked={smpEnabled}
+                  onChange={(e) => updateSmp({ enabled: e.target.checked })}
+                  className="accent-[#2BB673]"
+                />
+                <span>On</span>
+              </label>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              {onChangeSurfaceMicroPaintSession && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (isPaintingThis) {
+                      onChangeSurfaceMicroPaintSession(null);
+                    } else {
+                      if (!smpEnabled) {
+                        updateSmp({ enabled: true });
+                      }
+                      onChangeSurfaceMicroPaintSession({
+                        itemId: sceneItem.id,
+                        mode: isMatteOnlyPreset ? 'matte' : 'matteFur',
+                        radius: 0.055,
+                        symmetry: true,
+                        flow: 0.72,
+                      });
+                    }
+                  }}
+                  className={`flex-1 py-1.5 px-2.5 rounded-lg text-[10.5px] font-extrabold inline-flex items-center justify-center gap-1.5 border transition-colors ${
+                    isPaintingThis
+                      ? 'bg-[#2BB673] text-[#0D1A13] border-[#52D995]'
+                      : 'bg-[#15251B] text-[#52D995] border-[#365B43] hover:border-[#2BB673]'
+                  }`}
+                >
+                  <Paintbrush size={11} />
+                  <span>{isPaintingThis ? 'Done Painting' : 'Paint Matte / Micro-Fur'}</span>
+                </button>
+              )}
+              {hasMask && (
+                <button
+                  type="button"
+                  onClick={() => updateSmp({ masks: {} })}
+                  title="Clear painted matte & micro-fur"
+                  className={`px-2 py-1.5 rounded-lg text-[10px] font-extrabold inline-flex items-center gap-1 ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_DARK}`}
+                >
+                  <Trash2 size={10} />
+                  <span>Clear</span>
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 gap-1">
+              {MICRO_FUR_PRESET_OPTIONS.map((opt) => {
+                const active = smp.preset === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    title={opt.blurb}
+                    onClick={() =>
+                      updateSmp({
+                        enabled: true,
+                        preset: opt.id,
+                        tileScale: opt.defaultTileScale,
+                        microDepth: opt.defaultMicroDepth,
+                        matteTarget: opt.defaultMatteTarget,
+                      })
+                    }
+                    className={`px-2 py-1 rounded-lg text-[10px] font-bold border text-left truncate transition-colors ${
+                      active
+                        ? 'bg-[#2BB673]/25 text-emerald-950 dark:text-[#7CE8B1] border-[#2BB673]'
+                        : 'bg-[#E2EDE0]/80 dark:bg-[#16261C] text-slate-700 dark:text-[#B5C7BC] border-[#365B43]/50 hover:border-[#2BB673]/70'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <SliderNumericPair
+              label="Matte Softness"
+              value={Math.round((smp.matteTarget ?? 0.94) * 100)}
+              min={65}
+              max={100}
+              step={1}
+              unit="%"
+              onChange={(pct) => updateSmp({ matteTarget: pct / 100, enabled: true })}
+            />
+
+            {!isMatteOnlyPreset && (
+              <>
+                <SliderNumericPair
+                  label="Fur Fineness"
+                  value={smp.tileScale ?? 34}
+                  min={8}
+                  max={64}
+                  step={1}
+                  unit="x"
+                  onChange={(tileScale) => updateSmp({ tileScale, enabled: true })}
+                />
+                <SliderNumericPair
+                  label="Micro Depth"
+                  value={smp.microDepth ?? 0.85}
+                  min={0}
+                  max={2}
+                  step={0.05}
+                  unit="x"
+                  onChange={(microDepth) => updateSmp({ microDepth, enabled: true })}
+                />
+              </>
+            )}
+
+            {!hasMask && (
+              <p className="text-[9.5px] leading-snug text-slate-600 dark:text-[#9CB0A3]">
+                Brush directly onto Nigel&apos;s muzzle or cheeks with L/R symmetry to knock down shine and layer fine UV micro-fur right over his sculpted normals.
+              </p>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Character-only Painted Backlit SSS Glow (ears, snout, fingers) */}
       {sceneItem.kind === 'character' && (() => {

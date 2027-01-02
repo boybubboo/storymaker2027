@@ -25,6 +25,7 @@ import type {
   StorySceneItem,
   StorySceneState,
   StorySssPaintSession,
+  StorySurfaceMicroPaintSession,
   StoryStoryboardShot,
   StoryTransformTool,
   StoryViewAngle,
@@ -262,6 +263,9 @@ export interface StoryViewport3DProps {
   onStatsChange?: (stats: StoryViewportStats) => void;
   viewportStats?: StoryViewportStats;
   sssPaintSession?: StorySssPaintSession | null;
+  surfaceMicroPaintSession?: StorySurfaceMicroPaintSession | null;
+  viewportNavSpeed?: number;
+  orbitCharacterPivot?: boolean;
   selectedCharacterName?: string;
   selectedPuppetPart?: StoryPuppetPartId | null;
   onSelectPuppetPart?: (part: StoryPuppetPartId | null, itemId?: string) => void;

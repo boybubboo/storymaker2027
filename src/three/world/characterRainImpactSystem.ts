@@ -513,17 +513,28 @@ export function createCharacterRainImpactSystem(): CharacterRainImpactSystem {
     const mats = getCachedWetMats(root);
     for (let i = 0; i < mats.length; i++) {
       const entry = mats[i];
-      if (Math.abs(entry.lastWet - wetFactor) < 0.008 && !(wetFactor === 0 && entry.lastWet !== 0)) {
+      const hasMicroPaint = Boolean(
+        (entry.mat.userData as { __surfaceMicroPaint?: { hasAnyPaint?: boolean } })
+          ?.__surfaceMicroPaint?.hasAnyPaint
+      );
+      if (
+        !hasMicroPaint &&
+        Math.abs(entry.lastWet - wetFactor) < 0.008 &&
+        !(wetFactor === 0 && entry.lastWet !== 0)
+      ) {
         continue;
       }
       entry.lastWet = wetFactor;
+      const baseRough = hasMicroPaint ? 1.0 : entry.origRoughness;
       if (wetFactor <= 0.002) {
-        entry.mat.roughness = entry.origRoughness;
+        entry.mat.roughness = baseRough;
         entry.mat.color.copy(entry.origColor);
       } else {
-        const targetRough = Math.max(0.28, entry.origRoughness * 0.64);
-        entry.mat.roughness = THREE.MathUtils.lerp(entry.origRoughness, targetRough, wetFactor);
-        entry.mat.color.copy(entry.origColor).multiplyScalar(1 - wetFactor * 0.14);
+        const targetRough = hasMicroPaint
+          ? Math.max(0.86, baseRough * 0.92)
+          : Math.max(0.56, baseRough * 0.80);
+        entry.mat.roughness = THREE.MathUtils.lerp(baseRough, targetRough, wetFactor);
+        entry.mat.color.copy(entry.origColor).multiplyScalar(1 - wetFactor * 0.13);
       }
     }
   };
@@ -535,7 +546,11 @@ export function createCharacterRainImpactSystem(): CharacterRainImpactSystem {
       for (let i = 0; i < mats.length; i++) {
         const entry = mats[i];
         if (entry.lastWet !== 0) {
-          entry.mat.roughness = entry.origRoughness;
+          const hasMicroPaint = Boolean(
+            (entry.mat.userData as { __surfaceMicroPaint?: { hasAnyPaint?: boolean } })
+              ?.__surfaceMicroPaint?.hasAnyPaint
+          );
+          entry.mat.roughness = hasMicroPaint ? 1.0 : entry.origRoughness;
           entry.mat.color.copy(entry.origColor);
           entry.lastWet = 0;
         }
